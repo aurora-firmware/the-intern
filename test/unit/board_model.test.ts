@@ -10,6 +10,8 @@ import {
     type JobDelta,
 } from "../../web/ui/model/board.ts";
 
+const AT = "2026-11-27T10:00:00.000Z";
+
 const DONE = { kind: "completed", justification: "all checks pass" } as const;
 
 const job = (number: string, status: BoardJob["status"], extra: Partial<BoardJob> = {}): BoardJob => ({
@@ -64,7 +66,7 @@ describe("applyJobDelta", () => {
             new: "blocked",
             blockedReason: "needs a key",
         };
-        const next = applyJobDelta(start(), delta);
+        const next = applyJobDelta(start(), delta, AT);
         assert.deepEqual(numbersOf(next, "in_progress"), []);
         assert.deepEqual(numbersOf(next, "blocked"), ["P1"]);
         assert.equal(next.find((column) => column.status === "blocked")?.jobs[0]?.blockedReason, "needs a key");
@@ -77,31 +79,31 @@ describe("applyJobDelta", () => {
             old: "in_progress",
             new: "blocked",
             blockedReason: "needs a key",
-        });
+        }, AT);
         const next = applyJobDelta(blocked, {
             type: "job_status_changed",
             number: "P1",
             old: "blocked",
             new: "in_progress",
-        });
+        }, AT);
         assert.deepEqual(numbersOf(next, "in_progress"), ["P1"]);
         assert.equal(next.find((column) => column.status === "in_progress")?.jobs[0]?.blockedReason, undefined);
     });
 
     it("moves a job to the front of Done on job_done", () => {
-        const next = applyJobDelta(start(), { type: "job_done", number: "P1", resolution: DONE });
+        const next = applyJobDelta(start(), { type: "job_done", number: "P1", resolution: DONE }, AT);
         assert.deepEqual(numbersOf(next, "done"), ["P1", "D2", "D1"]);
         assert.deepEqual(numbersOf(next, "in_progress"), []);
     });
 
     it("ignores job_done for a job the board does not hold", () => {
         const state = start();
-        assert.deepEqual(applyJobDelta(state, { type: "job_done", number: "Z9", resolution: DONE }), state);
+        assert.deepEqual(applyJobDelta(state, { type: "job_done", number: "Z9", resolution: DONE }, AT), state);
     });
 
     it("adds a created job to its column and leaves the others as they were", () => {
         const state = start();
-        const next = applyJobDelta(state, { type: "job_created", job: job("T2", "to_do") });
+        const next = applyJobDelta(state, { type: "job_created", job: job("T2", "to_do") }, AT);
         assert.deepEqual(numbersOf(next, "to_do"), ["T1", "T2"]);
         assert.deepEqual(numbersOf(next, "in_progress"), ["P1"]);
         assert.deepEqual(numbersOf(next, "done"), ["D2", "D1"]);
@@ -109,13 +111,13 @@ describe("applyJobDelta", () => {
 
     it("holds a created job once when it already arrived", () => {
         const state = start();
-        const next = applyJobDelta(state, { type: "job_created", job: job("T1", "to_do") });
+        const next = applyJobDelta(state, { type: "job_created", job: job("T1", "to_do") }, AT);
         assert.deepEqual(numbersOf(next, "to_do"), ["T1"]);
     });
 
     it("changes the fields of a changed job and leaves other jobs as they were", () => {
         const state = start();
-        const next = applyJobDelta(state, { type: "job_changed", number: "T1", fields: { title: "Renamed" } });
+        const next = applyJobDelta(state, { type: "job_changed", number: "T1", fields: { title: "Renamed" } }, AT);
         assert.equal(next.find((column) => column.status === "to_do")?.jobs[0]?.title, "Renamed");
         assert.deepEqual(
             next.find((column) => column.status === "in_progress"),
@@ -125,14 +127,78 @@ describe("applyJobDelta", () => {
 
     it("leaves the board as it was on job_related_changed", () => {
         const state = start();
-        assert.deepEqual(applyJobDelta(state, { type: "job_related_changed", numbers: ["T1", "P1"] }), state);
+        assert.deepEqual(applyJobDelta(state, { type: "job_related_changed", numbers: ["T1", "P1"] }, AT), state);
     });
 
     it("does not change the state it was given", () => {
         const state = start();
         const before = structuredClone(state);
-        applyJobDelta(state, { type: "job_done", number: "P1", resolution: DONE });
+        applyJobDelta(state, { type: "job_done", number: "P1", resolution: DONE }, AT);
         assert.deepEqual(state, before);
+    });
+});
+
+const cardOf = (state: ReturnType<typeof boardColumns>, number: string) =>
+    state.flatMap((column) => column.jobs).find((entry) => entry.number === number);
+
+describe("card lastChange and descriptionStart", () => {
+    const LATER = "2026-11-27T12:30:00.000Z";
+    const stored = (): ReturnType<typeof boardColumns> =>
+        boardColumns([
+            job("T1", "to_do", { updatedAt: "2026-11-26T08:00:00.000Z", description: "First line\nSecond line" }),
+            job("P1", "in_progress", { updatedAt: "2026-11-25T08:00:00.000Z" }),
+        ]);
+
+    it("gives each card the job's updatedAt as lastChange", () => {
+        assert.equal(cardOf(stored(), "T1")?.lastChange, "2026-11-26T08:00:00.000Z");
+    });
+
+    it("gives the description's first line as descriptionStart", () => {
+        assert.equal(cardOf(stored(), "T1")?.descriptionStart, "First line");
+    });
+
+    it("cuts a long first line to at most about 120 characters", () => {
+        const long = boardColumns([job("T2", "to_do", { description: "y".repeat(500) })]);
+        const start = cardOf(long, "T2")?.descriptionStart ?? "";
+        assert.ok(start.length <= 121);
+        assert.ok(start.startsWith("yyy"));
+    });
+
+    it("gives an empty descriptionStart when the job has no description", () => {
+        assert.equal(cardOf(stored(), "P1")?.descriptionStart, "");
+    });
+
+    const stamping: [string, JobDelta][] = [
+        ["job_changed", { type: "job_changed", number: "T1", fields: { title: "New" } }],
+        ["job_status_changed", { type: "job_status_changed", number: "T1", old: "to_do", new: "in_progress" }],
+        ["job_done", { type: "job_done", number: "T1", resolution: DONE }],
+        ["job_related_changed", { type: "job_related_changed", numbers: ["T1", "P1"] }],
+    ];
+    for (const [name, delta] of stamping) {
+        it(`sets lastChange to the apply time on ${name}`, () => {
+            const next = applyJobDelta(stored(), delta, LATER);
+            assert.equal(cardOf(next, "T1")?.lastChange, LATER);
+        });
+    }
+
+    it("sets lastChange of both related jobs on job_related_changed", () => {
+        const next = applyJobDelta(stored(), { type: "job_related_changed", numbers: ["T1", "P1"] }, LATER);
+        assert.equal(cardOf(next, "P1")?.lastChange, LATER);
+    });
+
+    it("leaves lastChange unchanged on job_worklog_added", () => {
+        const state = stored();
+        const next = applyJobDelta(state, { type: "job_worklog_added", number: "T1" }, LATER);
+        assert.equal(cardOf(next, "T1")?.lastChange, "2026-11-26T08:00:00.000Z");
+    });
+
+    it("updates descriptionStart when job_changed changes the description", () => {
+        const next = applyJobDelta(
+            stored(),
+            { type: "job_changed", number: "T1", fields: { description: "Other first\nmore" } },
+            LATER,
+        );
+        assert.equal(cardOf(next, "T1")?.descriptionStart, "Other first");
     });
 });
 
@@ -148,7 +214,7 @@ describe("addDoneJobs", () => {
         const state = applyJobDelta(boardColumns([job("D2", "done")]), {
             type: "job_created",
             job: job("D3", "done"),
-        });
+        }, AT);
         const next = addDoneJobs(state, [job("D3", "done"), job("D2", "done"), job("D1", "done")]);
         assert.deepEqual(numbersOf(next, "done"), ["D3", "D2", "D1"]);
     });
