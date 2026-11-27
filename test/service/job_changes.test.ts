@@ -220,6 +220,61 @@ describe("migration 7", () => {
     });
 });
 
+describe("migration 7 for equal times", () => {
+    it("fills a creation before a history entry, then each table's rowid, whatever the job IDs sort as", async () => {
+        const db = await openDb();
+        const author = JSON.stringify(daemon);
+        const at = "2026-01-01T00:00:00.000Z";
+        await db.transaction(async (tx) => {
+            for (let step = 0; step < 6; step++) await tx.exec(JOB_MIGRATIONS[step] as string);
+            await tx.run("INSERT INTO intern_schema (id, version) VALUES (1, 6)");
+            // The job written first has the ID that sorts last, so neither the ID nor the job number gives the order.
+            for (const [id, n] of [
+                ["z-job", 1],
+                ["a-job", 2],
+            ] as const) {
+                await tx.run(
+                    `INSERT INTO intern_jobs (id, letter, n, title, description, definition_of_done, status, request_text,
+                        origin, lead_start, created_at, updated_at)
+                     VALUES (?, 'C', ?, ?, '', '', 'blocked', 'r', '{}', 'null', ?, ?)`,
+                    id,
+                    n,
+                    id,
+                    at,
+                    at,
+                );
+            }
+            for (const [id, sequence] of [
+                ["z-job", 1],
+                ["a-job", 1],
+                ["z-job", 2],
+            ] as const) {
+                const [old, next] = sequence === 1 ? ["in_progress", "blocked"] : ["blocked", "in_progress"];
+                await tx.run(
+                    `INSERT INTO intern_history (job, sequence, at, author, field, old_value, new_value)
+                     VALUES (?, ?, ?, ?, 'status', ?, ?)`,
+                    id,
+                    sequence,
+                    at,
+                    author,
+                    JSON.stringify(old),
+                    JSON.stringify(next),
+                );
+            }
+        });
+
+        await migrateJobStore(db);
+
+        const rows = await db.all<{ job: string; kind: string }>(
+            "SELECT job, kind FROM intern_job_changes ORDER BY seq",
+        );
+        assert.deepEqual(
+            rows.map((row) => `${row.kind} ${row.job}`),
+            ["created z-job", "created a-job", "blocked z-job", "blocked a-job", "answered z-job"],
+        );
+    });
+});
+
 describe("job schema version after the current one", () => {
     it("is refused as newer", async () => {
         const db = await openDb();
