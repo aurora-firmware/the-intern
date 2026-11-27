@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import {
     blockResumeCount,
     checkAction,
+    changeKindOf,
     checkEdit,
     EDITABLE_FIELDS,
     formatNumber,
@@ -212,5 +213,36 @@ describe("JOB_TOOL_NAMES", () => {
                 "read_schedule_runs",
             ],
         );
+    });
+});
+
+describe("changeKindOf", () => {
+    it("returns blocked for a move to blocked from in progress or to do", () => {
+        assert.equal(changeKindOf("in_progress", "blocked"), "blocked");
+        assert.equal(changeKindOf("to_do", "blocked"), "blocked");
+    });
+
+    it("returns answered for a move from blocked to in progress", () => {
+        assert.equal(changeKindOf("blocked", "in_progress"), "answered");
+    });
+
+    it("returns the resolution kind for a move to done", () => {
+        assert.equal(changeKindOf("in_progress", "done", "completed"), "completed");
+        assert.equal(changeKindOf("blocked", "done", "cancelled"), "cancelled");
+    });
+
+    it("returns undefined for a start", () => {
+        assert.equal(changeKindOf("to_do", "in_progress"), undefined);
+    });
+
+    it("returns undefined for any other move", () => {
+        assert.equal(changeKindOf("done", "in_progress"), undefined);
+        assert.equal(changeKindOf("in_progress", "in_progress"), undefined);
+        assert.equal(changeKindOf("in_progress", "to_do"), undefined);
+        assert.equal(changeKindOf("blocked", "to_do"), undefined);
+    });
+
+    it("returns undefined for a move to done without a resolution", () => {
+        assert.equal(changeKindOf("in_progress", "done"), undefined);
     });
 });
