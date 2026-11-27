@@ -435,6 +435,8 @@ const INPUT_BUILDERS: Record<string, InputBuilder> = {
     "jobs.create": async () => ({ input: { text: "make the report" } }),
     "jobs.get": async (_f, seed) => ({ input: { job: seed.jobNumber } }),
     "jobs.list": async () => ({ input: { limit: 50 } }),
+    "jobs.counts": async () => ({ input: {} }),
+    "jobs.changes.list": async () => ({ input: { limit: 50 } }),
     "jobs.worklog.list": async (_f, seed) => ({ input: { job: seed.jobNumber } }),
     "jobs.history.list": async (_f, seed) => ({ input: { job: seed.jobNumber } }),
     "jobs.update": async (fixture) => ({
@@ -574,6 +576,8 @@ const JOB_OPERATION_KINDS: Record<string, "read" | "control"> = {
     "jobs.create": "control",
     "jobs.get": "read",
     "jobs.list": "read",
+    "jobs.counts": "read",
+    "jobs.changes.list": "read",
     "jobs.update": "control",
     "jobs.worklog.add": "control",
     "jobs.worklog.list": "read",
