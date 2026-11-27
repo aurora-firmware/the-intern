@@ -72,7 +72,8 @@ for (const name of BROWSERS) {
 
             const second = await (await browser.newContext()).newPage();
             await second.goto(pageUrl(port, `/ui/#/jobs/${job.number}`));
-            await second.locator(".answer").getByRole("textbox").fill("blue");
+            // The answer box is the one text box with no label; the others on the Job page are labelled.
+            await second.getByRole("textbox", { name: /^$/ }).fill("blue");
             await second.getByRole("button", { name: "Send", exact: true }).click();
 
             await shows(blockedLink(page, 0));
