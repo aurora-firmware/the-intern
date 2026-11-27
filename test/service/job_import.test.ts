@@ -206,6 +206,7 @@ describe("the import step", () => {
         older.exec("ALTER TABLE intern_jobs DROP COLUMN mail_account");
         older.exec("ALTER TABLE intern_jobs DROP COLUMN mail_message");
         older.exec("ALTER TABLE intern_jobs DROP COLUMN request_mark");
+        older.exec("DROP TABLE intern_job_changes");
         older.exec("DROP TABLE intern_job_keys");
         older.exec("DROP INDEX intern_jobs_by_schedule_instant");
         older.exec("DROP INDEX intern_jobs_by_schedule");

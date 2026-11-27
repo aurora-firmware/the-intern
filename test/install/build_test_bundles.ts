@@ -20,7 +20,7 @@ const PATCHES_FOLDER = "patches";
 
 const JOB_STORE = "src/jobs/job_store.ts";
 const DAEMON = "src/daemon/daemon.ts";
-const SCHEMA_VERSION_LINE = "export const JOB_SCHEMA_VERSION = 6;";
+const SCHEMA_VERSION_LINE = "export const JOB_SCHEMA_VERSION = 7;";
 const MIGRATIONS_END = "];\n\nif (JOB_MIGRATIONS.length !== JOB_SCHEMA_VERSION)";
 
 export type Variant = { name: string; location: string; patches: Patch[] };
@@ -47,7 +47,7 @@ export const VARIANTS: readonly Variant[] = [
         name: "older_job_schema",
         location: "older-job-schema",
         patches: [
-            { file: JOB_STORE, find: SCHEMA_VERSION_LINE, replace: "export const JOB_SCHEMA_VERSION = 5;" },
+            { file: JOB_STORE, find: SCHEMA_VERSION_LINE, replace: "export const JOB_SCHEMA_VERSION = 6;" },
             {
                 file: JOB_STORE,
                 find: MIGRATIONS_END,
@@ -60,7 +60,7 @@ export const VARIANTS: readonly Variant[] = [
         name: "newer_job_schema",
         location: "newer-job-schema",
         patches: [
-            { file: JOB_STORE, find: SCHEMA_VERSION_LINE, replace: "export const JOB_SCHEMA_VERSION = 7;" },
+            { file: JOB_STORE, find: SCHEMA_VERSION_LINE, replace: "export const JOB_SCHEMA_VERSION = 8;" },
             {
                 file: JOB_STORE,
                 find: MIGRATIONS_END,

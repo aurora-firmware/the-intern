@@ -232,8 +232,8 @@ describe("scoped idempotency", () => {
 });
 
 describe("job store schedule runs", () => {
-    it("is at schema version 6", () => {
-        assert.equal(JOB_SCHEMA_VERSION, 6);
+    it("is at schema version 7", () => {
+        assert.equal(JOB_SCHEMA_VERSION, 7);
     });
 
     it("orders the local-offset runs and UTC skips of a version 4 file by instant after migrating", async () => {
