@@ -120,7 +120,7 @@ const useOverview = (feed: FeedConnection | null | undefined): [OverviewView, ()
             const wait = Math.min(Date.parse(soonest.due) - Date.now() + 1, MAX_TIMER_MS);
             passedTimer = setTimeout(
                 () => {
-                    if (!isClosed && soonestFirePassed(held.current.fires, new Date())) void readSchedules();
+                    if (!isClosed && soonestFirePassed(held.current.fires, new Date())) readSchedulesLater();
                 },
                 Math.max(wait, 0),
             );
