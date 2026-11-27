@@ -82,6 +82,19 @@ main {
     color: var(--color-orange);
 }
 
+/* What needs a team member */
+
+.needs-me {
+    display: flex;
+    gap: 1.5rem;
+    align-items: baseline;
+    margin-bottom: 1rem;
+}
+
+.needs-me .agent-marker {
+    margin: 0;
+}
+
 /* Cards */
 
 .card,

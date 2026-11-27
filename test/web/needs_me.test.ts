@@ -1,0 +1,106 @@
+import { afterEach, describe, it } from "node:test";
+import type { Page } from "playwright-core";
+import { type BrowserName, launchBrowser, pageUrl } from "../support/browser.ts";
+import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
+import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { scaled } from "../support/time_scale.ts";
+
+const BROWSERS: BrowserName[] = ["chrome", "msedge", "firefox"];
+const WAIT_MS = scaled(30_000);
+const TEST_TIMEOUT_MS = scaled(120_000);
+const SIDEBAR_HASHES = ["#/", "#/desk", "#/roles", "#/workspaces", "#/schedules", "#/mail", "#/status"];
+const JOB_TEXT = "which colour";
+
+type Job = { id: string; number: string };
+
+const envs: HermeticEnv[] = [];
+const daemons: DaemonProcess[] = [];
+
+afterEach(async () => {
+    for (const daemon of daemons.splice(0)) {
+        daemon.releaseRuns();
+        daemon.kill9();
+        await daemon.exited;
+    }
+    for (const env of envs.splice(0)) await env.dispose();
+});
+
+async function startNetworkDaemon(
+    script: "block-with-reason" | "gated",
+): Promise<{ daemon: DaemonProcess; port: number }> {
+    const env = await createHermeticEnv();
+    envs.push(env);
+    const daemon = startDaemon({ hermetic: env, script, turnEndRule: true, networkListener: true });
+    daemons.push(daemon);
+    await daemon.ready;
+    return { daemon, port: await daemon.networkPort() };
+}
+
+const blockedLink = (page: Page, count: number) => page.getByRole("link", { name: `${count} Blocked`, exact: true });
+const working = (page: Page) => page.getByText("An agent is running", { exact: true });
+const idle = (page: Page) => page.getByText("No agent is running", { exact: true });
+const shows = (locator: ReturnType<Page["getByText"]>) => locator.waitFor({ state: "visible", timeout: WAIT_MS });
+
+for (const name of BROWSERS) {
+    describe(`what needs a team member on every page in ${name}`, () => {
+        it("raises the Blocked count on every page, follows it to the Board and lowers it after an answer", {
+            timeout: TEST_TIMEOUT_MS,
+        }, async (t) => {
+            const { daemon, port } = await startNetworkDaemon("block-with-reason");
+            const browser = await launchBrowser(t, name);
+            if (browser === undefined) return;
+            const page = await (await browser.newContext()).newPage();
+            await page.goto(pageUrl(port, "/ui/#/roles"));
+            await shows(blockedLink(page, 0));
+            await page.evaluate(() => Object.assign(globalThis, { notReloaded: true }));
+
+            const job = (await daemon.invoke("jobs.create", { text: JOB_TEXT })) as Job;
+
+            await shows(blockedLink(page, 1));
+            for (const hash of [...SIDEBAR_HASHES, `#/jobs/${job.number}`]) {
+                await page.evaluate((to) => {
+                    location.hash = to;
+                }, hash);
+                await shows(blockedLink(page, 1));
+            }
+            await page.evaluate(() => {
+                location.hash = "#/roles";
+            });
+            await blockedLink(page, 1).click();
+            await shows(page.getByText(JOB_TEXT).first());
+            t.assert.equal(new URL(page.url()).hash, "#/");
+
+            const second = await (await browser.newContext()).newPage();
+            await second.goto(pageUrl(port, `/ui/#/jobs/${job.number}`));
+            // The answer box is the one text box with no label; the others on the Job page are labelled.
+            await second.getByRole("textbox", { name: /^$/ }).fill("blue");
+            await second.getByRole("button", { name: "Send", exact: true }).click();
+
+            await shows(blockedLink(page, 0));
+            t.assert.equal(await page.evaluate(() => "notReloaded" in globalThis), true);
+        });
+
+        it("shows that an agent is running on both pages while a lead runs, and that none is after it ends", {
+            timeout: TEST_TIMEOUT_MS,
+        }, async (t) => {
+            const { daemon, port } = await startNetworkDaemon("gated");
+            const browser = await launchBrowser(t, name);
+            if (browser === undefined) return;
+            const first = await (await browser.newContext()).newPage();
+            await first.goto(pageUrl(port, "/ui/#/status"));
+            await shows(idle(first));
+            await first.evaluate(() => Object.assign(globalThis, { notReloaded: true }));
+
+            await daemon.invoke("jobs.create", { text: JOB_TEXT });
+            await shows(working(first));
+            const second = await (await browser.newContext()).newPage();
+            await second.goto(pageUrl(port, "/ui/#/mail"));
+            await shows(working(second));
+
+            daemon.releaseRuns();
+            await shows(idle(first));
+            await shows(idle(second));
+            t.assert.equal(await first.evaluate(() => "notReloaded" in globalThis), true);
+        });
+    });
+}
