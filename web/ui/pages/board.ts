@@ -189,6 +189,28 @@ const attachFeed = (feed: FeedConnection) => {
     feed.onInstanceSnapshot(() => void mountedBoard?.reload());
 };
 
+let cachedDay = "";
+const cachedTexts = new Map<string, string>();
+
+/**
+ * `timeText` builds date formatters on each call, which adds up over hundreds of cards and a render on every view
+ * change. A time's text only changes with the day, so each is formatted once per day.
+ */
+const lastChangeText = (at: string): string => {
+    const now = new Date();
+    const day = now.toDateString();
+    if (day !== cachedDay) {
+        cachedDay = day;
+        cachedTexts.clear();
+    }
+    let text = cachedTexts.get(at);
+    if (text === undefined) {
+        text = timeText(at, now);
+        cachedTexts.set(at, text);
+    }
+    return text;
+};
+
 const JobCard = ({ job, leadRole }: { job: BoardCard; leadRole: string | undefined }) => {
     const isBlocked = job.status === "blocked";
     return h(
@@ -199,7 +221,7 @@ const JobCard = ({ job, leadRole }: { job: BoardCard; leadRole: string | undefin
             "p",
             { class: "board-card-meta" },
             leadRole !== undefined ? h("span", null, `Lead: ${leadRole}`) : null,
-            job.lastChange !== "" ? h("span", null, `Changed ${timeText(job.lastChange, new Date())}`) : null,
+            job.lastChange !== "" ? h("span", null, `Changed ${lastChangeText(job.lastChange)}`) : null,
         ),
         job.descriptionStart !== "" ? h("p", { class: "board-card-description" }, job.descriptionStart) : null,
         isBlocked
