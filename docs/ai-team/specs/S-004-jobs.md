@@ -1,7 +1,7 @@
 ---
 id: S-004
 title: Jobs
-version: '0.19'
+version: '0.20'
 status: approved  # draft | review | approved | superseded
 created: '2026-11-02'
 author: planner
@@ -67,7 +67,8 @@ Journeys, in priority order:
    reason; its lead conversation parks without a worker thread; a team member answers from any way in and the job
    resumes. Delivered by REQ-005, REQ-006, REQ-007, REQ-008.
 3. **Find and follow jobs.** A team member names a job by its short number, lists jobs by status or origin letter,
-   reads its worklog and history, and follows changes live. Delivered by REQ-002, REQ-010, REQ-011, REQ-014, REQ-015.
+   reads its worklog and history, and follows changes live. They count jobs by status and list the most recent
+   changes across all jobs (CR-003). Delivered by REQ-002, REQ-010, REQ-011, REQ-014, REQ-015, REQ-024.
 4. **Stop a job.** A team member cancels a job with a reason; every conversation of the job stops. Delivered by
    REQ-005, REQ-007.
 5. **Work found along the way.** An agent creates a new job, and relates it to the job it came from when it
@@ -190,6 +191,8 @@ job accepts its job ID or its short number in any letter case (REQ-002).
 | `jobs.update` | control | job and any of `title`, `description`, `definitionOfDone` | the job | REQ-004 |
 | `jobs.worklog.add` | control | job, `text` | the entry | REQ-010 |
 | `jobs.worklog.list`, `jobs.history.list` | read | job, `limit`, `cursor` | entries, oldest first, and a cursor | REQ-010, REQ-011 |
+| `jobs.counts` | read | none | the number of jobs in each status: `to_do`, `in_progress`, `blocked`, `done` | REQ-024 |
+| `jobs.changes.list` | read | optional `limit`, `cursor` | the recent changes across all jobs, newest first, and a cursor | REQ-024 |
 | `jobs.relate`, `jobs.unrelate` | control | two jobs | both jobs' `related` | REQ-009 |
 | `jobs.resume` | control | job, optional `text` delivered to the lead | the job | REQ-005, REQ-006 |
 | `jobs.complete` | control | job, `justification`, optional `mailText`: the result reply for a job with the request mark (S-009 REQ-015) | the job | REQ-005, REQ-007 |
@@ -198,6 +201,13 @@ job accepts its job ID or its short number in any letter case (REQ-002).
 
 There is no block operation for team members. Starting a job's lead conversation (S-001 REQ-012, S-002 REQ-012) isn't a
 catalogue operation: `jobs.create` does it in-process, so no lead conversation exists without a job.
+
+**Contract** (job change, as `jobs.changes.list` returns it): `at`, the time of the change; `kind`, one of `created`
+(the job was created, at its `createdAt`), `blocked` (its status became `blocked`), `answered` (its status went from
+`blocked` to `in_progress`), `completed` or `cancelled` (its status became `done` with that resolution); and the job's
+`number` and current `title`. Nothing else is a change here: a start (`to_do` to `in_progress`), an edit, a worklog
+entry, a Related link, a `repair` or `mail` history entry adds none, though a status change a repair makes is listed as
+any status change is.
 
 **Contract** (refusals): an unknown job is `not_found`; a missing required input, a failed guard or an edit of a
 field that isn't editable is `invalid_input` with a message naming the field; an action not allowed from the job's
@@ -310,6 +320,8 @@ Done → every conversation of the job closed, read only for good, and aborted, 
        except a lead that completes through its tool, whose run ends at that call
   ↓
 Every change → history; every change → feed delta                                         REQ-011, REQ-015
+Counts per status → jobs.counts; created, blocked, answered, completed, cancelled          REQ-024
+  across all jobs, newest first → jobs.changes.list (no start, no edit)
 Done → no field, worklog or action change; relate and unrelate still allowed               REQ-005
 
 Crash in the middle of a job change → startup repair, before listeners open                REQ-018
@@ -1136,6 +1148,44 @@ runs.
 
 **Verification:** test — a service test on the fake model, restarting the daemon with the pi agent folder unchanged.
 
+### REQ-024 — Counts and recent changes across jobs
+
+`jobs.counts` SHALL return the number of jobs in each status, To do, In progress, Blocked and Done, over the whole job
+record, Done included. `jobs.changes.list` SHALL return the changes of every job in the record, newest first, in pages
+of at most `limit` (default 50, at most 500) with a cursor for the next, older page. A change is one of the kinds the
+job change Contract names: created, blocked, answered (Blocked to In progress), completed and cancelled. A start and an
+edit SHALL NOT be listed (product owner, 2026-11-27, CR-003). The changes include those recorded before this operation
+existed, so the list is complete after an upgrade or an import. Both are read operations, and the front desk, which has
+no job record (REQ-022), is in neither.
+
+#### AC-024.1 — Counts per status
+
+- **Given:** a job store with 3 jobs To do, 2 In progress, 1 Blocked and 4 Done
+- **When:** `jobs.counts` is called, a To do job is then cancelled, and it is called again
+- **Then:** it returns 3, 2, 1 and 4, then 2, 2, 1 and 5
+
+**Verification:** test — a service test.
+
+#### AC-024.2 — The changes that count, newest first
+
+- **Given:** jobs on the fake model where one job is created, started, edited, blocked, answered and completed, and a
+  second is created and cancelled
+- **When:** `jobs.changes.list` is called with limit 4, and its cursor is followed
+- **Then:** the first page holds the second job's cancel and creation and the first job's completion and answer; the
+  second holds the first job's block and creation and has no cursor; each change has its kind, time, short number and
+  title, and no start and no edit is listed
+
+**Verification:** test — a service test on the fake model.
+
+#### AC-024.3 — Changes from before the operation existed
+
+- **Given:** a job store written by the version before this operation existed, holding one job that was created,
+  blocked, answered and completed
+- **When:** `jobs.changes.list` is called after the daemon starts on it
+- **Then:** it returns those four changes, newest first
+
+**Verification:** test — a service test with a job store seeded at the earlier job schema version.
+
 ## Quality Requirements
 
 ### REQ-018 — Ordered changes and startup repair
@@ -1317,6 +1367,7 @@ setting changes the statuses, the actions or the letters.
 | 5 | Export and import, the reference timings, the live check, and the docs (developer architecture, user manual, spec map) | Phases 1–4 |
 | 6 | The job tools in the front desk, `list_jobs`, and keeping the front desk out of the job rules | Phase 5, S-001 phase 6 |
 | 7 | A job whose lead waits for a model: no refusal, no action and no reminder for want of a model (CR-002) | Phase 6, S-001 phase 8 |
+| 8 | `jobs.counts` and `jobs.changes.list` across all jobs, for the web interface's overview (CR-003) | Phase 7 |
 
 ## Open Questions
 
@@ -1352,3 +1403,4 @@ None.
 | 2026-11-24 | v0.19. Work without a model (CR-002). New REQ-023 with AC-023.1 and AC-023.2: a job whose lead waits for a model is neither blocked nor failed and gets no action for want of a model; `jobs.create` neither refuses nor cancels it, a new job stays To do until its lead's first run, an In progress job stays In progress, and input waiting for a model counts as input queued for the reminder rule, at a turn's end and at startup. Workflow, Success Criterion 8 and Implementation Order (phase 7) follow. No identifier changed or retired. | CR-002, approved by the product owner on 2026-11-24 ("a job whose conversation is idle for want of a model is neither blocked nor failed"). | CR-002's tasks |
 | 2026-11-24 | v0.19, same version, revised on the planning branch after the Architect's consistency review (corrections C2, C4, C5, C10) and CR-002's settled details of the same day. REQ-023: credits the settled details; input waiting for a model counts as queued input wherever this spec reads it (REQ-008's reminder and abort rules, REQ-018's rules 1, 3 and 4, where a waiting first input counts as received, and REQ-007's close). AC-023.1: the job goes In progress within 30 seconds of the change. AC-023.2: the lead reaches the no-model seat through a team member's reseat, and the daemon restarts with the folder unchanged. No identifier added or retired. | Architect's consistency review of 2026-11-24; product owner, CR-002 settled details, 2026-11-24. | CR-002's tasks |
 | 2026-11-24 | v0.19, same version, revised on the planning branch with CR-002's Feature Architecture (ADR-014, following Spec finding SF4 in S-001 REQ-026). REQ-023: REQ-007's close and REQ-018 rule 4 end the wait for a model rather than dropping the input, which is already settled `unanswered` with reason `no_model` and stays in the transcript. No identifier added or retired. | CR-002 Feature Architecture, ADR-014, 2026-11-24; keeps S-004 consistent with S-001 REQ-026 as SF4 amends it. | CR-002's tasks |
+| 2026-11-27 | v0.20. Counts and recent changes across jobs (CR-003). Interfaces, job operations: new read operations `jobs.counts` (the number of jobs in each status, Done included) and `jobs.changes.list` (`limit`, `cursor`; the changes across all jobs, newest first), and a job change Contract with the kinds `created`, `blocked`, `answered`, `completed` and `cancelled`; a start and an edit are not changes. New REQ-024 with AC-024.1 to AC-024.3: the counts over the whole record, the changes paged as `jobs.list` is, including changes recorded before the operation existed, and the front desk in neither. Journey 3, Workflow and Implementation Order (phase 8) follow. No identifier changed or retired. | Cross-spec amendment carried by CR-003 (S-006 v0.11 REQ-025), approved by the product owner on 2026-11-27; the Architect's consistency review of CR-003 named S-004 as the owner of both reads. | CR-003's tasks |
