@@ -25,7 +25,7 @@ describe("overviewReadsAfter changes", () => {
         const deltas: ScheduleDelta[] = [
             created("J-1"),
             { type: "job_status_changed", number: "J-1", old: "to_do", new: "in_progress" },
-            { type: "job_done", number: "J-1", resolution: "completed" } as ScheduleDelta,
+            { type: "job_done", number: "J-1", resolution: { kind: "completed", justification: "Done" } },
         ];
         for (const delta of deltas) {
             assert.equal(overviewReadsAfter(delta).changes, true, delta.type);
