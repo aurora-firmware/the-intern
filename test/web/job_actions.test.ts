@@ -60,12 +60,26 @@ async function openJob(page: Page, port: number, number: string): Promise<void> 
     await page.waitForSelector(`${ACTIONS} .job-edit`, { timeout: WAIT_MS });
 }
 
-/** Clicks the button and returns the body of the call it sends to the operation. */
-async function bodyOfCall(page: Page, operation: string, button: string): Promise<Record<string, unknown>> {
+const confirmButton = (page: Page, name: "Complete job" | "Cancel job") =>
+    page.getByRole("dialog").getByRole("button", { name, exact: true });
+
+/** Presses Complete or Cancel on the page, then the matching button of the confirmation. */
+async function pressAndConfirm(page: Page, button: string, name: "Complete job" | "Cancel job"): Promise<void> {
+    await page.click(button);
+    await confirmButton(page, name).click();
+}
+
+/** Presses the button, confirms, and returns the body of the call it sends to the operation. */
+async function bodyOfCall(
+    page: Page,
+    operation: string,
+    button: string,
+    name: "Complete job" | "Cancel job",
+): Promise<Record<string, unknown>> {
     const sent = page.waitForRequest((request) => request.url().endsWith(`/operations/${operation}`), {
         timeout: WAIT_MS,
     });
-    await page.click(button);
+    await pressAndConfirm(page, button, name);
     return (await sent).postDataJSON();
 }
 
@@ -101,7 +115,7 @@ describe("editing, finishing and relating a job from its page in chrome", () => 
         await openJob(page, port, jobs[0].number);
 
         await page.fill(JUSTIFICATION, "no longer needed");
-        await page.click(`${ACTIONS} .job-cancel`);
+        await pressAndConfirm(page, `${ACTIONS} .job-cancel`, "Cancel job");
 
         await waitForField(page, "status", "Done");
         await waitForField(page, "resolution", "cancelled");
@@ -117,7 +131,7 @@ describe("editing, finishing and relating a job from its page in chrome", () => 
         const page = await browser.newPage();
         await openJob(page, port, jobs[0].number);
 
-        await page.click(`${ACTIONS} .job-cancel`);
+        await pressAndConfirm(page, `${ACTIONS} .job-cancel`, "Cancel job");
 
         await page.waitForSelector(REFUSAL, { timeout: WAIT_MS });
         t.assert.match((await page.locator(REFUSAL).textContent()) ?? "", /justification/i);
@@ -135,7 +149,7 @@ describe("editing, finishing and relating a job from its page in chrome", () => 
         await openJob(page, port, jobs[0].number);
 
         await page.fill(JUSTIFICATION, "both coats dry");
-        await page.click(`${ACTIONS} .job-complete`);
+        await pressAndConfirm(page, `${ACTIONS} .job-complete`, "Complete job");
 
         await waitForField(page, "status", "Done");
         await waitForField(page, "resolution", "completed");
@@ -152,7 +166,7 @@ describe("editing, finishing and relating a job from its page in chrome", () => 
         const before = await fieldText(page, "status").textContent();
 
         await page.fill(JUSTIFICATION, "done");
-        await page.click(`${ACTIONS} .job-complete`);
+        await pressAndConfirm(page, `${ACTIONS} .job-complete`, "Complete job");
 
         await page.waitForSelector(REFUSAL, { timeout: WAIT_MS });
         t.assert.match((await page.locator(REFUSAL).textContent()) ?? "", /definition of done/i);
@@ -169,7 +183,7 @@ describe("editing, finishing and relating a job from its page in chrome", () => 
 
         await page.fill(JUSTIFICATION, "both coats dry");
         await page.fill(MAIL_TEXT, "The shed is painted.");
-        const body = await bodyOfCall(page, "jobs.complete", `${ACTIONS} .job-complete`);
+        const body = await bodyOfCall(page, "jobs.complete", `${ACTIONS} .job-complete`, "Complete job");
 
         t.assert.equal(body.mailText, "The shed is painted.");
         await waitForField(page, "status", "Done");
@@ -184,7 +198,7 @@ describe("editing, finishing and relating a job from its page in chrome", () => 
         await openJob(page, port, jobs[0].number);
 
         await page.fill(JUSTIFICATION, "both coats dry");
-        const body = await bodyOfCall(page, "jobs.complete", `${ACTIONS} .job-complete`);
+        const body = await bodyOfCall(page, "jobs.complete", `${ACTIONS} .job-complete`, "Complete job");
 
         t.assert.equal("mailText" in body, false);
     });
@@ -198,10 +212,56 @@ describe("editing, finishing and relating a job from its page in chrome", () => 
 
         await page.fill(JUSTIFICATION, "no longer needed");
         await page.fill(MAIL_TEXT, "Never mind.");
-        const body = await bodyOfCall(page, "jobs.cancel", `${ACTIONS} .job-cancel`);
+        const body = await bodyOfCall(page, "jobs.cancel", `${ACTIONS} .job-cancel`, "Cancel job");
 
         t.assert.equal(body.justification, "no longer needed");
         t.assert.equal("mailText" in body, false);
+    });
+
+    it("sends nothing and keeps the job In progress when the cancel confirmation is declined", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const { daemon, port, jobs } = await startJobs(1);
+        const browser = await launchBrowser(t, "chrome");
+        if (browser === undefined) return;
+        const page = await browser.newPage();
+        const sent: string[] = [];
+        page.on("request", (request) => sent.push(request.url()));
+        await openJob(page, port, jobs[0].number);
+        const before = await fieldText(page, "status").textContent();
+
+        await page.fill(JUSTIFICATION, "no longer needed");
+        await page.click(`${ACTIONS} .job-cancel`);
+        await page.getByRole("dialog").getByRole("button", { name: "Keep job open", exact: true }).click();
+
+        t.assert.equal(sent.some((url) => url.endsWith("/operations/jobs.cancel")), false);
+        t.assert.equal(await fieldText(page, "status").textContent(), before);
+        t.assert.equal(await page.inputValue(JUSTIFICATION), "no longer needed");
+        const job = (await daemon.invoke("jobs.get", { job: jobs[0].id })) as { resolution?: string };
+        t.assert.equal(job.resolution, undefined);
+    });
+
+    it("sends nothing and keeps the job In progress when the complete confirmation is declined", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const { daemon, port, jobs } = await startJobs(1);
+        await daemon.invoke("jobs.update", { job: jobs[0].id, definitionOfDone: "The shed is green" });
+        const browser = await launchBrowser(t, "chrome");
+        if (browser === undefined) return;
+        const page = await browser.newPage();
+        const sent: string[] = [];
+        page.on("request", (request) => sent.push(request.url()));
+        await openJob(page, port, jobs[0].number);
+        const before = await fieldText(page, "status").textContent();
+
+        await page.fill(JUSTIFICATION, "both coats dry");
+        await page.click(`${ACTIONS} .job-complete`);
+        await page.getByRole("dialog").getByRole("button", { name: "Keep job open", exact: true }).click();
+
+        t.assert.equal(sent.some((url) => url.endsWith("/operations/jobs.complete")), false);
+        t.assert.equal(await fieldText(page, "status").textContent(), before);
+        const job = (await daemon.invoke("jobs.get", { job: jobs[0].id })) as { resolution?: string };
+        t.assert.equal(job.resolution, undefined);
     });
 
     it("shows the related job with its link, on both pages, then takes them away", {
