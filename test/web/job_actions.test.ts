@@ -234,7 +234,10 @@ describe("editing, finishing and relating a job from its page in chrome", () => 
         await page.click(`${ACTIONS} .job-cancel`);
         await page.getByRole("dialog").getByRole("button", { name: "Keep job open", exact: true }).click();
 
-        t.assert.equal(sent.some((url) => url.endsWith("/operations/jobs.cancel")), false);
+        t.assert.equal(
+            sent.some((url) => url.endsWith("/operations/jobs.cancel")),
+            false,
+        );
         t.assert.equal(await fieldText(page, "status").textContent(), before);
         t.assert.equal(await page.inputValue(JUSTIFICATION), "no longer needed");
         const job = (await daemon.invoke("jobs.get", { job: jobs[0].id })) as { resolution?: string };
@@ -258,7 +261,10 @@ describe("editing, finishing and relating a job from its page in chrome", () => 
         await page.click(`${ACTIONS} .job-complete`);
         await page.getByRole("dialog").getByRole("button", { name: "Keep job open", exact: true }).click();
 
-        t.assert.equal(sent.some((url) => url.endsWith("/operations/jobs.complete")), false);
+        t.assert.equal(
+            sent.some((url) => url.endsWith("/operations/jobs.complete")),
+            false,
+        );
         t.assert.equal(await fieldText(page, "status").textContent(), before);
         const job = (await daemon.invoke("jobs.get", { job: jobs[0].id })) as { resolution?: string };
         t.assert.equal(job.resolution, undefined);
@@ -307,11 +313,9 @@ describe("editing, finishing and relating a job from its page in chrome", () => 
         const release = proxy.holdUnavailable("daemon.status");
 
         await page.waitForSelector(BANNER, { timeout: WAIT_MS });
-        await waitFor(page, `document.querySelectorAll(${JSON.stringify(`${ACTIONS} button`)}).length > 0`);
-        await waitFor(
-            page,
-            `[...document.querySelectorAll(${JSON.stringify(`${ACTIONS} button`)})].every((button) => button.disabled)`,
-        );
+        const actionButtons = JSON.stringify(`${ACTIONS} button:not(dialog button)`);
+        await waitFor(page, `document.querySelectorAll(${actionButtons}).length > 0`);
+        await waitFor(page, `[...document.querySelectorAll(${actionButtons})].every((button) => button.disabled)`);
         t.assert.equal(await page.locator(".refusal").count(), 0);
         release();
     });
