@@ -116,7 +116,11 @@ const createBoardController = (publish: (view: BoardView) => void): BoardControl
             try {
                 const reading = await readBoard();
                 if (mine !== generation) return;
-                const columns = (buffered ?? []).reduce(applyJobDelta, boardColumns(reading.jobs));
+                const at = new Date().toISOString();
+                const columns = (buffered ?? []).reduce(
+                    (held, delta) => applyJobDelta(held, delta, at),
+                    boardColumns(reading.jobs),
+                );
                 buffered = undefined;
                 show({
                     columns,
@@ -135,7 +139,7 @@ const createBoardController = (publish: (view: BoardView) => void): BoardControl
             if (buffered !== undefined) {
                 buffered.push(delta);
             } else if (view.isLoaded) {
-                show({ ...view, columns: applyJobDelta(view.columns, delta) });
+                show({ ...view, columns: applyJobDelta(view.columns, delta, new Date().toISOString()) });
             }
         },
         async loadMoreDone() {
