@@ -315,6 +315,19 @@ textarea {
     contain-intrinsic-size: auto 5rem;
 }
 
+.board-card-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 0.75rem;
+    margin: 0.25rem 0 0;
+    font-size: 0.875rem;
+}
+
+.board-card-description {
+    margin: 0.25rem 0 0;
+    overflow-wrap: anywhere;
+}
+
 /* Mail page: the result line and the sign-in and test answers */
 
 .mail-result,
