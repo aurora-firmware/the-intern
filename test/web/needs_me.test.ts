@@ -25,7 +25,9 @@ afterEach(async () => {
     for (const env of envs.splice(0)) await env.dispose();
 });
 
-async function startNetworkDaemon(script: "block-with-reason" | "gated"): Promise<{ daemon: DaemonProcess; port: number }> {
+async function startNetworkDaemon(
+    script: "block-with-reason" | "gated",
+): Promise<{ daemon: DaemonProcess; port: number }> {
     const env = await createHermeticEnv();
     envs.push(env);
     const daemon = startDaemon({ hermetic: env, script, turnEndRule: true, networkListener: true });
@@ -34,8 +36,7 @@ async function startNetworkDaemon(script: "block-with-reason" | "gated"): Promis
     return { daemon, port: await daemon.networkPort() };
 }
 
-const blockedLink = (page: Page, count: number) =>
-    page.getByRole("link", { name: `${count} Blocked`, exact: true });
+const blockedLink = (page: Page, count: number) => page.getByRole("link", { name: `${count} Blocked`, exact: true });
 const working = (page: Page) => page.getByText("An agent is running", { exact: true });
 const idle = (page: Page) => page.getByText("No agent is running", { exact: true });
 const shows = (locator: ReturnType<Page["getByText"]>) => locator.waitFor({ state: "visible", timeout: WAIT_MS });
@@ -71,7 +72,7 @@ for (const name of BROWSERS) {
 
             const second = await (await browser.newContext()).newPage();
             await second.goto(pageUrl(port, `/ui/#/jobs/${job.number}`));
-            await second.getByRole("textbox").fill("blue");
+            await second.locator(".answer").getByRole("textbox").fill("blue");
             await second.getByRole("button", { name: "Send", exact: true }).click();
 
             await shows(blockedLink(page, 0));
