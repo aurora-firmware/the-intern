@@ -1,4 +1,6 @@
-import { type ComponentChildren, Fragment, h } from "preact";
+import { type ComponentChildren, createContext, Fragment, h } from "preact";
+import { useContext } from "preact/hooks";
+import type { InstanceView } from "../model/instance_view.ts";
 import { NoModelBanner } from "./no_model_banner.ts";
 
 export type ShellPage = "board" | "desk" | "roles" | "workspaces" | "status" | "schedules" | "mail" | "job";
@@ -12,6 +14,24 @@ const LINKS: { page: ShellPage; label: string; href: string }[] = [
     { page: "mail", label: "Mail", href: "#/mail" },
     { page: "status", label: "Status", href: "#/status" },
 ];
+
+/** The instance view the worker sent, or `undefined` until it has; the shell shows the Blocked count and the running marker from it, above each page. */
+export const instanceView = createContext<InstanceView | undefined>(undefined);
+
+const NeedsMe = () => {
+    const view = useContext(instanceView);
+    if (view === undefined) return null;
+    return h(
+        "div",
+        { class: "needs-me" },
+        h("a", { href: "#/" }, `${view.blockedJobs.length} Blocked`),
+        h(
+            "p",
+            { class: "agent-marker", role: "status" },
+            view.agentRunning ? "An agent is running" : "No agent is running",
+        ),
+    );
+};
 
 export type ShellProps = {
     /** The page being shown; its sidebar link is marked active. The Job page has no link. */
@@ -39,5 +59,5 @@ export const shell = ({ active, children }: ShellProps) =>
                 h("a", { href: link.href, "aria-current": link.page === active ? "page" : undefined }, link.label),
             ),
         ),
-        h("main", null, h(NoModelBanner, null), children),
+        h("main", null, h(NeedsMe, null), h(NoModelBanner, null), children),
     );

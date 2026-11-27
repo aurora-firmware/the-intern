@@ -1,9 +1,10 @@
 import { h, render } from "preact";
 import { ConnectionBanner, isConnected } from "./components/connection_banner.ts";
 import { noDefaultModel } from "./components/no_model_banner.ts";
-import { shell } from "./components/shell.ts";
+import { instanceView, shell } from "./components/shell.ts";
 import { connectFeed, type FeedConnection } from "./feed_connection.ts";
 import type { NoDefaultModelNotice } from "./feed_hub.ts";
+import type { InstanceView } from "./model/instance_view.ts";
 import { parseRoute, type Route } from "./model/routes.ts";
 import { BoardPage } from "./pages/board.ts";
 import { DeskPage } from "./pages/desk.ts";
@@ -48,6 +49,7 @@ const showRoute = (route: Route) => {
 
 let connected = true;
 let notice: NoDefaultModelNotice | null = null;
+let view: InstanceView | undefined;
 /** `undefined` while the tab connects, `null` when it could not. */
 let feed: FeedConnection | null | undefined;
 
@@ -56,7 +58,11 @@ const renderCurrentRoute = () => {
         h(
             isConnected.Provider,
             { value: connected },
-            h(noDefaultModel.Provider, { value: notice }, showRoute(parseRoute(window.location.hash))),
+            h(
+                noDefaultModel.Provider,
+                { value: notice },
+                h(instanceView.Provider, { value: view }, showRoute(parseRoute(window.location.hash))),
+            ),
         ),
         document.body,
     );
@@ -74,6 +80,10 @@ connectFeed().then(
         connection.onConnection(setConnected);
         connection.onNoDefaultModel((value) => {
             notice = value;
+            renderCurrentRoute();
+        });
+        connection.onInstanceView((value) => {
+            view = value;
             renderCurrentRoute();
         });
         feed = connection;
