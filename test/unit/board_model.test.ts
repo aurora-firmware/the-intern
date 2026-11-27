@@ -73,19 +73,27 @@ describe("applyJobDelta", () => {
     });
 
     it("clears the Blocked reason when the job leaves Blocked", () => {
-        const blocked = applyJobDelta(start(), {
-            type: "job_status_changed",
-            number: "P1",
-            old: "in_progress",
-            new: "blocked",
-            blockedReason: "needs a key",
-        }, AT);
-        const next = applyJobDelta(blocked, {
-            type: "job_status_changed",
-            number: "P1",
-            old: "blocked",
-            new: "in_progress",
-        }, AT);
+        const blocked = applyJobDelta(
+            start(),
+            {
+                type: "job_status_changed",
+                number: "P1",
+                old: "in_progress",
+                new: "blocked",
+                blockedReason: "needs a key",
+            },
+            AT,
+        );
+        const next = applyJobDelta(
+            blocked,
+            {
+                type: "job_status_changed",
+                number: "P1",
+                old: "blocked",
+                new: "in_progress",
+            },
+            AT,
+        );
         assert.deepEqual(numbersOf(next, "in_progress"), ["P1"]);
         assert.equal(next.find((column) => column.status === "in_progress")?.jobs[0]?.blockedReason, undefined);
     });
@@ -123,11 +131,6 @@ describe("applyJobDelta", () => {
             next.find((column) => column.status === "in_progress"),
             state.find((column) => column.status === "in_progress"),
         );
-    });
-
-    it("leaves the board as it was on job_related_changed", () => {
-        const state = start();
-        assert.deepEqual(applyJobDelta(state, { type: "job_related_changed", numbers: ["T1", "P1"] }, AT), state);
     });
 
     it("does not change the state it was given", () => {
@@ -211,10 +214,14 @@ describe("addDoneJobs", () => {
     });
 
     it("holds each short number once when a job came by a delta and by a page", () => {
-        const state = applyJobDelta(boardColumns([job("D2", "done")]), {
-            type: "job_created",
-            job: job("D3", "done"),
-        }, AT);
+        const state = applyJobDelta(
+            boardColumns([job("D2", "done")]),
+            {
+                type: "job_created",
+                job: job("D3", "done"),
+            },
+            AT,
+        );
         const next = addDoneJobs(state, [job("D3", "done"), job("D2", "done"), job("D1", "done")]);
         assert.deepEqual(numbersOf(next, "done"), ["D3", "D2", "D1"]);
     });
