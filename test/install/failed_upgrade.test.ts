@@ -291,10 +291,10 @@ describe("bob upgrade 0.2.0 --yes when 0.2.0 fails before the database", () => {
         assertStateMatchesCopy(instance);
     });
 
-    test("the database is the one 0.1.0 left: never set aside or replaced, at job schema 6", async () => {
+    test("the database is the one 0.1.0 left: never set aside or replaced, at job schema 7", async () => {
         assert.equal(statSync(join(instance.stateDir, DATABASE_FILE)).ino, databaseInode);
         assert.deepEqual(upgradeNames(instance.stateDir), [basename(copyFolder(instance.stateDir))]);
-        assert.equal(await jobSchemaOf(join(instance.stateDir, DATABASE_FILE)), 6);
+        assert.equal(await jobSchemaOf(join(instance.stateDir, DATABASE_FILE)), 7);
     });
 
     test("0.2.0 is no longer installed and previous is absent", () => {
@@ -344,14 +344,14 @@ describe("bob upgrade 0.2.0 --yes when 0.2.0 migrates the database and fails at 
         assert.match(upgraded.stderr, /Switched back to version 0\.1\.0\./);
     });
 
-    test("the database 0.2.0 opened is set aside in the upgrades folder and holds job schema 7", async () => {
+    test("the database 0.2.0 opened is set aside in the upgrades folder and holds job schema 8", async () => {
         const aside = folderEndingWith(instance.stateDir, `-${SECOND_VERSION}-failed-upgrade`);
-        assert.equal(await jobSchemaOf(join(aside, DATABASE_FILE)), 7);
+        assert.equal(await jobSchemaOf(join(aside, DATABASE_FILE)), 8);
     });
 
-    test("0.1.0 is current and ready with every job of the copy, on the database of job schema 6", async () => {
+    test("0.1.0 is current and ready with every job of the copy, on the database of job schema 7", async () => {
         await assertReadyWith(FIRST_VERSION, instance.jobs);
-        assert.equal(await jobSchemaOf(join(instance.stateDir, DATABASE_FILE)), 6);
+        assert.equal(await jobSchemaOf(join(instance.stateDir, DATABASE_FILE)), 7);
     });
 
     test("the configuration file and the internal folder are those of the copy", () => {
@@ -418,7 +418,7 @@ function switchedBackTests(state: () => { instance: Instance; status: number | n
         const { instance } = state();
         assert.equal(instance.jobs.length, JOB_COUNT);
         await assertReadyWith(FIRST_VERSION, instance.jobs);
-        assert.equal(await jobSchemaOf(join(instance.stateDir, DATABASE_FILE)), 6);
+        assert.equal(await jobSchemaOf(join(instance.stateDir, DATABASE_FILE)), 7);
     });
 
     test("0.2.0 is gone and previous is absent", () => {
@@ -498,7 +498,7 @@ describe("bob upgrade 0.2.0 --yes when 0.2.0 refuses the database, answered no o
     test("the set-aside database is the one 0.1.0 left, and the copy is whole; both are owner-only", async () => {
         const aside = folderEndingWith(instance.stateDir, `-${SECOND_VERSION}-unreadable`);
         const copy = copyFolder(instance.stateDir);
-        assert.equal(await jobSchemaOf(join(aside, DATABASE_FILE)), 6);
+        assert.equal(await jobSchemaOf(join(aside, DATABASE_FILE)), 7);
         assert.deepEqual(readdirSync(copy).sort(), ["config.toml", "copy.json", "database.sqlite", "internal"]);
         assert.ok(readdirSync(aside).includes(DATABASE_FILE), readdirSync(aside).join(","));
         assertOwnerOnly(upgradesFolder(instance.stateDir));
@@ -508,7 +508,7 @@ describe("bob upgrade 0.2.0 --yes when 0.2.0 refuses the database, answered no o
         await assertReadyWith(SECOND_VERSION, []);
         assert.equal(linkedVersion("previous"), FIRST_VERSION);
         assert.deepEqual(installedVersions(), [FIRST_VERSION, SECOND_VERSION]);
-        assert.equal(await jobSchemaOf(join(instance.stateDir, DATABASE_FILE)), 5);
+        assert.equal(await jobSchemaOf(join(instance.stateDir, DATABASE_FILE)), 6);
     });
 
     test("the configuration file and the secrets are those 0.2.0 started with", () => {
@@ -526,7 +526,7 @@ describe("bob upgrade 0.2.0 --yes when 0.2.0 refuses the database, answered no o
         test("it exits 0 and brings back 0.1.0 with every job", async () => {
             assert.equal(rolledBack.status, 0, outputOf(rolledBack));
             await assertReadyWith(FIRST_VERSION, instance.jobs);
-            assert.equal(await jobSchemaOf(join(instance.stateDir, DATABASE_FILE)), 6);
+            assert.equal(await jobSchemaOf(join(instance.stateDir, DATABASE_FILE)), 7);
         });
     });
 });
