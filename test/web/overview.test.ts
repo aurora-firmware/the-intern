@@ -6,6 +6,7 @@ import type { Page } from "playwright-core";
 import { launchBrowser, pageUrl } from "../support/browser.ts";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { trackOperations } from "../support/hold_read.ts";
 import { scaled } from "../support/time_scale.ts";
 
 const WAIT_MS = scaled(30_000);
@@ -15,6 +16,9 @@ const FIRST_CHANGES_SHOWN = 5;
 const FINISHED_JOBS = 3;
 const CLOCK = new Date(2026, 10, 8, 1, 59, 0).toISOString();
 const ISO_8601 = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
+const FAKE_STEPS = 8;
+const FAKE_STEP_MS = 100;
+const MOST_READS_IN_A_SECOND = 2;
 const TIME = /\d{1,2}:\d{2}/;
 
 type Job = { id: string; number: string };
@@ -79,6 +83,27 @@ async function startBoardDaemon(): Promise<{ daemon: DaemonProcess; port: number
     return { daemon, port: await daemon.networkPort() };
 }
 
+/** A daemon whose schedule clock is in the past, with the entries `late` (04:00) and `middle` (03:00). */
+async function startScheduleDaemon(): Promise<DaemonProcess> {
+    const env = await createHermeticEnv();
+    envs.push(env);
+    await writeFile(
+        join(env.configDir, "config.toml"),
+        `[[schedule]]\nname = "late"\ncron = "0 4 * * *"\nrequest = "Late."\n\n` +
+            `[[schedule]]\nname = "middle"\ncron = "0 3 * * *"\nrequest = "Middle."\n`,
+    );
+    const daemon = startDaemon({
+        hermetic: env,
+        script: "echo",
+        turnEndRule: false,
+        networkListener: true,
+        scheduleClock: CLOCK,
+    });
+    daemons.push(daemon);
+    await daemon.ready;
+    return daemon;
+}
+
 describe("the overview on the Board in chrome", () => {
     it("follows the counts and the recent changes with no reload, shows older changes on request and opens a job", {
         timeout: TEST_TIMEOUT_MS,
@@ -130,22 +155,7 @@ describe("the overview on the Board in chrome", () => {
     it("shows the next fires soonest first, adds an entry created before them with no reload and opens Schedules", {
         timeout: TEST_TIMEOUT_MS,
     }, async (t) => {
-        const env = await createHermeticEnv();
-        envs.push(env);
-        await writeFile(
-            join(env.configDir, "config.toml"),
-            `[[schedule]]\nname = "late"\ncron = "0 4 * * *"\nrequest = "Late."\n\n` +
-                `[[schedule]]\nname = "middle"\ncron = "0 3 * * *"\nrequest = "Middle."\n`,
-        );
-        const daemon = startDaemon({
-            hermetic: env,
-            script: "echo",
-            turnEndRule: false,
-            networkListener: true,
-            scheduleClock: CLOCK,
-        });
-        daemons.push(daemon);
-        await daemon.ready;
+        const daemon = await startScheduleDaemon();
         const browser = await launchBrowser(t, "chrome");
         if (browser === undefined) return;
         const page = await browser.newPage();
@@ -166,5 +176,32 @@ describe("the overview on the Board in chrome", () => {
 
         await firesRegion(page).getByRole("link", { name: "early" }).click();
         await page.waitForFunction(() => location.hash === "#/schedules", undefined, { timeout: WAIT_MS });
+    });
+
+    it("reads schedules.list at most once a second while the soonest due time stays in the past", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const daemon = await startScheduleDaemon();
+        const browser = await launchBrowser(t, "chrome");
+        if (browser === undefined) return;
+        const page = await browser.newPage();
+        await page.clock.install({ time: new Date() });
+        let reads = 0;
+        page.on("request", (request) => {
+            if (request.url().endsWith("/operations/schedules.list")) reads++;
+        });
+        const calls = trackOperations(page);
+
+        await page.goto(pageUrl(await daemon.networkPort(), "/ui/#/"));
+        await firesRegion(page).getByRole("link", { name: "middle" }).waitFor({ timeout: WAIT_MS });
+        await calls.settled();
+        const before = reads;
+        for (let step = 0; step < FAKE_STEPS; step++) {
+            await page.clock.runFor(FAKE_STEP_MS);
+            await calls.settled();
+        }
+
+        const extra = reads - before;
+        t.assert.equal(extra <= MOST_READS_IN_A_SECOND, true, `${extra} reads in ${FAKE_STEPS * FAKE_STEP_MS} ms`);
     });
 });
