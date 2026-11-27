@@ -146,7 +146,7 @@ describe("the Board in chrome", () => {
             ["To do", "In progress", "Blocked"].map((title) => cardsIn(page, title).allTextContents()),
         );
         t.assert.deepEqual(othersAfter, othersBefore);
-        t.assert.equal(await page.locator(`main a[href='#/jobs/${open.number}']`).count(), 1);
+        t.assert.equal(await page.locator(`main .board-columns a[href='#/jobs/${open.number}']`).count(), 1);
         t.assert.equal(await column(page, "Done").getByRole("button", { name: "Load more" }).count(), 0);
     });
 

@@ -110,7 +110,7 @@ describe("the overview on the Board in chrome", () => {
         await until("the five newest changes", async () => (await changeKinds(page)).length === FIRST_CHANGES_SHOWN);
         t.assert.deepEqual(await changeKinds(page), ["Completed", "Cancelled", "Created", "Answered", "Blocked"]);
         const newest = changesRegion(page).getByRole("listitem").first();
-        t.assert.match((await newest.textContent()) ?? "", new RegExp(`${first.number} `));
+        t.assert.match((await newest.textContent()) ?? "", new RegExp(`${first.number}( |$)`));
         t.assert.match((await newest.textContent()) ?? "", TIME);
         t.assert.doesNotMatch((await page.locator("main").textContent()) ?? "", ISO_8601);
 
@@ -120,7 +120,7 @@ describe("the overview on the Board in chrome", () => {
         t.assert.equal(await page.evaluate(() => "notReloaded" in globalThis), true);
 
         await changesRegion(page)
-            .getByRole("link", { name: new RegExp(`^${first.number} `) })
+            .getByRole("link", { name: new RegExp(`^${first.number}( |$)`) })
             .first()
             .click();
         await page.waitForFunction(() => location.hash.startsWith("#/jobs/"), undefined, { timeout: WAIT_MS });

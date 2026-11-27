@@ -5,6 +5,7 @@
 import { h } from "preact";
 import { useContext, useEffect, useRef, useState } from "preact/hooks";
 import { ClientError, UnreachableError } from "../client/client.ts";
+import { Overview } from "../components/overview.ts";
 import { instanceView } from "../components/shell.ts";
 import { type FeedConnection, pageClient } from "../feed_connection.ts";
 import {
@@ -287,6 +288,7 @@ export const BoardPage = ({ feed }: { feed: FeedConnection | null | undefined })
         "div",
         { class: "board" },
         view.failure !== undefined ? h("div", { class: "error", role: "alert" }, view.failure) : null,
+        h(Overview, { feed }),
         isEmpty
             ? h("p", null, "No jobs yet. ", h("a", { href: "#/desk" }, "Ask the Front desk"), " to start one.")
             : null,
