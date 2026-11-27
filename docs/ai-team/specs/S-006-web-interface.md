@@ -134,9 +134,10 @@ What this specification explicitly does NOT cover:
 - **Lighter tests with a by-hand pass, or by hand only.** Rejected: regressions in real pages would be found late, and
   by hand only conflicts with the project's test rule.
 - **Layout requirements for the pages** (CR-003), such as a count in the sidebar, summary cards or a fixed place for
-  each field. Rejected by the product owner on 2026-11-27: what makes the pages easy to use is decided by what team
-  members need to know and by their feedback (REQ-026). The requirements state the information the pages make
-  available, and browser tests tied to a layout would break on a design change that keeps every requirement.
+  each field. Rejected as requirements by the product owner on 2026-11-27: what makes the pages easy to use is decided
+  by what team members need to know and by their feedback (REQ-026). The requirements state the information the pages
+  make available, and browser tests tied to a layout would break on a design change that keeps every requirement. Such
+  layouts stay design direction the Developer may use (CR-003), kept or dropped on team-member feedback.
 - **Browser tests as the only acceptance of the pages' usability** (CR-003). Rejected: a test can confirm that the
   information is present and current, not that a team member finds it. The usability review and team sessions judge
   that (REQ-026).
@@ -795,9 +796,10 @@ transcript holds it, and keep showing it there after a model is available, becau
 Every page of the web interface, the pages later specs add (such as Schedules and Mail) included, SHALL make visible,
 without opening another page, how many jobs are Blocked, and SHALL let the team member reach the Blocked jobs from there
 in one step. A Blocked job waits for an answer (S-004 REQ-006); no other job counts (product owner, 2026-11-27,
-CR-003). Every page SHALL also make visible whether any agent of the instance, the front desk included, is running now:
-from the instance feed's `run_started` for a conversation until its `run_finished` (S-002 Interfaces). Both SHALL stay
-current without a reload.
+CR-003). Every page SHALL also make visible whether any agent of the instance is running now: an agent is running
+while any conversation of the instance, the front desk included, has the status `running` (S-002 REQ-014: the instance
+snapshot, then `run_started` and `run_finished`). A lead parked for reports counts through its running invoked agent; a
+conversation waiting for a worker thread does not. Both SHALL stay current without a reload.
 
 #### AC-024.1 — The Blocked count follows the jobs
 
@@ -812,8 +814,9 @@ current without a reload.
 #### AC-024.2 — An agent working now
 
 - **Given:** a daemon on the fake model with no run in progress, and a page open
-- **When:** a lead agent's run starts, and later ends
-- **Then:** with no reload the page shows that an agent is running, and after the run ends that none is
+- **When:** a lead agent's run starts; while it runs, a second page is opened; then the run ends
+- **Then:** with no reload the first page shows that an agent is running, and the second page shows it from its
+  opening; after the run ends, with no reload, both show that none is
 
 **Verification:** test — a browser test reading the page's text, not where it sits.
 
@@ -835,8 +838,9 @@ page holds the overview is recorded in the architecture documents.
 
 #### AC-025.1 — Counts and recent changes
 
-- **Given:** a daemon on the fake model with Done jobs, and the overview open
-- **When:** a job is created, its lead starts and blocks it, it is answered and edited, it is completed, and a second
+- **Given:** a daemon on the fake model with Done jobs and more changes than the overview first shows, a second job To
+  do, and the overview open
+- **When:** a job is created, its lead starts and blocks it, it is answered and edited, it is completed, and the second
   job is cancelled; then the team member asks for more changes and follows one change's link
 - **Then:** with no reload, the count of each status follows every step, Done included; the recent changes show, newest
   first, the cancel, the completion, the answer, the block and the creation, each with its kind, its time and its
@@ -847,10 +851,11 @@ page holds the overview is recorded in the architecture documents.
 #### AC-025.2 — The next schedule fires
 
 - **Given:** a daemon on the fake model with two schedule entries due at known times, and the overview open
-- **When:** the team member reads it, a third entry is then created through the service, and one fire's link is
-  followed
+- **When:** the team member reads it, a third entry is then created through the service, due before the other two, and
+  one fire's link is followed
 - **Then:** the overview shows the next fires soonest first, each with its entry's name and due time; after the
-  creation, with no reload, it shows the new entry's next fire in its place; the link opens the Schedules page
+  creation, with no reload, it shows the new entry's next fire among them, in soonest-first order; the link opens the
+  Schedules page
 
 **Verification:** test — a browser test reading the overview's text, not where it sits.
 
@@ -1030,9 +1035,11 @@ be accepted by team members using the pages, not by layout tests (product owner,
   and writes its findings, each with its screenshot, for the product owner to read.
 - Team members SHALL then run at least journeys 1 to 4 of Users and Journeys by hand on the amended pages, and their
   findings SHALL be recorded with the session.
+- The review's checklist and the team sessions SHALL also cover whether a team member can read a job's current state
+  without the controls that change it in the way (REQ-004), which only this requirement verifies.
 - Each review run and each team session SHALL have a record under version control of its findings, the state of each
-  and the product owner's closing; screenshots are kept out of version control. The architecture documents name where
-  both go.
+  and the product owner's closing; each finding of a review run names the file name of its step's screenshot, and the
+  screenshots are kept out of version control. The architecture documents name where both go.
 - The product owner decides when a finding is addressed and closes the review and the session. A finding that changes
   no requirement is fixed as a bug or a follow-up task, without a change-request; a finding that changes what
   information a page shows comes back as an amendment of this spec.
@@ -1044,16 +1051,17 @@ be accepted by team members using the pages, not by layout tests (product owner,
 - **Given:** the pages with CR-003's requirements built
 - **When:** the usability review skill runs over the journeys of Users and Journeys
 - **Then:** a record of the run exists under version control, naming each step walked, the checklist it was checked
-  against and each finding with the step's screenshot and its state
+  against (REQ-004's state readable without the controls in the way included), and each finding with its state and
+  the file name of its step's screenshot
 
-**Verification:** inspection — reading the run's record and its screenshots.
+**Verification:** inspection — reading the run's record, and the screenshots where the run kept them.
 
 #### AC-026.2 — A team session closed by the product owner
 
 - **Given:** a usability review run whose findings the product owner has read
 - **When:** team members run at least journeys 1 to 4 by hand on the amended pages
-- **Then:** a record of the session exists under version control with each finding and its state, and the product
-  owner's closing of the session
+- **Then:** a record of the session exists under version control with each finding and its state, covering whether a
+  job's state can be read without the controls in the way (REQ-004), and the product owner's closing of the session
 
 **Verification:** inspection — reading the session's record.
 
@@ -1086,8 +1094,9 @@ None. The web interface adds no setting. The existing `[network]` section of `co
 - **The fake model** (S-002) drives the automated browser tests. A real browser must be available in CI.
 - **CR-003's sources.** S-004 v0.20 adds `jobs.counts` and `jobs.changes.list` (S-004 REQ-024), and S-002 v0.20 lists
   them in the catalogue. S-007's `schedules.list` gives each entry's next due time (S-007 REQ-009). The instance feed
-  already gives the Blocked jobs, the runs that start and end, and each job's lead seat and last change (S-002
-  Interfaces; S-004 REQ-015).
+  already gives the Blocked jobs, the conversations' statuses and each lead's seat (S-002 REQ-014; S-004 REQ-015). A
+  job's last change is its `updatedAt`, which `jobs.list` returns (S-004 Interfaces, the job fields); the feed's job
+  deltas carry no time.
 - **Team members for the sessions (REQ-026).** At least one team session needs team members' time; the product owner
   arranges it.
 
@@ -1167,3 +1176,4 @@ Both were for the Architect, and Feature Architecture resolved them. Neither cha
 | 2026-11-24 | v0.10. The daemon starts and stays reachable without a pi login (CR-002). REQ-011 and new AC-011.2: the Status page shows the no-model notice and how to sign in to pi while `daemon.status` reports it, and drops it without a reload once it doesn't. New REQ-023 with AC-023.1 and AC-023.2: while no model is available every page shows a banner saying so, which goes without a reload once a model is available; it disables no action, and the Front desk page and the Job page show the no-model notice a transcript holds. Users and Journeys (journey 9), Workflow and Implementation Order (phase 6). No identifier changed or retired. | CR-002, approved by the product owner on 2026-11-24 (the banner on every page decided that day). | CR-002's tasks |
 | 2026-11-24 | v0.10, same version, revised on the planning branch after the Architect's consistency review (corrections C3, C4, C14) and CR-002's settled details of the same day. REQ-011, AC-011.2, REQ-023 (renamed "No default model"), journey 9, Workflow and Implementation Order: the notice and the banner say there is no default model. REQ-023 and AC-023.1: the banner comes back, without a reload, when the default model disappears; REQ-023 credits the settled details. Interfaces, the "Every page" row: `daemon.status` also says whether a default model is available, for the banner. No identifier added or retired. | Architect's consistency review of 2026-11-24; product owner, CR-002 settled details, 2026-11-24. | CR-002's tasks |
 | 2026-11-27 | v0.11. What needs a team member, and their feedback (CR-003). New REQ-024 with AC-024.1 and AC-024.2: every page, later specs' pages included, shows how many jobs are Blocked, reaches them in one step, and shows whether any agent is running, current without a reload. New REQ-025 with AC-025.1 and AC-025.2: one page gives the overview, the count per status, Done included, the most recent changes (created, blocked, answered, completed, cancelled; not a start or an edit) with links, and the next schedule fires linking to the Schedules page, more on request. REQ-002 changed and new AC-002.4: each job on the Board shows its lead's role, when it last changed and the start of its description. REQ-004 changed, AC-004.2 and AC-004.3 changed: Complete and Cancel each ask for one confirmation; declining sends nothing, and after confirming the service decides; the job's state is readable without its controls in the way, judged by REQ-026. REQ-005 changed and new AC-005.5: on the Job page and the Front desk, entry times in the browser's local time, never an ISO string, and each tool call's name and outcome without its arguments or result. New quality REQ-026 with AC-026.1 and AC-026.2: the usability review skill and team sessions accept the pages, with tracked records the product owner closes; browser tests check only that the information is present and current. Definitions (Overview, Usability review, Team session), journey 1, Exclusions (phones, tablets and narrow screens), Alternatives Considered, Interfaces (the "Every page" row adds the instance feed; a row for the overview's page), Workflow, Assumptions, Success Criterion 7 and Implementation Order phase 7 follow. No identifier retired. REQ-016 is unchanged. | CR-003, approved by the product owner on 2026-11-27, with the Architect's consistency review of the same day. The product owner's rule: requirements state the information the pages make available, never their layout. | CR-003's tasks |
+| 2026-11-27 | v0.11, same version, revised on the planning branch after the Architect's consistency review (corrections C1 to C6). REQ-024 and AC-024.2: an agent is running while any conversation of the instance, the front desk included, has the status `running` (S-002 REQ-014), a parked lead counting through its running invoked agent and a conversation waiting for a worker thread not counting; a page opened during a run shows it. Assumptions, CR-003's sources: the feed gives each lead's seat, and a job's last change is `updatedAt` from `jobs.list`. Alternatives Considered: layouts are rejected as requirements only and stay design direction. AC-025.1: the second job is To do in the Given, and the Given holds more changes than the overview first shows. AC-025.2: the new entry is due first and shows in soonest-first order. REQ-026, AC-026.1 and AC-026.2: each finding names the file name of its step's screenshot; the checklist and the sessions cover REQ-004's state readable without the controls in the way; AC-026.1 is verified by the record, and the screenshots where the run kept them. Product owner decision, 2026-11-27: team sessions cover at least journeys 1 to 4 (REQ-026, AC-026.2). No identifier added or retired. | Architect's consistency review of CR-003's amendments, 2026-11-27; product owner decision of the same day. | CR-003's tasks |

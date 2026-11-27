@@ -205,7 +205,8 @@ catalogue operation: `jobs.create` does it in-process, so no lead conversation e
 **Contract** (job change, as `jobs.changes.list` returns it): `at`, the time of the change; `kind`, one of `created`
 (the job was created, at its `createdAt`), `blocked` (its status became `blocked`), `answered` (its status went from
 `blocked` to `in_progress`), `completed` or `cancelled` (its status became `done` with that resolution); and the job's
-`number` and current `title`. Nothing else is a change here: a start (`to_do` to `in_progress`), an edit, a worklog
+`number` and current `title`. Changes with an equal `at` are listed newest written first, and a job's creation counts
+as written before any later change of that job, so it is listed after them. Nothing else is a change here: a start (`to_do` to `in_progress`), an edit, a worklog
 entry, a Related link, a `repair` or `mail` history entry adds none, though a status change a repair makes is listed as
 any status change is.
 
@@ -1152,7 +1153,8 @@ runs.
 
 `jobs.counts` SHALL return the number of jobs in each status, To do, In progress, Blocked and Done, over the whole job
 record, Done included. `jobs.changes.list` SHALL return the changes of every job in the record, newest first, in pages
-of at most `limit` (default 50, at most 500) with a cursor for the next, older page. A change is one of the kinds the
+of at most `limit` (default 50, at most 500) with a cursor for the next, older page; changes with an equal time follow
+the order the job change Contract states. A change is one of the kinds the
 job change Contract names: created, blocked, answered (Blocked to In progress), completed and cancelled. A start and an
 edit SHALL NOT be listed (product owner, 2026-11-27, CR-003). The changes include those recorded before this operation
 existed, so the list is complete after an upgrade or an import. Both are read operations, and the front desk, which has
@@ -1184,7 +1186,8 @@ no job record (REQ-022), is in neither.
 - **When:** `jobs.changes.list` is called after the daemon starts on it
 - **Then:** it returns those four changes, newest first
 
-**Verification:** test — a service test with a job store seeded at the earlier job schema version.
+**Verification:** test — a service test with a job store whose history was written before the operation existed
+(seeded as the previous release writes it).
 
 ## Quality Requirements
 
@@ -1262,16 +1265,16 @@ conversation and the submission of its first input.
 
 ### REQ-019 — Reference timings
 
-A timing test SHALL measure and report `jobs.list` with a status or letter filter over 10,000 jobs, and `jobs.get` for
-a job with 1,000 worklog entries, on the reference machine of the live checks, beside the reference targets of 200 ms
-and 100 ms. The targets are references, not acceptance thresholds (product owner, 2026-11-02): a miss is reported,
+A timing test SHALL measure and report `jobs.list` with a status or letter filter over 10,000 jobs, `jobs.get` for
+a job with 1,000 worklog entries, and `jobs.counts` and the first page of `jobs.changes.list` over 10,000 jobs (CR-003),
+on the reference machine of the live checks, beside the reference targets of 200 ms, 100 ms, 200 ms and 200 ms. The targets are references, not acceptance thresholds (product owner, 2026-11-02): a miss is reported,
 not failed.
 
 #### AC-019.1 — Measured and reported
 
 - **Given:** a store seeded with 10,000 jobs, one with 1,000 worklog entries
 - **When:** the timing test runs
-- **Then:** it reports both timings beside the reference targets and passes whatever they are
+- **Then:** it reports the four timings beside the reference targets and passes whatever they are
 
 **Verification:** test — a service test that prints the timings.
 
@@ -1404,3 +1407,4 @@ None.
 | 2026-11-24 | v0.19, same version, revised on the planning branch after the Architect's consistency review (corrections C2, C4, C5, C10) and CR-002's settled details of the same day. REQ-023: credits the settled details; input waiting for a model counts as queued input wherever this spec reads it (REQ-008's reminder and abort rules, REQ-018's rules 1, 3 and 4, where a waiting first input counts as received, and REQ-007's close). AC-023.1: the job goes In progress within 30 seconds of the change. AC-023.2: the lead reaches the no-model seat through a team member's reseat, and the daemon restarts with the folder unchanged. No identifier added or retired. | Architect's consistency review of 2026-11-24; product owner, CR-002 settled details, 2026-11-24. | CR-002's tasks |
 | 2026-11-24 | v0.19, same version, revised on the planning branch with CR-002's Feature Architecture (ADR-014, following Spec finding SF4 in S-001 REQ-026). REQ-023: REQ-007's close and REQ-018 rule 4 end the wait for a model rather than dropping the input, which is already settled `unanswered` with reason `no_model` and stays in the transcript. No identifier added or retired. | CR-002 Feature Architecture, ADR-014, 2026-11-24; keeps S-004 consistent with S-001 REQ-026 as SF4 amends it. | CR-002's tasks |
 | 2026-11-27 | v0.20. Counts and recent changes across jobs (CR-003). Interfaces, job operations: new read operations `jobs.counts` (the number of jobs in each status, Done included) and `jobs.changes.list` (`limit`, `cursor`; the changes across all jobs, newest first), and a job change Contract with the kinds `created`, `blocked`, `answered`, `completed` and `cancelled`; a start and an edit are not changes. New REQ-024 with AC-024.1 to AC-024.3: the counts over the whole record, the changes paged as `jobs.list` is, including changes recorded before the operation existed, and the front desk in neither. Journey 3, Workflow and Implementation Order (phase 8) follow. No identifier changed or retired. | Cross-spec amendment carried by CR-003 (S-006 v0.11 REQ-025), approved by the product owner on 2026-11-27; the Architect's consistency review of CR-003 named S-004 as the owner of both reads. | CR-003's tasks |
+| 2026-11-27 | v0.20, same version, revised on the planning branch after the Architect's consistency review (corrections C7, C8). The job change Contract and REQ-024: changes with an equal `at` are listed newest written first, and a job's creation counts as written before any later change of that job. AC-024.3's Verification: a job store whose history was written as the previous release writes it. REQ-019 and AC-019.1: the timing test also reports `jobs.counts` and the first page of `jobs.changes.list` over 10,000 jobs, beside reference targets of 200 ms each, reported and not failed. Product owner decision, 2026-11-27: `jobs.changes.list` includes the changes recorded before the operation existed (REQ-024, AC-024.3). No identifier added or retired. | Architect's consistency review of CR-003's amendments, 2026-11-27 (REQ-019 timings at the Architect's non-blocking suggestion); product owner decision of the same day. | CR-003's tasks |
