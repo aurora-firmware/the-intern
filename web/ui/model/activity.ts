@@ -150,3 +150,18 @@ export const skillChangeWords = (
                 : "daemon";
     return { actor: actorWords, skill: data.skill, change: data.change };
 };
+
+/** How a tool call ended, from the error flag of its result entry; nothing while no result has arrived. */
+export const toolOutcome = (
+    entries: readonly ActivityEntry[],
+    toolCallId: string,
+): "succeeded" | "failed" | undefined => {
+    for (const each of entries) {
+        if (each.kind !== "pi.tool-result" || !Array.isArray(each.data)) continue;
+        const result = (each.data as { toolCallId?: unknown; isError?: unknown }[]).find(
+            (message) => message?.toolCallId === toolCallId,
+        );
+        if (result !== undefined) return result.isError === true ? "failed" : "succeeded";
+    }
+    return undefined;
+};
