@@ -17,7 +17,8 @@ messages carry one: pi stamps each message's `timestamp` when it creates it, so 
 data-only entries (`intern.notice`, `intern.seat`, `intern.skills`, a held `intern.steer`) and a plain `pi.reset` have
 none. `toHostEntry` also drops the `model` of an `intern.` entry, so a placed steer or report loses its message's time.
 `Conversation.reset()` is a write submission of `{ kind: "pi.reset", head: "self" }`, with a handoff message when given,
-and pi-durable accepts write submissions of any kind.
+and pi-durable accepts write submissions of any kind. The host already writes `pi.reset` drafts itself: a reset with a
+seat change (`resetWithSeat`, ADR-003) and the clean context of an agent's handoff (`queueCleanContext`).
 
 ## Decision
 
@@ -28,9 +29,10 @@ optional `at`, the time it was written in milliseconds since the epoch, derived 
    the entry's `data`; otherwise it is absent. No time is derived from neighbouring entries.
 2. **The host stamps what it writes.** Every `intern.` entry the host writes, placed as input or appended as data,
    carries `at` in its `data`, from the Harness clock at the moment the host builds the entry.
-3. **Plain resets.** The host resets a conversation with no handoff by submitting the same write `Conversation.reset()`
-   submits, `{ kind: "pi.reset", head: "self" }`, with `data: { at }` added. A reset with a handoff still goes through
-   `Conversation.reset()`, whose message carries the time.
+3. **Plain resets.** Every `pi.reset` the host writes with no handoff message carries `data: { at }`, stamped as in
+   decision 2: the drafts the host already writes, and `conversations.reset` with no note, which submits the same write
+   `Conversation.reset()` submits, `{ kind: "pi.reset", head: "self" }`, with that data added. A reset with a handoff
+   message keeps that message's time.
 4. **Pages.** A page shows `at` through `web/ui/model/time_text.ts`, and no time for an entry without `at`.
 
 ## Consequences
@@ -40,8 +42,9 @@ optional `at`, the time it was written in milliseconds since the epoch, derived 
   knows, so it is unchanged.
 - Entries stored before this decision that have no model message (notices, seat and skill changes, held steers, plain
   resets) have no recorded time and show none.
-- Decision 3 copies the body of pi-durable's `reset()` (pi-durable 1.4.0). A pi-durable upgrade checks that body and
-  that a `pi.reset` with `data` still starts a new context, and a host test pins it.
+- Decision 3 copies the body of pi-durable's `reset()` (pi-durable 1.4.0), as `resetWithSeat` already copies its
+  admission. A pi-durable upgrade checks that body and that a `pi.reset` with `data` still starts a new context, and a
+  host test pins it.
 
 ## Alternatives Considered
 
