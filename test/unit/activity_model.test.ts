@@ -10,6 +10,7 @@ import {
     heldNotice,
     mergeEntries,
     seatRole,
+    toolOutcome,
 } from "../../web/ui/model/activity.ts";
 
 const entry = (id: number, extra: Partial<ActivityEntry> = {}): ActivityEntry => ({
@@ -166,5 +167,25 @@ describe("seatRole", () => {
 
     it("gives the role of the newest seat record, comparing ids as numbers", () => {
         assert.equal(seatRole([seatEntry(9, "gp"), seatEntry(10, "bob"), seatEntry(2, "old")]), "bob");
+    });
+});
+
+describe("toolOutcome", () => {
+    const toolResult = (id: number, toolCallId: string, isError?: boolean): ActivityEntry =>
+        entry(id, {
+            kind: "pi.tool-result",
+            data: [{ role: "toolResult", toolCallId, toolName: "read", ...(isError === undefined ? {} : { isError }) }],
+        });
+
+    it("is succeeded when the result of the tool call has no error flag", () => {
+        assert.equal(toolOutcome([toolResult(2, "call-1")], "call-1"), "succeeded");
+    });
+
+    it("is failed when the result of the tool call has the error flag set", () => {
+        assert.equal(toolOutcome([toolResult(2, "call-1", true)], "call-1"), "failed");
+    });
+
+    it("is undefined while no result of the tool call has arrived", () => {
+        assert.equal(toolOutcome([entry(1), toolResult(2, "call-2")], "call-1"), undefined);
     });
 });
