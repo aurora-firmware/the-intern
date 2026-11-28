@@ -29,6 +29,7 @@ kind, whose data names the sender and carries the text.
      team member, an agent (the front desk's agent included, S-001 REQ-022, REQ-023) or the daemon.
    - `intern.report`, data `{ actor, content }`: an invoked agent's report, with that agent's conversation id and role
      as its actor (S-001 REQ-019).
+   - Both also carry `at` in their data, the time the host wrote the entry (ADR-015, amended 2026-11-28).
 3. **Request ids are the exactly-once key.** A steer keeps the caller's request id and a report carries
    `report:<invokedId>:<entryId>`; an "aborted" report is an `intern.report` with the id ADR-001 decision 4 fixes. A
    job's inputs carry `resume:<jobId>:<n>` for `jobs.resume` and `reminder:<jobId>:<n>` for the reminder, where `n`
