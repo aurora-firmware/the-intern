@@ -288,6 +288,22 @@ textarea {
     contain-intrinsic-size: auto 4rem;
 }
 
+/* Entry time and tool call: the time sits by the caption, and the call's summary opens its arguments and result */
+
+.activity-time {
+    margin-inline-start: 0.5rem;
+    color: var(--color-dark-blue);
+    font-size: 0.85em;
+}
+
+.activity-tool-call .activity-tool-summary {
+    cursor: pointer;
+}
+
+.activity-outcome {
+    font-weight: 600;
+}
+
 /* Collapsed output: the first lines show until the team member expands it */
 
 .output-collapsed {

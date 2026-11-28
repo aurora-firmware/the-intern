@@ -10,7 +10,8 @@ const POLL_MS = 100;
 const TEST_TIMEOUT_MS = scaled(120_000);
 // Half an hour from UTC and from most zones, so a time shown in the wrong zone has other minutes.
 const TIME_ZONE = "Asia/Kolkata";
-const ISO_TIME = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
+// A time that is only an ISO 8601 string; a message may quote one in its words.
+const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
 const ABSENT_CONVERSATION = "99999";
 
 type Job = { id: string; number: string };
