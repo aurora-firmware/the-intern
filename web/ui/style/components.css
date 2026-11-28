@@ -341,3 +341,32 @@ textarea {
 .mail-create {
     margin-bottom: 1rem;
 }
+
+/* Board: the overview of the work above the columns */
+
+.overview {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 1rem;
+    align-items: start;
+    margin-bottom: 1rem;
+}
+
+.overview h2,
+.overview h3 {
+    margin: 0 0 0.5rem;
+}
+
+.overview-counts,
+.overview-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.overview-list li {
+    overflow-wrap: anywhere;
+}
