@@ -12,6 +12,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { FakeReply, FakeTranscript } from "../support/fake_model.ts";
 import { type SkillsRig, startSkillsRig } from "../support/skills_rig.ts";
 import { scaled } from "../support/time_scale.ts";
+import { withoutTime } from "../support/without_time.ts";
 
 const WAIT_MS = scaled(20_000);
 const POLL_MS = 10;
@@ -114,7 +115,7 @@ describe("skills.enable for one running agent", () => {
         })) as { entries: { kind: string; data: unknown }[] };
         const recorded = entries.filter((entry) => entry.kind === "intern.skills");
         assert.deepEqual(
-            recorded.map((entry) => entry.data),
+            recorded.map((entry) => withoutTime(entry.data as object)),
             [{ actor: TEAM_MEMBER, skill: CODE_REVIEW, change: "enabled", enabledSkills }],
         );
     });

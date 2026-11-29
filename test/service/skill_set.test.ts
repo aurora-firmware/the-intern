@@ -26,6 +26,7 @@ import {
 } from "../../src/host/seating.ts";
 import { SKILLS_RECORD_KIND, setEnabledSkill } from "../../src/host/skill_set.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { withoutTime } from "../support/without_time.ts";
 import { scaled } from "../support/time_scale.ts";
 
 const WAIT_MS = scaled(20_000);
@@ -122,6 +123,11 @@ async function start() {
 
 const enabledOf = async (started: Started, id: string) => (await readConversationMeta(started.host, id))?.enabledSkills;
 
+const assertWithin = (data: unknown, before: number, after: number) => {
+    const at = (data as { at: number }).at;
+    assert.ok(at >= before && at <= after, `the time ${at} lies between ${before} and ${after}`);
+};
+
 type Started = Awaited<ReturnType<typeof start>>;
 
 describe("setEnabledSkill", () => {
@@ -130,23 +136,26 @@ describe("setEnabledSkill", () => {
         const id = await started.seatConversation("job-1");
         const initial = (await enabledOf(started, id)) ?? [];
 
+        const before = Date.now();
         const set = await setEnabledSkill(
             started.host,
             id,
             { name: NEW_SKILL, enable: true, actor: teamMember },
             defaultsOf,
         );
+        const after = Date.now();
 
         assert.deepEqual(set, [...initial, NEW_SKILL]);
         assert.deepEqual(await enabledOf(started, id), set);
         const entries = await started.skillEntries(id);
         assert.equal(entries.length, 1);
-        assert.deepEqual(entries[0]?.data, {
+        assert.deepEqual(withoutTime(entries[0]?.data as object | undefined), {
             actor: teamMember,
             skill: NEW_SKILL,
             change: "enabled",
             enabledSkills: set,
         });
+        assertWithin(entries[0]?.data, before, after);
     });
 
     it("disables a name in the set and records it", async () => {
@@ -154,22 +163,25 @@ describe("setEnabledSkill", () => {
         const id = await started.seatConversation("job-1");
         await setEnabledSkill(started.host, id, { name: NEW_SKILL, enable: true, actor: teamMember }, defaultsOf);
 
+        const before = Date.now();
         const set = await setEnabledSkill(
             started.host,
             id,
             { name: NEW_SKILL, enable: false, actor: teamMember },
             defaultsOf,
         );
+        const after = Date.now();
 
         assert.equal(set.includes(NEW_SKILL), false);
         const entries = await started.skillEntries(id);
         assert.equal(entries.length, 2);
-        assert.deepEqual(entries[1]?.data, {
+        assert.deepEqual(withoutTime(entries[1]?.data as object | undefined), {
             actor: teamMember,
             skill: NEW_SKILL,
             change: "disabled",
             enabledSkills: set,
         });
+        assertWithin(entries[1]?.data, before, after);
     });
 
     it("commits nothing when the set already holds the name", async () => {
