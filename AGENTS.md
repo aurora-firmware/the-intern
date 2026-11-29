@@ -42,6 +42,9 @@ and when.
 See the "Development environment" and "Building from scratch" sections of `README.md`. Code conventions are in
 `docs/development/coding_guidelines.md`.
 
+Before each team session on the web interface, run the usability review in
+`docs/development/skills/usability-review/SKILL.md` (S-006 REQ-026).
+
 ## Build and Install
 
 Node 24 is required (`mise install` provides it). There is no compile step: the code runs as TypeScript on Node.

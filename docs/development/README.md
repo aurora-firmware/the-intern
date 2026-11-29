@@ -15,6 +15,8 @@ for scope.
 | [release_form.md](release_form.md) | The comparison of the ways to release The Intern and the reasons for the form the product owner chose. | You want to know why a release is a bundle per platform. |
 | [releasing.md](releasing.md) | How to cut a release, build a bundle locally and run the installation cycle against local bundles. | You cut a release, or you work on installation, upgrades or the installation cycle. |
 | [local_runs.md](local_runs.md) | How to run your own instance, apart from a team's, and how to inspect it. | You want to run the service by hand against a real model. |
+| [skills/usability-review/SKILL.md](skills/usability-review/SKILL.md) | The usability review skill and its checklist: a run over the web interface's journeys in a real browser, before each team session (S-006 REQ-026). | You prepare a team session or review the pages' usability. |
+| [usability/](usability/README.md) | The records of usability review runs and team sessions, and where each goes. | You look for the findings of a review or session, or write a record. |
 | [brand/](brand/) | The Aurora Firmware brand manual and the logo variants, for the style review of the web interface (S-006 AC-016.1). The web interface serves only `web/ui/assets/brand/`. | You review a page against the brand. |
 
 ## Where else to look
