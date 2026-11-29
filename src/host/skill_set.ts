@@ -18,6 +18,8 @@ export type SkillsRecord = {
     skill: string;
     change: "enabled" | "disabled";
     enabledSkills: string[];
+    /** Milliseconds since the epoch at which the host built the entry (ADR-015 decision 2). */
+    at?: number;
 };
 export type SkillChange = { name: string; enable: boolean; actor: SeatActor };
 
@@ -51,6 +53,7 @@ export async function setEnabledSkill(
                 skill: change.name,
                 change: change.enable ? "enabled" : "disabled",
                 enabledSkills: next,
+                at: Date.now(),
             };
             await tx.appendEntry(skillsRecordEntry, id, { data: JSON.parse(JSON.stringify(record)) as never });
             return [...next];
