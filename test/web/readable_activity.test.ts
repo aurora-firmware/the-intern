@@ -16,7 +16,7 @@ const ABSENT_CONVERSATION = "99999";
 
 type Job = { id: string; number: string };
 type Message = { role?: string; timestamp?: number; isError?: boolean; content?: { text?: string }[] };
-type Entry = { id: string; kind: string; data: Message[] | null };
+type Entry = { id: string; kind: string; data: Message[] | null; at?: number };
 
 const envs: HermeticEnv[] = [];
 const daemons: DaemonProcess[] = [];
@@ -70,18 +70,47 @@ const clockTime = (timestamp: number): string =>
         .format(new Date(timestamp))
         .replace(/\s/g, " ");
 
-/** The times of the entries the page draws, in the browser's zone, each with how many entries have it. */
+/** The kinds of entry the page draws with a time of their own. Each tool result message is a box of its own. */
+const TIMED_KINDS = [
+    "pi.user",
+    "pi.assistant",
+    "pi.tool-result",
+    "intern.steer",
+    "intern.report",
+    "intern.seat",
+    "pi.reset",
+];
+
+/** The boxes an entry draws: one per message of a tool result, one otherwise; a conversation's first seat is undrawn. */
+function boxCount(entry: Entry): number {
+    if (entry.kind === "pi.tool-result") return entry.data?.length ?? 0;
+    if (entry.kind === "intern.seat") return (entry.data as { previous?: unknown } | null)?.previous ? 1 : 0;
+    return 1;
+}
+
+/** The times of the entries the page draws, from their `at`, in the browser's zone, each with how many boxes have it. */
 async function shownTimes(daemon: DaemonProcess, conversationId: string): Promise<Map<string, number>> {
     const times = new Map<string, number>();
-    const entries = await entriesOf(daemon, conversationId);
-    for (const entry of entries.filter((each) => ["pi.user", "pi.assistant", "pi.tool-result"].includes(each.kind))) {
-        for (const message of entry.kind === "pi.tool-result" ? (entry.data ?? []) : (entry.data ?? []).slice(0, 1)) {
-            if (message.timestamp === undefined) throw new Error(`entry ${entry.id} has no message time`);
-            const text = clockTime(message.timestamp);
-            times.set(text, (times.get(text) ?? 0) + 1);
-        }
+    for (const entry of (await entriesOf(daemon, conversationId)).filter((each) => TIMED_KINDS.includes(each.kind))) {
+        const count = boxCount(entry);
+        if (count === 0) continue;
+        if (entry.at === undefined) throw new Error(`entry ${entry.id} of kind ${entry.kind} has no at`);
+        const text = clockTime(entry.at);
+        times.set(text, (times.get(text) ?? 0) + count);
     }
     return times;
+}
+
+/** Waits until the conversation holds an entry of each kind. */
+async function waitForKinds(daemon: DaemonProcess, conversationId: string, kinds: string[]): Promise<void> {
+    const deadline = Date.now() + WAIT_MS;
+    for (;;) {
+        const held = new Set((await entriesOf(daemon, conversationId)).map((entry) => entry.kind));
+        const missing = kinds.filter((kind) => !held.has(kind));
+        if (missing.length === 0) return;
+        if (Date.now() > deadline) throw new Error(`${conversationId} has no ${missing.join(", ")} entry`);
+        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+    }
 }
 
 async function openInZone(t: Parameters<typeof launchBrowser>[0], url: string): Promise<Page | undefined> {
@@ -173,6 +202,10 @@ describe("the activity's times and tool outcomes in chrome", () => {
             requestId: "steer-the-lead",
         });
         const [steered] = await toolResultsOf(daemon, desk, 1);
+        await toolResultsOf(daemon, lead, 1);
+        await daemon.invoke("conversations.seat", { conversationId: lead, role: "gp" });
+        await daemon.invoke("conversations.reset", { conversationId: lead });
+        await waitForKinds(daemon, lead, ["intern.steer", "intern.seat", "pi.reset"]);
         const leadPage = await openInZone(t, pageUrl(port, `/ui/#/jobs/${job.number}`));
         if (leadPage === undefined) return;
 
