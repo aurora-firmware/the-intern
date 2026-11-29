@@ -4,8 +4,11 @@
  * nothing, so Node tests it without a DOM.
  */
 
-/** One conversation entry as `conversations.entries` and the feed's deltas send it. */
-export type ActivityEntry = { id: string; kind: string; data: unknown };
+/**
+ * One conversation entry as `conversations.entries` and the feed's deltas send it. `at` is when it happened, in
+ * milliseconds since the epoch; an entry stored before ADR-015 has none.
+ */
+export type ActivityEntry = { id: string; kind: string; data: unknown; at?: number };
 
 /** The input of one `conversations.entries` read the catch-up makes. */
 export type EntriesRead = { order: "descending"; limit: number; after?: string };
