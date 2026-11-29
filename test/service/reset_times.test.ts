@@ -2,12 +2,7 @@ import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
-import {
-    type FauxProviderRegistration,
-    fauxAssistantMessage,
-    fauxToolCall,
-    type Message,
-} from "@earendil-works/pi-ai";
+import { type FauxProviderRegistration, fauxAssistantMessage, fauxToolCall, type Message } from "@earendil-works/pi-ai";
 import { getApiProvider, registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
@@ -234,8 +229,8 @@ describe("the time of a plain reset", () => {
 describe("the time of a reset with a handoff message", () => {
     const messageTimeOf = async (started: Started, conversationId: string): Promise<number> => {
         const [entry] = await started.resets(conversationId);
-        const message = (entry?.data as { timestamp: number }[]).find((item) => item.timestamp !== undefined);
-        return (message as { timestamp: number }).timestamp;
+        const messages = (entry as HostEntry).data as { timestamp: number }[];
+        return (messages[0] as { timestamp: number }).timestamp;
     };
 
     it("is the message's time for conversations.reset with a note", async () => {

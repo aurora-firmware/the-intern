@@ -125,7 +125,11 @@ function resolveSeat(runtime: AgentsRuntime, args: HandoffArguments): Seat | str
 async function queueCleanContext(tx: Tx, conversationId: ToolExecutionApi["conversationId"], note: string) {
     const items = (await tx.doc(InboxDoc, conversationId)).items;
     const reset = await tx.createSubmission({ conversationId, type: "write", status: "queued" });
-    items.push({ id: reset.id, mode: "write", entry: { kind: ResetEntry.kind, head: "self" } } as never);
+    items.push({
+        id: reset.id,
+        mode: "write",
+        entry: { kind: ResetEntry.kind, head: "self", data: { at: Date.now() } },
+    } as never);
     const input = await tx.createSubmission({ conversationId, type: "input", status: "queued" });
     items.push({ id: input.id, mode: "followUp", content: note } as never);
 }

@@ -225,7 +225,9 @@ export async function resetWithSeat(
         // The live state is read before any table write, as pi-durable's admission does.
         const isBusy = (await tx.doc(LiveDoc, id)).run !== undefined;
         await seatWrites(tx, conversationId, change);
-        const model = note === undefined ? {} : { model: [{ role: "user", content: note, timestamp: Date.now() }] };
+        const now = Date.now();
+        const model =
+            note === undefined ? { data: { at: now } } : { model: [{ role: "user", content: note, timestamp: now }] };
         const draft = { head: "self", ...model };
         if (!isBusy) {
             await tx.appendEntry(ResetEntry, id, draft as never);
