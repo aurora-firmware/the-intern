@@ -856,7 +856,7 @@ describe("conversations.entries shows an intern.skills entry by its own data", (
         const recorded = (await transcriptOf(fixture, id)).find((entry) => entry.kind === SKILLS_RECORD_KIND);
 
         const expected: SkillsRecord = { actor, skill: "review", change: "enabled", enabledSkills: ["review"] };
-        assert.deepEqual(recorded?.data, expected);
+        assert.deepEqual(withoutTime(recorded?.data as object | undefined), expected);
     });
 });
 
