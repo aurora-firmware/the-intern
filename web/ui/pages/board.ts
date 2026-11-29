@@ -221,7 +221,7 @@ const JobCard = ({ job, leadRole }: { job: BoardCard; leadRole: string | undefin
         h(
             "p",
             { class: "board-card-meta" },
-            leadRole !== undefined ? h("span", null, `Lead: ${leadRole}`) : null,
+            leadRole !== undefined ? h("span", null, "Lead: ", h("span", { "data-verbatim": "" }, leadRole)) : null,
             job.lastChange !== "" ? h("span", null, `Changed ${lastChangeText(job.lastChange)}`) : null,
         ),
         job.descriptionStart !== "" ? h("p", { class: "board-card-description" }, job.descriptionStart) : null,
