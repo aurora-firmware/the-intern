@@ -29,7 +29,7 @@ export type FeedState = { busy: boolean; live: unknown };
 export type Controls = (conversationId: string, state: FeedState) => ComponentChild;
 
 type Part = { type?: string; text?: string; id?: string; name?: string; arguments?: unknown };
-type Message = { content?: unknown; toolName?: string; toolCallId?: string; isError?: boolean; timestamp?: number };
+type Message = { content?: unknown; toolName?: string; toolCallId?: string; isError?: boolean };
 type Delta = {
     type: string;
     conversationId?: string;
@@ -194,7 +194,7 @@ const skillsBoxes = (entry: ActivityEntry): Box[] => {
 };
 
 /** What an entry draws: one box per message of a tool result, one for the other kinds, none for the rest. */
-const boxesOf = (entry: ActivityEntry, entries: readonly ActivityEntry[]): Box[] => {
+const boxesWithoutTime = (entry: ActivityEntry, entries: readonly ActivityEntry[]): Box[] => {
     const messages = messagesOf(entry.data);
     const { actor, content } = (entry.data ?? {}) as { actor?: { role?: string }; content?: unknown };
     switch (entry.kind) {
@@ -204,7 +204,6 @@ const boxesOf = (entry: ActivityEntry, entries: readonly ActivityEntry[]): Box[]
                     kind: "user",
                     label: "Input",
                     body: [h(Output, { text: messages.map(textOf).join("\n") })],
-                    at: messages[0]?.timestamp,
                 },
             ];
         case "pi.assistant": {
@@ -216,14 +215,13 @@ const boxesOf = (entry: ActivityEntry, entries: readonly ActivityEntry[]): Box[]
                       ? [h(ToolCall, { part, entries })]
                       : [],
             );
-            return [{ kind: "assistant", label: "Answer", body, at: messages[0]?.timestamp }];
+            return [{ kind: "assistant", label: "Answer", body }];
         }
         case "pi.tool-result":
             return messages.map((message) => ({
                 kind: "tool-result",
                 label: `${message.toolName ?? "tool"} ${message.isError ? "failed" : "returned"}`,
                 body: [h(Output, { text: textOf(message) })],
-                at: message.timestamp,
             }));
         case "intern.report":
             return [
@@ -257,6 +255,10 @@ const boxesOf = (entry: ActivityEntry, entries: readonly ActivityEntry[]): Box[]
             return [];
     }
 };
+
+/** What an entry draws, each box with the time its entry happened (`at`); an entry without `at` shows no time. */
+const boxesOf = (entry: ActivityEntry, entries: readonly ActivityEntry[]): Box[] =>
+    boxesWithoutTime(entry, entries).map((box) => ({ ...box, at: entry.at }));
 
 const EntryItems = ({ entry, entries }: { entry: ActivityEntry; entries: readonly ActivityEntry[] }) =>
     boxesOf(entry, entries).map((box) =>
