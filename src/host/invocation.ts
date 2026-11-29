@@ -255,8 +255,9 @@ export async function unparkConversation(host: HarnessHost, conversationId: stri
 // A held message is placed as its own kind, so the transcript names its sender where it is delivered.
 function heldEntryOf(message: HeldMessage): InputRecord {
     const { actor, mode, content } = message;
-    if (message.kind !== undefined) return { kind: message.kind, data: { actor, content } };
-    return { kind: STEER_RECORD_KIND, data: { actor, mode, content } };
+    const at = Date.now();
+    if (message.kind !== undefined) return { kind: message.kind, data: { actor, content, at } };
+    return { kind: STEER_RECORD_KIND, data: { actor, mode, content, at } };
 }
 
 // Clears the parked state, then submits the held messages in order, as the request ids make a repeat safe. The held
