@@ -80,29 +80,32 @@ for (const name of BROWSERS) {
             t.assert.equal(await page.evaluate(() => "notReloaded" in globalThis), true);
         });
 
-        it("shows the bar on a page's first render, before the worker has sent the view", {
+        it("shows the Blocked count and the running marker whenever a page's content is shown", {
             timeout: TEST_TIMEOUT_MS,
         }, async (t) => {
-            const { port } = await startNetworkDaemon("gated");
+            const { daemon, port } = await startNetworkDaemon("block-with-reason");
             const browser = await launchBrowser(t, name);
             if (browser === undefined) return;
+            await daemon.invoke("jobs.create", { text: JOB_TEXT });
+            const warm = await (await browser.newContext()).newPage();
+            await warm.goto(pageUrl(port, "/ui/#/roles"));
+            await shows(blockedLink(warm, 1));
             const page = await (await browser.newContext()).newPage();
             await page.addInitScript(() => {
-                const record = (globalThis as { barOnFirstRender?: boolean }).barOnFirstRender;
-                if (record !== undefined) return;
                 const watcher = new MutationObserver(() => {
-                    if (document.querySelector("main") === null) return;
-                    Object.assign(globalThis, { barOnFirstRender: document.querySelector(".needs-me") !== null });
+                    if (document.querySelector("h2.page-heading") === null) return;
+                    Object.assign(globalThis, {
+                        barWithContent: document.querySelector(".needs-me")?.textContent ?? "",
+                    });
                     watcher.disconnect();
                 });
                 watcher.observe(document, { childList: true, subtree: true });
             });
             await page.goto(pageUrl(port, "/ui/#/status"));
-            await shows(idle(page));
-            t.assert.equal(
-                await page.evaluate(() => (globalThis as { barOnFirstRender?: boolean }).barOnFirstRender),
-                true,
-            );
+            await shows(blockedLink(page, 1));
+            const bar = await page.evaluate(() => (globalThis as { barWithContent?: string }).barWithContent);
+            t.assert.match(bar ?? "", /1 Blocked/);
+            t.assert.match(bar ?? "", /No agent is running/);
         });
 
         it("shows the Blocked job in the count on a page opened after the job blocked, and never a zero", {
