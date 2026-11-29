@@ -17,7 +17,8 @@ export const STEER_RECORD_KIND = "intern.steer";
 
 export type SteerMode = HeldMessage["mode"];
 export type SteerInput = { content: string; mode: SteerMode; actor: SeatActor; requestId: string };
-export type SteerRecord = { actor: SeatActor; mode: SteerMode };
+/** `at` is when the host built the entry, in milliseconds since the epoch (ADR-015 decision 2). */
+export type SteerRecord = { actor: SeatActor; mode: SteerMode; at?: number };
 
 const context = BACKGROUND_CONTEXT;
 const steerRecordEntry = defineEntry<SteerRecord>(STEER_RECORD_KIND);
@@ -46,7 +47,7 @@ function holdInOneCommit(host: HarnessHost, conversationId: ConversationId, inpu
         if (meta.parked?.waitingFor !== "reports") return false;
         if (meta.held.some((message) => message.requestId === input.requestId)) return true;
         meta.held.push(toStoredJson({ ...input }));
-        const record: SteerRecord = { actor: input.actor, mode: input.mode };
+        const record: SteerRecord = { actor: input.actor, mode: input.mode, at: Date.now() };
         await tx.appendEntry(steerRecordEntry, conversationId, { data: toStoredJson(record) as never });
         return true;
     }, context);
@@ -63,7 +64,12 @@ export async function holdForParked(host: HarnessHost, targetId: string, input: 
 
 /** The `intern.steer` entry that places a message: its data names the actor and keeps the text. */
 export function steerEntryFor(input: SteerInput) {
-    const placed: SteerRecord & { content: string } = { actor: input.actor, mode: input.mode, content: input.content };
+    const placed: SteerRecord & { content: string } = {
+        actor: input.actor,
+        mode: input.mode,
+        content: input.content,
+        at: Date.now(),
+    };
     return { kind: STEER_RECORD_KIND, data: toStoredJson(placed) as never };
 }
 

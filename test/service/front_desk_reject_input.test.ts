@@ -19,6 +19,7 @@ import { type Caller, ServiceError } from "../../src/service/operations.ts";
 import { createFakeModel, type FakeTranscript } from "../support/fake_model.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
+import { withoutTime } from "../support/without_time.ts";
 
 const WAIT_MS = scaled(20_000);
 const POLL_MS = 10;
@@ -128,7 +129,7 @@ describe("a reject input to the front desk", { timeout: TEST_TIMEOUT_MS }, () =>
 
         const steers = (await fixture.entriesOf()).filter((entry) => entry.kind === STEER_RECORD_KIND);
         assert.equal(steers.length, 1);
-        assert.deepEqual(steers[0]?.data, {
+        assert.deepEqual(withoutTime(steers[0]?.data as object), {
             actor: { kind: "team_member", wayIn: "command line" },
             mode: "followUp",
             content: "hello",

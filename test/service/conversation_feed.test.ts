@@ -25,6 +25,7 @@ import { readEntriesPage } from "../../src/service/conversation_entries.ts";
 import { createFakeModel } from "../support/fake_model.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
+import { withoutTime } from "../support/without_time.ts";
 
 const RUN_DELAY_MS = 150;
 const SUBMISSION_TIMEOUT_MS = scaled(10_000);
@@ -462,7 +463,7 @@ describe("conversation observation feed", () => {
         );
         subscription.close();
 
-        assert.deepEqual(ownDataOf(entriesOf(deltas), STEER_RECORD_KIND), steerData);
+        assert.deepEqual(withoutTime(ownDataOf(entriesOf(deltas), STEER_RECORD_KIND) as object), steerData);
     });
 
     it("shows every delta entry as conversations.entries shows it", async () => {

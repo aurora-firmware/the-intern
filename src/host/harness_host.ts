@@ -38,7 +38,8 @@ const WAL_AUTOCHECKPOINT_PAGES = 1_000;
 const context = BACKGROUND_CONTEXT;
 
 export type AgentChoice = { model: string | null; thinkingLevel?: string; cwd?: string; instructions?: string };
-export type HostEntry = { id: string; kind: string; data: unknown };
+/** `at` is when the entry was written, in milliseconds since the epoch; absent when the entry holds no time (ADR-015). */
+export type HostEntry = { id: string; kind: string; data: unknown; at?: number };
 export type ConversationInfo = { id: string; busy: boolean };
 
 /** A page cursor that this host never returned: the caller's input is invalid (S-002 REQ-013). */
@@ -246,8 +247,20 @@ const INTERN_KIND_PREFIX = "intern.";
  * entry that contributes messages to the model is shown by those messages, and the rest by their own data.
  */
 export function toHostEntry(entry: EntryRecord): HostEntry {
-    if (entry.kind.startsWith(INTERN_KIND_PREFIX)) return { id: String(entry.id), kind: entry.kind, data: entry.data };
-    return toContextEntry(entry);
+    const shown = entry.kind.startsWith(INTERN_KIND_PREFIX)
+        ? { id: String(entry.id), kind: entry.kind, data: entry.data }
+        : toContextEntry(entry);
+    const at = entryTime(entry);
+    return at === undefined ? shown : { ...shown, at };
+}
+
+// ADR-015 decision 1: the timestamp of the entry's first model message, else a number `at` in its data, else none.
+// No time comes from neighbouring entries.
+function entryTime(entry: EntryRecord): number | undefined {
+    const stamped = entry.model?.find((message) => typeof message?.timestamp === "number");
+    if (stamped !== undefined) return stamped.timestamp;
+    const at = (entry.data as { at?: unknown } | null | undefined)?.at;
+    return typeof at === "number" ? at : undefined;
 }
 
 // What the model sees: an entry that contributes messages is shown by those messages, any other by its own data.
@@ -255,7 +268,8 @@ function toContextEntry(entry: EntryRecord): HostEntry {
     return { id: String(entry.id), kind: entry.kind, data: entry.model ?? entry.data };
 }
 
-// Entries carry no wall-clock time of their own; the messages they contribute to the model do.
+// pi-durable's entry record has no time of its own; the messages an entry contributes to the model do. `toHostEntry`
+// shows an entry's own time as `at` (ADR-015); this reads the message times of a whole list.
 function modelMessages(entries: readonly EntryRecord[]): { timestamp: number; role: unknown }[] {
     const messages: { timestamp: number; role: unknown }[] = [];
     for (const entry of entries) {
