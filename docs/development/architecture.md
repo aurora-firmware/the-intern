@@ -432,10 +432,13 @@ shows next to the action, and the typed text stays.
   `job_related_changed` sets it to the time the tab applied the delta, within REQ-018's 2 seconds, until the next read
   brings the stored value. `job_worklog_added` leaves it alone, because a worklog entry doesn't move `updatedAt`. The
   Board also holds the overview (below), so REQ-001's pages and addresses don't change.
-- **Every page** (REQ-024). `shell.ts` shows the number of Blocked jobs, as a link to the Board's Blocked column,
-  and whether an agent is running. Both come from the instance view the shared worker keeps and sends to every tab
-  (ADR-007 decision 11), so a tab opened at any time shows them at once with no read of its own, and the pages other
-  specs add get them through the shell.
+- **Every page** (REQ-024). `shell.ts` shows the number of Blocked jobs, as a link to the Board, where the Blocked
+  column holds them, and whether an agent is running. Both come from the instance view the shared worker keeps and
+  sends to every tab (ADR-007 decision 11), so a tab opened at any time shows them at once with no read of its own, and
+  the pages other specs add get them through the shell. A tab draws its page only once the first view has arrived,
+  so page content never shows without the count and the marker (AC-024.2); a tab that is disconnected or could not
+  reach the feed draws at once, with its connection banner (`web/ui/app.ts`). The worker sends that first view as soon
+  as it has a snapshot, and only the changes after it wait for the 100 ms gather (`web/ui/feed_hub.ts`).
 - **Job page.** `jobs.get`, then history and worklog, then `conversations.invocations` from the lead for the tree of
   agents. Each conversation shows in its own collapsible section, under its role's name. A `conversation_created` delta
   leads to ADR-007 decision 3.
@@ -616,7 +619,7 @@ Chrome and Firefox are the required browsers; Edge is good to have (S-006 REQ-02
 | Runs in | Tests |
 |---|---|
 | Chrome | Every browser test |
-| Firefox as well | 23 tests, in ten groups: the page shell (`shell.test.ts`, 5), the connection banner (`connection_banner.test.ts`, 5), moving between pages (`navigation.test.ts`, 2), the shared worker (`feed_worker.test.ts`, 2), long activity (`activity_scale.test.ts`, 2), timeliness and a full board (`board_scale.test.ts`, 2), the journey (`browsers.test.ts`, 1), many agents (`many_agents.test.ts`, 1) and the host probe (`browser_support.test.ts`, 1) and what needs a team member on every page (`needs_me.test.ts`, 2). They carry AC-021.1, AC-005.4, AC-001.2, AC-024.1 and AC-024.2, which depend on the shared worker (ADR-007). Firefox doesn't reach the connection limit with 6 streams, so there AC-005.4 checks the shared worker and not the limit, which only Chrome and Edge test. Long activity and the full board carry AC-018.1 and AC-019.1 to AC-019.3 |
+| Firefox as well | 25 tests, in ten groups: the page shell (`shell.test.ts`, 5), the connection banner (`connection_banner.test.ts`, 5), moving between pages (`navigation.test.ts`, 2), the shared worker (`feed_worker.test.ts`, 2), long activity (`activity_scale.test.ts`, 2), timeliness and a full board (`board_scale.test.ts`, 2), the journey (`browsers.test.ts`, 1), many agents (`many_agents.test.ts`, 1) and the host probe (`browser_support.test.ts`, 1) and what needs a team member on every page (`needs_me.test.ts`, 4). They carry AC-021.1, AC-005.4, AC-001.2, AC-024.1 and AC-024.2, which depend on the shared worker (ADR-007). Firefox doesn't reach the connection limit with 6 streams, so there AC-005.4 checks the shared worker and not the limit, which only Chrome and Edge test. Long activity and the full board carry AC-018.1 and AC-019.1 to AC-019.3 |
 | Edge as well, where it is installed | The same tests as Firefox. Edge is good to have, not required: its tests are skipped where it isn't installed |
 
 CR-003 adds to the Firefox and Edge group the browser tests of S-006 AC-024.1 and AC-024.2, because the instance view
