@@ -67,19 +67,43 @@ const waitForStatus = (daemon: DaemonProcess, job: Job, status: string) =>
  * that have no thread to wait for.
  */
 async function seedJobs(daemon: DaemonProcess): Promise<SeededJobs> {
-    const create = async (text: string) => (await daemon.invoke("jobs.create", { text })) as Job;
-    const running = await create("Paint the fence along the garden path.");
-    const finished = await create("Update the price list for the spring season.");
+    const create = async (text: string, title: string, description: string) => {
+        const job = (await daemon.invoke("jobs.create", { text, title })) as Job;
+        await daemon.invoke("jobs.update", { job: job.id, description });
+        return job;
+    };
+    const running = await create(
+        "Paint the fence along the garden path.",
+        "Paint the fence",
+        "Paint the fence along the garden path.\nTwo coats of white, and let the first coat dry before the second.",
+    );
+    const finished = await create(
+        "Update the price list for the spring season.",
+        "Update the price list",
+        "Update the price list for the spring season.",
+    );
     await waitForStatus(daemon, running, "in_progress");
     await waitForStatus(daemon, finished, "in_progress");
     await daemon.invoke("jobs.update", { job: finished.id, definitionOfDone: "The price list is updated." });
     await daemon.invoke("jobs.complete", { job: finished.id, justification: "The price list is updated." });
-    const blocked = await create("Choose the colour for the office door.");
+    const blocked = await create(
+        "Choose the colour for the office door.",
+        "Choose the door colour",
+        "Choose the colour for the office door.",
+    );
     await waitForStatus(daemon, blocked, "in_progress");
     await daemon.invoke("test.blockJob", { job: blocked.id, reason: "Which colour: blue or green?" });
     await waitForStatus(daemon, blocked, "blocked");
-    const cancelled = await create("Cancel the booking of the old meeting room.");
-    await create("Order new chairs for the meeting room.");
+    const cancelled = await create(
+        "Cancel the booking of the old meeting room.",
+        "Cancel the old room booking",
+        "Cancel the booking of the old meeting room.",
+    );
+    await create(
+        "Order new chairs for the meeting room.",
+        "Order new chairs",
+        "Order new chairs for the meeting room.",
+    );
     await daemon.invoke("jobs.cancel", { job: cancelled.id, justification: "The room is no longer rented." });
     return { running, blocked };
 }
