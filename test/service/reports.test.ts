@@ -429,13 +429,20 @@ async function rawEntriesOf(host: HarnessHost, conversationId: string) {
 }
 
 // A report is placed once, as an intern.report entry that names the invoked agent, and no pi.user entry repeats it.
+// Takes the time out of each report's data, checks it is a number, and returns the rest to compare exactly.
+function withoutTime(reports: ReportRecord[]): Omit<ReportRecord, "at">[] {
+    return reports.map(({ at, ...rest }) => {
+        assert.equal(typeof at, "number", "the report carries the time it was written");
+        return rest;
+    });
+}
+
 async function assertPlacedAsReportEntry(host: HarnessHost, invokerId: string, invokedId: string, prompt: string) {
     const entries = await rawEntriesOf(host, invokerId);
     const reports = entries.filter((entry) => entry.kind === REPORT_KIND).map((entry) => entry.data as ReportRecord);
-    assert.deepEqual(
-        reports.filter((report) => report.content === reportOf(prompt)),
-        [{ actor: { kind: "agent", conversationId: invokedId, role: "developer" }, content: reportOf(prompt) }],
-    );
+    assert.deepEqual(withoutTime(reports.filter((report) => report.content === reportOf(prompt))), [
+        { actor: { kind: "agent", conversationId: invokedId, role: "developer" }, content: reportOf(prompt) },
+    ]);
     const carriers = entries.filter((entry) => JSON.stringify(entry.model ?? []).includes(reportOf(prompt)));
     assert.deepEqual(
         carriers.map((entry) => entry.kind),
@@ -520,8 +527,10 @@ describe("report entries", () => {
 
         await until(() => reportsSeenBy(fixture.invokerRequests(), "job B") === 1, "the run on the last report");
         const entries = await rawEntriesOf(fixture.host, invokerId);
-        const reports = entries.filter((entry) => entry.kind === REPORT_KIND).map((entry) => entry.data);
-        assert.deepEqual(reports, [
+        const reports = entries
+            .filter((entry) => entry.kind === REPORT_KIND)
+            .map((entry) => entry.data as ReportRecord);
+        assert.deepEqual(withoutTime(reports), [
             { actor: { kind: "agent", conversationId: idA, role: "developer" }, content: reportOf("job A") },
             { actor: { kind: "agent", conversationId: idB, role: "developer" }, content: reportOf("job B") },
         ]);

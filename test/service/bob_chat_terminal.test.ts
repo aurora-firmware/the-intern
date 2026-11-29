@@ -14,6 +14,7 @@ import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts"
 import { hasScript, type PtySession, runInPty } from "../support/pty.ts";
 import { renderTerminal } from "../support/screen_renderer.ts";
 import { scaled } from "../support/time_scale.ts";
+import { withoutTime } from "../support/without_time.ts";
 
 const ESC = String.fromCharCode(27);
 const BEL = String.fromCharCode(7);
@@ -474,7 +475,7 @@ describe("bob chat on a terminal when the front desk has no model", { skip }, ()
         await untilNoticeEntry(fixture.daemon);
 
         const steer = (await entriesOf(fixture.daemon)).find((entry) => entry.kind === "intern.steer");
-        assert.deepEqual(steer?.data, {
+        assert.deepEqual(withoutTime(steer?.data as object), {
             actor: { kind: "team_member", wayIn: "command line" },
             mode: "followUp",
             content: FIRST,
