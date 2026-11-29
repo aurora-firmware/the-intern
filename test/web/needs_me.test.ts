@@ -105,6 +105,30 @@ for (const name of BROWSERS) {
             );
         });
 
+        it("shows the Blocked job in the count on a page opened after the job blocked, and never a zero", {
+            timeout: TEST_TIMEOUT_MS,
+        }, async (t) => {
+            const { daemon, port } = await startNetworkDaemon("block-with-reason");
+            const browser = await launchBrowser(t, name);
+            if (browser === undefined) return;
+            const page = await (await browser.newContext()).newPage();
+            await page.goto(pageUrl(port, "/ui/#/roles"));
+            await shows(blockedLink(page, 0));
+            const job = (await daemon.invoke("jobs.create", { text: JOB_TEXT })) as Job;
+            await shows(blockedLink(page, 1));
+
+            const fresh = await (await browser.newContext()).newPage();
+            await fresh.addInitScript(() => {
+                Object.assign(globalThis, { sawZero: false });
+                new MutationObserver(() => {
+                    if (document.body?.textContent?.includes("0 Blocked")) Object.assign(globalThis, { sawZero: true });
+                }).observe(document, { childList: true, subtree: true, characterData: true });
+            });
+            await fresh.goto(pageUrl(port, `/ui/#/jobs/${job.number}`));
+            await shows(blockedLink(fresh, 1));
+            t.assert.equal(await fresh.evaluate(() => (globalThis as { sawZero?: boolean }).sawZero), false);
+        });
+
         it("shows that an agent is running on both pages while a lead runs, and that none is after it ends", {
             timeout: TEST_TIMEOUT_MS,
         }, async (t) => {
