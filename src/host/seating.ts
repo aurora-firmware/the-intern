@@ -54,6 +54,8 @@ export type SeatRecord = {
     actor: SeatActor;
     contextMode?: ContextMode;
     note?: string;
+    /** Milliseconds since the epoch, when the host wrote the record. */
+    at?: number;
 };
 export type JobLinks = { jobId: string | null; isLead: boolean; origin: Origin; depth: number; invokedBy?: string };
 export type ConversationMeta = JobLinks & {
@@ -166,6 +168,7 @@ async function writeSeat(
         actor: change.actor,
         ...(change.contextMode !== undefined && { contextMode: change.contextMode }),
         ...(change.note !== undefined && { note: change.note }),
+        at: Date.now(),
     };
     await tx.appendEntry(seatRecordEntry, id, { data: toStoredJson(record) as never });
 }
