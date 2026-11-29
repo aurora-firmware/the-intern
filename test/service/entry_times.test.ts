@@ -19,6 +19,7 @@ import { readEntriesPage } from "../../src/service/conversation_entries.ts";
 import { createFakeModel } from "../support/fake_model.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
+import { withoutTime } from "../support/without_time.ts";
 
 const SUBMISSION_TIMEOUT_MS = scaled(10_000);
 const NEXT_TIMEOUT_MS = scaled(5000);
@@ -232,7 +233,7 @@ describe("the entry time every shown entry carries", () => {
         const steer = byKind(entries, STEER_RECORD_KIND);
         const user = entries.find((entry) => entry.kind === "pi.user");
 
-        assert.deepEqual(steer?.data, {
+        assert.deepEqual(withoutTime(steer?.data as object), {
             actor: { kind: "team_member", wayIn: "cli" },
             mode: "followUp",
             content: "use the other approach",

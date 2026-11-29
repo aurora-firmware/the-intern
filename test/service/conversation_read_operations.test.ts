@@ -39,6 +39,7 @@ import { type Caller, createCatalogue, ServiceError } from "../../src/service/op
 import { createFakeModel } from "../support/fake_model.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
+import { withoutTime } from "../support/without_time.ts";
 
 const SETTLE_TIMEOUT_MS = scaled(20_000);
 const BUSY_DELAY_MS = 400;
@@ -782,7 +783,11 @@ describe("conversations.entries shows report and steer entries by their own data
 
         const steered = (await transcriptOf(fixture, id)).find((entry) => entry.kind === "intern.steer");
 
-        assert.deepEqual(steered?.data, { actor, mode: "followUp", content: "use the other approach" });
+        assert.deepEqual(withoutTime(steered?.data as object), {
+            actor,
+            mode: "followUp",
+            content: "use the other approach",
+        });
     });
 
     it("returns pi.user and pi.assistant entries as their model messages", async () => {

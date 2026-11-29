@@ -9,6 +9,7 @@ import { runBob, spawnBob } from "../support/bob_process.ts";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
+import { withoutTime } from "../support/without_time.ts";
 
 const QUESTION = "what's blocked?";
 const WAIT_MS = scaled(20_000);
@@ -171,7 +172,7 @@ describe("bob chat without a terminal when the front desk has no model", () => {
             [waiting[0], "first"],
             [waiting[2], "second"],
         ] as const) {
-            assert.deepEqual(entry?.data, {
+            assert.deepEqual(withoutTime(entry?.data as object), {
                 actor: { kind: "team_member", wayIn: "command line" },
                 mode: "followUp",
                 content,
