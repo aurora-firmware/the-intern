@@ -18,21 +18,17 @@ const LINKS: { page: ShellPage; label: string; href: string }[] = [
 /** The instance view the worker sent, or `undefined` until it has; the shell shows the Blocked count and the running marker from it, above each page. */
 export const instanceView = createContext<InstanceView | undefined>(undefined);
 
-/** Until the worker has sent a view the bar stands with no count, so a page shows it from its first render and never a false zero. */
 const NeedsMe = () => {
     const view = useContext(instanceView);
+    if (view === undefined) return null;
     return h(
         "div",
         { class: "needs-me" },
-        h("a", { href: "#/" }, view === undefined ? "Blocked" : `${view.blockedJobs.length} Blocked`),
+        h("a", { href: "#/" }, `${view.blockedJobs.length} Blocked`),
         h(
             "p",
             { class: "agent-marker", role: "status" },
-            view === undefined
-                ? "Checking for a running agent"
-                : view.agentRunning
-                  ? "An agent is running"
-                  : "No agent is running",
+            view.agentRunning ? "An agent is running" : "No agent is running",
         ),
     );
 };

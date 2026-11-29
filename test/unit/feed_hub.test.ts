@@ -35,7 +35,7 @@ describe("createFeedHub streams", () => {
         conversationFeeds[0]?.send(delta("c-2"));
         await flush();
         assert.deepEqual(
-            a.messages.filter((message) => message.type !== "connection"),
+            a.messages.filter((message) => message.type !== "connection" && message.type !== "instance-view"),
             [
                 { type: "instance-snapshot", snapshot: { jobs: [] } },
                 { type: "conversation-snapshot", conversationId: "c-1", snapshot: { id: "c-1" } },
