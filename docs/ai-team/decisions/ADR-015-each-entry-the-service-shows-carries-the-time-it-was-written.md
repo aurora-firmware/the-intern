@@ -28,7 +28,9 @@ optional `at`, the time it was written in milliseconds since the epoch, derived 
 1. **Source.** `at` is the `timestamp` of the entry's first model message when it has one; otherwise the `at` number in
    the entry's `data`; otherwise it is absent. No time is derived from neighbouring entries.
 2. **The host stamps what it writes.** Every `intern.` entry the host writes, placed as input or appended as data,
-   carries `at` in its `data`, from the Harness clock at the moment the host builds the entry.
+   carries `at` in its `data`, from `Date.now()` at the moment the host builds the entry. The host opens its Harness
+   with no `HarnessOptions.now`, so this is also the Harness clock; host code has no handle on that clock, and tests
+   bound `at` with their own `Date.now()` readings (amended 2026-11-29, as T-556 to T-559 built it).
 3. **Plain resets.** Every `pi.reset` the host writes with no handoff message carries `data: { at }`, stamped as in
    decision 2: the drafts the host already writes, and `conversations.reset` with no note, which submits the same write
    `Conversation.reset()` submits, `{ kind: "pi.reset", head: "self" }`, with that data added. A reset with a handoff
