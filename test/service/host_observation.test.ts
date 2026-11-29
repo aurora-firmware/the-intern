@@ -173,7 +173,7 @@ describe("watchConversation", () => {
         const added = stored.filter((entry) => Number(entry.id) > Number(watch.snapshot.newestEntryId));
         assert.ok(added.length > 0);
         assert.deepEqual(
-            delivered.map(({ id, kind, data }) => ({ id, kind, data })),
+            delivered.map(({ seat: _seat, ...entry }) => entry),
             added,
         );
         assert.ok(
