@@ -80,6 +80,31 @@ for (const name of BROWSERS) {
             t.assert.equal(await page.evaluate(() => "notReloaded" in globalThis), true);
         });
 
+        it("shows the bar on a page's first render, before the worker has sent the view", {
+            timeout: TEST_TIMEOUT_MS,
+        }, async (t) => {
+            const { port } = await startNetworkDaemon("gated");
+            const browser = await launchBrowser(t, name);
+            if (browser === undefined) return;
+            const page = await (await browser.newContext()).newPage();
+            await page.addInitScript(() => {
+                const record = (globalThis as { barOnFirstRender?: boolean }).barOnFirstRender;
+                if (record !== undefined) return;
+                const watcher = new MutationObserver(() => {
+                    if (document.querySelector("main") === null) return;
+                    Object.assign(globalThis, { barOnFirstRender: document.querySelector(".needs-me") !== null });
+                    watcher.disconnect();
+                });
+                watcher.observe(document, { childList: true, subtree: true });
+            });
+            await page.goto(pageUrl(port, "/ui/#/status"));
+            await shows(idle(page));
+            t.assert.equal(
+                await page.evaluate(() => (globalThis as { barOnFirstRender?: boolean }).barOnFirstRender),
+                true,
+            );
+        });
+
         it("shows that an agent is running on both pages while a lead runs, and that none is after it ends", {
             timeout: TEST_TIMEOUT_MS,
         }, async (t) => {
