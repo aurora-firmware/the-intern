@@ -53,7 +53,14 @@ let view: InstanceView | undefined;
 /** `undefined` while the tab connects, `null` when it could not. */
 let feed: FeedConnection | null | undefined;
 
+/** The page waits for the instance view, so its content never shows without the Blocked count and the running marker; a tab that cannot connect shows the page with its banner at once. */
+const isWaitingForView = () => view === undefined && connected && feed !== null;
+
 const renderCurrentRoute = () => {
+    if (isWaitingForView()) {
+        render(null, document.body);
+        return;
+    }
     render(
         h(
             isConnected.Provider,

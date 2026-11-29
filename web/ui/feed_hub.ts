@@ -182,7 +182,8 @@ export function createFeedHub({ client, setTimer }: { client: Client; setTimer: 
                 setConnected(true);
                 view = instanceViewFromSnapshot(item.snapshot);
                 viewEpoch++;
-                scheduleViewSend();
+                if (lastSentView === undefined) sendViewToWaiting();
+                else scheduleViewSend();
             } else applyDeltaToView((item as { delta: unknown }).delta);
             const message: WorkerMessage =
                 "snapshot" in item

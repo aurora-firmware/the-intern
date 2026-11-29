@@ -35,7 +35,7 @@ describe("createFeedHub streams", () => {
         conversationFeeds[0]?.send(delta("c-2"));
         await flush();
         assert.deepEqual(
-            a.messages.filter((message) => message.type !== "connection"),
+            a.messages.filter((message) => message.type !== "connection" && message.type !== "instance-view"),
             [
                 { type: "instance-snapshot", snapshot: { jobs: [] } },
                 { type: "conversation-snapshot", conversationId: "c-1", snapshot: { id: "c-1" } },
@@ -353,6 +353,14 @@ function instanceViewSetup() {
 }
 
 describe("createFeedHub instance view", () => {
+    it("sends_the_first_view_to_a_waiting_tab_without_waiting_for_the_gather_interval", async () => {
+        const { tab, send } = instanceViewSetup();
+        const waiting = tab();
+        waiting.send({ type: "instance" });
+        await send(snapshotOfJobs([{ number: "A1", status: "blocked" }]));
+        assert.deepEqual(waiting.views(), [{ blockedJobs: ["A1"], agentRunning: false, leadRoleByJob: {} }]);
+    });
+
     it("sends_a_tab_that_asks_after_the_snapshot_the_whole_view_at_once", async () => {
         const { tab, send, gather } = instanceViewSetup();
         const first = tab();

@@ -164,6 +164,24 @@ describe("applyInstanceDelta", () => {
         assert.equal(closed.agentRunning, false);
     });
 
+    it("keeps_a_blocked_job_counted_when_its_run_is_stopped_and_drops_it_when_the_stop_unblocks_it", () => {
+        const running = instanceViewFromSnapshot(
+            snapshotOf({
+                jobs: [{ number: "A1", title: "a", status: "blocked" }],
+                conversations: [conversation("c-1", { jobId: "j-1", isLead: true, status: "running" })],
+            }),
+        );
+        const stopped = applyInstanceDelta(running, { type: "run_finished", conversationId: "c-1" });
+        assert.deepEqual([stopped.blockedJobs, stopped.agentRunning], [["A1"], false]);
+        const unblocked = applyInstanceDelta(stopped, {
+            type: "job_status_changed",
+            number: "A1",
+            old: "blocked",
+            new: "in_progress",
+        });
+        assert.deepEqual([unblocked.blockedJobs, unblocked.agentRunning], [[], false]);
+    });
+
     it("follows_a_leads_new_seat", () => {
         const view = applyInstanceDelta(base(), {
             type: "seat_changed",
