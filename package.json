@@ -48,6 +48,7 @@
         "test:live:desk": "node test/live/live_desk.ts",
         "test:live:skills": "node test/live/live_skills.ts",
         "test:live:mail": "node test/live/live_mail.ts",
+        "usability:review": "node test/usability/review.ts",
         "docs:build": "vitepress build docs/manual",
         "check": "npm run typecheck && npm run lint && npm run test"
     }
