@@ -25,6 +25,10 @@ Use a current Chrome or Firefox on a desktop computer. Edge may also work, but i
 Safari isn't a target, though nothing blocks it.
 The pages are made for desktop screens, so phones and tablets aren't supported.
 
+Every page shows how many jobs are Blocked, such as "2 Blocked", and whether an agent is running: "An agent is
+running" or "No agent is running". Select the Blocked count to go to the Board, where those jobs are. Both stay
+current without a reload.
+
 The dark sidebar on every page links to the Board, Front desk, Roles, Workspaces, Schedules, Mail and Status. Each page
 has an address of its own, and the browser's back, forward and reload buttons work across them:
 
@@ -49,13 +53,24 @@ so and links back to the Board.
 ## Board
 
 The Board shows every job in four columns, in this order: To do, In progress, Blocked and Done. Each job shows its
-short number and title. Select a job to open its Job page.
+short number and title, the role of its lead agent, when it last changed and the start of its description. Select a
+job to open its Job page.
 
 - A Blocked job stands out from the others with a badge, and shows its Blocked reason or the start of it, so you can
   see what waits for you.
 - A job moves between columns on its own when its status changes. You don't reload.
 - The Done column lists the newest jobs first. Select **Load more** to add older ones.
 - With no jobs, the four columns are empty and the Board links to the Front desk.
+
+Above the columns, the overview shows what is going on:
+
+- **Jobs by status.** How many jobs are To do, In progress, Blocked and Done.
+- **Recent changes.** The latest five times a job was created, blocked, answered, completed or cancelled, newest first,
+  each with a link to its job. Select **More changes** to see older ones.
+- **Next fires.** The next three due schedule entries, soonest first, each with a link to the Schedules page. Select
+  **More fires** to see more.
+
+The overview stays current without a reload. Times in the Board and the overview are in the browser's local time.
 
 ## Job page
 
@@ -79,9 +94,10 @@ text stays in the box. See [Giving, following and answering jobs](jobs.md#a-bloc
 ### Change a job
 
 The page lets you edit the title, description and definition of done, complete or cancel the job with a
-justification, and relate it to another job or remove a relation. The service refuses what a job's rules don't allow,
-such as a cancel with no justification or completing a job that has no definition of done. The page shows the message
-and changes nothing.
+justification, and relate it to another job or remove a relation. **Complete** and **Cancel** each ask for one
+confirmation before they send anything, as Stop does. If you decline, the page sends nothing and the job stays as it
+is. If you confirm, the service decides: it refuses what a job's rules don't allow, such as a cancel with no
+justification or completing a job that has no definition of done, and the page shows the message and changes nothing.
 
 The **Mail text (Complete only)** box beside the justification is optional. When you select **Complete** with text in
 it, the service mails that text as the job's result reply, as [What The Intern sends](email.md#what-the-intern-sends)
@@ -118,7 +134,9 @@ model shows "no model" in the **Seat changed** entry, in place of "on" and the m
 
 Below the record the page shows the live activity of the job's lead conversation and of every conversation its agents
 invoke, as it happens: messages, tool calls and tool results, each labelled with the agent it belongs to. The entries
-already stored come first. Long output is collapsed; select **Show more** to expand it.
+already stored come first. Each entry shows its time in the browser's local time. Each tool call shows its name and
+whether it succeeded or failed; select it to see its arguments and its result. Long output is collapsed; select
+**Show more** to expand it.
 
 ### Stop and Redirect
 
