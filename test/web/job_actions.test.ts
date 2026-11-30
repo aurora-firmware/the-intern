@@ -63,6 +63,19 @@ async function openJob(page: Page, port: number, number: string): Promise<void> 
 const confirmButton = (page: Page, name: "Complete job" | "Cancel job") =>
     page.getByRole("dialog").getByRole("button", { name, exact: true });
 
+/**
+ * Sends a later call from the same page, a relation to a job that doesn't exist, and waits for its answer. A call the
+ * page sent before it, such as one a declined confirmation sent by mistake, has then been seen too.
+ */
+async function sendLaterCall(page: Page): Promise<void> {
+    const answered = page.waitForResponse((response) => response.url().endsWith("/operations/jobs.relate"), {
+        timeout: WAIT_MS,
+    });
+    await page.fill(`${ACTIONS} .job-relate input`, "9999");
+    await page.click(`${ACTIONS} .job-relate button`);
+    await answered;
+}
+
 /** Presses Complete or Cancel on the page, then the matching button of the confirmation. */
 async function pressAndConfirm(page: Page, button: string, name: "Complete job" | "Cancel job"): Promise<void> {
     await page.click(button);
@@ -233,6 +246,7 @@ describe("editing, finishing and relating a job from its page in chrome", () => 
         await page.fill(JUSTIFICATION, "no longer needed");
         await page.click(`${ACTIONS} .job-cancel`);
         await page.getByRole("dialog").getByRole("button", { name: "Keep job open", exact: true }).click();
+        await sendLaterCall(page);
 
         t.assert.equal(
             sent.some((url) => url.endsWith("/operations/jobs.cancel")),
@@ -260,6 +274,7 @@ describe("editing, finishing and relating a job from its page in chrome", () => 
         await page.fill(JUSTIFICATION, "both coats dry");
         await page.click(`${ACTIONS} .job-complete`);
         await page.getByRole("dialog").getByRole("button", { name: "Keep job open", exact: true }).click();
+        await sendLaterCall(page);
 
         t.assert.equal(
             sent.some((url) => url.endsWith("/operations/jobs.complete")),
