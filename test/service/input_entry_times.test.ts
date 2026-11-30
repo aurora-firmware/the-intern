@@ -11,7 +11,12 @@ import { submitInput, waitForSubmission } from "../../src/host/conversation_cont
 import { type HarnessHost, internalHarness, openHarnessHost } from "../../src/host/harness_host.ts";
 import { continueWithHeld, createInvokedConversations, parkConversation } from "../../src/host/invocation.ts";
 import { REPORT_KIND, startReportDelivery } from "../../src/host/reports.ts";
-import { createSeatedConversation, type ParkedState, type SeatActor } from "../../src/host/seating.ts";
+import {
+    createSeatedConversation,
+    type ParkedState,
+    readConversationMeta,
+    type SeatActor,
+} from "../../src/host/seating.ts";
 import { STEER_RECORD_KIND, steerConversation } from "../../src/host/steering.ts";
 import type { Seat } from "../../src/roles/role_model.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
@@ -220,10 +225,12 @@ describe("the time on a steer and a report the host writes", () => {
         const parked: ParkedState = { waitingFor: "reports", continueOn: "all" };
         await fixture.invoke(invokerId, ["job A", "job B"], parked);
         await parkConversation(fixture.host, invokerId, parked);
-        await until(
-            async () => (await dataOfKind(fixture.host, invokerId, REPORT_KIND)).length === 0,
-            "the first report to be held",
-        );
+        const heldReports = async () =>
+            ((await readConversationMeta(fixture.host, invokerId))?.held ?? []).filter(
+                (message) => message.kind === REPORT_KIND,
+            );
+        await until(async () => (await heldReports()).length === 1, "the first report to be held");
+        assert.equal((await dataOfKind(fixture.host, invokerId, REPORT_KIND)).length, 0, "no report is placed yet");
 
         const before = Date.now();
         releaseB();
