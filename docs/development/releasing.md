@@ -48,10 +48,10 @@ publishes nothing. A tag that already has a release fails `gh release create`.
 ### Release tags before 0.17.0
 
 Releases up to `0.15.0` are tagged `X.Y.Z` and carry no bundles. The first releases with bundles were cut with tags
-`vX.Y.Z`. Their `v0.16.0` release was a trial, deleted on 2026-11-30, and the tag `0.16.0`, with no release, now marks
-its commit, whose workflow and installer still use `v` tags. The pre-releases `v0.16.0-rc.1` and `v0.16.0-rc.2`
-remain. The next release is `0.17.0` or later: `0.16.0` is taken, and a program built from it can't upgrade from
-the unprefixed tags, so it is installed again with `install.sh`.
+`vX.Y.Z`: the pre-releases `v0.16.0-rc.1` and `v0.16.0-rc.2` and the release `v0.16.0`. All three were trials and
+were deleted on 2026-11-30. The tag `0.16.0`, with no release, now marks the commit of `v0.16.0`, whose workflow and
+installer still use `v` tags. The next release is `0.17.0` or later: `0.16.0` is taken, and a program built from it
+can't upgrade from the unprefixed tags, so it is installed again with `install.sh`.
 
 ### Where the assets appear
 
