@@ -276,7 +276,7 @@ describe("an install script refused", () => {
         let connectionsCut = 0;
 
         before(async () => {
-            const bundle = readFileSync(join(locationDir("base"), `v${FIRST_VERSION}`, bundleName(FIRST_VERSION)));
+            const bundle = readFileSync(join(locationDir("base"), FIRST_VERSION, bundleName(FIRST_VERSION)));
             cutServer = createServer((request, response) => {
                 if (!request.url?.endsWith(bundleName(FIRST_VERSION))) {
                     response.writeHead(404).end();

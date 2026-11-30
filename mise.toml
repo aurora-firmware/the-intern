@@ -5,10 +5,24 @@ python = "3.14"
 
 [env]
 # Released ai-team version (git tag). To try another ref locally, override it in the git-ignored mise.local.toml.
-AI_TEAM_REF = "0.21.0"
+AI_TEAM_REF = "0.23.0"
 _.path = ["{{config_root}}/.tmp/tools/bin"]
 
 [tasks."setup:ai-team"]
 description = "Install ai-team at AI_TEAM_REF into .tmp/tools"
 env = { UV_TOOL_DIR = "{{config_root}}/.tmp/tools/venvs", UV_TOOL_BIN_DIR = "{{config_root}}/.tmp/tools/bin" }
 run = 'uv tool install --reinstall --python 3.14 --from "git+https://github.com/aurora-firmware/the-ai-team.git@${AI_TEAM_REF}#subdirectory=cli" ai-team'
+
+[tasks."setup:dev-skills"]
+description = "Link the development skills in docs/development/skills into .claude/skills"
+dir = "{{config_root}}"
+run = '''
+set -eu
+link=.claude/skills/usability-review
+if [ -d "$link" ] && [ ! -L "$link" ]; then
+  echo "setup:dev-skills: $link is a real folder; move or remove it, then run the task again. Nothing changed." >&2
+  exit 1
+fi
+mkdir -p .claude/skills
+ln -sfn ../../docs/development/skills/usability-review "$link"
+'''

@@ -60,7 +60,6 @@ describe("job schema version 6", () => {
         });
         await migrateJobStore(db);
 
-        assert.equal(JOB_SCHEMA_VERSION, 6);
         const tables = await db.all<{ name: string }>(
             "SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'intern_mail_%'",
         );
@@ -148,10 +147,10 @@ describe("job schema version 6", () => {
         assert.deepEqual(await catalogue.invoke("jobs.list", { mailAccount: "work" }, caller), { jobs: [] });
     });
 
-    it("refuses a database holding job schema version 7 as newer", async () => {
+    it("refuses a database holding the job schema version after the current one as newer", async () => {
         const db = await openDb();
         await migrateJobStore(db);
-        await db.run("UPDATE intern_schema SET version = 7");
+        await db.run("UPDATE intern_schema SET version = ?", JOB_SCHEMA_VERSION + 1);
         await assert.rejects(checkJobSchemaVersion(db), JobSchemaTooNewError);
         await assert.rejects(migrateJobStore(db), JobSchemaTooNewError);
     });

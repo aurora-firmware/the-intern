@@ -1,5 +1,5 @@
 import { h } from "preact";
-import { useContext, useState } from "preact/hooks";
+import { useContext, useRef, useState } from "preact/hooks";
 import { pageClient } from "../feed_connection.ts";
 import { isConnected } from "./connection_banner.ts";
 import type { JobRecord } from "./job_record.ts";
@@ -71,27 +71,42 @@ const EditForm = ({ record }: { record: JobRecord }) => {
     );
 };
 
+type FinishOperation = "jobs.complete" | "jobs.cancel";
+
+const FINISH_WORDS: Record<FinishOperation, { question: string; confirm: string }> = {
+    "jobs.complete": { question: "Complete this job? It moves to Done as completed.", confirm: "Complete job" },
+    "jobs.cancel": { question: "Cancel this job? It moves to Done as cancelled.", confirm: "Cancel job" },
+};
+
 /**
- * Complete or cancel with a justification. An empty one is sent as it is: the service refuses it (S-006 REQ-013).
- * Complete alone sends the mail text, and only when it is filled (S-006 REQ-004).
+ * Complete or cancel with a justification, after one confirmation in a native dialog. Nothing is checked before
+ * sending: an empty justification is sent as it is and the service refuses it (S-006 REQ-013, REQ-004).
+ * Complete alone sends the mail text, and only when it is filled.
  */
 const FinishForm = ({ number }: { number: string }) => {
     const connected = useContext(isConnected);
+    const dialog = useRef<HTMLDialogElement>(null);
     const [justification, setJustification] = useState("");
     const [mailText, setMailText] = useState("");
+    const [asked, setAsked] = useState<FinishOperation>("jobs.complete");
     const { sending, failure, run } = useCall();
-    const finish = (operation: "jobs.complete" | "jobs.cancel") => async () => {
-        const sendsMailText = operation === "jobs.complete" && mailText !== "";
+    const ask = (operation: FinishOperation) => () => {
+        setAsked(operation);
+        dialog.current?.showModal();
+    };
+    const confirm = async () => {
+        dialog.current?.close();
+        const sendsMailText = asked === "jobs.complete" && mailText !== "";
         const input = { job: number, justification, ...(sendsMailText ? { mailText } : {}) };
-        if (await run(() => pageClient().invoke(operation, input))) {
+        if (await run(() => pageClient().invoke(asked, input))) {
             setJustification("");
             setMailText("");
         }
     };
-    const button = (cls: string, label: string, operation: "jobs.complete" | "jobs.cancel") =>
+    const button = (cls: string, label: string, operation: FinishOperation) =>
         h(
             "button",
-            { type: "button", class: `button ${cls}`, disabled: !connected || sending, onClick: finish(operation) },
+            { type: "button", class: `button ${cls}`, disabled: !connected || sending, onClick: ask(operation) },
             label,
         );
 
@@ -113,6 +128,25 @@ const FinishForm = ({ number }: { number: string }) => {
         failure !== undefined ? h(RefusalMessage, { error: failure.error }) : null,
         button("job-complete", "Complete", "jobs.complete"),
         button("job-cancel button-destructive", "Cancel", "jobs.cancel"),
+        h(
+            "dialog",
+            { ref: dialog, class: "finish-dialog" },
+            h("p", null, FINISH_WORDS[asked].question),
+            h(
+                "div",
+                { class: "actions" },
+                h(
+                    "button",
+                    { type: "button", class: "button button-secondary", onClick: () => dialog.current?.close() },
+                    "Keep job open",
+                ),
+                h(
+                    "button",
+                    { type: "button", class: "button button-destructive", disabled: !connected, onClick: confirm },
+                    FINISH_WORDS[asked].confirm,
+                ),
+            ),
+        ),
     );
 };
 

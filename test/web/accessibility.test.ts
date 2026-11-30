@@ -269,6 +269,7 @@ describe("contrast and keyboard use in chrome", () => {
         await page.waitForSelector("main .job-actions .job-cancel", { timeout: WAIT_MS });
 
         await page.click("main .job-actions .job-cancel");
+        await page.getByRole("dialog").getByRole("button", { name: "Cancel job", exact: true }).click();
         await page.waitForSelector(REFUSAL, { timeout: WAIT_MS });
         await page.evaluate(() => document.fonts.ready);
 

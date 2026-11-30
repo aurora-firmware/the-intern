@@ -301,6 +301,26 @@ curl --unix-socket "$SOCKET" -X POST -H 'Content-Type: application/json' \
   -d '{"job": "C-1"}' http://localhost/operations/jobs.get
 ```
 
+Count the jobs in each status with `jobs.counts`. It takes no input and answers `to_do`, `in_progress`, `blocked` and
+`done`, each the number of jobs in that status. Done jobs are counted too:
+
+```
+curl --unix-socket "$SOCKET" -X POST -H 'Content-Type: application/json' \
+  -d '{}' http://localhost/operations/jobs.counts
+```
+
+See what changed across all jobs with `jobs.changes.list`, newest first. It takes the optional `limit` (1 to 500, 50 when
+you give none) and `cursor`. It answers a page of changes and a `cursor` for the next, older page when there is one. Each
+change has `at`, the time of the change, `kind`, the job's `number` and its current `title`. The `kind` is one of
+`created` (the job was created), `blocked`, `answered` (the job went from Blocked back to In progress), `completed` and
+`cancelled`. A start and an edit aren't listed, nor is a worklog note or a related link. The list reaches back over every
+job, also those changed before this operation existed:
+
+```
+curl --unix-socket "$SOCKET" -X POST -H 'Content-Type: application/json' \
+  -d '{"limit": 20}' http://localhost/operations/jobs.changes.list
+```
+
 To follow changes as they happen, open the feed. It starts with a `snapshot` event that lists the jobs that aren't Done
 with their number, title and status, then sends a `delta` event for each change: `job_created`, `job_changed`,
 `job_worklog_added`, `job_status_changed` (with the Blocked reason when the job blocks) and `job_done` (with the

@@ -15,7 +15,7 @@ import type { ProgramLayout } from "./program_layout.ts";
 const GITHUB_RELEASES = "https://github.com/aurora-firmware/the-intern/releases";
 const OWNER_ONLY_DIR_MODE = 0o700;
 const STAGING_PREFIX = ".staging-";
-const TAG_IN_LOCATION = /\/tag\/v([^/?#]+)$/;
+const TAG_IN_LOCATION = /\/tag\/v?([^/?#]+)$/;
 
 export type ReleaseSource = {
     /** Where an asset of the release lives: a URL, an absolute path or a `file:` URL. */
@@ -40,7 +40,7 @@ export function releaseSource(env: Record<string, string | undefined>): ReleaseS
     const override = env.BOB_RELEASE_URL;
     if (override === undefined || override === "") {
         return {
-            assetUrl: (version, asset) => `${GITHUB_RELEASES}/download/v${version}/${asset}`,
+            assetUrl: (version, asset) => `${GITHUB_RELEASES}/download/${version}/${asset}`,
             latestUrl: `${GITHUB_RELEASES}/latest`,
             latestIsRedirect: true,
         };
@@ -52,7 +52,7 @@ export function releaseSource(env: Record<string, string | undefined>): ReleaseS
     }
     const base = override.replace(/\/+$/, "");
     return {
-        assetUrl: (version, asset) => `${base}/v${version}/${asset}`,
+        assetUrl: (version, asset) => `${base}/${version}/${asset}`,
         latestUrl: `${base}/latest`,
         latestIsRedirect: false,
     };
@@ -99,7 +99,7 @@ async function latestFromRedirect(url: string): Promise<string> {
     return match[1] as string;
 }
 
-/** The version of the latest release, without the leading `v`. */
+/** The version of the latest release, without a leading `v` if the tag has one. */
 export async function latestVersion(source: ReleaseSource): Promise<string> {
     let text: string;
     try {

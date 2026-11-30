@@ -30,7 +30,7 @@ daemon, ready, supervisor, export, import step, internal folder, secrets store) 
 
 | Term | Meaning in this spec |
 |---|---|
-| Release | One published version of The Intern, named by its version number `X.Y.Z` and its tag `vX.Y.Z` (REQ-001). |
+| Release | One published version of The Intern, named by its version number `X.Y.Z`, which is also its tag (REQ-001). |
 | Bundle | The archive of a release for one platform: The Intern with everything it needs to run, its runtime included, at the versions the release was tested with (REQ-002). |
 | Install script | The script published with each release that downloads, checks and installs a bundle (REQ-003). |
 | Program folder | The folder under the installing person's home that holds the installed versions. It is apart from the instance directories (REQ-003). |
@@ -133,7 +133,7 @@ What this specification explicitly does NOT cover:
 
 ### Release assets
 
-**Contract:** each GitHub Release, tagged `vX.Y.Z` on `main`, carries exactly these assets:
+**Contract:** each GitHub Release, tagged `X.Y.Z` on `main`, carries exactly these assets:
 
 | Asset | Content |
 |---|---|
@@ -216,7 +216,7 @@ holds (REQ-004), not on those of its own environment.
 ## Workflow
 
 ```
-Maintainer pushes vX.Y.Z on main                                                 ★ Gate 5 signed off  REQ-001
+Maintainer pushes X.Y.Z on main                                                  ★ Gate 5 signed off  REQ-001
   → CI: tag = package version? no → stop, publish nothing                                                REQ-001
   → checks pass → build both bundles → publish both bundles, checksums, script        REQ-001, REQ-002
 
@@ -259,7 +259,7 @@ Any step cut off (Ctrl-C, power loss)                                           
 
 ### REQ-001 — A release on a version tag
 
-When a tag `vX.Y.Z` is pushed on a commit of `main`, continuous integration SHALL run the project's checks, build the
+When a tag `X.Y.Z` is pushed on a commit of `main`, continuous integration SHALL run the project's checks, build the
 linux-x64 and darwin-arm64 bundles, and publish a GitHub Release named after the tag with exactly the release assets of
 Interfaces. It SHALL publish nothing when the checks fail, when the tag's version differs from the package version, or
 when the tagged commit isn't on `main`.
@@ -267,16 +267,16 @@ when the tagged commit isn't on `main`.
 #### AC-001.1 — A tag publishes a release
 
 - **Given:** the package version `0.1.0` on `main`, all checks passing
-- **When:** the maintainer pushes `v0.1.0`
-- **Then:** a release `v0.1.0` exists with `the-intern-0.1.0-linux-x64.tar.gz`, `the-intern-0.1.0-darwin-arm64.tar.gz`,
+- **When:** the maintainer pushes `0.1.0`
+- **Then:** a release `0.1.0` exists with `the-intern-0.1.0-linux-x64.tar.gz`, `the-intern-0.1.0-darwin-arm64.tar.gz`,
   their `.sha256` files and `install.sh`
 
-**Verification:** demonstration — a pre-release tag (for example `v0.1.0-rc.1` with a matching package version) pushed
+**Verification:** demonstration — a pre-release tag (for example `0.1.0-rc.1` with a matching package version) pushed
 on `main`, then the release page and the run's artifacts inspected.
 
 #### AC-001.2 — A mismatched or failing tag publishes nothing
 
-- **Given:** a tag `v0.2.0` on a commit whose package version is `0.1.0`; a tag on a commit not on `main`; a tag whose
+- **Given:** a tag `0.2.0` on a commit whose package version is `0.1.0`; a tag on a commit not on `main`; a tag whose
   checks fail
 - **When:** each is pushed
 - **Then:** the run fails naming the reason, and no release or asset is published

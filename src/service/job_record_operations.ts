@@ -8,7 +8,7 @@ import { FRONT_DESK_CREATION } from "../desk/desk_model.ts";
 import type { HarnessHost } from "../host/harness_host.ts";
 import { findCreatedConversation } from "../host/idempotency.ts";
 import { readConversationMeta } from "../host/seating.ts";
-import { EDITABLE_FIELDS, type JobAuthor, type JobStatus, type Letter } from "../jobs/job_model.ts";
+import { EDITABLE_FIELDS, type JobAuthor, type JobChange, type JobStatus, type Letter } from "../jobs/job_model.ts";
 import {
     type HistoryEntry,
     type Job,
@@ -42,6 +42,7 @@ type ListInput = {
     limit?: number;
     cursor?: string;
 };
+type ChangesInput = { limit?: number; cursor?: string };
 type UpdateInput = { job: string; fields: Record<string, unknown> };
 type PairInput = { job: string; other: string };
 
@@ -68,6 +69,13 @@ function parseLimit(record: Record<string, unknown>): { limit?: number } {
 function parsePage(raw: unknown): PageInput {
     const record = asRecord(raw);
     const input: PageInput = { job: requireString(record, "job"), ...parseLimit(record) };
+    if (record.cursor !== undefined) input.cursor = requireString(record, "cursor");
+    return input;
+}
+
+function parseChanges(raw: unknown): ChangesInput {
+    const record = asRecord(raw);
+    const input: ChangesInput = parseLimit(record);
     if (record.cursor !== undefined) input.cursor = requireString(record, "cursor");
     return input;
 }
@@ -194,6 +202,18 @@ export function jobRecordOperations(_options: JobsComponentOptions) {
         parse: parseList,
         run: (ctx, input) => refusing(ctx.jobStore.listJobs(input)),
     });
+    const counts = defineOperation<ServiceContext, Record<string, never>, Record<JobStatus, number>>({
+        name: "jobs.counts",
+        kind: "read",
+        parse: () => ({}),
+        run: (ctx) => ctx.jobStore.countJobs(),
+    });
+    const changesList = defineOperation<ServiceContext, ChangesInput, { changes: JobChange[]; cursor?: string }>({
+        name: "jobs.changes.list",
+        kind: "read",
+        parse: parseChanges,
+        run: (ctx, input) => refusing(ctx.jobStore.listChanges(input)),
+    });
     const update = defineOperation<ServiceContext, UpdateInput, Job>({
         name: "jobs.update",
         kind: "control",
@@ -252,6 +272,8 @@ export function jobRecordOperations(_options: JobsComponentOptions) {
     const operations: Operation<ServiceContext, any, any>[] = [
         get,
         list,
+        counts,
+        changesList,
         update,
         worklogAdd,
         worklogList,

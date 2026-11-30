@@ -6,9 +6,10 @@
 import { browserTransport } from "./client/browser_transport.ts";
 import { type Client, ClientError, createClient, UnreachableError } from "./client/client.ts";
 import type { NoDefaultModelNotice, TabMessage, WorkerMessage } from "./feed_hub.ts";
+import type { InstanceView } from "./model/instance_view.ts";
 
 /** What the worker tells a tab other than the connection state and the status. */
-export type FeedEvent = Exclude<WorkerMessage, { type: "connection" | "status" }>;
+export type FeedEvent = Exclude<WorkerMessage, { type: "connection" | "status" | "instance-view" }>;
 
 export type FeedConnection = {
     /** Asks the worker for these conversations' streams; the call replaces the tab's earlier set. */
@@ -18,6 +19,8 @@ export type FeedConnection = {
     onConnection(listener: (isConnected: boolean) => void): void;
     /** The listener hears the current notice at once, and each change after, from the worker's status checks. */
     onNoDefaultModel(listener: (notice: NoDefaultModelNotice | null) => void): void;
+    /** The listener hears the current instance view at once when the worker has sent one, and each change after. */
+    onInstanceView(listener: (view: InstanceView) => void): void;
     /** Fires on each new instance snapshot, after a restart or a `lagging` end, so a page reads its records again. */
     onInstanceSnapshot(listener: (snapshot: unknown) => void): void;
 };
@@ -86,6 +89,8 @@ export async function connectFeed(): Promise<FeedConnection> {
     const snapshotListeners: ((snapshot: unknown) => void)[] = [];
     let followed: readonly string[] = [];
     const noticeListeners: ((notice: NoDefaultModelNotice | null) => void)[] = [];
+    const viewListeners: ((view: InstanceView) => void)[] = [];
+    let currentView: InstanceView | undefined;
     let isConnected: boolean | undefined;
     let notice: NoDefaultModelNotice | null = firstStatus.noDefaultModel ?? null;
 
@@ -131,6 +136,11 @@ export async function connectFeed(): Promise<FeedConnection> {
             for (const listener of noticeListeners) listener(notice);
             return;
         }
+        if (data.type === "instance-view") {
+            currentView = data.view;
+            for (const listener of viewListeners) listener(data.view);
+            return;
+        }
         for (const listener of eventListeners) listener(data);
         if (data.type === "instance-snapshot") for (const listener of snapshotListeners) listener(data.snapshot);
     };
@@ -153,6 +163,10 @@ export async function connectFeed(): Promise<FeedConnection> {
         onNoDefaultModel(listener) {
             noticeListeners.push(listener);
             listener(notice);
+        },
+        onInstanceView(listener) {
+            viewListeners.push(listener);
+            if (currentView !== undefined) listener(currentView);
         },
         onInstanceSnapshot: (listener) => void snapshotListeners.push(listener),
     };

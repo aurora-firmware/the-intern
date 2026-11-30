@@ -50,6 +50,18 @@ const waitForCount = (page: Page, title: string, count: number) =>
         { timeout: WAIT_MS },
     );
 
+/** Waits until every card in the columns shows its lead's role, which arrives apart from the jobs. */
+const waitForLeadRoles = (page: Page, titles: string[]) =>
+    page.waitForFunction(
+        (headings) =>
+            [...document.querySelectorAll("main .board-column")]
+                .filter((section) => headings.includes(section.querySelector("h3")?.textContent ?? ""))
+                .flatMap((section) => [...section.querySelectorAll(".card")])
+                .every((card) => card.textContent?.includes("Lead: ")),
+        titles,
+        { timeout: WAIT_MS },
+    );
+
 async function openBoard(page: Page, port: number): Promise<void> {
     await page.goto(pageUrl(port, "/ui/#/"));
     await page.waitForSelector("main .board-column");
@@ -118,6 +130,7 @@ describe("the Board in chrome", () => {
         const page = await browser.newPage();
         await openBoard(page, port);
         await waitForCount(page, "Done", FIRST_DONE_COUNT);
+        await waitForLeadRoles(page, ["To do", "In progress", "Blocked"]);
         const othersBefore = await Promise.all(
             ["To do", "In progress", "Blocked"].map((title) => cardsIn(page, title).allTextContents()),
         );
@@ -133,7 +146,7 @@ describe("the Board in chrome", () => {
             ["To do", "In progress", "Blocked"].map((title) => cardsIn(page, title).allTextContents()),
         );
         t.assert.deepEqual(othersAfter, othersBefore);
-        t.assert.equal(await page.locator(`main a[href='#/jobs/${open.number}']`).count(), 1);
+        t.assert.equal(await page.locator(`main .board-columns a[href='#/jobs/${open.number}']`).count(), 1);
         t.assert.equal(await column(page, "Done").getByRole("button", { name: "Load more" }).count(), 0);
     });
 

@@ -54,6 +54,8 @@ export type SeatRecord = {
     actor: SeatActor;
     contextMode?: ContextMode;
     note?: string;
+    /** Milliseconds since the epoch, when the host wrote the record. */
+    at?: number;
 };
 export type JobLinks = { jobId: string | null; isLead: boolean; origin: Origin; depth: number; invokedBy?: string };
 export type ConversationMeta = JobLinks & {
@@ -166,6 +168,7 @@ async function writeSeat(
         actor: change.actor,
         ...(change.contextMode !== undefined && { contextMode: change.contextMode }),
         ...(change.note !== undefined && { note: change.note }),
+        at: Date.now(),
     };
     await tx.appendEntry(seatRecordEntry, id, { data: toStoredJson(record) as never });
 }
@@ -225,7 +228,9 @@ export async function resetWithSeat(
         // The live state is read before any table write, as pi-durable's admission does.
         const isBusy = (await tx.doc(LiveDoc, id)).run !== undefined;
         await seatWrites(tx, conversationId, change);
-        const model = note === undefined ? {} : { model: [{ role: "user", content: note, timestamp: Date.now() }] };
+        const now = Date.now();
+        const model =
+            note === undefined ? { data: { at: now } } : { model: [{ role: "user", content: note, timestamp: now }] };
         const draft = { head: "self", ...model };
         if (!isBusy) {
             await tx.appendEntry(ResetEntry, id, draft as never);

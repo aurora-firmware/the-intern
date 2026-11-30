@@ -16,8 +16,8 @@ endpoint to the command line, the web interface, the schedules, the skills and i
 built too, up to installation and service setup: the program installs from a release and the service starts at boot.
 Specs after S-010 are still to come.
 
-The Linux demonstration of S-010 (pre-releases v0.16.0-rc.1 and v0.16.0-rc.2: boot with nobody logged in, `kill -9`,
-upgrade and rollback) ran in a privileged systemd container on a Linux x64 host, by product owner decision, not on a
+The Linux demonstration of S-010 (trial pre-releases v0.16.0-rc.1 and v0.16.0-rc.2, since deleted: boot with nobody
+logged in, `kill -9`, upgrade and rollback) ran in a privileged systemd container on a Linux x64 host, by product owner decision, not on a
 real machine; a kernel reboot of real hardware is unobserved. macOS is unverified on a real Mac: its checks and its
 launchd registration are covered by tests only, and S-010 Success Criteria 5 is pending until a Mac is available.
 
@@ -41,6 +41,9 @@ and when.
 
 See the "Development environment" and "Building from scratch" sections of `README.md`. Code conventions are in
 `docs/development/coding_guidelines.md`.
+
+Before each team session on the web interface, run the usability review in
+`docs/development/skills/usability-review/SKILL.md` (S-006 REQ-026).
 
 ## Build and Install
 

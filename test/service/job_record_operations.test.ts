@@ -233,6 +233,74 @@ describe("job record operations", () => {
         assert.equal(await refusalCode(started.invoke("jobs.list", { cursor: "garbage" })), "invalid_input");
     });
 
+    it("jobs.counts returns the jobs of each status, and again after a To do job is cancelled", async () => {
+        const started = await start();
+        const { jobStore } = started.ctx;
+        const todo = [await started.seed("C"), await started.seed("W"), await started.seed("E")];
+        for (let i = 0; i < 2; i++) await jobStore.applyAction((await started.seed("C")).id, "start", {}, daemonAuthor);
+        await seedBlocked(started, "W");
+        for (let i = 0; i < 4; i++) {
+            const job = await started.seed("E");
+            await jobStore.applyAction(job.id, "start", {}, daemonAuthor);
+            await jobStore.applyAction(
+                job.id,
+                "complete",
+                { justification: "finished", definitionOfDone: "x" },
+                daemonAuthor,
+            );
+        }
+        assert.deepEqual(await started.invoke("jobs.counts", {}), { to_do: 3, in_progress: 2, blocked: 1, done: 4 });
+        await jobStore.applyAction(todo[0]?.id as string, "cancel", { justification: "not needed" }, daemonAuthor);
+        assert.deepEqual(await started.invoke("jobs.counts", {}), { to_do: 2, in_progress: 2, blocked: 1, done: 5 });
+    });
+
+    it("jobs.changes.list pages the changes newest first and leaves out a start and an edit", async () => {
+        const started = await start();
+        const { jobStore } = started.ctx;
+        const first = await started.seed("C");
+        await jobStore.applyAction(first.id, "start", {}, daemonAuthor);
+        await jobStore.updateFields(first.id, { title: "Renamed" }, daemonAuthor);
+        await jobStore.applyAction(first.id, "block", { blockedReason: "which build?" }, daemonAuthor);
+        await jobStore.applyAction(first.id, "resume", {}, daemonAuthor);
+        await jobStore.applyAction(
+            first.id,
+            "complete",
+            { justification: "finished", definitionOfDone: "x" },
+            daemonAuthor,
+        );
+        const second = await started.seed("W");
+        await jobStore.applyAction(second.id, "cancel", { justification: "not needed" }, daemonAuthor);
+        type Changes = { changes: { at: string; kind: string; number: string; title: string }[]; cursor?: string };
+        const firstPage = await started.invoke<Changes>("jobs.changes.list", { limit: 4 });
+        assert.deepEqual(
+            firstPage.changes.map(({ kind, number }) => [kind, number]),
+            [
+                ["cancelled", second.number],
+                ["created", second.number],
+                ["completed", first.number],
+                ["answered", first.number],
+            ],
+        );
+        assert.equal(firstPage.changes[0]?.title, second.title);
+        assert.match(firstPage.changes[0]?.at ?? "", /^\d{4}-\d{2}-\d{2}T/);
+        assert.ok(firstPage.cursor !== undefined);
+        const rest = await started.invoke<Changes>("jobs.changes.list", { limit: 4, cursor: firstPage.cursor });
+        assert.deepEqual(
+            rest.changes.map(({ kind, number }) => [kind, number]),
+            [
+                ["blocked", first.number],
+                ["created", first.number],
+            ],
+        );
+        assert.equal(rest.cursor, undefined);
+    });
+
+    it("jobs.changes.list refuses a limit and a cursor it cannot use as invalid_input", async () => {
+        const started = await start();
+        assert.equal(await refusalCode(started.invoke("jobs.changes.list", { limit: 0 })), "invalid_input");
+        assert.equal(await refusalCode(started.invoke("jobs.changes.list", { cursor: "garbage" })), "invalid_input");
+    });
+
     it("jobs.relate links both ways, repeats change nothing, and refuses a self link", async () => {
         const started = await start();
         const c = await started.seed("C");

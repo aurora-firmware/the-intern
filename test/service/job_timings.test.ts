@@ -102,6 +102,8 @@ const JOB_COUNT = 10_000;
 const WORKLOG_ENTRIES = 1_000;
 const LIST_TARGET_MS = 200;
 const GET_TARGET_MS = 100;
+const COUNTS_TARGET_MS = 200;
+const CHANGES_TARGET_MS = 200;
 const DEFAULT_PAGE = 50;
 const SCAN_PAGE = 500;
 
@@ -189,6 +191,15 @@ describe("jobs.list and jobs.get reference timings", () => {
             started.invoke<Listed>("jobs.list", {}),
         );
         assertFullPage(page, () => true);
+        const counts = await timed("jobs.counts", COUNTS_TARGET_MS, () =>
+            started.invoke<Record<string, number>>("jobs.counts", {}),
+        );
+        assert.deepEqual(counts, expectedByStatus);
+        const changes = await timed("jobs.changes.list first page", CHANGES_TARGET_MS, () =>
+            started.invoke<{ changes: unknown[]; cursor?: string }>("jobs.changes.list", {}),
+        );
+        assert.equal(changes.changes.length, DEFAULT_PAGE);
+        assert.ok(changes.cursor !== undefined, "more changes exist than one page holds");
         const job = await timed("jobs.get 1,000 worklog entries", GET_TARGET_MS, () =>
             started.invoke<Got>("jobs.get", { job: heavyJobId }),
         );

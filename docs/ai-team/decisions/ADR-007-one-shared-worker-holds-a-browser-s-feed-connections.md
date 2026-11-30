@@ -52,6 +52,17 @@ make their own calls and hold no stream.
 10. **Testing what a worker does.** Tests that must see or change the worker's requests run the browser through
     `test/support/web_proxy.ts`, a forward proxy (S-006 AC-017.1, AC-019.3, AC-014.2, AC-014.3). AC-005.4 runs without
     it, because a proxy lifts the connection limit it tests.
+11. **The instance view lives in the worker** (S-006 REQ-002, REQ-024; CR-003). A tab that asks for instance events
+    while the stream is already open gets no snapshot, so the worker keeps what every page needs from the instance
+    scope: the short numbers of the Blocked jobs, whether an agent is running, and each job's lead role. A pure module,
+    `web/ui/model/instance_view.ts`, folds the snapshot and the deltas into it, and a new snapshot replaces it. An
+    agent is running while a conversation has run and not finished (`run_started` to `run_finished`, or the
+    snapshot's status `running` or "waiting for a worker thread"), isn't in the admission's waiting list and isn't
+    closed, the rule of `conversationStatus` in `src/service/conversation_read_operations.ts`. For a
+    `conversation_created`, the worker reads `conversations.get` for its job, lead flag and seat, and applies the
+    deltas that arrive meanwhile after it. The worker sends the whole view to a tab when the tab asks for instance
+    events, and each change after that, at most once every 100 ms. Pages read their records with operations as
+    before; the view replaces no operation read.
 
 ## Consequences
 
@@ -61,6 +72,9 @@ make their own calls and hold no stream.
 - Each reopen leaves a gap of milliseconds, which decision 4 fills.
 - Node's 16 KiB header limit allows about 1,700 followed ids.
 - Each browser profile has its own worker and its own limit. Safari isn't a target, and nothing here blocks it.
+- The instance view (decision 11) shows the Blocked count, the running marker and the lead roles in a tab opened at any
+  time, with no read per tab. The worker makes one `conversations.get` per new conversation per browser profile. The
+  view's rule for "running" must follow `conversationStatus` when S-002's statuses change.
 
 ## Alternatives Considered
 
@@ -70,3 +84,9 @@ make their own calls and hold no stream.
 - **One tab elected to hold the streams:** rejected because it needs an election and a handover, and a hidden leader's
   timers slow down.
 - **A service worker, or HTTP/2:** rejected because both need a secure connection, which S-003 and S-006 exclude.
+- **For the instance view, reopening the instance stream when a tab joins:** rejected because every other tab then
+  reads its records again. **Replaying the last snapshot and the deltas since:** rejected because a joining tab would
+  apply old deltas after its fresh reads. **Reading `conversations.list` in each tab:** rejected because it reads
+  every conversation's document and last message on each page opened. **Counting from `daemon.status`'s worker
+  threads:** rejected because a run before its first model request, or one with no model, holds none, so it misses
+  S-006 REQ-024's `running`.

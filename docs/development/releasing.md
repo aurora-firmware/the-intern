@@ -9,12 +9,12 @@ and [ADR-013](../ai-team/decisions/ADR-013-installed-versions-share-one-versione
 
 ## Cut a release
 
-The product owner cuts a release. A release is a tag `vX.Y.Z` on a commit of `main`, and nothing else starts one.
+The product owner cuts a release. A release is a tag `X.Y.Z` on a commit of `main`, and nothing else starts one.
 
 1. On `dev-pi-durable`, set the `version` field of `package.json` to the release's version, `X.Y.Z`, and merge that
    change. A pre-release carries a pre-release part, such as `0.2.0-rc.1`.
 2. After Gate 5, the product owner merges `dev-pi-durable` into `main`.
-3. On that commit of `main`, the product owner pushes the tag `v` plus the package version: `v0.2.0`, or `v0.2.0-rc.1`
+3. On that commit of `main`, the product owner pushes the tag that is the package version: `0.2.0`, or `0.2.0-rc.1`
    for a pre-release.
 4. Check that the Release workflow, in the repository's Actions tab, ends green, and that the release has its assets.
 5. Check macOS by hand on a Mac with Apple silicon. No job covers it: its checks and its launchd registration are
@@ -22,12 +22,12 @@ The product owner cuts a release. A release is a tag `vX.Y.Z` on a commit of `ma
 
 ### What the workflow does
 
-`.github/workflows/deploy.yml` runs on every pushed tag that starts with `v`. Every job runs on the self-hosted runner,
-in the `node:24.22.0-bookworm` image.
+`.github/workflows/deploy.yml` runs on every pushed tag that starts with a digit. Every job runs on the self-hosted
+runner, in the `node:24.22.0-bookworm` image.
 
 | Job | What it does |
 |---|---|
-| `verify` | Runs `release/check_release.ts` on the tag. It fails when the tag isn't `v` plus `package.json`'s version, and when the tagged commit isn't an ancestor of `origin/main`. |
+| `verify` | Runs `release/check_release.ts` on the tag. It fails when the tag isn't `package.json`'s version, and when the tagged commit isn't an ancestor of `origin/main`. |
 | `checks` | Calls `.github/workflows/build.yml`, so a release runs the same checks as a change, the installation cycle included. It needs `verify`. |
 | `bundles` | Builds the `linux-x64` and `darwin-arm64` bundles with their `.sha256` files and writes `install.sh` with the version stamped in. It uploads them as one artifact. It needs `verify`. |
 | `publish` | Needs the other three. It creates the GitHub Release with `gh release create`, titled with the tag, with `release/release_notes.md` as its notes, and with `--prerelease` when the version has a pre-release part. |
@@ -37,11 +37,21 @@ publishes nothing. A tag that already has a release fails `gh release create`.
 
 ### What refuses a tag
 
-- A tag that isn't `v` plus the `package.json` version. Fix the version, merge it and push a tag that matches. A tag
+- A tag that isn't the `package.json` version. Fix the version, merge it and push a tag that matches. A tag
   that was already pushed with the wrong name stays on the remote until the product owner deletes it.
 - A tagged commit that isn't on `main`.
 - A failed check or installation cycle in `checks`.
 - A tag whose release already exists.
+- A version whose tag already exists. Git keeps one commit per tag name, so give the release a version that has never
+  been tagged.
+
+### Release tags before 0.17.0
+
+Releases up to `0.15.0` are tagged `X.Y.Z` and carry no bundles. The first releases with bundles were cut with tags
+`vX.Y.Z`: the pre-releases `v0.16.0-rc.1` and `v0.16.0-rc.2` and the release `v0.16.0`. All three were trials and
+were deleted on 2026-11-30. The tag `0.16.0`, with no release, now marks the commit of `v0.16.0`, whose workflow and
+installer still use `v` tags. The next release is `0.17.0` or later: `0.16.0` is taken, and a program built from it
+can't upgrade from the unprefixed tags, so it is installed again with `install.sh`.
 
 ### Where the assets appear
 
@@ -101,12 +111,12 @@ machine, outside the container, where there is no `tester` account with lingerin
 it to an absolute path, a `file:` path or an `http(s)` URL of a folder laid out like this:
 
 ```
-<location>/latest                                   the text "vX.Y.Z", the version `bob upgrade` finds
-<location>/vX.Y.Z/the-intern-X.Y.Z-linux-x64.tar.gz
-<location>/vX.Y.Z/the-intern-X.Y.Z-linux-x64.tar.gz.sha256
+<location>/latest                                   the text "X.Y.Z", the version `bob upgrade` finds
+<location>/X.Y.Z/the-intern-X.Y.Z-linux-x64.tar.gz
+<location>/X.Y.Z/the-intern-X.Y.Z-linux-x64.tar.gz.sha256
 ```
 
-`build_bundle.ts` writes the archive and checksum into one folder: put them in the `vX.Y.Z` folder. An unstamped
+`build_bundle.ts` writes the archive and checksum into one folder: put them in the `X.Y.Z` folder. An unstamped
 `release/install.sh` has no version of its own, so give it one:
 
 ```

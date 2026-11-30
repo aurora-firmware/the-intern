@@ -22,7 +22,7 @@ const context = BACKGROUND_CONTEXT;
 
 /** The display-only entry of the no-model notice: it carries no model message, so the model never sees it. */
 export const NOTICE_KIND = "intern.notice";
-export type NoticeRecord = { notice: "no_default_model"; text: string };
+export type NoticeRecord = { notice: "no_default_model"; text: string; at?: number };
 const noticeEntry = defineEntry<NoticeRecord>(NOTICE_KIND);
 
 const NOTICE_TEXT =
@@ -74,7 +74,7 @@ export async function markWaiting(
     }
     const order = scanned !== undefined ? scanned.order : await firstWaitingEntryId(tx, id);
     const notice = await tx.appendEntry(noticeEntry, id, {
-        data: { notice: "no_default_model", text: NOTICE_TEXT },
+        data: { notice: "no_default_model", text: NOTICE_TEXT, at: Date.now() },
     });
     meta.waitingForModel = {
         order: order ?? String(notice.id),

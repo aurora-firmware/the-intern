@@ -119,6 +119,25 @@ an error exit, and unfinished work resumes from its checkpoints.
   and `narrowToHostDatabase`). The job store never reads pi-durable's tables, and the handle it gets can't close the
   file. Its schema version lives in the `intern_schema` table, not in the file's `user_version`. The store also keeps
   skipped fires and answers the run history (see Schedules).
+- **Job changes across jobs** (S-004 REQ-024, CR-003). `jobs.changes.list` reads `intern_job_changes` (`seq INTEGER
+  PRIMARY KEY`, `job`, `at`, `kind`), indexed on `(at, seq)`. It is an index of the job record, not a second history:
+  the store writes one row in the transaction of the change it describes, so `seq` is the order of writing. The job's
+  insert writes `created`. `applyActionIn`, the only writer of a job's status, repairs included, writes `blocked` for a
+  move to Blocked, `answered` for Blocked to In progress, and `completed` or `cancelled` for a move to Done. A start, an
+  edit, a worklog entry, a Related link and a `repair` or `mail` entry write none. A pure `changeKindOf(old, new,
+  resolution)` in `src/jobs/job_model.ts` decides the kind. The read joins `intern_jobs` for the short number and the
+  current title, orders by `at DESC, seq DESC`, and pages like `jobs.list`, with the same limits and an opaque cursor
+  holding `at` and `seq`. So equal times list newest written first, and a job's creation, written first, lists after
+  its later changes (S-004 job change Contract). Migration 7 creates the table and fills it, inside
+  `migrateJobStore`'s one transaction, from `intern_jobs.created_at` and the `status` entries of `intern_history`,
+  taking `completed` or `cancelled` from the job's `resolution_kind`, in the order of `at`, then a creation before a
+  history entry, then each table's `rowid`. That covers an upgrade and an import of an older file, because import
+  converts nothing and startup migrates (AC-024.3). Before this version the two tables kept no shared order, so for
+  equal times across two jobs the filled order is the best that can be known; every change written afterwards is
+  exact. `jobs.counts` is `SELECT
+  status, COUNT(*) FROM intern_jobs GROUP BY status` on `intern_jobs_by_status`, with a missing status as 0. The
+  front desk has no job record, so neither read sees it (S-004 REQ-022). S-004 REQ-019's timing test adds both reads
+  over its 10,000 jobs.
 - **Startup steps for jobs** (`src/daemon/daemon.ts`, `startUp`). Step 4 opens the host and, before pi-durable opens
   the file, reads the job schema version through `beforeStorageOpen: checkJobSchemaVersion`; a newer version stops
   startup and leaves the file unchanged. It then calls `migrateJobStore`, builds the job store and binds it to the
@@ -145,8 +164,10 @@ an error exit, and unfinished work resumes from its checkpoints.
   held messages rule 3 owes a lead (the job stays Blocked until they are delivered, so a crash before then applies
   the rule again) and the reminders the turn-end check owes, plus the conversations rules 1 and 4 marked. The
   component's `afterResume` submits them in that order, then waits for the marked conversations to end.
-- **Job operations and tools.** The catalogue carries the `jobs.*` operations: `create`, `get`, `list`, `update`,
-  `worklog.add`, `worklog.list`, `history.list`, `relate`, `unrelate`, `resume`, `complete`, `cancel` and `export`.
+- **Job operations and tools.** The catalogue carries the `jobs.*` operations: `create`, `get`, `list`, `counts`,
+  `changes.list`, `update`, `worklog.add`, `worklog.list`, `history.list`, `relate`, `unrelate`, `resume`,
+  `complete`, `cancel` and `export`. `counts` and `changes.list` sit with the other reads in
+  `src/service/job_record_operations.ts`.
   `jobs.startLead` is no longer an operation: `jobs.create` starts the lead in-process
   (`src/service/job_operations.ts`). Every role carries the `intern.jobs` extension (`src/jobs/job_tools_extension.ts`),
   with the tools `read_job` (which may name another job, read-only), `update_job`, `add_worklog`, `create_job`,
@@ -405,7 +426,19 @@ shows next to the action, and the typed text stays.
 
 - **Board.** `jobs.list` per status: every page of To do, In progress and Blocked, the first 50 of Done, and more of
   Done on request with the `cursor`. Job deltas move and change the cards. CSS `content-visibility: auto` keeps a column
-  of hundreds cheap to draw.
+  of hundreds cheap to draw. Each card also shows its lead's role from the instance view (ADR-007 decision 11), its
+  last change, and the first line of its description cut to about 120 characters (REQ-002). The last change is
+  `updatedAt` from `jobs.list`. Job deltas carry no time, so a `job_changed`, `job_status_changed`, `job_done` or
+  `job_related_changed` sets it to the time the tab applied the delta, within REQ-018's 2 seconds, until the next read
+  brings the stored value. `job_worklog_added` leaves it alone, because a worklog entry doesn't move `updatedAt`. The
+  Board also holds the overview (below), so REQ-001's pages and addresses don't change.
+- **Every page** (REQ-024). `shell.ts` shows the number of Blocked jobs, as a link to the Board, where the Blocked
+  column holds them, and whether an agent is running. Both come from the instance view the shared worker keeps and
+  sends to every tab (ADR-007 decision 11), so a tab opened at any time shows them at once with no read of its own, and
+  the pages other specs add get them through the shell. A tab draws its page only once the first view has arrived,
+  so page content never shows without the count and the marker (AC-024.2); a tab that is disconnected or could not
+  reach the feed draws at once, with its connection banner (`web/ui/app.ts`). The worker sends that first view as soon
+  as it has a snapshot, and only the changes after it wait for the 100 ms gather (`web/ui/feed_hub.ts`).
 - **Job page.** `jobs.get`, then history and worklog, then `conversations.invocations` from the lead for the tree of
   agents. Each conversation shows in its own collapsible section, under its role's name. A `conversation_created` delta
   leads to ADR-007 decision 3.
@@ -517,6 +550,62 @@ ADR-001 decision 4 states the rule. It's built at these points.
 - **At startup.** `evaluateTurnEnd` runs in the turn-end check as today and reads the mark itself, so there's no new
   rule and no new read for a job that isn't In progress with an idle lead.
 
+### The overview and readable activity (CR-003)
+
+S-006 v0.11 states the information and leaves the layout to the Developer and to team-member feedback (REQ-026). This
+fixes only where the data comes from and how it stays current.
+
+- **The overview is on the Board** (REQ-025), so REQ-001 stays true. On opening, and again on each instance snapshot,
+  the Board reads `jobs.counts`, the first page of `jobs.changes.list` and `schedules.list`. After a `job_created`,
+  `job_status_changed` or `job_done` delta, it reads `jobs.counts` and the first page of changes again, at most once a
+  second (`web/ui/model/throttle.ts`), within REQ-018's 2 seconds. Older changes come on request through the cursor.
+  `schedules.list` is read again after a `settings_changed` delta for the `schedule` section, a `job_created` delta
+  for an `S-` job and a `schedule_fire_skipped` delta, as the Schedules page does (`web/ui/model/schedules.ts`), and
+  when the soonest due time shown has passed. The entries are shown soonest first, with more on request from the same
+  read.
+- **Times a person reads** (REQ-005, REQ-002, REQ-025). One module, `web/ui/model/time_text.ts`, formats every time a
+  page shows with the browser's own `Intl.DateTimeFormat` in its local time zone: the time alone for today, the date
+  and time otherwise, with the year only when it isn't the current one. No ISO string reaches the page text. Browser
+  tests set the time zone through Playwright's `timezoneId`.
+- **Tool calls** (REQ-005). Each tool call's heading shows its name and, once its result has arrived, "succeeded" or
+  "failed" from the result entry's error flag, with the arguments and the result collapsed under it as REQ-005 and
+  REQ-019 already collapse long output.
+- **Complete and Cancel** (REQ-004). Both use the native `<dialog>` confirmation that Stop uses. The page checks
+  nothing before sending: on confirm it calls `jobs.complete` or `jobs.cancel` and shows any refusal next to the
+  action (REQ-013).
+- **Tests read information, not layout** (REQ-026). The new browser tests find what they check by its text or
+  accessible name (Playwright's `getByText` and `getByRole`), never by a CSS path that encodes where it sits.
+  `test/web/job_actions.test.ts` and `test/web/accessibility.test.ts`, which press Complete and Cancel, add the
+  confirmation step.
+
+### Usability review (CR-003)
+
+S-006 REQ-026's usability review is a development tool for the team's coding agents, kept in the repository and never
+shipped.
+
+- **The skill.** `docs/development/skills/usability-review/SKILL.md`, with `checklist.md` beside it: Nielsen's ten
+  usability heuristics, "can I tell what needs me and what is going on", and REQ-004's "the job's state can be read
+  without the controls in the way". It is not under `src/shipped/skills/`, which every instance's internal folder
+  copies for the product's own agents (ADR-009 decision 1). It is not under `.claude/`, which `.gitignore` ignores
+  whole because ai-team installs there.
+- **How agents find it.** The mise task `setup:dev-skills` links `.claude/skills/usability-review` to
+  `../../docs/development/skills/usability-review`, so Claude Code lists it as a project skill. ai-team 0.23.0 writes
+  only its own skill folders and removes none, so the link survives `ai-team init`. The README's "Development
+  environment" tells a developer to run the task. The root `AGENTS.md` names the skill's path and says to run it before
+  each team session, for an agent without the link. `docs/development/README.md` indexes it, and `docs/AGENTS.md` adds
+  a row for `development/skills/` and `development/usability/`.
+- **Its code.** `test/usability/`, TypeScript that is type-checked and linted with the tests and left out of
+  `npm test`, run by `npm run usability:review`. It starts a daemon child on the fake model with `[network]` on a free
+  port (`test/support/daemon_process.ts`, `test/support/fake_model.ts`), with its instance under
+  `.tmp/usability/<run>/`. It seeds jobs in every status, a Blocked job, a run held in progress and two schedule
+  entries, then walks S-006's journeys in Chrome (`test/support/browser.ts`), saving one screenshot per step as
+  `.tmp/usability/<run>/NN-<step>.png`. The agent running the skill judges each step against the checklist.
+- **Records.** Each review run gets `docs/development/usability/reviews/<YYYY-MM-DD>-<n>.md`, and each team session
+  gets `docs/development/usability/sessions/<YYYY-MM-DD>.md`. A record lists the steps walked and every finding with
+  its journey step, its checklist item, the screenshot's file name (reviews only), its state (open, fixed by a task or
+  bug named by ID, or accepted) and, at the end, the product owner's closing with its date. Screenshots stay in the
+  git-ignored `.tmp/usability/` (REQ-026).
+
 ### Browser tests
 
 `test/web/` runs real pages against a real daemon child (`test/support/daemon_process.ts`) on the fake model, with a
@@ -530,8 +619,11 @@ Chrome and Firefox are the required browsers; Edge is good to have (S-006 REQ-02
 | Runs in | Tests |
 |---|---|
 | Chrome | Every browser test |
-| Firefox as well | 21 tests, in nine groups: the page shell (`shell.test.ts`, 5), the connection banner (`connection_banner.test.ts`, 5), moving between pages (`navigation.test.ts`, 2), the shared worker (`feed_worker.test.ts`, 2), long activity (`activity_scale.test.ts`, 2), timeliness and a full board (`board_scale.test.ts`, 2), the journey (`browsers.test.ts`, 1), many agents (`many_agents.test.ts`, 1) and the host probe (`browser_support.test.ts`, 1). They carry AC-021.1, AC-005.4 and AC-001.2, which depend on the shared worker (ADR-007). Firefox doesn't reach the connection limit with 6 streams, so there AC-005.4 checks the shared worker and not the limit, which only Chrome and Edge test. Long activity and the full board carry AC-018.1 and AC-019.1 to AC-019.3 |
+| Firefox as well | 25 tests, in ten groups: the page shell (`shell.test.ts`, 5), the connection banner (`connection_banner.test.ts`, 5), moving between pages (`navigation.test.ts`, 2), the shared worker (`feed_worker.test.ts`, 2), long activity (`activity_scale.test.ts`, 2), timeliness and a full board (`board_scale.test.ts`, 2), the journey (`browsers.test.ts`, 1), many agents (`many_agents.test.ts`, 1) and the host probe (`browser_support.test.ts`, 1) and what needs a team member on every page (`needs_me.test.ts`, 4). They carry AC-021.1, AC-005.4, AC-001.2, AC-024.1 and AC-024.2, which depend on the shared worker (ADR-007). Firefox doesn't reach the connection limit with 6 streams, so there AC-005.4 checks the shared worker and not the limit, which only Chrome and Edge test. Long activity and the full board carry AC-018.1 and AC-019.1 to AC-019.3 |
 | Edge as well, where it is installed | The same tests as Firefox. Edge is good to have, not required: its tests are skipped where it isn't installed |
+
+CR-003 adds to the Firefox and Edge group the browser tests of S-006 AC-024.1 and AC-024.2, because the instance view
+lives in the shared worker (ADR-007 decision 11).
 
 ## Schedules
 
@@ -1443,7 +1535,7 @@ in [ADR-005](../ai-team/decisions/ADR-005-commands-load-no-daemon-code-unless-th
 form is `docs/development/release_form.md`'s form B, which the product owner accepted for S-010.
 
 ```
- tag vX.Y.Z on main ─► release workflow: verify ─► checks ─► bundles ─► publish: GitHub Release, 5 assets
+ tag X.Y.Z on main ─► release workflow: verify ─► checks ─► bundles ─► publish: GitHub Release, 5 assets
                                                                                     │
  install.sh ── download, check, unpack ──► ~/.local/lib/the-intern/  ◄──────────────┘
                                             versions/0.1.0/  versions/0.2.0/      (bin/bob, node/, app/)
@@ -1499,9 +1591,9 @@ form is `docs/development/release_form.md`'s form B, which the product owner acc
   install script and every installation command refuse a home path with a `node_modules` segment, and a program folder
   that overlaps an instance directory. Every folder they create is `0700` and every file owner-only (`umask 077`).
 - **Download location.** Without `BOB_RELEASE_URL`, an asset is
-  `https://github.com/aurora-firmware/the-intern/releases/download/vX.Y.Z/<asset>`, and the latest version is the tag
+  `https://github.com/aurora-firmware/the-intern/releases/download/X.Y.Z/<asset>`, and the latest version is the tag
   that `https://github.com/aurora-firmware/the-intern/releases/latest` redirects to. With it, an asset is
-  `<BOB_RELEASE_URL>/vX.Y.Z/<asset>` and the latest version is the tag written in the text file
+  `<BOB_RELEASE_URL>/X.Y.Z/<asset>` and the latest version is the tag written in the text file
   `<BOB_RELEASE_URL>/latest`. A value starting with `/` or `file:` is read from disk, `http:` and `https:` with
   `fetch` (with `curl` in the script).
 - **Checking.** A bundle is downloaded into a `.staging-*` folder of the program folder, checked against its `.sha256`
@@ -1580,12 +1672,12 @@ instance directories `service.json` names (the environment's when there is no re
 
 ### Releases
 
-- **`.github/workflows/deploy.yml`** becomes the release workflow, on tags `v*`. `verify` runs
-  `release/check_release.ts`: the tag is `v` plus `package.json`'s version (a pre-release part such as `-rc.1`
+- **`.github/workflows/deploy.yml`** becomes the release workflow, on tags `[0-9]*`. `verify` runs
+  `release/check_release.ts`: the tag is `package.json`'s version (a pre-release part such as `-rc.1`
   included), and the tagged commit is an ancestor of `origin/main` (checkout with `fetch-depth: 0`). `checks` calls
   `build.yml` (which gains `workflow_call`), so a release runs the same checks as a change, the installation cycle
   included. `bundles` builds both bundles, their `.sha256` files and the stamped `install.sh`, and uploads them as an
-  artifact. `publish` needs all of them and runs `gh release create vX.Y.Z <the 5 assets> --verify-tag --title vX.Y.Z
+  artifact. `publish` needs all of them and runs `gh release create X.Y.Z <the 5 assets> --verify-tag --title X.Y.Z
   --notes-file release/release_notes.md`, with `--prerelease` for a tag with a pre-release part. The GitHub CLI comes
   from Debian's packages in the job's container.
 - **Permissions.** The workflow sets `contents: read`; only `publish` sets `contents: write`, with `GH_TOKEN` from

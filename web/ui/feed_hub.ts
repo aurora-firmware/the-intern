@@ -5,6 +5,7 @@
  * path, and only types from the client.
  */
 import type { Client, ConversationFeedItem, FeedItem } from "./client/client.ts";
+import { applyInstanceDelta, type InstanceView, instanceViewFromSnapshot } from "./model/instance_view.ts";
 
 /** What a tab tells the hub. A returning tab (`pageshow`) sends `follow` again. */
 export type TabMessage =
@@ -20,6 +21,7 @@ export type NoDefaultModelNotice = { piAgentDir: string; message: string };
 export type WorkerMessage =
     | { type: "instance-snapshot"; snapshot: unknown }
     | { type: "instance-delta"; delta: unknown }
+    | { type: "instance-view"; view: InstanceView }
     | { type: "conversation-snapshot"; conversationId: string; snapshot: unknown }
     | { type: "conversation-delta"; conversationId: string; delta: unknown }
     | { type: "connection"; isConnected: boolean }
@@ -116,6 +118,11 @@ export function createFeedHub({ client, setTimer }: { client: Client; setTimer: 
     let isGathering = false;
     let pendingCheck: Promise<void> | undefined;
     let hasStarted = false;
+    let view: InstanceView | undefined;
+    let lastSentView: InstanceView | undefined;
+    let isViewGathering = false;
+    let viewEpoch = 0;
+    let viewWork: Promise<void> = Promise.resolve();
 
     const tellAll = (message: WorkerMessage) => {
         for (const port of tabs.keys()) port.postMessage(message);
@@ -126,11 +133,58 @@ export function createFeedHub({ client, setTimer }: { client: Client; setTimer: 
         tellAll({ type: "connection", isConnected: value });
     };
 
+    const sendViewToWaiting = () => {
+        isViewGathering = false;
+        if (view === undefined || view === lastSentView) return;
+        lastSentView = view;
+        const message: WorkerMessage = { type: "instance-view", view };
+        for (const [port, tab] of tabs) if (tab.wantsInstance) port.postMessage(message);
+    };
+    const scheduleViewSend = () => {
+        if (isViewGathering) return;
+        isViewGathering = true;
+        setTimer(sendViewToWaiting, GATHER_MS);
+    };
+
+    /** A created conversation carries what `conversations.get` says of it; a conversation that can't be read is applied bare. */
+    const withCreatedFacts = async (delta: unknown): Promise<unknown> => {
+        const { type, conversationId } = delta as { type?: string; conversationId?: string };
+        if (type !== "conversation_created" || typeof conversationId !== "string") return delta;
+        try {
+            const { jobId, isLead, seat } = (await client.invoke("conversations.get", { conversationId })) as {
+                jobId: string | null;
+                isLead: boolean;
+                seat: unknown;
+            };
+            return { ...(delta as object), jobId, isLead, seat };
+        } catch {
+            return delta;
+        }
+    };
+    /** Deltas apply in the order they arrived, each after the read of an earlier created conversation; a snapshot drops those it overtook. */
+    const applyDeltaToView = (delta: unknown) => {
+        const epoch = viewEpoch;
+        viewWork = viewWork.then(async () => {
+            const complete = await withCreatedFacts(delta);
+            if (epoch !== viewEpoch || view === undefined) return;
+            const next = applyInstanceDelta(view, complete);
+            if (next === view) return;
+            view = next;
+            scheduleViewSend();
+        });
+    };
+
     const instanceLoop = createFeedLoop({
         setTimer,
         open: (signal) => client.subscribe({ scope: "instance" }, { signal }) as Feed,
         onItem: (item) => {
-            if ("snapshot" in item) setConnected(true);
+            if ("snapshot" in item) {
+                setConnected(true);
+                view = instanceViewFromSnapshot(item.snapshot);
+                viewEpoch++;
+                if (lastSentView === undefined) sendViewToWaiting();
+                else scheduleViewSend();
+            } else applyDeltaToView((item as { delta: unknown }).delta);
             const message: WorkerMessage =
                 "snapshot" in item
                     ? { type: "instance-snapshot", snapshot: item.snapshot }
@@ -234,6 +288,7 @@ export function createFeedHub({ client, setTimer }: { client: Client; setTimer: 
                     if (!tab.wantsInstance) {
                         tab.wantsInstance = true;
                         if (isConnected !== undefined) port.postMessage({ type: "connection", isConnected });
+                        if (view !== undefined) port.postMessage({ type: "instance-view", view });
                         if (![...tabs.values()].some((other) => other !== tab && other.wantsInstance)) {
                             instanceLoop.restart(0);
                         }

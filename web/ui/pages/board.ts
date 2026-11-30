@@ -3,12 +3,15 @@
  * applies the deltas that came in meanwhile, so a read can't hide a change.
  */
 import { h } from "preact";
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useContext, useEffect, useRef, useState } from "preact/hooks";
 import { ClientError, UnreachableError } from "../client/client.ts";
+import { Overview } from "../components/overview.ts";
+import { instanceView } from "../components/shell.ts";
 import { type FeedConnection, pageClient } from "../feed_connection.ts";
 import {
     addDoneJobs,
     applyJobDelta,
+    type BoardCard,
     type BoardJob,
     type BoardState,
     type BoardStatus,
@@ -16,6 +19,7 @@ import {
     boardColumns,
     type JobDelta,
 } from "../model/board.ts";
+import { timeText } from "../model/time_text.ts";
 
 const LABELS: Record<BoardStatus, string> = {
     to_do: "To do",
@@ -42,13 +46,18 @@ type BoardReading = { jobs: BoardJob[]; doneCursor?: string };
 
 const EMPTY_VIEW: BoardView = { columns: boardColumns([]), isLoaded: false };
 
-const toBoardJob = (job: BoardJob): BoardJob => ({
+/** A job as `jobs.list` and the feed's `job_created` delta send it: the lead's role is looked up by its `id`. */
+type ListedJob = BoardJob & { id?: string };
+
+const toBoardJob = (job: ListedJob): ListedJob => ({
+    ...(job.id !== undefined && { id: job.id }),
     number: job.number,
     title: job.title,
     status: job.status,
     ...(job.description !== undefined && { description: job.description }),
     ...(job.definitionOfDone !== undefined && { definitionOfDone: job.definitionOfDone }),
     ...(job.blockedReason !== undefined && { blockedReason: job.blockedReason }),
+    ...(job.updatedAt !== undefined && { updatedAt: job.updatedAt }),
 });
 
 const listJobs = async (status: BoardStatus, limit: number, cursor?: string): Promise<JobsPage> => {
@@ -116,7 +125,11 @@ const createBoardController = (publish: (view: BoardView) => void): BoardControl
             try {
                 const reading = await readBoard();
                 if (mine !== generation) return;
-                const columns = (buffered ?? []).reduce(applyJobDelta, boardColumns(reading.jobs));
+                const at = new Date().toISOString();
+                const columns = (buffered ?? []).reduce(
+                    (held, delta) => applyJobDelta(held, delta, at),
+                    boardColumns(reading.jobs),
+                );
                 buffered = undefined;
                 show({
                     columns,
@@ -135,7 +148,7 @@ const createBoardController = (publish: (view: BoardView) => void): BoardControl
             if (buffered !== undefined) {
                 buffered.push(delta);
             } else if (view.isLoaded) {
-                show({ ...view, columns: applyJobDelta(view.columns, delta) });
+                show({ ...view, columns: applyJobDelta(view.columns, delta, new Date().toISOString()) });
             }
         },
         async loadMoreDone() {
@@ -177,12 +190,41 @@ const attachFeed = (feed: FeedConnection) => {
     feed.onInstanceSnapshot(() => void mountedBoard?.reload());
 };
 
-const JobCard = ({ job }: { job: BoardJob }) => {
+let cachedDay = "";
+const cachedTexts = new Map<string, string>();
+
+/**
+ * `timeText` builds date formatters on each call, which adds up over hundreds of cards and a render on every view
+ * change. A time's text only changes with the day, so each is formatted once per day.
+ */
+const lastChangeText = (at: string): string => {
+    const now = new Date();
+    const day = now.toDateString();
+    if (day !== cachedDay) {
+        cachedDay = day;
+        cachedTexts.clear();
+    }
+    let text = cachedTexts.get(at);
+    if (text === undefined) {
+        text = timeText(at, now);
+        cachedTexts.set(at, text);
+    }
+    return text;
+};
+
+const JobCard = ({ job, leadRole }: { job: BoardCard; leadRole: string | undefined }) => {
     const isBlocked = job.status === "blocked";
     return h(
         "li",
         { class: isBlocked ? "card card-blocked board-card" : "card board-card" },
         h("a", { href: `#/jobs/${job.number}`, style: LINK_STYLE }, h("strong", null, job.number), " ", job.title),
+        h(
+            "p",
+            { class: "board-card-meta" },
+            leadRole !== undefined ? h("span", null, "Lead: ", h("span", { "data-verbatim": "" }, leadRole)) : null,
+            job.lastChange !== "" ? h("span", null, `Changed ${lastChangeText(job.lastChange)}`) : null,
+        ),
+        job.descriptionStart !== "" ? h("p", { class: "board-card-description" }, job.descriptionStart) : null,
         isBlocked
             ? h(
                   "div",
@@ -194,9 +236,20 @@ const JobCard = ({ job }: { job: BoardJob }) => {
     );
 };
 
-type ColumnProps = { status: BoardStatus; jobs: BoardJob[]; hasMore: boolean; onMore: () => void };
+type ColumnProps = {
+    status: BoardStatus;
+    jobs: BoardCard[];
+    leadRoleByJob: Readonly<Record<string, string>>;
+    hasMore: boolean;
+    onMore: () => void;
+};
 
-const Column = ({ status, jobs, hasMore, onMore }: ColumnProps) =>
+const leadRoleOf = (job: BoardCard, leadRoleByJob: Readonly<Record<string, string>>): string | undefined => {
+    const { id } = job as ListedJob;
+    return id === undefined ? undefined : leadRoleByJob[id];
+};
+
+const Column = ({ status, jobs, leadRoleByJob, hasMore, onMore }: ColumnProps) =>
     h(
         "section",
         { class: "board-column", "data-status": status },
@@ -204,7 +257,7 @@ const Column = ({ status, jobs, hasMore, onMore }: ColumnProps) =>
         h(
             "ul",
             { class: "board-cards", style: CARDS_STYLE },
-            ...jobs.map((job) => h(JobCard, { job, key: job.number })),
+            ...jobs.map((job) => h(JobCard, { job, leadRole: leadRoleOf(job, leadRoleByJob), key: job.number })),
         ),
         hasMore
             ? h("button", { type: "button", class: "button button-secondary", onClick: onMore }, "Load more")
@@ -217,6 +270,7 @@ export const BoardPage = ({ feed }: { feed: FeedConnection | null | undefined })
     const controller = useRef<BoardController>(undefined);
     controller.current ??= createBoardController(setView);
     const board = controller.current;
+    const leadRoleByJob = useContext(instanceView)?.leadRoleByJob ?? {};
 
     useEffect(() => {
         // `undefined` means the tab is still connecting: asking the worker for deltas comes before the read.
@@ -234,6 +288,7 @@ export const BoardPage = ({ feed }: { feed: FeedConnection | null | undefined })
         "div",
         { class: "board" },
         view.failure !== undefined ? h("div", { class: "error", role: "alert" }, view.failure) : null,
+        h(Overview, { feed }),
         isEmpty
             ? h("p", null, "No jobs yet. ", h("a", { href: "#/desk" }, "Ask the Front desk"), " to start one.")
             : null,
@@ -245,6 +300,7 @@ export const BoardPage = ({ feed }: { feed: FeedConnection | null | undefined })
                     key: column.status,
                     status: column.status,
                     jobs: column.jobs,
+                    leadRoleByJob,
                     hasMore: column.status === "done" && view.doneCursor !== undefined,
                     onMore: () => void board.loadMoreDone(),
                 }),

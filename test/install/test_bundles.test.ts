@@ -61,7 +61,7 @@ function shell(command: string, cwd: string): { status: number | null; output: s
 }
 
 function checksumStatus(location: string): number | null {
-    const versions = readdirSync(locationDir(location)).filter((entry) => /^v\d/.test(entry));
+    const versions = readdirSync(locationDir(location)).filter((entry) => /^\d/.test(entry));
     assert.ok(versions.length > 0, `${location} holds no version folder`);
     let status: number | null = 0;
     for (const version of versions) {
@@ -210,7 +210,7 @@ describe("the test bundles", () => {
     test("every location holds a latest file and an install.sh stamped with its version", () => {
         for (const location of LOCATIONS) {
             const latest = readFileSync(join(locationDir(location), "latest"), "utf8").trim();
-            assert.match(latest, /^v\d+\.\d+\.\d+$/, `${location}/latest`);
+            assert.match(latest, /^\d+\.\d+\.\d+$/, `${location}/latest`);
             const script = readFileSync(join(locationDir(location), "install.sh"), "utf8");
             assert.match(script, /^VERSION="\d+\.\d+\.\d+"$/m, `${location}/install.sh`);
         }
@@ -225,7 +225,7 @@ describe("the test bundles", () => {
     });
 
     test("no-checksum holds a bundle with no checksum file", () => {
-        const folder = join(locationDir("no-checksum"), "v0.2.0");
+        const folder = join(locationDir("no-checksum"), "0.2.0");
         assert.ok(existsSync(join(folder, bundleOf("0.2.0"))));
         assert.equal(existsSync(join(folder, `${bundleOf("0.2.0")}.sha256`)), false);
     });
@@ -243,7 +243,7 @@ describe("the failing variants on a 0.1.0 state directory", () => {
             ["fails_before_database", "fails-before-database"],
             ["older_job_schema", "older-job-schema"],
         ] as const) {
-            await extract(join(locationDir(location), "v0.2.0", bundleOf("0.2.0")), join(work, variant));
+            await extract(join(locationDir(location), "0.2.0", bundleOf("0.2.0")), join(work, variant));
         }
         target = await createInstance("state-0-1-0");
         await createDatabaseWith(plainRoot, target);

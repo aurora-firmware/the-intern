@@ -34,6 +34,7 @@ import type { Seat } from "../../src/roles/role_model.ts";
 import { summarizeSeat } from "../../src/service/conversation_entries.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
+import { withoutTime } from "../support/without_time.ts";
 
 type FakeModel = FauxProviderRegistration;
 type ModelId = "model-one" | "model-two";
@@ -166,18 +167,21 @@ describe("createSeatedConversation", () => {
             aborted: false,
             enabledSkills: [...seat.skills],
         });
-        assert.deepEqual(await seatRecordsOf(host, conversationId), [
-            {
-                previous: null,
-                next: {
-                    role: "developer",
-                    model: seat.model,
-                    thinkingLevel: "low",
-                    workspace: seat.workspace,
+        assert.deepEqual(
+            (await seatRecordsOf(host, conversationId)).map((data) => withoutTime(data as object)),
+            [
+                {
+                    previous: null,
+                    next: {
+                        role: "developer",
+                        model: seat.model,
+                        thinkingLevel: "low",
+                        workspace: seat.workspace,
+                    },
+                    actor,
                 },
-                actor,
-            },
-        ]);
+            ],
+        );
     });
 
     it("returns the same conversation and creates nothing when the scope and key repeat", async () => {
@@ -307,7 +311,7 @@ describe("changeSeat", () => {
         });
 
         const records = await seatRecordsOf(host, conversationId);
-        assert.deepEqual(records[1], {
+        assert.deepEqual(withoutTime(records[1] as object), {
             previous: {
                 role: "developer",
                 model: modelName(fake, "model-one"),

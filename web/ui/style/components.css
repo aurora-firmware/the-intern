@@ -82,6 +82,19 @@ main {
     color: var(--color-orange);
 }
 
+/* What needs a team member */
+
+.needs-me {
+    display: flex;
+    gap: 1.5rem;
+    align-items: baseline;
+    margin-bottom: 1rem;
+}
+
+.needs-me .agent-marker {
+    margin: 0;
+}
+
 /* Cards */
 
 .card,
@@ -275,6 +288,22 @@ textarea {
     contain-intrinsic-size: auto 4rem;
 }
 
+/* Entry time and tool call: the time sits by the caption, and the call's summary opens its arguments and result */
+
+.activity-time {
+    margin-inline-start: 0.5rem;
+    color: var(--color-dark-blue);
+    font-size: 0.85em;
+}
+
+.activity-tool-call .activity-tool-summary {
+    cursor: pointer;
+}
+
+.activity-outcome {
+    font-weight: 600;
+}
+
 /* Collapsed output: the first lines show until the team member expands it */
 
 .output-collapsed {
@@ -302,6 +331,19 @@ textarea {
     contain-intrinsic-size: auto 5rem;
 }
 
+.board-card-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 0.75rem;
+    margin: 0.25rem 0 0;
+    font-size: 0.875rem;
+}
+
+.board-card-description {
+    margin: 0.25rem 0 0;
+    overflow-wrap: anywhere;
+}
+
 /* Mail page: the result line and the sign-in and test answers */
 
 .mail-result,
@@ -314,4 +356,33 @@ textarea {
 .mail-notice,
 .mail-create {
     margin-bottom: 1rem;
+}
+
+/* Board: the overview of the work above the columns */
+
+.overview {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 1rem;
+    align-items: start;
+    margin-bottom: 1rem;
+}
+
+.overview h2,
+.overview h3 {
+    margin: 0 0 0.5rem;
+}
+
+.overview-counts,
+.overview-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.overview-list li {
+    overflow-wrap: anywhere;
 }

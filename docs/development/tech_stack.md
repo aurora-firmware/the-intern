@@ -134,7 +134,7 @@ with, the sources as they are and the production `node_modules`, with a `bin/bob
 development, so there is still no build step.
 
 **How is a release triggered, built and published?**
-A tag `vX.Y.Z` pushed on a commit of `main` runs the release workflow (`.github/workflows/deploy.yml`) on the
+A tag `X.Y.Z` pushed on a commit of `main` runs the release workflow (`.github/workflows/deploy.yml`) on the
 self-hosted runner. It checks the tag against `package.json`'s version and `main`, runs the same checks as a change,
 builds both bundles on Linux with `release/build_bundle.ts` and GNU `tar`, and publishes them, their `.sha256` files
 and `install.sh` with the GitHub CLI (`gh release create`). Only the publishing job has `contents: write`.
@@ -207,7 +207,16 @@ License.
 `web/**`. There is no `web:build` script and no CI build step.
 
 **How do tabs share the browser's connections?**
-One module `SharedWorker` holds at most two feed streams per browser profile (ADR-007).
+One module `SharedWorker` holds at most two feed streams per browser profile (ADR-007). It also keeps the instance
+view every page shows: the Blocked count, whether an agent is running and each job's lead role (ADR-007 decision 11).
+
+**How are times shown?** With the browser's built-in `Intl.DateTimeFormat` in its local time zone, from one module,
+`web/ui/model/time_text.ts`. No date library is added (S-006 REQ-005, CR-003).
+
+**How is the pages' usability reviewed?** By a skill for the team's coding agents, kept at
+`docs/development/skills/usability-review/` and linked into `.claude/skills/` by `mise run setup:dev-skills`, with its
+code in `test/usability/` reusing the browser test support (S-006 REQ-026, CR-003). No new tool or package is added.
+[architecture.md](architecture.md), "Usability review", has the design.
 
 ## Schedules
 

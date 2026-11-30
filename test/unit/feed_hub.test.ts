@@ -4,7 +4,9 @@
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import type { WorkerMessage } from "../../web/ui/feed_hub.ts";
+import type { Client } from "../../src/client/client.ts";
+import { createFeedHub, type TabPort, type WorkerMessage } from "../../web/ui/feed_hub.ts";
+import type { InstanceView } from "../../web/ui/model/instance_view.ts";
 import { connections, delta, flush, type Step, setup, snapshot } from "../support/fake_feed_hub.ts";
 
 describe("createFeedHub streams", () => {
@@ -33,7 +35,7 @@ describe("createFeedHub streams", () => {
         conversationFeeds[0]?.send(delta("c-2"));
         await flush();
         assert.deepEqual(
-            a.messages.filter((message) => message.type !== "connection"),
+            a.messages.filter((message) => message.type !== "connection" && message.type !== "instance-view"),
             [
                 { type: "instance-snapshot", snapshot: { jobs: [] } },
                 { type: "conversation-snapshot", conversationId: "c-1", snapshot: { id: "c-1" } },
@@ -290,5 +292,172 @@ describe("createFeedHub leaving tabs", () => {
         conversationFeeds[0]?.send(delta("c-1"));
         await flush();
         assert.equal(a.messages.length, 1);
+    });
+});
+
+const GATHER_MS = 100;
+const seat = (role: string) => ({ role, model: null, workspace: "/w" });
+const snapshotOfJobs = (jobs: { number: string; status: string }[], conversations: unknown[] = []) => ({
+    snapshot: { conversations, admission: { capacity: 2, active: [], waiting: [] }, jobs },
+});
+
+/** A hub over an instance feed the test fills, `conversations.get` answers the test releases, and a gather timer it fires. */
+function instanceViewSetup() {
+    const queue: unknown[] = [];
+    let wake = () => {};
+    const gets: { conversationId: string; answer(listing: unknown): void }[] = [];
+    const timers: (() => void)[] = [];
+    const client = {
+        invoke: (name: string, input: { conversationId: string }) => {
+            assert.equal(name, "conversations.get");
+            return new Promise((resolve) => gets.push({ conversationId: input.conversationId, answer: resolve }));
+        },
+        subscribe: () =>
+            (async function* () {
+                for (;;) {
+                    if (queue.length === 0) await new Promise<void>((resolve) => (wake = resolve));
+                    yield queue.shift();
+                }
+            })(),
+    } as unknown as Client;
+    const hub = createFeedHub({
+        client,
+        setTimer: (run, delayMs) => {
+            const timer = delayMs === GATHER_MS ? run : () => {};
+            timers.push(timer);
+            return () => {};
+        },
+    });
+    const tab = () => {
+        const messages: WorkerMessage[] = [];
+        const port: TabPort = { postMessage: (message) => messages.push(message) };
+        return {
+            send: (message: Parameters<typeof hub.receive>[1]) => hub.receive(port, message),
+            views: () => messages.flatMap((message) => (message.type === "instance-view" ? [message.view] : [])),
+        };
+    };
+    return {
+        tab,
+        gets,
+        send: async (item: unknown) => {
+            queue.push(item);
+            wake();
+            await flush();
+        },
+        /** Fires the gather timers set since the last call. */
+        gather: async () => {
+            for (const timer of timers.splice(0)) timer();
+            await flush();
+        },
+    };
+}
+
+describe("createFeedHub instance view", () => {
+    it("sends_the_first_view_to_a_waiting_tab_without_waiting_for_the_gather_interval", async () => {
+        const { tab, send } = instanceViewSetup();
+        const waiting = tab();
+        waiting.send({ type: "instance" });
+        await send(snapshotOfJobs([{ number: "A1", status: "blocked" }]));
+        assert.deepEqual(waiting.views(), [{ blockedJobs: ["A1"], agentRunning: false, leadRoleByJob: {} }]);
+    });
+
+    it("sends_a_tab_that_asks_after_the_snapshot_the_whole_view_at_once", async () => {
+        const { tab, send, gather } = instanceViewSetup();
+        const first = tab();
+        first.send({ type: "instance" });
+        await send(snapshotOfJobs([{ number: "A1", status: "blocked" }]));
+        await gather();
+        const second = tab();
+        second.send({ type: "instance" });
+        const expected: InstanceView = { blockedJobs: ["A1"], agentRunning: false, leadRoleByJob: {} };
+        assert.deepEqual(second.views(), [expected]);
+    });
+
+    it("sends_nothing_to_a_tab_that_did_not_ask_for_instance_events", async () => {
+        const { tab, send, gather } = instanceViewSetup();
+        const asking = tab();
+        const other = tab();
+        asking.send({ type: "instance" });
+        other.send({ type: "follow", conversationIds: [] });
+        await send(snapshotOfJobs([{ number: "A1", status: "blocked" }]));
+        await gather();
+        assert.equal(asking.views().length, 1);
+        assert.deepEqual(other.views(), []);
+    });
+
+    it("sends_the_changes_gathered_in_one_interval_as_one_message_with_the_latest_view", async () => {
+        const { tab, send, gather } = instanceViewSetup();
+        const a = tab();
+        a.send({ type: "instance" });
+        await send(snapshotOfJobs([]));
+        await gather();
+        await send({ delta: { type: "job_status_changed", number: "A1", old: "to_do", new: "blocked" } });
+        await send({ delta: { type: "job_status_changed", number: "B2", old: "to_do", new: "blocked" } });
+        await send({ delta: { type: "run_started", conversationId: "c-1" } });
+        assert.equal(a.views().length, 1);
+        await gather();
+        assert.equal(a.views().length, 2);
+        assert.deepEqual(a.views()[1], { blockedJobs: ["A1", "B2"], agentRunning: true, leadRoleByJob: {} });
+    });
+
+    it("sends_nothing_for_a_delta_that_changes_nothing_in_the_view", async () => {
+        const { tab, send, gather } = instanceViewSetup();
+        const a = tab();
+        a.send({ type: "instance" });
+        await send(snapshotOfJobs([]));
+        await gather();
+        await send({ delta: { type: "settings_changed", section: "roles" } });
+        await gather();
+        assert.equal(a.views().length, 1);
+    });
+
+    it("replaces_the_view_with_a_new_snapshot", async () => {
+        const { tab, send, gather } = instanceViewSetup();
+        const a = tab();
+        a.send({ type: "instance" });
+        await send(snapshotOfJobs([{ number: "A1", status: "blocked" }]));
+        await gather();
+        await send({ delta: { type: "run_started", conversationId: "c-1" } });
+        await send(snapshotOfJobs([{ number: "B2", status: "blocked" }]));
+        await gather();
+        assert.deepEqual(a.views().at(-1), { blockedJobs: ["B2"], agentRunning: false, leadRoleByJob: {} });
+    });
+
+    it("reads_conversations_get_for_a_created_conversation_and_applies_the_deltas_that_came_meanwhile_after_it", async () => {
+        const { tab, send, gather, gets } = instanceViewSetup();
+        const a = tab();
+        a.send({ type: "instance" });
+        await send(snapshotOfJobs([]));
+        await gather();
+        await send({ delta: { type: "conversation_created", conversationId: "c-9" } });
+        await send({ delta: { type: "seat_changed", conversationId: "c-9", seat: seat("reviewer") } });
+        await send({ delta: { type: "job_status_changed", number: "A1", old: "to_do", new: "blocked" } });
+        assert.deepEqual(
+            gets.map((get) => get.conversationId),
+            ["c-9"],
+        );
+        await gather();
+        assert.equal(a.views().length, 1);
+        gets[0]?.answer({ id: "c-9", jobId: "j-9", isLead: true, seat: seat("architect") });
+        await flush();
+        await gather();
+        assert.deepEqual(a.views().at(-1), {
+            blockedJobs: ["A1"],
+            agentRunning: false,
+            leadRoleByJob: { "j-9": "reviewer" },
+        });
+    });
+
+    it("drops_a_created_conversation_read_that_a_new_snapshot_overtook", async () => {
+        const { tab, send, gather, gets } = instanceViewSetup();
+        const a = tab();
+        a.send({ type: "instance" });
+        await send(snapshotOfJobs([]));
+        await send({ delta: { type: "conversation_created", conversationId: "c-9" } });
+        await send(snapshotOfJobs([{ number: "B2", status: "blocked" }]));
+        gets[0]?.answer({ id: "c-9", jobId: "j-9", isLead: true, seat: seat("architect") });
+        await flush();
+        await gather();
+        assert.deepEqual(a.views().at(-1), { blockedJobs: ["B2"], agentRunning: false, leadRoleByJob: {} });
     });
 });

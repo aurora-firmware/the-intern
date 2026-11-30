@@ -6,12 +6,14 @@ import { randomUUID } from "node:crypto";
 import type { HostDatabase, HostSqlExecutor, HostSqlValue } from "../host/harness_host.ts";
 import { bindMailStore, type MailStoreFunctions } from "../mail/mail_store.ts";
 import {
+    changeKindOf,
     checkAction,
     checkEdit,
     type EditableField,
     formatNumber,
     type JobAction,
     type JobAuthor,
+    type JobChange as JobChangeRecord,
     type JobOrigin,
     type JobStatus,
     type Letter,
@@ -39,7 +41,7 @@ export type ActionInput = ModelActionInput & {
     mailNotSent?: boolean;
 };
 
-export const JOB_SCHEMA_VERSION = 6;
+export const JOB_SCHEMA_VERSION = 7;
 
 const DEFAULT_LIST_LIMIT = 50;
 const MAX_LIST_LIMIT = 500;
@@ -184,6 +186,10 @@ export type JobStore = {
     getJob(ref: string): Promise<Job>;
     jobByKey(key: string): Promise<Job | undefined>;
     listJobs(filter: JobListFilter): Promise<{ jobs: Job[]; cursor?: string }>;
+    /** The number of jobs in each status, 0 for a status no job has (S-004 REQ-024). */
+    countJobs(): Promise<Record<JobStatus, number>>;
+    /** The changes across jobs, newest first, equal times newest written first (S-004 REQ-024). */
+    listChanges(page: EntryPage): Promise<{ changes: JobChangeRecord[]; cursor?: string }>;
     leadStartOf(ref: string): Promise<unknown>;
     /** The lead's newest transcript entry ID recorded by the job's block, or null (S-004 REQ-018 rule 3). */
     blockedAfterEntryOf(ref: string): Promise<string | null>;
@@ -367,6 +373,33 @@ export const JOB_MIGRATIONS: readonly string[] = [
     ALTER TABLE intern_jobs ADD COLUMN mail_message TEXT;
     ALTER TABLE intern_jobs ADD COLUMN request_mark TEXT;
     CREATE INDEX intern_jobs_by_mail_account ON intern_jobs (mail_account);
+    `,
+    `
+    CREATE TABLE intern_job_changes (
+        seq INTEGER PRIMARY KEY,
+        job TEXT NOT NULL REFERENCES intern_jobs (id),
+        at TEXT NOT NULL,
+        kind TEXT NOT NULL
+    );
+    CREATE INDEX intern_job_changes_by_at ON intern_job_changes (at, seq);
+    INSERT INTO intern_job_changes (job, at, kind)
+        SELECT job, at, kind FROM (
+            SELECT j.id AS job, j.created_at AS at, 'created' AS kind, 0 AS source, j.rowid AS source_rowid
+                FROM intern_jobs j
+            UNION ALL
+            SELECT h.job, h.at,
+                CASE
+                    WHEN json_extract(h.new_value, '$') = 'blocked' AND json_extract(h.old_value, '$') != 'blocked'
+                        THEN 'blocked'
+                    WHEN json_extract(h.old_value, '$') = 'blocked' AND json_extract(h.new_value, '$') = 'in_progress'
+                        THEN 'answered'
+                    WHEN json_extract(h.new_value, '$') = 'done' AND json_extract(h.old_value, '$') != 'done'
+                        THEN j.resolution_kind
+                END,
+                1, h.rowid
+                FROM intern_history h JOIN intern_jobs j ON j.id = h.job
+                WHERE h.field = 'status'
+        ) WHERE kind IS NOT NULL ORDER BY at, source, source_rowid;
     `,
 ];
 
@@ -568,6 +601,72 @@ async function listJobsIn(executor: HostSqlExecutor, filter: JobListFilter): Pro
     return { jobs };
 }
 
+type ChangesCursor = { at: string; seq: number };
+
+function decodeChangesCursor(text: string): ChangesCursor {
+    try {
+        const value = JSON.parse(Buffer.from(text, "base64url").toString("utf8")) as Partial<ChangesCursor>;
+        if (typeof value.at === "string" && Number.isInteger(value.seq)) return value as ChangesCursor;
+    } catch {
+        // Falls through to the error below.
+    }
+    throw new RangeError("cursor is not one this job store returned");
+}
+
+async function listChangesIn(
+    executor: HostSqlExecutor,
+    page: EntryPage,
+): Promise<{ changes: JobChangeRecord[]; cursor?: string }> {
+    const limit = checkLimit(page.limit);
+    const after = page.cursor === undefined ? undefined : decodeChangesCursor(page.cursor);
+    const rows = await executor.all<{
+        seq: number;
+        at: string;
+        kind: JobChangeRecord["kind"];
+        letter: Letter;
+        n: number;
+        title: string;
+    }>(
+        `SELECT c.seq AS seq, c.at AS at, c.kind AS kind, j.letter AS letter, j.n AS n, j.title AS title
+         FROM intern_job_changes c JOIN intern_jobs j ON j.id = c.job
+         ${after === undefined ? "" : "WHERE c.at < ? OR (c.at = ? AND c.seq < ?)"}
+         ORDER BY c.at DESC, c.seq DESC LIMIT ?`,
+        ...(after === undefined ? [] : [after.at, after.at, after.seq]),
+        limit + 1,
+    );
+    const shown = rows.slice(0, limit);
+    const changes = shown.map((row) => ({
+        at: row.at,
+        kind: row.kind,
+        number: formatNumber(row.letter, row.n),
+        title: row.title,
+    }));
+    const last = shown[shown.length - 1];
+    if (rows.length > limit && last) {
+        const cursor: ChangesCursor = { at: last.at, seq: last.seq };
+        return { changes, cursor: Buffer.from(JSON.stringify(cursor)).toString("base64url") };
+    }
+    return { changes };
+}
+
+async function countJobsIn(executor: HostSqlExecutor): Promise<Record<JobStatus, number>> {
+    const counts: Record<JobStatus, number> = { to_do: 0, in_progress: 0, blocked: 0, done: 0 };
+    const rows = await executor.all<{ status: JobStatus; total: number }>(
+        "SELECT status, COUNT(*) AS total FROM intern_jobs GROUP BY status",
+    );
+    for (const row of rows) counts[row.status] = row.total;
+    return counts;
+}
+
+async function writeChange(
+    tx: HostSqlExecutor,
+    jobId: string,
+    at: string,
+    kind: JobChangeRecord["kind"],
+): Promise<void> {
+    await tx.run("INSERT INTO intern_job_changes (job, at, kind) VALUES (?, ?, ?)", jobId, at, kind);
+}
+
 const NEXT_NUMBER_SQL =
     "INSERT INTO intern_counters (letter, last_value) VALUES (?, 1) " +
     "ON CONFLICT (letter) DO UPDATE SET last_value = last_value + 1";
@@ -624,6 +723,7 @@ async function insertIn(tx: HostSqlExecutor, input: NewJob): Promise<Inserted> {
         input.email?.savedId ?? null,
         input.email === undefined ? null : NO_REQUEST_MARK,
     );
+    await writeChange(tx, id, now, "created");
     if (input.email?.messageId !== undefined) {
         await mailTxOf(tx).addThread({ messageId: input.email.messageId, job: id, direction: "in" });
     }
@@ -923,6 +1023,8 @@ async function applyActionIn(
     }
     await writeOwedMail(tx, row, input, author);
     const kind = ACTION_RESOLUTIONS[action];
+    const changeKind = changeKindOf(row.status, check.to, kind);
+    if (changeKind !== undefined) await writeChange(tx, row.id, at, changeKind);
     let change: JobChange;
     if (kind === undefined) {
         change = { type: "status_changed", number, old: row.status, new: check.to };
@@ -997,6 +1099,8 @@ export function createJobStore(db: HostDatabase, options: JobStoreOptions = {}):
             return toJob(db, await findRow(db, ref));
         },
         listJobs: (filter) => listJobsIn(db, filter),
+        countJobs: () => countJobsIn(db),
+        listChanges: (page) => listChangesIn(db, page),
         async leadStartOf(ref) {
             const { id } = await findRow(db, ref);
             const row = await db.get<{ lead_start: string }>("SELECT lead_start FROM intern_jobs WHERE id = ?", id);

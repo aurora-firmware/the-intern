@@ -37,7 +37,7 @@ function sha(bytes: Buffer): string {
 }
 
 function publish(releases: string, version: string, bundle: Buffer, checksum: string | null): void {
-    const dir = join(releases, `v${version}`);
+    const dir = join(releases, `${version}`);
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, assetName(version)), bundle);
     if (checksum !== null)
@@ -81,14 +81,14 @@ describe("release source", () => {
             const source = releaseSource({});
             assert.equal(
                 source.assetUrl("1.2.3", "a.tar.gz"),
-                "https://github.com/aurora-firmware/the-intern/releases/download/v1.2.3/a.tar.gz",
+                "https://github.com/aurora-firmware/the-intern/releases/download/1.2.3/a.tar.gz",
             );
             assert.equal(source.latestUrl, "https://github.com/aurora-firmware/the-intern/releases/latest");
         });
 
         it("uses the override folder and its latest file with BOB_RELEASE_URL", () => {
             const source = releaseSource({ BOB_RELEASE_URL: "http://127.0.0.1:9/rel/" });
-            assert.equal(source.assetUrl("1.2.3", "a.tar.gz"), "http://127.0.0.1:9/rel/v1.2.3/a.tar.gz");
+            assert.equal(source.assetUrl("1.2.3", "a.tar.gz"), "http://127.0.0.1:9/rel/1.2.3/a.tar.gz");
             assert.equal(source.latestUrl, "http://127.0.0.1:9/rel/latest");
         });
 
@@ -104,7 +104,7 @@ describe("release source", () => {
         it("returns the version in the latest file and places versions/X.Y.Z with bin/bob", async () => {
             const bundle = packBundle(dir, "1.4.0");
             publish(releases, "1.4.0", bundle, sha(bundle));
-            writeFileSync(join(releases, "latest"), "v1.4.0\n");
+            writeFileSync(join(releases, "latest"), "1.4.0\n");
             const source = releaseSource({ BOB_RELEASE_URL: releases });
 
             const version = await latestVersion(source);
@@ -119,7 +119,7 @@ describe("release source", () => {
         it("reads a file: URL the same way", async () => {
             const bundle = packBundle(dir, "1.4.0");
             publish(releases, "1.4.0", bundle, sha(bundle));
-            writeFileSync(join(releases, "latest"), "v1.4.0\n");
+            writeFileSync(join(releases, "latest"), "1.4.0\n");
             const source = releaseSource({ BOB_RELEASE_URL: pathToFileURL(releases).href });
 
             await fetchBundle(source, layout, await latestVersion(source), PLATFORM);
@@ -239,9 +239,9 @@ describe("release source", () => {
 
         it("downloads the same assets over HTTP", async () => {
             const bundle = packBundle(dir, "2.0.0");
-            serve("/rel/latest", "v2.0.0\n");
-            serve(`/rel/v2.0.0/${assetName("2.0.0")}`, bundle);
-            serve(`/rel/v2.0.0/${assetName("2.0.0")}.sha256`, `${sha(bundle)}  ${assetName("2.0.0")}\n`);
+            serve("/rel/latest", "2.0.0\n");
+            serve(`/rel/2.0.0/${assetName("2.0.0")}`, bundle);
+            serve(`/rel/2.0.0/${assetName("2.0.0")}.sha256`, `${sha(bundle)}  ${assetName("2.0.0")}\n`);
             const source = releaseSource({ BOB_RELEASE_URL: `${base}/rel` });
 
             const version = await latestVersion(source);
@@ -254,8 +254,8 @@ describe("release source", () => {
 
         it("refuses naming the reason when the download stops halfway and changes nothing", async () => {
             const bundle = packBundle(dir, "2.0.0");
-            serve(`/rel/v2.0.0/${assetName("2.0.0")}.sha256`, `${sha(bundle)}  ${assetName("2.0.0")}\n`);
-            routes.set(`/rel/v2.0.0/${assetName("2.0.0")}`, (response) => {
+            serve(`/rel/2.0.0/${assetName("2.0.0")}.sha256`, `${sha(bundle)}  ${assetName("2.0.0")}\n`);
+            routes.set(`/rel/2.0.0/${assetName("2.0.0")}`, (response) => {
                 response.writeHead(200, { "content-length": String(bundle.length) });
                 response.write(bundle.subarray(0, Math.floor(bundle.length / 2)), () => response.destroy());
             });
@@ -279,7 +279,7 @@ describe("release source", () => {
 
         it("reads the latest version from the tag a redirect names", async () => {
             routes.set("/releases/latest", (response) => {
-                response.writeHead(302, { location: `${base}/releases/tag/v3.1.4` }).end();
+                response.writeHead(302, { location: `${base}/releases/tag/3.1.4` }).end();
             });
             const source: ReleaseSource = {
                 assetUrl: () => "",

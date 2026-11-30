@@ -13,31 +13,30 @@ const PACKAGE_VERSION = (
 const SCRIPT = new URL("../../release/check_release.ts", import.meta.url).pathname;
 
 describe("release check of the tag", () => {
-    it("accepts the tag that is v plus the package version on main", () => {
-        const result = checkReleaseTag({ tag: "v0.1.0", packageVersion: "0.1.0", isOnMain: true });
+    it("accepts the tag that is the package version on main", () => {
+        const result = checkReleaseTag({ tag: "0.1.0", packageVersion: "0.1.0", isOnMain: true });
         assert.deepEqual(result, { ok: true, version: "0.1.0", isPrerelease: false });
     });
 
     it("marks a tag with the same pre-release part as a pre-release", () => {
-        const result = checkReleaseTag({ tag: "v0.1.0-rc.1", packageVersion: "0.1.0-rc.1", isOnMain: true });
+        const result = checkReleaseTag({ tag: "0.1.0-rc.1", packageVersion: "0.1.0-rc.1", isOnMain: true });
         assert.deepEqual(result, { ok: true, version: "0.1.0-rc.1", isPrerelease: true });
     });
 
     it("refuses a tag whose version differs, naming both versions", () => {
-        const result = checkReleaseTag({ tag: "v0.2.0", packageVersion: "0.1.0", isOnMain: true });
+        const result = checkReleaseTag({ tag: "0.2.0", packageVersion: "0.1.0", isOnMain: true });
         assert.equal(result.ok, false);
-        assert.ok(!result.ok && result.reason.includes("v0.2.0") && result.reason.includes("0.1.0"), "names both");
+        assert.ok(!result.ok && result.reason.includes("0.2.0") && result.reason.includes("0.1.0"), "names both");
+    });
+
+    it("refuses a tag with a leading v", () => {
+        const result = checkReleaseTag({ tag: "v0.1.0", packageVersion: "0.1.0", isOnMain: true });
+        assert.equal(result.ok, false);
     });
 
     it("refuses a tag whose pre-release part differs", () => {
-        const result = checkReleaseTag({ tag: "v0.1.0-rc.2", packageVersion: "0.1.0-rc.1", isOnMain: true });
+        const result = checkReleaseTag({ tag: "0.1.0-rc.2", packageVersion: "0.1.0-rc.1", isOnMain: true });
         assert.equal(result.ok, false);
-    });
-
-    it("refuses a tag without the v", () => {
-        const result = checkReleaseTag({ tag: "0.1.0", packageVersion: "0.1.0", isOnMain: true });
-        assert.equal(result.ok, false);
-        assert.ok(!result.ok && result.reason.includes("0.1.0"));
     });
 
     it("refuses a tag that is not a version, naming the tag and the package version", () => {
@@ -47,7 +46,7 @@ describe("release check of the tag", () => {
     });
 
     it("refuses a tagged commit that is not on main", () => {
-        const result = checkReleaseTag({ tag: "v0.1.0", packageVersion: "0.1.0", isOnMain: false });
+        const result = checkReleaseTag({ tag: "0.1.0", packageVersion: "0.1.0", isOnMain: false });
         assert.equal(result.ok, false);
         assert.ok(!result.ok && result.reason.includes("main"));
     });
@@ -63,7 +62,7 @@ describe("release check of the tag", () => {
         const root = mkdtempSync(join(tmpdir(), "check-release-"));
         after(() => rmSync(root, { recursive: true, force: true }));
 
-        function runScript(cwd: string, tag = `v${PACKAGE_VERSION}`) {
+        function runScript(cwd: string, tag = PACKAGE_VERSION) {
             return spawnSync(process.execPath, [SCRIPT, tag], {
                 cwd,
                 encoding: "utf8",

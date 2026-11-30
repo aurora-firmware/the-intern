@@ -6,6 +6,20 @@ export type JobAction = "start" | "block" | "resume" | "complete" | "cancel";
 export type Letter = "C" | "W" | "E" | "S" | "A";
 export type Resolution = { kind: "completed" | "cancelled"; justification: string };
 
+export type JobChangeKind = "created" | "blocked" | "answered" | "completed" | "cancelled";
+export type JobChange = { at: string; kind: JobChangeKind; number: string; title: string };
+
+export const changeKindOf = (
+    old: JobStatus,
+    next: JobStatus,
+    resolution?: Resolution["kind"],
+): JobChangeKind | undefined => {
+    if (next === "blocked" && old !== "blocked") return "blocked";
+    if (old === "blocked" && next === "in_progress") return "answered";
+    if (next === "done" && old !== "done") return resolution;
+    return undefined;
+};
+
 export type ObservedDetails = {
     remoteAddress?: string;
     remotePort?: number;

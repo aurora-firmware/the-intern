@@ -84,7 +84,7 @@ gives every seat with no model pi agent's default by an ordinary seat write when
    closed-mark commit clears it too. The input stays in the transcript, as an aborted run's input does.
 8. **The no-model notice** is the display-only entry `intern.notice` with data `{ notice: "no_default_model", text }`.
    It carries no model message, so it is not part of the model's context. It is appended in the fact's commit and stays
-   in the transcript.
+   in the transcript. Its data also carries `at`, the time the host wrote it (ADR-015, amended 2026-11-28).
 
 ## Consequences
 

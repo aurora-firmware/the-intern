@@ -13,9 +13,14 @@ export type BoardJob = {
     description?: string;
     definitionOfDone?: string;
     blockedReason?: string;
+    /** When `jobs.list` last saw the job change. */
+    updatedAt?: string;
 };
 
-export type BoardColumn = { status: BoardStatus; jobs: BoardJob[] };
+/** A job as a card shows it: with its last change and the start of its description. */
+export type BoardCard = BoardJob & { lastChange: string; descriptionStart: string };
+
+export type BoardColumn = { status: BoardStatus; jobs: BoardCard[] };
 
 /** The four columns, in the order the Board shows them. */
 export type BoardState = BoardColumn[];
@@ -35,22 +40,40 @@ export type JobDelta =
     | { type: "job_done"; number: string; resolution: BoardResolution }
     | { type: "job_related_changed"; numbers: [string, string] };
 
+/** The deltas the Board applies: the job deltas, and a worklog entry, which leaves the cards as they are. */
+export type BoardDelta = JobDelta | { type: "job_worklog_added"; number: string };
+
 const COLUMN_ORDER: readonly BoardStatus[] = ["to_do", "in_progress", "blocked", "done"];
 
 const BLOCKED_TEXT_LIMIT = 120;
 
-/** Sorts jobs into the four columns, keeping the order they came in. */
-export const boardColumns = (jobs: readonly BoardJob[]): BoardState =>
-    COLUMN_ORDER.map((status) => ({ status, jobs: jobs.filter((entry) => entry.status === status) }));
+const DESCRIPTION_START_LIMIT = 120;
 
-const findJob = (state: BoardState, number: string): BoardJob | undefined =>
+/** The first line of a description, cut to about 120 characters. */
+const descriptionStartOf = (description: string | undefined): string =>
+    (description ?? "").split("\n", 1)[0]?.slice(0, DESCRIPTION_START_LIMIT) ?? "";
+
+/** A card for a job; a job without a stored time takes `fallbackTime`. */
+const toCard = (job: BoardJob, fallbackTime: string): BoardCard => ({
+    ...job,
+    lastChange: job.updatedAt ?? fallbackTime,
+    descriptionStart: descriptionStartOf(job.description),
+});
+
+/** Sorts jobs into the four columns, keeping the order they came in. */
+export const boardColumns = (jobs: readonly BoardJob[]): BoardState => {
+    const cards = jobs.map((entry) => toCard(entry, ""));
+    return COLUMN_ORDER.map((status) => ({ status, jobs: cards.filter((entry) => entry.status === status) }));
+};
+
+const findJob = (state: BoardState, number: string): BoardCard | undefined =>
     state.flatMap((column) => column.jobs).find((entry) => entry.number === number);
 
 const withoutJob = (state: BoardState, number: string): BoardState =>
     state.map((column) => ({ status: column.status, jobs: column.jobs.filter((entry) => entry.number !== number) }));
 
 /** Puts a job in the column of its status: the front of Done, the end of any other. */
-const placeJob = (state: BoardState, placed: BoardJob): BoardState =>
+const placeJob = (state: BoardState, placed: BoardCard): BoardState =>
     state.map((column) => {
         if (column.status !== placed.status) {
             return column;
@@ -61,7 +84,7 @@ const placeJob = (state: BoardState, placed: BoardJob): BoardState =>
         };
     });
 
-const moveJob = (state: BoardState, number: string, change: Partial<BoardJob>): BoardState => {
+const moveJob = (state: BoardState, number: string, change: Partial<BoardCard>): BoardState => {
     const held = findJob(state, number);
     if (held === undefined) {
         return state;
@@ -70,29 +93,39 @@ const moveJob = (state: BoardState, number: string, change: Partial<BoardJob>): 
     return placeJob(withoutJob(state, number), { ...rest, ...change });
 };
 
-const changeJob = (state: BoardState, number: string, change: Partial<BoardJob>): BoardState =>
+const changeJob = (state: BoardState, number: string, change: Partial<BoardCard>): BoardState =>
     state.map((column) => ({
         status: column.status,
         jobs: column.jobs.map((entry) => (entry.number === number ? { ...entry, ...change } : entry)),
     }));
 
-/** Applies one instance feed delta. A job the board doesn't hold is ignored, and nothing is read. */
-export const applyJobDelta = (state: BoardState, delta: JobDelta): BoardState => {
+/**
+ * Applies one instance feed delta at the time `at`, which the caller reads: a delta carries no time, so the card's last
+ * change becomes `at` until the next read. A job the board doesn't hold is ignored.
+ */
+export const applyJobDelta = (state: BoardState, delta: BoardDelta, at: string): BoardState => {
     switch (delta.type) {
         case "job_created":
-            return findJob(state, delta.job.number) === undefined ? placeJob(state, delta.job) : state;
-        case "job_changed":
-            return changeJob(state, delta.number, delta.fields);
+            return findJob(state, delta.job.number) === undefined ? placeJob(state, toCard(delta.job, at)) : state;
+        case "job_changed": {
+            const start =
+                delta.fields.description === undefined
+                    ? {}
+                    : { descriptionStart: descriptionStartOf(delta.fields.description) };
+            return changeJob(state, delta.number, { ...delta.fields, ...start, lastChange: at });
+        }
         case "job_status_changed": {
             const reason =
                 delta.new === "blocked" && delta.blockedReason !== undefined
                     ? { blockedReason: delta.blockedReason }
                     : {};
-            return moveJob(state, delta.number, { status: delta.new, ...reason });
+            return moveJob(state, delta.number, { status: delta.new, ...reason, lastChange: at });
         }
         case "job_done":
-            return moveJob(state, delta.number, { status: "done" });
+            return moveJob(state, delta.number, { status: "done", lastChange: at });
         case "job_related_changed":
+            return delta.numbers.reduce((next, number) => changeJob(next, number, { lastChange: at }), state);
+        case "job_worklog_added":
             return state;
     }
 };
@@ -104,11 +137,11 @@ export const addDoneJobs = (state: BoardState, older: readonly BoardJob[]): Boar
             return column;
         }
         const held = new Set(column.jobs.map((entry) => entry.number));
-        const added: BoardJob[] = [];
+        const added: BoardCard[] = [];
         for (const entry of older) {
             if (!held.has(entry.number)) {
                 held.add(entry.number);
-                added.push({ ...entry, status: "done" });
+                added.push(toCard({ ...entry, status: "done" }, ""));
             }
         }
         return { status: column.status, jobs: [...column.jobs, ...added] };

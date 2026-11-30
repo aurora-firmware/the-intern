@@ -8,6 +8,7 @@ import {
     ConversationBusy,
     InboxDoc,
     type InputEntry,
+    ResetEntry,
     type Submission,
     type SubmissionId,
     type SubmissionRecord,
@@ -252,7 +253,13 @@ export async function abortConversation(host: HarnessHost, conversationId: strin
 
 export async function resetConversation(host: HarnessHost, conversationId: string, note?: string): Promise<void> {
     const conversation = await requireConversation(host, conversationId);
-    await inOpenConversation(host, conversationId, () => conversation.reset(note, context));
+    // A reset with a note takes its time from the note's message. A plain reset is the write `Conversation.reset`
+    // submits, with the time in its data (ADR-015 decision 3).
+    await inOpenConversation(host, conversationId, async () => {
+        if (note !== undefined) return conversation.reset(note, context);
+        const entry = { kind: ResetEntry.kind, head: "self" as const, data: { at: Date.now() } };
+        await conversation.submit({ type: "write", entry }, context);
+    });
 }
 
 export async function compactConversation(

@@ -17,6 +17,7 @@ import { DEFAULT_LEAD_ROLE } from "../../src/roles/shipped_roles.ts";
 import type { Caller } from "../../src/service/operations.ts";
 import { createHermeticEnv, type HermeticEnv } from "./hermetic_env.ts";
 import { scaled } from "./time_scale.ts";
+import { withoutTime } from "./without_time.ts";
 
 export const WAIT_MS = scaled(20_000);
 export const POLL_MS = 10;
@@ -187,7 +188,9 @@ export async function start(scripts: Record<string, Step[]>, options: StartOptio
         steersOf: async (leadId: string) =>
             (await ctx.host.readEntries(leadId, { limit: 200 })).entries
                 .filter((entry) => entry.kind === STEER_RECORD_KIND)
-                .map((entry) => entry.data as { actor: unknown; mode: string; content: string }),
+                .map((entry) =>
+                    withoutTime(entry.data as { actor: unknown; mode: string; content: string; at?: number }),
+                ),
         statusChanges: async (jobId: string) =>
             (await ctx.jobStore.listHistory(jobId, { limit: 100 })).entries.filter((e) => e.field === "status"),
         /**

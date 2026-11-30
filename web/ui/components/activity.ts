@@ -19,15 +19,17 @@ import {
     mergeEntries,
     seatRole,
     skillChangeWords,
+    toolOutcome,
 } from "../model/activity.ts";
+import { timeText } from "../model/time_text.ts";
 
 /** What a conversation's feed state says: whether a run is going on, and the answer being written. */
 export type FeedState = { busy: boolean; live: unknown };
 /** What to draw in a conversation's section besides its entries; the Job page passes it, the Front desk doesn't. */
 export type Controls = (conversationId: string, state: FeedState) => ComponentChild;
 
-type Part = { type?: string; text?: string; name?: string; arguments?: unknown };
-type Message = { content?: unknown; toolName?: string; isError?: boolean };
+type Part = { type?: string; text?: string; id?: string; name?: string; arguments?: unknown };
+type Message = { content?: unknown; toolName?: string; toolCallId?: string; isError?: boolean };
 type Delta = {
     type: string;
     conversationId?: string;
@@ -97,15 +99,68 @@ const Output = ({ text }: { text: string }) => {
     ];
 };
 
-type Box = { kind: string; label: ComponentChild; body: ComponentChild[] };
+type Box = { kind: string; label: ComponentChild; body: ComponentChild[]; at?: number };
 
-const toolCall = (part: Part) =>
-    h(
-        "div",
-        { class: "activity-tool-call" },
-        h("span", { class: "caption" }, "Tool call"),
-        h(Output, { text: `${part.name ?? "tool"} ${JSON.stringify(part.arguments ?? {})}` }),
+let cachedDay = "";
+const cachedTimes = new Map<number, string>();
+
+/**
+ * `timeText` builds date formatters on each call, which adds up over the thousands of entries of a long conversation.
+ * A time's text only changes with the day, so each is formatted once per day.
+ */
+const entryTimeText = (at: number): string => {
+    const now = new Date();
+    const day = now.toDateString();
+    if (day !== cachedDay) {
+        cachedDay = day;
+        cachedTimes.clear();
+    }
+    let text = cachedTimes.get(at);
+    if (text === undefined) {
+        text = timeText(new Date(at).toISOString(), now);
+        cachedTimes.set(at, text);
+    }
+    return text;
+};
+
+const resultOf = (entries: readonly ActivityEntry[], toolCallId: string | undefined): Message | undefined => {
+    for (const each of entries) {
+        if (each.kind !== "pi.tool-result") continue;
+        const found = messagesOf(each.data).find((message) => message.toolCallId === toolCallId);
+        if (found !== undefined) return found;
+    }
+    return undefined;
+};
+
+/** A tool call shows its name and, once its result has arrived, how it ended; arguments and result open on request. */
+const ToolCall = ({ part, entries }: { part: Part; entries: readonly ActivityEntry[] }) => {
+    const [isOpen, setOpen] = useState(false);
+    const outcome = part.id === undefined ? undefined : toolOutcome(entries, part.id);
+    const result = isOpen ? resultOf(entries, part.id) : undefined;
+    return h(
+        "details",
+        {
+            class: "activity-tool-call",
+            onToggle: (event: Event) => setOpen((event.currentTarget as HTMLDetailsElement).open),
+        },
+        h(
+            "summary",
+            { class: "activity-tool-summary" },
+            h("span", { class: "caption" }, "Tool call "),
+            verbatim(part.name ?? "tool"),
+            " ",
+            outcome === undefined ? null : h("span", { class: "activity-outcome" }, outcome),
+        ),
+        isOpen
+            ? [
+                  h("span", { class: "caption" }, "Arguments"),
+                  h(Output, { text: JSON.stringify(part.arguments ?? {}, null, 2) }),
+                  result === undefined ? null : h("span", { class: "caption" }, "Result"),
+                  result === undefined ? null : h(Output, { text: textOf(result) }),
+              ]
+            : null,
     );
+};
 
 type Seating = { role: string; model: string | null; workspace: string };
 const NO_MODEL_WORDS = "no model";
@@ -139,19 +194,25 @@ const skillsBoxes = (entry: ActivityEntry): Box[] => {
 };
 
 /** What an entry draws: one box per message of a tool result, one for the other kinds, none for the rest. */
-const boxesOf = (entry: ActivityEntry): Box[] => {
+const boxesWithoutTime = (entry: ActivityEntry, entries: readonly ActivityEntry[]): Box[] => {
     const messages = messagesOf(entry.data);
     const { actor, content } = (entry.data ?? {}) as { actor?: { role?: string }; content?: unknown };
     switch (entry.kind) {
         case "pi.user":
-            return [{ kind: "user", label: "Input", body: [h(Output, { text: messages.map(textOf).join("\n") })] }];
+            return [
+                {
+                    kind: "user",
+                    label: "Input",
+                    body: [h(Output, { text: messages.map(textOf).join("\n") })],
+                },
+            ];
         case "pi.assistant": {
             const parts = messages.flatMap(partsOf);
             const body = parts.flatMap((part) =>
                 part.type === "text"
                     ? [h(Output, { text: part.text ?? "" })]
                     : part.type === "toolCall"
-                      ? [toolCall(part)]
+                      ? [h(ToolCall, { part, entries })]
                       : [],
             );
             return [{ kind: "assistant", label: "Answer", body }];
@@ -195,12 +256,17 @@ const boxesOf = (entry: ActivityEntry): Box[] => {
     }
 };
 
-const EntryItems = ({ entry }: { entry: ActivityEntry }) =>
-    boxesOf(entry).map((box) =>
+/** What an entry draws, each box with the time its entry happened (`at`); an entry without `at` shows no time. */
+const boxesOf = (entry: ActivityEntry, entries: readonly ActivityEntry[]): Box[] =>
+    boxesWithoutTime(entry, entries).map((box) => ({ ...box, at: entry.at }));
+
+const EntryItems = ({ entry, entries }: { entry: ActivityEntry; entries: readonly ActivityEntry[] }) =>
+    boxesOf(entry, entries).map((box) =>
         h(
             "li",
             { class: `card activity-entry activity-${box.kind}`, "data-entry-id": entry.id, "data-kind": entry.kind },
             h("span", { class: "caption" }, box.label),
+            box.at === undefined ? null : h("span", { class: "activity-time" }, entryTimeText(box.at)),
             ...box.body,
         ),
     );
@@ -270,7 +336,7 @@ export const ConversationActivity = ({ feed, conversationId, role, controls }: S
         { class: "activity", open: true, "data-conversation": conversationId },
         h("summary", null, verbatim(seatRole(entries) ?? role)),
         failure !== undefined ? h("div", { class: "error", role: "alert" }, failure) : null,
-        h("ul", { style: LIST_STYLE }, ...entries.map((entry) => h(EntryItems, { entry, key: entry.id }))),
+        h("ul", { style: LIST_STYLE }, ...entries.map((entry) => h(EntryItems, { entry, entries, key: entry.id }))),
         answer !== "" ? h("p", { class: "activity-live", style: TEXT_STYLE, "data-verbatim": "" }, answer) : null,
         controls?.(conversationId, state) ?? null,
     );
