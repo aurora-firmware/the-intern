@@ -197,7 +197,7 @@ describe("install script failures leave nothing behind", { skip: !hostIsSupporte
         home = join(root, "home");
         releases = join(root, "releases");
         mkdirSync(home);
-        mkdirSync(join(releases, `v${VERSION}`), { recursive: true });
+        mkdirSync(join(releases, `${VERSION}`), { recursive: true });
     });
 
     afterEach(() => {
@@ -208,7 +208,7 @@ describe("install script failures leave nothing behind", { skip: !hostIsSupporte
         const folder = join(root, "bundle", `the-intern-${VERSION}-linux-x64`);
         mkdirSync(join(folder, "bin"), { recursive: true });
         writeFileSync(join(folder, "bin", "bob"), "#!/bin/sh\n");
-        const dir = join(releases, `v${VERSION}`);
+        const dir = join(releases, `${VERSION}`);
         const tar = spawnSync("tar", [
             "-czf",
             join(dir, ASSET),
@@ -253,7 +253,7 @@ describe("install script failures leave nothing behind", { skip: !hostIsSupporte
 
     it("leaves nothing behind when the checksum file is missing", () => {
         publishBundle();
-        rmSync(join(releases, `v${VERSION}`, `${ASSET}.sha256`));
+        rmSync(join(releases, `${VERSION}`, `${ASSET}.sha256`));
         const run = install();
         assert.equal(run.status, 1);
         assert.match(run.stderr, /checksum/);
@@ -262,7 +262,7 @@ describe("install script failures leave nothing behind", { skip: !hostIsSupporte
 
     it("leaves nothing behind when the checksum does not match", () => {
         publishBundle();
-        writeFileSync(join(releases, `v${VERSION}`, `${ASSET}.sha256`), `${"0".repeat(64)}  ${ASSET}\n`);
+        writeFileSync(join(releases, `${VERSION}`, `${ASSET}.sha256`), `${"0".repeat(64)}  ${ASSET}\n`);
         const run = install();
         assert.equal(run.status, 1);
         assert.match(run.stderr, /does not match/);

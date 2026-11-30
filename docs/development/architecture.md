@@ -1535,7 +1535,7 @@ in [ADR-005](../ai-team/decisions/ADR-005-commands-load-no-daemon-code-unless-th
 form is `docs/development/release_form.md`'s form B, which the product owner accepted for S-010.
 
 ```
- tag vX.Y.Z on main ─► release workflow: verify ─► checks ─► bundles ─► publish: GitHub Release, 5 assets
+ tag X.Y.Z on main ─► release workflow: verify ─► checks ─► bundles ─► publish: GitHub Release, 5 assets
                                                                                     │
  install.sh ── download, check, unpack ──► ~/.local/lib/the-intern/  ◄──────────────┘
                                             versions/0.1.0/  versions/0.2.0/      (bin/bob, node/, app/)
@@ -1591,9 +1591,9 @@ form is `docs/development/release_form.md`'s form B, which the product owner acc
   install script and every installation command refuse a home path with a `node_modules` segment, and a program folder
   that overlaps an instance directory. Every folder they create is `0700` and every file owner-only (`umask 077`).
 - **Download location.** Without `BOB_RELEASE_URL`, an asset is
-  `https://github.com/aurora-firmware/the-intern/releases/download/vX.Y.Z/<asset>`, and the latest version is the tag
+  `https://github.com/aurora-firmware/the-intern/releases/download/X.Y.Z/<asset>`, and the latest version is the tag
   that `https://github.com/aurora-firmware/the-intern/releases/latest` redirects to. With it, an asset is
-  `<BOB_RELEASE_URL>/vX.Y.Z/<asset>` and the latest version is the tag written in the text file
+  `<BOB_RELEASE_URL>/X.Y.Z/<asset>` and the latest version is the tag written in the text file
   `<BOB_RELEASE_URL>/latest`. A value starting with `/` or `file:` is read from disk, `http:` and `https:` with
   `fetch` (with `curl` in the script).
 - **Checking.** A bundle is downloaded into a `.staging-*` folder of the program folder, checked against its `.sha256`
@@ -1672,12 +1672,12 @@ instance directories `service.json` names (the environment's when there is no re
 
 ### Releases
 
-- **`.github/workflows/deploy.yml`** becomes the release workflow, on tags `v*`. `verify` runs
-  `release/check_release.ts`: the tag is `v` plus `package.json`'s version (a pre-release part such as `-rc.1`
+- **`.github/workflows/deploy.yml`** becomes the release workflow, on tags `[0-9]*`. `verify` runs
+  `release/check_release.ts`: the tag is `package.json`'s version (a pre-release part such as `-rc.1`
   included), and the tagged commit is an ancestor of `origin/main` (checkout with `fetch-depth: 0`). `checks` calls
   `build.yml` (which gains `workflow_call`), so a release runs the same checks as a change, the installation cycle
   included. `bundles` builds both bundles, their `.sha256` files and the stamped `install.sh`, and uploads them as an
-  artifact. `publish` needs all of them and runs `gh release create vX.Y.Z <the 5 assets> --verify-tag --title vX.Y.Z
+  artifact. `publish` needs all of them and runs `gh release create X.Y.Z <the 5 assets> --verify-tag --title X.Y.Z
   --notes-file release/release_notes.md`, with `--prerelease` for a tag with a pre-release part. The GitHub CLI comes
   from Debian's packages in the job's container.
 - **Permissions.** The workflow sets `contents: read`; only `publish` sets `contents: write`, with `GH_TOKEN` from

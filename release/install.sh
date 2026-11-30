@@ -82,18 +82,18 @@ platform_name() {
 # asset_url <release url or empty> <version> <asset>
 asset_url() {
     if [ -z "$1" ]; then
-        echo "$RELEASE_BASE/v$2/$3"
+        echo "$RELEASE_BASE/$2/$3"
         return
     fi
     base=${1%/}
     case "$base" in
-        http:* | https:*) echo "$base/v$2/$3" ;;
+        http:* | https:*) echo "$base/$2/$3" ;;
         file:*)
             path=${base#file:}
             path=${path#//}
-            echo "file://$path/v$2/$3"
+            echo "file://$path/$2/$3"
             ;;
-        /*) echo "file://$base/v$2/$3" ;;
+        /*) echo "file://$base/$2/$3" ;;
         *) refuse "BOB_RELEASE_URL must be a / or file: path or an http(s) URL"; return 1 ;;
     esac
 }

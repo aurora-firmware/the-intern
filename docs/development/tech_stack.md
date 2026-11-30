@@ -134,7 +134,7 @@ with, the sources as they are and the production `node_modules`, with a `bin/bob
 development, so there is still no build step.
 
 **How is a release triggered, built and published?**
-A tag `vX.Y.Z` pushed on a commit of `main` runs the release workflow (`.github/workflows/deploy.yml`) on the
+A tag `X.Y.Z` pushed on a commit of `main` runs the release workflow (`.github/workflows/deploy.yml`) on the
 self-hosted runner. It checks the tag against `package.json`'s version and `main`, runs the same checks as a change,
 builds both bundles on Linux with `release/build_bundle.ts` and GNU `tar`, and publishes them, their `.sha256` files
 and `install.sh` with the GitHub CLI (`gh release create`). Only the publishing job has `contents: write`.

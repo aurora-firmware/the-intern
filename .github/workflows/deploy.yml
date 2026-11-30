@@ -3,12 +3,12 @@ name: Release
 on:
   push:
     tags:
-      - 'v*'
+      - '[0-9]*'
 
 permissions:
   contents: read
 
-# A tag vX.Y.Z on a commit of main publishes a GitHub Release with five assets.
+# A tag X.Y.Z on a commit of main publishes a GitHub Release with five assets.
 # Any failure before `publish` publishes nothing. Only `publish` can write.
 # Jobs run in the official node:24.22.0-bookworm image as root, like build.yml. The
 # checkout belongs to the runner's account, so a job that runs git trusts it first.
@@ -53,7 +53,7 @@ jobs:
 
       - name: Build the bundles and the install script
         run: |
-          version="${GITHUB_REF_NAME#v}"
+          version="$GITHUB_REF_NAME"
           node release/build_bundle.ts linux-x64 --version "$version" --out release-assets
           node release/build_bundle.ts darwin-arm64 --version "$version" --out release-assets
           sed "s/^VERSION=\"\"\$/VERSION=\"$version\"/" release/install.sh > release-assets/install.sh
@@ -94,7 +94,7 @@ jobs:
       - name: Create the release
         run: |
           tag="$GITHUB_REF_NAME"
-          version="${tag#v}"
+          version="$tag"
           flags=""
           case "$version" in
             *-*) flags="--prerelease" ;;

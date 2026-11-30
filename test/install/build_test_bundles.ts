@@ -104,7 +104,7 @@ export function stampInstallScript(text: string, version: string): string {
 }
 
 function placeBundle(location: string, version: string, bundlePath: string, withChecksum: boolean): void {
-    const folder = join(location, `v${version}`);
+    const folder = join(location, `${version}`);
     mkdirSync(folder, { recursive: true });
     const name = bundleName(version, PLATFORM);
     copyFileSync(bundlePath, join(folder, name));
@@ -112,7 +112,7 @@ function placeBundle(location: string, version: string, bundlePath: string, with
 }
 
 function finishLocation(location: string, latest: string): void {
-    writeFileSync(join(location, "latest"), `v${latest}\n`);
+    writeFileSync(join(location, "latest"), `${latest}\n`);
     const script = readFileSync(join(REPO_ROOT, "release", "install.sh"), "utf8");
     writeFileSync(join(location, "install.sh"), stampInstallScript(script, FIRST_VERSION), { mode: 0o755 });
 }
@@ -123,7 +123,7 @@ function tamperedCopy(bundlePath: string, into: string, version: string): void {
     const original = readFileSync(bundlePath);
     const tampered = Buffer.concat([original, Buffer.from([0])]);
     const hex = createHash("sha256").update(original).digest("hex");
-    const folder = join(into, `v${version}`);
+    const folder = join(into, `${version}`);
     mkdirSync(folder, { recursive: true });
     writeFileSync(join(folder, name), tampered);
     writeFileSync(join(folder, `${name}.sha256`), checksumLine(hex, name));

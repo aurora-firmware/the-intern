@@ -7,11 +7,11 @@ export type ReleaseCheckResult = { ok: true; version: string; isPrerelease: bool
 const PRERELEASE_PART = /^\d+\.\d+\.\d+-/;
 
 export function checkReleaseTag(input: ReleaseCheckInput): ReleaseCheckResult {
-    const expected = `v${input.packageVersion}`;
+    const expected = input.packageVersion;
     if (input.tag !== expected) {
         return {
             ok: false,
-            reason: `The tag ${input.tag} is not v plus the package version: package.json has version ${input.packageVersion}, so the tag must be ${expected}.`,
+            reason: `The tag ${input.tag} is not the package version: package.json has version ${input.packageVersion}, so the tag must be ${expected}.`,
         };
     }
     if (!input.isOnMain) {
