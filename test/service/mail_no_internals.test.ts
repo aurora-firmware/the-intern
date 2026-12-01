@@ -96,7 +96,11 @@ const SCRIPTS: Record<string, Call[]> = {
     "B result": [
         call("mark_request", { marked: true }, "call-mark"),
         call("update_job", { definitionOfDone: "The change is made" }, "call-define"),
-        call("complete_job", { justification: JUSTIFICATION, mailText: RESULT_REPLY }, "call-complete"),
+        call(
+            "complete_job",
+            { answer: RESULT_REPLY, justification: JUSTIFICATION, mailText: RESULT_REPLY },
+            "call-complete",
+        ),
     ],
     "C notice question": [
         call("block_job", { reason: NOTICE_QUESTION_REASON, mailText: CLI_QUESTION }, "call-block-notice"),
