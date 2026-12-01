@@ -10,7 +10,7 @@ describe("a compaction running when the job becomes Done", () => {
     it("is aborted when the lead completes the job, which still records the tool's success and ends the run", async () => {
         const rig = await start([
             { name: "update_job", args: { definitionOfDone: "the work is stopped" } },
-            { name: "complete_job", args: { justification: "stopped" } },
+            { name: "complete_job", args: { answer: "The work is done.", justification: "stopped" } },
         ]);
         const job = await rig.createJob();
         await waitFor(async () => (await rig.status(job.id)) === "done", "the job to be Done");

@@ -213,7 +213,7 @@ describe("complete_job", () => {
                 ],
                 "renew the certificate": [
                     call("update_job", { definitionOfDone: "the certificate is valid" }),
-                    call("complete_job", { justification: "renewed, valid until 2027" }),
+                    call("complete_job", { answer: "The work is done.", justification: "renewed, valid until 2027" }),
                 ],
             },
             1,
@@ -259,7 +259,9 @@ describe("complete_job as the only call of its turn", () => {
                 invokeSteerable("worker task"),
                 call("update_job", { definitionOfDone: "the worker is stopped" }),
                 {
-                    calls: [{ name: "complete_job", arguments: { justification: "stopped" } }],
+                    calls: [
+                        { name: "complete_job", arguments: { answer: "The work is done.", justification: "stopped" } },
+                    ],
                     before: async () => {
                         await waitFor(() => leadId !== undefined, "the lead's id");
                         followUp = await submitInput(started_().ctx.host, leadId as string, {
@@ -319,12 +321,20 @@ describe("complete_job sharing its turn with another call", () => {
                 call("update_job", { definitionOfDone: "the note is written" }),
                 {
                     calls: [
-                        { name: "complete_job", arguments: { justification: "too early" } },
+                        {
+                            name: "complete_job",
+                            arguments: { answer: "The work is done.", justification: "too early" },
+                        },
                         { name: "add_worklog", arguments: { text: "the note" } },
                     ],
                 },
                 {
-                    calls: [{ name: "complete_job", arguments: { justification: "alone now" } }],
+                    calls: [
+                        {
+                            name: "complete_job",
+                            arguments: { answer: "The work is done.", justification: "alone now" },
+                        },
+                    ],
                     before: async () => {
                         statusBeforeAloneCall = await started_().status(leadJobId as string);
                     },
@@ -356,8 +366,8 @@ describe("complete_job sharing its turn with another call", () => {
                 call("update_job", { definitionOfDone: "the note is written" }),
                 {
                     calls: [
-                        { name: "complete_job", arguments: { justification: "first" } },
-                        { name: "complete_job", arguments: { justification: "second" } },
+                        { name: "complete_job", arguments: { answer: "The work is done.", justification: "first" } },
+                        { name: "complete_job", arguments: { answer: "The work is done.", justification: "second" } },
                     ],
                 },
             ],
@@ -381,7 +391,7 @@ describe("a step after the lead's closed mark landed that fails", () => {
                 {
                     "failing hook": [
                         call("update_job", { definitionOfDone: "the note is written" }),
-                        call("complete_job", { justification: "done" }),
+                        call("complete_job", { answer: "The work is done.", justification: "done" }),
                     ],
                 },
                 undefined,
@@ -414,7 +424,7 @@ describe("a step that fails after the lead's closed mark landed, with an invoked
                 "lead with worker": [
                     invokeSteerable("worker task"),
                     call("update_job", { definitionOfDone: "the worker is stopped" }),
-                    call("complete_job", { justification: "stopped" }),
+                    call("complete_job", { answer: "The work is done.", justification: "stopped" }),
                 ],
                 "worker task": [
                     {
@@ -462,7 +472,9 @@ describe("a closed-mark commit that fails after the complete write", () => {
                 invokeSteerable("worker task"),
                 call("update_job", { definitionOfDone: "the worker is stopped" }),
                 {
-                    calls: [{ name: "complete_job", arguments: { justification: "stopped" } }],
+                    calls: [
+                        { name: "complete_job", arguments: { answer: "The work is done.", justification: "stopped" } },
+                    ],
                     before: async () => {
                         await waitFor(() => leadId !== undefined, "the lead's id");
                         followUp = await submitInput(started_().ctx.host, leadId as string, {
@@ -614,7 +626,7 @@ describe("block_job", () => {
 describe("empty fields", () => {
     it("returns an error result naming the definition of done and keeps the job In progress", async () => {
         const started = await start({
-            "no definition": [call("complete_job", { justification: "done" })],
+            "no definition": [call("complete_job", { answer: "The work is done.", justification: "done" })],
         });
         const job = await started.createJob("no definition");
         await waitFor(() => started.replies["no definition"] === 2, "the lead to see the result");
@@ -630,7 +642,7 @@ describe("empty fields", () => {
         const started = await start({
             "empty justification": [
                 call("update_job", { definitionOfDone: "the cert is valid" }),
-                call("complete_job", { justification: " " }),
+                call("complete_job", { answer: "The work is done.", justification: " " }),
             ],
         });
         const job = await started.createJob("empty justification");
@@ -689,7 +701,7 @@ describe("a specialist that calls the lead's tools", () => {
             "lead of specialist": [invokeSteerable("specialist task")],
             "specialist task": [
                 call("block_job", { reason: "I am stuck" }),
-                call("complete_job", { justification: "all done" }),
+                call("complete_job", { answer: "The work is done.", justification: "all done" }),
             ],
         });
         const job = await started.createJob("lead of specialist");

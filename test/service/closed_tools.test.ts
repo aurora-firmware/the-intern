@@ -427,7 +427,9 @@ function leadCompletesWhen(started: Started, ready: Promise<void>): void {
     started.addScript(async ({ input, results, signal }) => {
         if (input !== COMPLETE_INPUT || results.length > 0) return undefined;
         await untilOpenOrAborted(ready, signal);
-        return toolCalls([{ name: "complete_job", arguments: { justification: "checked" } }]);
+        return toolCalls([
+            { name: "complete_job", arguments: { answer: "The work is done.", justification: "checked" } },
+        ]);
     });
 }
 

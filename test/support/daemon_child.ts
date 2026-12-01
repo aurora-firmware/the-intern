@@ -98,7 +98,10 @@ const SINGLE_INVOKE_CALL = {
 };
 const COMPLETE_JOB_CALL = {
     name: "complete_job",
-    arguments: { justification: "The invoked agent reported, so the definition of done is met" },
+    arguments: {
+        answer: "The work is done.",
+        justification: "The invoked agent reported, so the definition of done is met",
+    },
 };
 
 /** The lead sets its definition of done, invokes one agent (it parks), and completes the job on the report. */
