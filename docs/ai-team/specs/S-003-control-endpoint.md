@@ -75,8 +75,8 @@ What this specification explicitly does NOT cover:
 - **The content of the web interface and of the `bob` commands.** The Web interface and Command line specs own them.
   This spec serves the web interface files and gives both a client library.
 - **New service operations.** This spec adds none. The listeners carry whatever the catalogue holds. The export route
-  (REQ-016) serves the copy S-004 REQ-016 defines, and the answer file route (REQ-017) serves a kept copy through the
-  read operation S-004 REQ-025 adds.
+  (REQ-016) serves the copy S-004 REQ-016 defines, and the answer file route (REQ-017) serves a kept copy through
+  S-004's `jobs.answer.read` (S-004 REQ-025).
 - **A stable public API.** The routes are the contract of The Intern's own clients. Other programs may use them, but
   they get no compatibility promise across versions.
 - **Windows, Linux arm64 and Intel macOS.** These remain unsupported (S-000).
@@ -125,11 +125,14 @@ Both listeners serve these routes (REQ-003 to REQ-006). Any other method or path
 | `GET /ui/…` (network listener only) | none | The web interface file | `404` for a missing file |
 | `GET /` (network listener only) | none | Redirect to `/ui/` | — |
 | `GET /export` (network listener only) | none | `200`, a file attachment holding the whole database (REQ-016) | Status and error body as for operations, before any byte of the file; after that, the connection closes without completing the response |
-| The answer file route, `GET` (network listener only); its path names a job and one file of the job's answer, and Feature Architecture fixes it | none | `200`, a file attachment holding the kept copy of that file, under the file's name (REQ-017) | As for `GET /export` |
+| `GET /jobs/<job>/answer/<n>` (network listener only), where `<job>` is a job ID or short number and `<n>` the file's position in the job's answer, from 1 | none | `200`, a file attachment holding the kept copy of that file, under the file's name (REQ-017) | As for `GET /export` |
 
 `feed.subscribe` is served only at `GET /feed`, its query standing in for the operation's input. Called at
-`POST /operations/feed.subscribe`, it is refused with `invalid_input` and a message naming `GET /feed`. It is the
-only streaming operation; a later spec that adds another names its route by amending this spec. `scope=conversations`
+`POST /operations/feed.subscribe`, it is refused with `invalid_input` and a message naming `GET /feed`. S-004's
+`jobs.answer.read`, whose result is a stream too, is served only at `GET /jobs/<job>/answer/<n>` on the network
+listener; called at `POST /operations/jobs.answer.read`, it is refused with `invalid_input` and a message naming that
+route (REQ-017). These are the only streaming operations; a later spec that adds another names its route by amending
+this spec. `scope=conversations`
 is no scope of `feed.subscribe`: the listener makes one subscription per conversation and writes them to one stream.
 
 **Contract** (error outcome to HTTP status; the codes are S-002's):
@@ -186,7 +189,7 @@ The library's function names and types are not contract; the tasks fix them.
   REQ-017), with a job's origin built from the caller (S-002 AC-012.5).
 - S-002's observation feed: subscribing to a scope and its end reasons (S-002 REQ-014, REQ-015).
 - S-004's `jobs.export`, which makes the copy the export route sends (S-004 REQ-016; ADR-001 decision 2).
-- S-004's answer file read, which returns the kept copy the answer file route sends (S-004 REQ-025; ADR-001
+- S-004's `jobs.answer.read`, which returns the kept copy the answer file route sends (S-004 REQ-025; ADR-001
   decision 2).
 - S-002's startup step 8, shutdown order, readiness and stop bound, and the runtime directory (S-002 REQ-002,
   REQ-003, REQ-005, REQ-006).
@@ -230,7 +233,7 @@ Export
   Next start after a kill → a copy left behind removed                                       REQ-016
 
 Answer file
-  answer file route (network listener) → the kept copy of one file of a job's answer → log   REQ-017
+  GET /jobs/<job>/answer/<n> (network listener) → the kept copy of file n of the answer → log  REQ-017
     → unknown job or file → 404 not_found; local socket → 404                                REQ-017
 
 Shutdown (S-002 REQ-005)
@@ -323,14 +326,14 @@ only.
 Each listener SHALL expose every operation of S-002's catalogue, read and control, at `POST /operations/<name>`, and
 answer it with the result the service layer returns for the same input. The routes are derived from the catalogue, so
 an operation added to the catalogue is reachable with no listener change. An unknown name gets `not_found`. An
-operation whose result is a stream (`feed.subscribe`) is served only as a stream (REQ-006), and refused at the
-operation route with `invalid_input` naming its stream route.
+operation whose result is a stream (`feed.subscribe`, and `jobs.answer.read`) is served only at its stream route
+(REQ-006, REQ-017), and refused at the operation route with `invalid_input` naming its stream route.
 
 #### AC-003.1 — Same result as in-process
 
 - **Given:** a ready daemon with both listeners
-- **When:** each catalogue operation except `feed.subscribe` is called with a valid input in-process, over the local
-  socket and over the network listener
+- **When:** each catalogue operation except `feed.subscribe` and `jobs.answer.read` is called with a valid input
+  in-process, over the local socket and over the network listener
 - **Then:** the three results are equal apart from values that differ between calls by nature (ids, times) and the
   recorded way in (`in-process`, `command line`, `web interface`) and observed caller details, and read operations
   leave state unchanged
@@ -349,10 +352,11 @@ listeners.
 #### AC-003.3 — Unknown routes and the streaming operation
 
 - **Given:** a ready daemon
-- **When:** `POST /operations/no.such`, `GET /operations/daemon.status`, `GET /nothing` and
-  `POST /operations/feed.subscribe` are called
-- **Then:** the first three get `404` with `not_found` and a message naming the operation or path; the last gets
-  `400` with `invalid_input` and a message naming `GET /feed`
+- **When:** `POST /operations/no.such`, `GET /operations/daemon.status`, `GET /nothing`,
+  `POST /operations/feed.subscribe` and `POST /operations/jobs.answer.read` are called
+- **Then:** the first three get `404` with `not_found` and a message naming the operation or path; the fourth gets
+  `400` with `invalid_input` and a message naming `GET /feed`, and the last `400` with `invalid_input` and a message
+  naming `GET /jobs/<job>/answer/<n>`
 
 **Verification:** test — a service test.
 
@@ -690,16 +694,16 @@ answers `busy` when the database stays in a transaction while running jobs write
 
 ### REQ-017 — The answer file route
 
-The network listener SHALL answer the answer file route with the kept copy of one file of a job's answer, as S-004
-REQ-025 keeps it, read through S-004's answer file read in the catalogue (ADR-001 decision 2), as a file attachment
-whose suggested name is the file's name (product owner, 2026-12-01, CR-004). It SHALL serve the copy in the way
-`GET /export` serves the database (REQ-016): a failure before the first byte SHALL use the operations' error body
-(REQ-005), and a failure after it SHALL close the connection without completing the response. An unknown job, or a file
-the job's answer doesn't hold, SHALL get `404` with `not_found`. During startup and shutdown the route SHALL answer
-`503 unavailable`, and a download running when the daemon stops SHALL end with the connection closed without
-completing the response, within the daemon's stop bound (REQ-010). The local socket SHALL answer the route `404`, as it
-answers `GET /export`. The daemon SHALL log each download with the way in, the remote address and port (REQ-007), the
-job and the file's name.
+The network listener SHALL answer the answer file route, `GET /jobs/<job>/answer/<n>`, with the kept copy of file `<n>`
+of the job's answer, counted from 1, as S-004 REQ-025 keeps it, read through S-004's `jobs.answer.read` in the catalogue
+(ADR-001 decision 2), as a file attachment whose suggested name is the file's name (product owner, 2026-12-01, CR-004).
+It SHALL serve the copy in the way `GET /export` serves the database (REQ-016): a failure before the first byte SHALL
+use the operations' error body (REQ-005), and a failure after it SHALL close the connection without completing the
+response. An unknown job, or an `<n>` the job's answer doesn't hold or that isn't a whole number from 1, SHALL get `404`
+with `not_found`. During startup and shutdown the route SHALL answer `503 unavailable`, and a download running when the
+daemon stops SHALL end with the connection closed without completing the response, within the daemon's stop bound
+(REQ-010). The local socket SHALL answer the route `404`, as it answers `GET /export`. The daemon SHALL log each
+download with the way in, the remote address and port (REQ-007), the job and the file's name.
 
 The route sends only a kept copy from the job record: no workspace file is served, so S-006's exclusion of workspace
 file browsing and S-009 REQ-018's rule for email attachments stay as they are. It adds no exposure, because anyone who
@@ -872,8 +876,9 @@ export route's free-space margin (REQ-016).
 
 1. Every acceptance scenario of REQ-001 to REQ-017 verified by test passes in `npm test` on the fake model, with a
    temporary instance, a temporary socket and free loopback ports only.
-2. One test calls every operation of the catalogue except `feed.subscribe` through both listeners and gets the same
-   result as in-process (REQ-003); the feed's tests cover `feed.subscribe` (REQ-006). Measured by `npm test`.
+2. One test calls every operation of the catalogue except `feed.subscribe` and `jobs.answer.read` through both
+   listeners and gets the same result as in-process (REQ-003); the feed's tests cover `feed.subscribe` (REQ-006), and
+   REQ-017's cover `jobs.answer.read`. Measured by `npm test`.
 3. With no `[network]` section, a ready daemon has no listening TCP socket (REQ-002). Measured by `npm test`.
 4. Live check: `npm run test:live` starts the daemon over the service account's pi login, and the client library over
    the local socket submits a prompt to the lead conversation of a test job and follows the answer on the conversation
@@ -899,8 +904,8 @@ The Command line spec needs phase 5. The Web interface spec needs phases 5 to 7.
 
 ## Open Questions
 
-None affect the specified behaviour. For the Architect, decided in CR-004's Feature Architecture: the path of the
-answer file route (Interfaces, REQ-017), which names a job and one file of its answer.
+None affect the specified behaviour. CR-004's Feature Architecture fixed the answer file route's path as
+`GET /jobs/<job>/answer/<n>` (ADR-016).
 
 ## Amendment Log
 
@@ -921,3 +926,4 @@ answer file route (Interfaces, REQ-017), which names a job and one file of its a
 | 2026-11-16 | spec-truth reconciliation — PASS | v0.8 REQ-011 confirmed: AC-011.1 and AC-011.3 tested without timing (B-042, 2a6f036e); AC-011.2 inspection passed: commit observation and feed only queue, the listener pulls after drain, lagging past 1000 per stream and across a shared stream | none |
 | 2026-11-18 | v0.9. Email (S-009). REQ-007 and the way-in Contract in Interfaces: `email` is a way in that no listener stamps and no request through a listener can claim; the daemon's own mail intake passes it in-process, in place of "Later ways in (Email) add their own values". The export route (REQ-016) is unchanged: S-009 REQ-024 keeps the export one file. No identifier added or retired. | Cross-spec amendment carried by S-009 Email; approved by the product owner at Gate 1 with S-009, 2026-11-18 | S-009's tasks |
 | 2026-12-01 | v0.10. A job's answer (CR-004). Interfaces, the routes Contract: a new answer file route on the network listener, whose path names a job and one file of its answer and is fixed in Feature Architecture. New REQ-017 with AC-017.1 and AC-017.2: the route sends the kept copy of one answer file as a file attachment under the file's name, read through S-004's answer file read, in the way `GET /export` serves the database; an unknown job or file gets `404 not_found`, startup and shutdown `503 unavailable`, and the local socket `404`; each download is logged; no workspace file is served. REQ-009 changed: the browser's own downloads of `GET /export` and of the answer file route are the calls outside the client library. REQ-010 changed: a running answer file download ends as REQ-017 states. Exclusions (New service operations), Consumed, Workflow, Success Criterion 1 (to REQ-017), Implementation Order (phase 8) and Open Questions (the route's path, for Feature Architecture) follow. No identifier retired. | CR-004, approved by the product owner on 2026-12-01: option B of the Architect's escalation, the answer's files kept in the job record and downloaded from the pages; the Architect's consistency review (corrections C18, C21). | CR-004's tasks |
+| 2026-12-01 | v0.10, same version, revised on the planning branch with CR-004's Feature Architecture (ADR-016). The routes Contract, REQ-017, Workflow and Open Questions: the answer file route is `GET /jobs/<job>/answer/<n>`, `<n>` the file's position from 1, and an `<n>` that isn't a whole number from 1 gets `404 not_found`; it calls S-004's `jobs.answer.read`. REQ-003, the stream contract under the routes table, AC-003.1, AC-003.3 and Success Criterion 2: `jobs.answer.read`, whose result is a stream, is refused at `POST /operations/jobs.answer.read` with `invalid_input` naming its route, as `feed.subscribe` is. Exclusions and Consumed name it. No identifier added or retired. | CR-004 Feature Architecture, ADR-016, Spec finding 3, 2026-12-01. | CR-004's tasks |
