@@ -144,12 +144,12 @@ async function start() {
 const mailEntries = async (ctx: ServiceContext, jobId: string) =>
     (await ctx.jobStore.listHistory(jobId, {})).entries.filter((entry) => entry.field === "mail");
 
-describe("jobs.complete with a mail text", () => {
+describe("jobs.complete with an answer", () => {
     it("passes the mail text to the completion, and the owed reply holds it", async () => {
         const started = await start();
         const job = await started.markedEmailJob("saved-1");
 
-        await started.invoke("jobs.complete", { job: job.id, justification: "done", mailText: "It is done." });
+        await started.invoke("jobs.complete", { job: job.id, justification: "done", answer: "It is done." });
 
         assert.deepEqual(started.asked, [{ action: "complete", mailText: "It is done." }]);
         assert.equal((await started.ctx.jobStore.getJob(job.id)).status, "done");
@@ -164,7 +164,7 @@ describe("jobs.complete with a mail text", () => {
         const before = (await started.ctx.jobStore.listHistory(job.id, {})).entries.length;
 
         await assert.rejects(
-            started.invoke("jobs.complete", { job: job.id, justification: "done", mailText: 7 }),
+            started.invoke("jobs.complete", { job: job.id, justification: "done", answer: 7 }),
             (error: { code: string }) => error.code === "invalid_input",
         );
 
@@ -177,7 +177,7 @@ describe("jobs.complete with a mail text", () => {
         const started = await start();
         const job = await started.markedEmailJob("saved-5");
 
-        await started.invoke("jobs.complete", { job: job.id, justification: "done", mailText: "" });
+        await started.invoke("jobs.complete", { job: job.id, justification: "done", answer: "" });
 
         assert.deepEqual(started.asked, [{ action: "complete", mailText: "" }]);
         assert.equal((await started.ctx.jobStore.getJob(job.id)).status, "done");
