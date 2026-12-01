@@ -38,6 +38,7 @@ of `docs/system_overview.html`. It adds these terms:
 | Text output | The readable lines a data command prints by default. Its wording is not a contract. |
 | JSON output | What a data command prints with `--json`: the service's answer unchanged, one JSON value per line when following (REQ-003). |
 | Terminal | Standard input and output connected to a terminal (a TTY). |
+| Job's answer | The Answer of the shared vocabulary and S-004 REQ-025: the text a job's lead writes for the person who asked, with the files it attaches. This spec writes "the job's answer" for it, apart from the front desk's answers in the chat and from answering a Blocked job (REQ-005). |
 | Front desk notice | A notice `bob chat` shows when a job the front desk created is Done or Blocked. It is built from the instance feed and the jobs, not from the front desk's transcript, and the front desk agent doesn't see it (REQ-009). |
 
 ## Users and Journeys
@@ -51,16 +52,16 @@ of `docs/system_overview.html`. It adds these terms:
 
 Journeys, in priority order:
 
-1. **Talk to The Intern.** `bob chat` opens the front desk, shows its recent history and reads lines; a line typed
-   while it is busy queues, Ctrl-C stops the current turn and drops the queued lines, naming them, Ctrl-D leaves,
-   and the chat reconnects when the daemon restarts. When a job the front desk created is Done or Blocked, the chat
-   shows its answer or its question (CR-004). Without a terminal it answers the lines piped to it and exits. Delivered
-   by REQ-009, REQ-010, REQ-015.
+1. **Talk to The Intern.** `bob chat` opens the front desk, shows its recent history and reads lines; a line typed while
+   it is busy queues, Ctrl-C stops the current turn and drops the queued lines, naming them, Ctrl-D leaves, and the chat
+   reconnects when the daemon restarts. When a job the front desk created is Done or Blocked, the chat shows the job's
+   answer or its question (CR-004). Without a terminal it answers the lines piped to it and exits. Delivered by REQ-009,
+   REQ-010, REQ-015.
 2. **Give and manage jobs directly.** `bob jobs create`, `list`, `show`, `update`, `answer`, `complete`, `cancel` and
-   `relate`; jobs created here have the origin letter `C`, and `bob jobs show` prints a Done job's answer. Delivered by
+   `relate`; jobs created here have the origin letter `C`, and `bob jobs show` prints the job's answer. Delivered by
    REQ-004, REQ-005.
-3. **Watch work.** `bob jobs follow C-7` until the job is Done, with its answer, `bob follow` for the whole instance,
-   `bob status` and `bob usage`. Delivered by REQ-006, REQ-007, REQ-008, REQ-015.
+3. **Watch work.** `bob jobs follow C-7` until the job is Done, with the job's answer, `bob follow` for the whole
+   instance, `bob status` and `bob usage`. Delivered by REQ-006, REQ-007, REQ-008, REQ-015.
 4. **Steer agents.** `bob conversations list`, `show`, `send`, `stop`, `reset`, `seat` and `compact`. Delivered by
    REQ-011.
 5. **Shape the team.** `bob roles`, `bob workspaces` and `bob models list`. Delivered by REQ-012.
@@ -126,7 +127,7 @@ resolved by the service, S-004 REQ-002):
 | `bob follow` | the instance feed (S-002 REQ-014) | REQ-007 |
 | `bob status` | `daemon.status` (S-002 REQ-003) | REQ-008 |
 | `bob usage` | `usage.get` for the total, `conversations.list`, then `usage.get` for each conversation (S-002 REQ-012) | REQ-008 |
-| `bob chat` | `desk.get`, whose seat's model is `null` when the front desk has no model (S-001 REQ-027), `daemon.status`, read for the no-model notice's text, `conversations.entries`, the conversation feed, `conversations.submit` for each line, `conversations.abort` and `submissions.get` on Ctrl-C, `submissions.wait` after Ctrl-D, and `submissions.wait` and `conversations.entries` after each line without a terminal (S-001 REQ-021; S-002 REQ-012); for the front desk notices, the instance feed (S-002 REQ-014; S-004 REQ-015) and the job reads it rebuilds them from (S-004 REQ-014, REQ-025), which Feature Architecture names | REQ-009, REQ-010, REQ-015 |
+| `bob chat` | `desk.get`, whose seat's model is `null` when the front desk has no model (S-001 REQ-027), `daemon.status`, read for the no-model notice's text, `conversations.entries`, the conversation feed, `conversations.submit` for each line, `conversations.abort` and `submissions.get` on Ctrl-C, `submissions.wait` after Ctrl-D, and `submissions.wait` and `conversations.entries` after each line without a terminal (S-001 REQ-021; S-002 REQ-012); for the front desk notices, the instance feed (S-002 REQ-014; S-004 REQ-015), `jobs.list` with `frontDesk` `true` and `jobs.get` (S-004 REQ-014, REQ-025) | REQ-009, REQ-010, REQ-015 |
 | `bob chat --reset` | `desk.get`, `conversations.reset` (S-001 REQ-024), then as `bob chat` | REQ-009 |
 | `bob conversations list` | `conversations.list`, optionally for one job, with `jobs.get` first to name that job (S-001 REQ-016) | REQ-011 |
 | `bob conversations show <id>` | `conversations.get`, `conversations.entries`, `conversations.invocations` (S-001 REQ-016) | REQ-011 |
@@ -215,7 +216,7 @@ Subscribe: snapshot, then deltas, printed as lines                              
   │        standard error, none rebuilt                                                      REQ-010
   │        (no model → submit every line, notice once on standard error, nothing on
   │         standard output, exit 1)                                                         REQ-010
-  └─ jobs follow: exits 0 when the job is Done, printing its resolution and answer            REQ-006
+  └─ jobs follow: exits 0 when the job is Done, printing its resolution and the job's answer  REQ-006
 Daemon unreachable or unavailable → notice on standard error, reconnect when it is back      REQ-015
 Feed ends "lagging" → subscribe again                                                       REQ-015
   → fresh snapshot, then entries read from the last one seen, then deltas                   REQ-015
@@ -336,18 +337,18 @@ answer.
 
 ### REQ-004 — Job commands
 
-`bob jobs create`, `list`, `show`, `update`, `relate`, `unrelate`, `complete` and `cancel` SHALL call the operations
-of Interfaces with the arguments and options given and print the result. `bob jobs create` SHALL print the new job's
-short number and status. `bob jobs list` SHALL print one line per job with its short number, status, title and, when
-Blocked, its Blocked reason. `bob jobs show` SHALL print the job's title, status, Blocked reason or resolution,
-description, definition of done, Related jobs, latest worklog entries and history, and, for a job that came by email,
-its account, sender, subject, saved message with its attachments, job thread and request mark (S-009 REQ-007 to
-REQ-009). For a job with an answer (S-004 REQ-025), `bob jobs show` SHALL print the answer and each attached file's
-original path and size; a Done job without one prints no answer. `bob jobs complete` SHALL take an optional `--answer`,
-passed as `jobs.complete`'s `answer`, text with no files (S-004 REQ-025; S-009 REQ-015). It replaces `--mail-text`,
-which is gone with no alias: the product makes no compatibility promise before 1.0, and the release notes say so
-(product owner, 2026-12-01, CR-004). A job created with `bob` has the origin letter `C`, because the local socket
-records way in `command line` (S-003 REQ-007; S-004 REQ-002).
+`bob jobs create`, `list`, `show`, `update`, `relate`, `unrelate`, `complete` and `cancel` SHALL call the operations of
+Interfaces with the arguments and options given and print the result. `bob jobs create` SHALL print the new job's short
+number and status. `bob jobs list` SHALL print one line per job with its short number, status, title and, when Blocked,
+its Blocked reason. `bob jobs show` SHALL print the job's title, status, Blocked reason or resolution, description,
+definition of done, Related jobs, latest worklog entries and history, and, for a job that came by email, its account,
+sender, subject, saved message with its attachments, job thread and request mark (S-009 REQ-007 to REQ-009). For a job
+with a job's answer (S-004 REQ-025), `bob jobs show` SHALL print the job's answer and each attached file's original path
+and size; a Done job without one prints none. `bob jobs complete` SHALL take an optional `--answer`, passed as
+`jobs.complete`'s `answer`, text with no files (S-004 REQ-025; S-009 REQ-015). It replaces `--mail-text`, which is gone
+with no alias: the product makes no compatibility promise before 1.0, and the release notes say so (product owner,
+2026-12-01, CR-004). A job created with `bob` has the origin letter `C`, because the local socket records way in
+`command line` (S-003 REQ-007; S-004 REQ-002).
 
 #### AC-004.1 — Create, list and show
 
@@ -363,19 +364,19 @@ records way in `command line` (S-003 REQ-007; S-004 REQ-002).
 #### AC-004.2 — Update, relate, complete and cancel
 
 - **Given:** jobs `C-7` and `W-9` In progress, `C-7` with a definition of done
-- **When:** a team member updates `C-7`'s title, relates it to `W-9`, completes `C-7` with an answer given with
-  `--answer` and cancels `W-9`, each with a justification where one is needed
+- **When:** a team member updates `C-7`'s title, relates it to `W-9`, completes `C-7` with the job's answer
+  given with `--answer` and cancels `W-9`, each with a justification where one is needed
 - **Then:** each command prints the changed job, exits 0, and `jobs.get` shows the same changes, `C-7`'s answer included
 
 **Verification:** test — a service test running `bob` as a child process.
 
-#### AC-004.3 — The answer on the command line
+#### AC-004.3 — The job's answer on the command line
 
-- **Given:** a Done job whose lead completed it with an answer attaching two files, a cancelled job, and a job In
+- **Given:** a Done job whose lead completed it with a job's answer attaching two files, a cancelled job, and a job In
   progress with a definition of done
 - **When:** a team member runs `bob jobs show` on the first two, and `bob jobs complete` on the third with
   `--mail-text`
-- **Then:** the first prints the answer and each file's original path and size; the second prints no answer and exits
+- **Then:** the first prints the job's answer and each file's original path and size; the second prints none and exits
   0; the third prints the usage on standard error, calls no operation and exits 2
 
 **Verification:** test — a service test running `bob` as a child process on the fake model.
@@ -412,15 +413,16 @@ conversation is closed, so the service refuses the input `conflict` (S-001 REQ-0
 `bob jobs follow <job>` SHALL print the job's current status, then, as lines, the job's status changes, edits and
 worklog entries from the instance feed and the activity of each of the job's conversations from their conversation
 feeds, subscribing to each conversation of the job as it appears. It SHALL exit 0 when the job is Done, printing its
-resolution and, when the job has one, its answer with each attached file's original path and size (S-004 REQ-025), or
-when the team member presses Ctrl-C. A job that is already Done prints its resolution and answer and exits 0.
+resolution and, when the job has one, the job's answer with each attached file's original path and size (S-004
+REQ-025), or when the team member presses Ctrl-C. A job that is already Done prints its resolution and the job's answer
+and exits 0.
 
 #### AC-006.1 — Follow until Done
 
-- **Given:** job `C-7` whose lead invokes an agent and then completes the job with an answer attaching a file
+- **Given:** job `C-7` whose lead invokes an agent and then completes the job with a job's answer attaching a file
 - **When:** a team member runs `bob jobs follow C-7`
 - **Then:** it prints the status changes and the activity of the lead and the invoked agent in order, prints the
-  resolution and the answer, with the file's original path and size, when `C-7` is Done, and exits 0
+  resolution and the job's answer, with the file's original path and size, when `C-7` is Done, and exits 0
 
 **Verification:** test — a service test running `bob` as a child process on the fake model.
 
@@ -492,9 +494,9 @@ stream once a model is available (product owner, 2026-11-24, CR-002).
 names the front desk (S-004 REQ-003, REQ-021), at the time the instance feed reports the job Done or Blocked (S-004
 REQ-015) (product owner, 2026-12-01, CR-004):
 
-- A Done notice names the job by its short number and says how it ended, completed or cancelled, with its answer and
-  each attached file's original path and size when the job has an answer. A cancelled job, a job a team member
-  completed without an answer, and a job completed before the answer existed get the notice without an answer.
+- A Done notice names the job by its short number and says how it ended, completed or cancelled, with the job's
+  answer and each attached file's original path and size when it has one. A cancelled job, a job a team member
+  completed without one, and a job completed before the job's answer existed get the notice without one.
 - A Blocked notice names the job and gives its question: the job's Blocked reason, as the feed's status change carries
   it, for every block of the job, the daemon's own blocks included.
 
@@ -546,20 +548,20 @@ Blocked question by asking the front desk to pass the answer on (S-001 REQ-022).
 - **Given:** `bob chat` on a terminal, a front desk on the fake model that creates a job when asked, and a job a team
   member creates directly with `bob jobs create`
 - **When:** the front desk creates `C-n`, its lead blocks it with a reason, a team member answers it, and its lead
-  completes it with an answer attaching a file; the direct job's lead completes it too
+  completes it with a job's answer attaching a file; the direct job's lead completes it too
 - **Then:** at the block the chat shows a Blocked notice for `C-n` with the reason, and at the completion a Done notice
-  saying it completed, with the answer and the file's original path and size; it shows no notice for the direct job;
-  the front desk's transcript holds no notice, and the front desk took no model turn after it created the job
+  saying it completed, with the job's answer and the file's original path and size; it shows no notice for the direct
+  job; the front desk's transcript holds no notice, and the front desk took no model turn after it created the job
 
 **Verification:** test — a service test driving `bob chat` on a pseudo-terminal on the fake model.
 
 #### AC-009.6 — Notices rebuilt at start
 
-- **Given:** jobs the front desk created: one completed with an answer, one cancelled, one a team member completed
-  without an answer, and one Blocked
+- **Given:** jobs the front desk created: one completed with a job's answer, one cancelled, one a team member
+  completed without one, and one Blocked
 - **When:** a team member runs `bob chat` on a terminal
 - **Then:** the history shows, each in its place by time among the front desk's entries, a Done notice saying completed
-  with the answer, a Done notice saying cancelled and one saying completed, both with no answer, and a Blocked notice
+  with the job's answer, a Done notice saying cancelled and one saying completed, both with none, and a Blocked notice
   with the reason
 
 **Verification:** test — a service test driving `bob chat` on a pseudo-terminal on the fake model.
@@ -781,10 +783,10 @@ answered after it (S-001 REQ-021); only a Ctrl-C withdraws queued lines (REQ-009
 #### AC-015.4 — Notices missed while away
 
 - **Given:** a running `bob chat` on a terminal, and two jobs the front desk created, In progress
-- **When:** its instance feed ends with `lagging`, and before it subscribes again one job is completed with an answer
-  and the other is blocked
-- **Then:** after it subscribes again it shows the Done notice with the answer and the Blocked notice with the reason,
-  once each, and shows again no notice it showed before
+- **When:** its instance feed ends with `lagging`, and before it subscribes again one job is completed with a job's
+  answer and the other is blocked
+- **Then:** after it subscribes again it shows the Done notice with the job's answer and the Blocked notice with the
+  reason, once each, and shows again no notice it showed before
 
 **Verification:** test — a unit test with a client whose instance feed ends with `lagging`.
 
@@ -887,9 +889,9 @@ sense.
 4. The manual's command reference lists every command and option `bob --help` shows for each group (REQ-017).
    Measured by inspection.
 5. `bob chat` and `bob follow` survive a daemon restart without exiting (REQ-015). Measured by `npm test`.
-6. In `bob chat`, the answer of a job the front desk created appears when the job is Done, and again when `bob chat`
-   starts later; `bob jobs show` and `bob jobs follow` print a job's answer (REQ-004, REQ-006, REQ-009). Measured by
-   `npm test`.
+6. In `bob chat`, the job's answer of a job the front desk created appears when the job is Done, and again when `bob
+   chat` starts later; `bob jobs show` and `bob jobs follow` print a job's answer (REQ-004, REQ-006, REQ-009). Measured
+   by `npm test`.
 
 ## Implementation Order
 
@@ -932,3 +934,4 @@ whose seat's model is `null` (Interfaces, the `bob chat` row).
 | 2026-11-26 | v0.11. REQ-009, the Ctrl-C bullet: `bob` reads each unanswered line's state with `submissions.get`, and a line settled `no_model` counts as answered once the front desk's transcript holds an answer after it, since its submission keeps that state after a model answers it. Interfaces, the `bob chat` row: `bob chat` also reads `daemon.status`, for the no-model notice's text. Both state the behaviour as built. No identifier added, changed or retired. | CR-002 completion reconciliation (spec-truth reconciliation) of 2026-11-26: S-005 REQ-009 and the `bob chat` Interfaces row stale. | CR-002's tasks (T-521, T-522) |
 | 2026-11-26 | v0.12. Interfaces command table, the installation commands' row: `daemon.status` is also read by the ready wait of `bob service install`, `bob upgrade` and `bob rollback`, for the phase and the version. | S-010 v0.4, from the spec-truth reconciliation of 2026-11-26 (finding F2); the built work was right. | none |
 | 2026-12-01 | v0.13. A job's answer and the front desk notices (CR-004). REQ-004 changed: `bob jobs show` prints a job's answer and each attached file's original path and size; `bob jobs complete --answer` passes `jobs.complete`'s `answer`, replacing `--mail-text` with no alias. AC-004.2 changed (`--answer`); new AC-004.3. REQ-006 and AC-006.1 changed: `bob jobs follow` prints the answer when the job is Done. REQ-009 changed: `bob chat` shows a notice when a job the front desk created is Done, with how it ended and its answer and files, or Blocked, with its Blocked reason, for every block; it rebuilds them at start in their place by time; a job created directly and a schedule run get none; nothing reaches the front desk's transcript. New AC-009.5 and AC-009.6. REQ-010 changed: without a terminal the notices go to standard error, none rebuilt; new AC-010.5. REQ-015 changed: after a reconnect `bob chat` shows the notices it missed, once; new AC-015.4. Definitions (Front desk notice), journeys 1 to 3, Interfaces (the rows of `bob jobs show`, `bob jobs complete`, `bob jobs follow` and `bob chat`), Workflow, Assumptions (S-004 v0.21), Success Criterion 6 and Implementation Order (phase 7) follow. No identifier retired. | CR-004, approved by the product owner on 2026-12-01 (no alias for `--mail-text`, the same day), with the Architect's consistency review (corrections C1, C3, C4, C8, C17). | CR-004's tasks |
+| 2026-12-01 | v0.13, same version, revised on the planning branch with CR-004's Feature Architecture (ADR-016). Interfaces, the `bob chat` row: the front desk notices are read with `jobs.list` with `frontDesk` `true` and `jobs.get`. Definitions: new Job's answer; journeys 1 and 3, Workflow, REQ-004, AC-004.2, AC-004.3 (retitled), REQ-006, AC-006.1, REQ-009, AC-009.5, AC-009.6, AC-015.4 and Success Criterion 6 write "the job's answer" for CR-004's answer, apart from the front desk's answers and answering a Blocked job. No behaviour change; no identifier added, changed or retired. | CR-004 Feature Architecture, ADR-016 decision 6, Spec findings 5 and 6, 2026-12-01. | CR-004's tasks |
