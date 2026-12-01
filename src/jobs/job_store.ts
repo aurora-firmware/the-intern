@@ -834,7 +834,7 @@ async function addHistory(tx: HostSqlExecutor, jobId: string, entry: HistoryEntr
 const MAIL_TEXTS: Partial<Record<MailHistoryEntry["mail"], string>> = {
     refused: "refused by the server",
     account_removed: "not sent: account removed",
-    not_sent: "result reply not sent: no mail text",
+    not_sent: "result reply not sent: no answer",
 };
 
 async function addMailHistory(

@@ -194,7 +194,7 @@ describe("jobs.complete with a mail text", () => {
         assert.equal(entries.length, 1);
         const detail = entries[0]?.new as { mail: string; text: string };
         assert.equal(detail.mail, "not_sent");
-        assert.equal(detail.text, "result reply not sent: no mail text");
+        assert.equal(detail.text, "result reply not sent: no answer");
     });
 });
 
