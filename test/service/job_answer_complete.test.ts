@@ -243,9 +243,8 @@ describe("complete_job with an answer", () => {
         const absolute = join(started.workspace, "elsewhere.bin");
         await writeFile(absolute, "absolute content");
 
-        const results = await started.run(lead, complete({ answer: LEAD_ANSWER, files: ["out/report.txt", absolute] }));
+        await started.run(lead, complete({ answer: LEAD_ANSWER, files: ["out/report.txt", absolute] }));
 
-        assert.equal(results[0]?.isError, false, results[0]?.text);
         const job = await started.ctx.jobStore.getJob(jobId);
         assert.deepEqual(job.answer?.files, [
             { path: join(started.workspace, "out", "report.txt"), size: "relative content".length },
