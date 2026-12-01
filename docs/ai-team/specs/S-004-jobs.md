@@ -172,7 +172,9 @@ entry has `old` null and `new` naming what happened to one email, as `{ "mail": 
   REQ-012)
 - `may_not_have_gone_out`: an email whose sending began before a crash and is not sent again (S-009 REQ-022)
 - `refused`: an email the mail server permanently refused; the entry also carries the server's message, and its `new`
-  says "refused by the server" (S-009 REQ-022)
+  says "refused by the server" (S-009 REQ-022). A result reply too large for the daemon to store, over 1,000,000,000
+  bytes, is a `refused` entry too: the daemon refuses it, never sends it, and the entry carries the daemon's reason in
+  place of a server's message, its `new` saying "refused by The Intern: too large to store" (S-009 REQ-015)
 - `account_removed`: an owed email never sent because its account was removed; its `new` says "not sent: account
   removed" (S-009 REQ-003)
 - `not_sent`: a result reply not sent because a team member completed a job with the request mark without an answer;
@@ -192,7 +194,7 @@ job accepts its job ID or its short number in any letter case (REQ-002).
 |---|---|---|---|---|
 | `jobs.create` | control | `text` (required), `title`, `statedBy`, `idempotencyKey` (S-002 REQ-013), the role, model, thinking level and registered workspace a team member or schedule entry may name (S-001 REQ-012), and `origin`: job sources only (a schedule's entry and fire time, and for a run on demand what REQ-003 lists); refused from any other caller (S-002 AC-012.5) | the new job | REQ-003, REQ-007 |
 | `jobs.get` | read | job | the job with its worklog and history, newest last, its answer when it has one, and, for a job that came by email, its email details and request mark | REQ-014, REQ-025 |
-| `jobs.list` | read | optional `status`, `letter`, `relatedTo`, `schedule` (a schedule entry's name, S-007 REQ-009), `mailAccount` (a mail account's name, S-009), `limit`, `cursor` | jobs without worklog and history, newest first, and a cursor | REQ-014 |
+| `jobs.list` | read | optional `status`, `letter`, `relatedTo`, `schedule` (a schedule entry's name, S-007 REQ-009), `mailAccount` (a mail account's name, S-009), `frontDesk` (`true` only: the jobs the front desk created with its create job tool, REQ-021), `limit`, `cursor` | jobs without worklog and history, newest first, and a cursor | REQ-014 |
 | `jobs.update` | control | job and any of `title`, `description`, `definitionOfDone` | the job | REQ-004 |
 | `jobs.worklog.add` | control | job, `text` | the entry | REQ-010 |
 | `jobs.worklog.list`, `jobs.history.list` | read | job, `limit`, `cursor` | entries, oldest first, and a cursor | REQ-010, REQ-011 |
@@ -203,7 +205,7 @@ job accepts its job ID or its short number in any letter case (REQ-002).
 | `jobs.complete` | control | job, `justification`, optional `answer`: the job's answer as text, with no files, which a job with the request mark sends as its result reply (S-009 REQ-015) | the job | REQ-005, REQ-007, REQ-025 |
 | `jobs.cancel` | control | job, `justification` | the job | REQ-005, REQ-007 |
 | `jobs.export` | control | `path`: an absolute file path on the machine that doesn't exist yet | the path and size written | REQ-016 |
-| the answer file read, named in Feature Architecture | read | job, and one file of its answer | the kept copy of that file, with its name and size | REQ-025 |
+| `jobs.answer.read` | read, its result a stream | `job`, and `file`, the file's position in the answer, from 1 | the file's `name`, `size` and `content`, the kept copy as a stream; served only at the network listener's answer file route (S-003 REQ-017) | REQ-025 |
 
 There is no block operation for team members. Starting a job's lead conversation (S-001 REQ-012, S-002 REQ-012) isn't a
 catalogue operation: `jobs.create` does it in-process, so no lead conversation exists without a job.
@@ -941,7 +943,8 @@ unchanged.
 came by email, its email details and request mark (S-009 REQ-007 to REQ-009). `jobs.list` SHALL return jobs newest
 first, filtered by status, origin letter, Related job, schedule entry and mail account when given, in pages of at most
 `limit` (default 50, at most 500) with a cursor for the next page. An unknown status or letter is refused
-`invalid_input`.
+`invalid_input`. With `frontDesk` `true`, `jobs.list` SHALL keep only the jobs the front desk created with its create
+job tool (REQ-021); a schedule run the front desk started isn't one (product owner, 2026-12-01, CR-004).
 
 #### AC-014.1 — Filtering and paging
 
@@ -1234,9 +1237,10 @@ email had.
   it for the jobs the front desk created (S-005 REQ-009, S-006 REQ-008). The Job page, `bob jobs show` and
   `bob jobs follow` show it (S-006 REQ-003, S-005 REQ-004, REQ-006). The answer of a schedule run or a follow-up job
   goes nowhere beyond the job itself and the read tools a later run or agent uses (REQ-013; S-007).
-- **The kept files.** A read operation, the answer file read, named in Feature Architecture, SHALL return the kept copy
-  of one file of a job's answer, with its name and size, for the network listener's answer file route (S-003
-  REQ-017). It SHALL refuse an unknown job, or a file the job's answer doesn't hold, with `not_found`. Export and import
+- **The kept files.** The read operation `jobs.answer.read` SHALL return the kept copy of one file of a job's answer,
+  named by its position in the answer from 1, with its name and size, as a stream, for the network listener's answer
+  file route (S-003 REQ-017). It SHALL refuse an unknown job, or a position the job's answer doesn't hold, with
+  `not_found`. Export and import
   carry the kept copies (REQ-016, REQ-017).
 
 The shipped instructions SHALL tell leads that an answer shows no short number, job, role or file path unless the
@@ -1248,7 +1252,7 @@ person who asked for the job asked for one (S-008 REQ-001; S-009 REQ-016).
 - **When:** it completes its job with an answer that attaches `report.pdf` by its relative path and `notes/summary.txt`
   by its absolute path, and the first workspace file is then changed and the second deleted
 - **Then:** `jobs.get` returns the answer's text apart from the justification, and both files, each with its original
-  absolute path and its size at completion; the answer file read returns each kept copy, identical to the file as it
+  absolute path and its size at completion; `jobs.answer.read` returns each kept copy, identical to the file as it
   was at completion; and it refuses a file the answer doesn't hold, and an unknown job, with `not_found`
 
 **Verification:** test — a service test on the fake model.
@@ -1426,7 +1430,7 @@ setting changes the statuses, the actions or the letters.
   job source.
 - **Node's SQLite.** The daemon's Node 24 SQLite support provides the online backup that REQ-016 uses.
 - **CR-004's other specs.** S-009 sends the answer as the result reply; S-005 and S-006 show it and the front desk's
-  notices; S-003 adds the answer file route; S-002 lists the answer file read; S-008's common prompt keeps internals
+  notices; S-003 adds the answer file route; S-002 lists `jobs.answer.read`; S-008's common prompt keeps internals
   out of answers.
 
 ## Success Criteria
@@ -1462,15 +1466,16 @@ setting changes the statuses, the actions or the letters.
 | 6 | The job tools in the front desk, `list_jobs`, and keeping the front desk out of the job rules | Phase 5, S-001 phase 6 |
 | 7 | A job whose lead waits for a model: no refusal, no action and no reminder for want of a model (CR-002) | Phase 6, S-001 phase 8 |
 | 8 | `jobs.counts` and `jobs.changes.list` across all jobs, for the web interface's overview (CR-003) | Phase 7 |
-| 9 | The answer: its field and migration, the complete tool's answer and attached files with their kept copies, `jobs.complete`'s answer, `jobs.get`, the "job done" delta, the answer file read, and export and import (CR-004) | Phase 8 |
+| 9 | The answer: its field and migration, the complete tool's answer and attached files with their kept copies, `jobs.complete`'s answer, `jobs.get`, the "job done" delta, `jobs.answer.read`, `jobs.list`'s `frontDesk` filter, and export and import (CR-004) | Phase 8 |
 
 ## Open Questions
 
-For the Architect, decided in CR-004's Feature Architecture. Neither changes the behaviour above.
+None. CR-004's Feature Architecture (ADR-016) resolved both of its questions:
 
-- **The name of the answer file read** (Interfaces, REQ-025), and with it its row in S-002's catalogue.
-- **Whether `jobs.list` needs a filter for the jobs the front desk created,** so the Front desk page and `bob chat` can
-  rebuild their notices (S-006 REQ-008, S-005 REQ-009). If it does, REQ-014 and Interfaces gain it.
+- **The name of the answer file read:** `jobs.answer.read`, a read whose result is a stream, taking the job and the
+  file's position from 1 (Interfaces, REQ-025).
+- **A filter for the jobs the front desk created:** `jobs.list` gains `frontDesk`, `true` only, for the notices of the
+  Front desk page and `bob chat` (Interfaces, REQ-014; ADR-016 decision 6).
 
 ## Amendment Log
 
@@ -1505,3 +1510,4 @@ For the Architect, decided in CR-004's Feature Architecture. Neither changes the
 | 2026-11-27 | v0.20. Counts and recent changes across jobs (CR-003). Interfaces, job operations: new read operations `jobs.counts` (the number of jobs in each status, Done included) and `jobs.changes.list` (`limit`, `cursor`; the changes across all jobs, newest first), and a job change Contract with the kinds `created`, `blocked`, `answered`, `completed` and `cancelled`; a start and an edit are not changes. New REQ-024 with AC-024.1 to AC-024.3: the counts over the whole record, the changes paged as `jobs.list` is, including changes recorded before the operation existed, and the front desk in neither. Journey 3, Workflow and Implementation Order (phase 8) follow. No identifier changed or retired. | Cross-spec amendment carried by CR-003 (S-006 v0.11 REQ-025), approved by the product owner on 2026-11-27; the Architect's consistency review of CR-003 named S-004 as the owner of both reads. | CR-003's tasks |
 | 2026-11-27 | v0.20, same version, revised on the planning branch after the Architect's consistency review (corrections C7, C8). The job change Contract and REQ-024: changes with an equal `at` are listed newest written first, and a job's creation counts as written before any later change of that job. AC-024.3's Verification: a job store whose history was written as the previous release writes it. REQ-019 and AC-019.1: the timing test also reports `jobs.counts` and the first page of `jobs.changes.list` over 10,000 jobs, beside reference targets of 200 ms each, reported and not failed. Product owner decision, 2026-11-27: `jobs.changes.list` includes the changes recorded before the operation existed (REQ-024, AC-024.3). No identifier added or retired. | Architect's consistency review of CR-003's amendments, 2026-11-27 (REQ-019 timings at the Architect's non-blocking suggestion); product owner decision of the same day. | CR-003's tasks |
 | 2026-12-01 | v0.21. A job's answer (CR-004). New REQ-025 with AC-025.1 to AC-025.3: the lead's complete tool requires an answer for every job, whatever its origin; a team member's `jobs.complete` may give one as text; the lead may attach files by path, relative to its workspace, of which the daemon keeps a copy with the answer in the same change as the completion, and a path it can't read as a file refuses the tool; a cancelled job, a job completed without one and a job completed before this change have no answer; the answer file read returns one kept file, `not_found` for an unknown job or file; the shipped instructions keep internals out of the answer. Changed: REQ-004 and AC-004.2 (`answer` isn't editable); REQ-005 (the complete row's guard and side effect, the cancel row); REQ-007 (completing records the answer, cancelling none); REQ-011 and the history entry Contract (`not_sent` reads "result reply not sent: no answer"); REQ-013 and AC-013.4 (the complete tool needs an answer for every job, in place of a mail text for a marked job); REQ-014 (`jobs.get` returns it); REQ-015 and AC-015.1 ("job done" carries it); REQ-016, AC-016.1, REQ-017 and AC-017.1 (export and import carry the kept files). Definitions (new Answer; Mail text narrows to the blocked question), Purpose, Users and Journeys (journey 1), Exclusions, Interfaces (the `answer` field; `jobs.get`; `jobs.complete`'s `answer`, replacing `mailText`; the answer file read; the complete job tool; the "job done" delta), Workflow, Assumptions (CR-004's other specs), Success Criterion 9, Implementation Order (phase 9) and Open Questions (two for Feature Architecture) follow. No identifier retired. | CR-004, approved by the product owner on 2026-12-01, with the Architect's consistency review (corrections C6, C15, C16, C21). No size limit (product owner, 2026-12-01). | CR-004's tasks |
+| 2026-12-01 | v0.21, same version, revised on the planning branch with CR-004's Feature Architecture (ADR-016). Interfaces and REQ-025: the answer file read is `jobs.answer.read`, a read whose result is a stream, with input `job` and `file`, the file's position from 1, and result `name`, `size` and `content`; AC-025.1 names it. REQ-014 and the `jobs.list` row: a `frontDesk` filter, `true` only, keeps the jobs the front desk created with its create job tool. The history entry Contract, `refused`: a result reply too large for the daemon to store, over 1,000,000,000 bytes, is refused by the daemon with its own reason and never sent (S-009 REQ-015). Open Questions: both resolved. Implementation Order phase 9 names both. No identifier added or retired. | CR-004 Feature Architecture, ADR-016 decisions 5 and 6, Spec findings 1 and 4, 2026-12-01. | CR-004's tasks |
