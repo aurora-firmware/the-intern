@@ -141,7 +141,7 @@ failed (REQ-013). **Contract** (operation names and kinds):
 | `feed.subscribe` | read | Subscribe to the instance or a conversation (REQ-014) |
 | `jobs.get`, `jobs.list`, `jobs.worklog.list`, `jobs.history.list` | read | Jobs, their worklogs and their histories (S-004 REQ-010, REQ-011, REQ-014) |
 | `jobs.counts`, `jobs.changes.list` | read | The number of jobs in each status, and the recent changes across all jobs, newest first (S-004 REQ-024) |
-| The answer file read, named in Feature Architecture | read | The kept copy of one file of a job's answer, for the network listener's answer file route (S-004 REQ-025; S-003 REQ-017) |
+| `jobs.answer.read` | read | The kept copy of one file of a job's answer, its result a stream like `feed.subscribe`'s, served only at the network listener's answer file route (S-004 REQ-025; S-003 REQ-017) |
 | `jobs.create` | control | Create a job and start its lead conversation (S-004 REQ-007; S-001 REQ-012) |
 | `jobs.update`, `jobs.worklog.add`, `jobs.relate`, `jobs.unrelate` | control | Edit a job, add to its worklog, relate or unrelate two jobs (S-004 REQ-004, REQ-009, REQ-010) |
 | `jobs.resume`, `jobs.complete`, `jobs.cancel` | control | A job's actions open to team members (S-004 REQ-005) |
@@ -1109,8 +1109,7 @@ S-001 phase 1 needs phases 1 to 3 of this spec. S-001 phase 4 needs phase 4.
 ## Open Questions
 
 None affect the specified behaviour. Retention of old conversations is a later decision, recorded under Exclusions.
-The name of the answer file read (Interfaces, the catalogue) is for the Architect, decided in CR-004's Feature
-Architecture.
+CR-004's Feature Architecture named the answer file read `jobs.answer.read` (ADR-016).
 
 The two design questions CR-002 left to its Feature Architecture are resolved:
 
@@ -1150,3 +1149,4 @@ The two design questions CR-002 left to its Feature Architecture are resolved:
 | 2026-11-24 | v0.19, same version, revised on the planning branch with CR-002's Feature Architecture (ADR-014; Spec findings SF2, SF4, SF5, SF6). Interfaces: `conversations.list`, `conversations.get` and `desk.get` show a seat's model as `null` when it has none. REQ-012: a submit to a conversation with no model is accepted, its input placed in the transcript and its submission settled `unanswered` with reason `no_model`, answered once a model is available; the conversation lists briefly as running. REQ-002 step 7 and Workflow: before resuming unfinished work the daemon marks the waits a crash left unwritten and takes up the folder's default model; after it, it starts the waiting conversations whose seat now has a model. Open Questions: both CR-002 questions resolved, and the sentence that REQ-010 and REQ-011 would change is gone. No identifier added or retired. | CR-002 Feature Architecture, ADR-014 and the ADR-001 decision 4 amendment, 2026-11-24. | CR-002's tasks |
 | 2026-11-27 | v0.20. Interfaces, the operation catalogue: the read operations `jobs.counts` and `jobs.changes.list` of S-004 v0.20 (S-004 REQ-024) join the job rows. REQ-012 already takes every `jobs.*` operation of S-004. No identifier added, changed or retired. | Cross-spec amendment carried by CR-003, approved by the product owner on 2026-11-27; the Architect's consistency review of CR-003. S-002 owns the catalogue. | CR-003's tasks |
 | 2026-12-01 | v0.21. Interfaces, the operation catalogue: the read operation that returns the kept copy of one file of a job's answer, which the network listener's answer file route calls (S-004 v0.21 REQ-025; S-003 v0.10 REQ-017), joins the job rows; Feature Architecture names it (Open Questions). REQ-012 takes the `jobs.*` operations of S-004; a name outside `jobs.*` would need REQ-012 to name it as well. No identifier added, changed or retired. | Cross-spec amendment carried by CR-004, approved by the product owner on 2026-12-01; the Architect's consistency review (correction C21): a listener reaches the daemon's state only through the catalogue (ADR-001 decision 2). S-002 owns the catalogue. | CR-004's tasks |
+| 2026-12-01 | v0.21, same version, revised on the planning branch with CR-004's Feature Architecture (ADR-016). Interfaces, the operation catalogue: the answer file read is `jobs.answer.read`, a read whose result is a stream, like `feed.subscribe`, served only at S-003's answer file route; it is a `jobs.*` operation, so REQ-012 takes it unchanged. Open Questions: resolved. No identifier added, changed or retired. | CR-004 Feature Architecture, ADR-016, Spec finding 2, 2026-12-01. | CR-004's tasks |
