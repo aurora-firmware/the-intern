@@ -40,7 +40,10 @@ export const STATUS_BY_CODE: Record<ServiceErrorCode, number> = {
 };
 
 /** Operations whose result is a stream, and the route that serves each one instead of the operation route. */
-export const STREAM_ROUTES: Readonly<Record<string, string>> = Object.freeze({ "feed.subscribe": "GET /feed" });
+export const STREAM_ROUTES: Readonly<Record<string, string>> = Object.freeze({
+    "feed.subscribe": "GET /feed",
+    "jobs.answer.read": "GET /jobs/<job>/answer/<n>",
+});
 
 const OPERATION_ROUTE = /^\/operations\/([^/]+)$/;
 const FEED_PATH = "/feed";
