@@ -263,9 +263,10 @@ subject, the request mark, the path of the saved message, each attachment with i
 thread, one line per message with its direction (`received` or `sent`), sender, recipients, subject and date. A job
 with an answer shows an `Answer:` section before the worklog: the answer's text, then one line for each attached file
 with its original path and its size in bytes. A job with no answer, such as a cancelled job, shows none. With
-`--json` it prints the keyed object with `jobs.get`, `jobs.worklog.list` and
-`jobs.history.list`; for a job that came by email, the `jobs.get` value also holds the details under `email`, and for a job with an answer it holds the answer under `answer`. Each
-worklog and history value is the first page of entries as the service gives it, with a `cursor` when more follow.
+`--json` it prints the keyed object with `jobs.get`, `jobs.worklog.list` and `jobs.history.list`. For a job that came
+by email, the `jobs.get` value also holds the details under `email`; for a job with an answer, it holds the answer under
+`answer`. Each worklog and history value is the first page of entries as the service gives it, with a `cursor` when more
+follow.
 
 ### `bob jobs update <job>`
 
