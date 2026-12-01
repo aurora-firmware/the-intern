@@ -286,9 +286,10 @@ object with the jobs as `a` and `b`.
 Complete an In-progress job, or cancel a job, with a justification. An empty justification is refused with exit 1. Each
 prints the changed job; with `--json` it prints the job.
 
-`bob jobs complete` takes one more option, `--mail-text <text>`: the text the sender of an email job receives as the
-reply. When the job's email needs a mail text and you give none, the service refuses the completion with exit 1 and
-changes nothing; give the option and run the command again.
+`bob jobs complete` takes one more option, `--answer <text>`: the job's answer, the text for the person who asked. A
+job that came by email sends it to the sender as the result reply. When the job's email needs an answer and you give
+none, the service refuses the completion with exit 1 and changes nothing; give the option and run the command again.
+`--mail-text` is no longer an option: `bob` prints the usage on standard error and exits 2.
 
 ### `bob jobs answer <job> <text>`
 

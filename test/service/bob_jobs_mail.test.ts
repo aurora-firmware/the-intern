@@ -1,6 +1,6 @@
 /**
  * `bob jobs` for email jobs (T-447, S-005 REQ-004, S-009 REQ-017, AC-017.1): `list --mail` keeps one account's jobs,
- * `show` prints the email section of an email job and none for another, and `complete --mail-text` completes a marked
+ * `show` prints the email section of an email job and none for another, and `complete --answer` completes a marked
  * email job whose sender receives the text. The daemon runs in this process, with its local socket, the mail policy
  * and the sender over the fake mail server.
  */
@@ -263,13 +263,13 @@ describe("bob jobs with email", () => {
         assert.doesNotMatch(shown.stdout, /Email:|Request mark:/);
     });
 
-    scenario("completes a marked email job with --mail-text and the sender receives the text (AC-3)", async () => {
+    scenario("completes a marked email job with --answer and the sender receives the text (AC-3)", async () => {
         const world = await start();
         const job = await world.emailJob("intern", 1);
         await world.ctx.jobStore.setRequestMark(job.id, true, daemonAuthor);
         await world.ctx.jobStore.updateFields(job.id, { definitionOfDone: "Answered" }, daemonAuthor);
 
-        const done = await world.bob(["jobs", "complete", job.number, "answered", "--mail-text", "All done."]);
+        const done = await world.bob(["jobs", "complete", job.number, "answered", "--answer", "All done."]);
 
         assert.equal(done.status, 0, done.stderr);
         assert.match(done.stdout, /Done/);
@@ -277,5 +277,16 @@ describe("bob jobs with email", () => {
         const [mail] = world.server.received();
         assert.deepEqual(mail?.envelope.to, [SENDER]);
         assert.equal((await parseMessage(mail?.raw as Buffer)).text.trim(), "All done.");
+    });
+
+    scenario("refuses --mail-text with the usage and no operation call, exit 2 (AC-4)", async () => {
+        const world = await start();
+        const job = await world.emailJob("intern", 1);
+
+        const done = await world.bob(["jobs", "complete", job.number, "answered", "--mail-text", "All done."]);
+
+        assert.equal(done.status, 2);
+        assert.match(done.stderr, /Unknown option .--mail-text.[\s\S]*Usage: bob jobs <command>/);
+        assert.equal((await world.ctx.jobStore.getJob(job.id)).status, "in_progress");
     });
 });

@@ -220,13 +220,13 @@ function finishCommand(verb: "complete" | "cancel", summary: string): CommandSpe
                 { name: "justification", required: true },
             ],
             ...(verb === "complete" && {
-                options: stringOptions({ "mail-text": "The text the sender of an email job receives as the reply." }),
+                options: stringOptions({ answer: "The job's answer: the text for the person who asked." }),
             }),
         },
         async (client, input) => {
             const [job, justification] = input.positionals;
-            const mail = givenFields(input, { "mail-text": "mailText" });
-            const finished = (await client.invoke(`jobs.${verb}`, { job, justification, ...mail })) as Job;
+            const given = givenFields(input, { answer: "answer" });
+            const finished = (await client.invoke(`jobs.${verb}`, { job, justification, ...given })) as Job;
             return printJob(input, finished);
         },
     );
