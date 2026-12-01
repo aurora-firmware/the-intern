@@ -199,8 +199,9 @@ The instance scope of the observation feed (S-002 REQ-014) carries:
 
 The job scope carries a `mail` entry in the job's history for each email received into the job, each email sent from it,
 each email held back by the allowlist, each email that may not have gone out, each result reply not sent for lack of an
-answer, each email the mail server permanently refused, and each owed email not sent because its account was removed
-(REQ-003, REQ-009, REQ-012, REQ-015, REQ-022; the kinds are listed in S-004's history entry Contract).
+answer, each email the mail server permanently refused, each result reply the daemon refused as too large to store, and
+each owed email not sent because its account was removed (REQ-003, REQ-009, REQ-012, REQ-015, REQ-022; the kinds are
+listed in S-004's history entry Contract).
 
 ### Exposed: the `bob mail` commands
 
@@ -264,7 +265,7 @@ Tool names and parameter layouts are not contract; the tasks fix them, as in S-0
 | Blocked question | the job's sender, in the job thread, when the job came by email and the sender is allowed; otherwise the notice address, in a thread of its own for the job | the lead blocks the job with a mail text that differs from the last one mailed for the job | the lead's mail text | REQ-014 |
 | Result reply | the job's sender, in the job thread | a job with the request mark is completed with an answer | the job's answer, with the kept copy of each file it attaches, each under its file name only | REQ-015 |
 | Held-back notice | the notice address | the allowlist holds back an email | what was held back and for whom, in the daemon's own words | REQ-012 |
-| Refused-mail notice | the notice address | the mail server permanently refuses an email that didn't go to the notice address | what was refused, for whom, and the server's message, in the daemon's own words | REQ-022 |
+| Refused-mail notice | the notice address | the mail server permanently refuses an email that didn't go to the notice address, or the daemon refuses a result reply too large to store | what was refused, for whom, and the server's message or the daemon's reason, in the daemon's own words | REQ-015, REQ-022 |
 
 Each is plain text from the account that the job came through, or from the notice account. A Blocked reason or
 completion justification is never mailed, and an attached file's original path never shows (REQ-016).
@@ -742,7 +743,7 @@ owned inbox and feed a job. The notice address SHALL receive:
 
 - a held-back notice for each email the allowlist holds back (REQ-012)
 - a refused-mail notice for each email the mail server permanently refuses, unless that email went to the notice
-  address itself (REQ-022)
+  address itself (REQ-022), and for each result reply the daemon refuses as too large to store (REQ-015)
 - the blocked question of any job that has no allowed email sender to ask (REQ-014), in a thread of its own for that
   job, which joins the job thread (REQ-009)
 
@@ -823,8 +824,9 @@ mark, or a cancelled job, SHALL send nothing. The justification is never mailed.
 The daemon stores each email it sends before sending it, and one stored email holds at most 1,000,000,000 bytes. A
 result reply whose message would be larger SHALL NOT be stored or sent: the daemon refuses it itself, as a mail server's
 permanent refusal is handled (REQ-022), recording a `refused` history entry with its own reason in place of a server's
-message (S-004 Interfaces) and sending one refused-mail notice to the notice address (REQ-013). The job's answer and
-its kept files are unchanged, and the files stay downloadable from the Job page (S-006 REQ-003; ADR-016 decision 5).
+message (S-004 Interfaces) and sending one refused-mail notice to the notice address when one is set (REQ-013, REQ-022).
+The job's answer and its kept files are unchanged, and the files stay downloadable from the Job page (S-006 REQ-003;
+ADR-016 decision 5).
 
 #### AC-015.1 — Only a completed request answers
 
@@ -1205,4 +1207,4 @@ and the request id of an email follow-up in ADR-004 decisions 3 and 5.
 | 2026-11-24 | v0.6. Work without a model (CR-002). REQ-007 and new AC-007.2: intake doesn't change when the triage role's seat has no model; the email is saved, the triage job is created, and its lead waits for a model with the no-model notice and runs once a model is available; a reply to an open job whose lead has no model waits the same way. Workflow follows. No identifier changed or retired. | CR-002, approved by the product owner on 2026-11-24. | CR-002's tasks |
 | 2026-11-24 | v0.6, same version, revised on the planning branch after the Architect's consistency review (corrections C2, C13). AC-007.2: the lead runs within 30 seconds of the default model appearing. Implementation Order: new phase 6. No identifier added or retired. | Architect's consistency review of 2026-11-24; product owner, CR-002 settled details, 2026-11-24. | CR-002's tasks |
 | 2026-12-01 | v0.7. A job's answer (CR-004). REQ-015 changed: the result reply sends the job's answer (S-004 REQ-025), with the kept copy of each file it attaches, each under its file name only, so a request that asks for a file gets one email; a team member's `jobs.complete` gives the answer as text through `bob jobs complete --answer`, and without one the history records "result reply not sent: no answer". AC-015.1 changed (an answer in place of a mail text); new AC-015.2 (one email with the attached file, after the workspace file is deleted). REQ-016 changed: the no-internals rule covers every answer, mailed or not, and an answer shows no file path either, and an attached file carries its file name only; AC-016.1 and AC-016.2 changed. REQ-019 and AC-019.1 changed: the triage lead writes an answer whenever it completes, a discarded or information-only email included, which no one is mailed. REQ-022 changed: an owed result reply sent after a restart carries the kept files; AC-022.2 and AC-022.3 changed. Definitions (Mail text kept for the blocked question; the result reply's text is the job's answer), journey 2, Interfaces (the service operations paragraph, `jobs.complete`'s `answer`; the feed events paragraph, the `not_sent` wording; the complete job tool row; the result reply row and the sentence under the mail table), Workflow, Success Criterion 2 and Implementation Order (phase 7) follow. No identifier retired. | CR-004, approved by the product owner on 2026-12-01, with the Architect's consistency review (corrections C5, C12, C19). | CR-004's tasks |
-| 2026-12-01 | v0.7, same version, revised on the planning branch with CR-004's Feature Architecture (ADR-016 decision 5). REQ-015: a stored email holds at most 1,000,000,000 bytes, so a result reply whose message would be larger is refused by the daemon itself, never stored or sent, with a `refused` history entry carrying its own reason and one refused-mail notice, as REQ-022 handles a server's permanent refusal; the answer and its kept files stay, downloadable from the Job page. This is a boundary on the stored email, not on attached files. New AC-015.3. No identifier retired. | CR-004 Feature Architecture, ADR-016 decision 5, Spec finding 4, 2026-12-01. | CR-004's tasks |
+| 2026-12-01 | v0.7, same version, revised on the planning branch with CR-004's Feature Architecture (ADR-016 decision 5). REQ-015: a stored email holds at most 1,000,000,000 bytes, so a result reply whose message would be larger is refused by the daemon itself, never stored or sent, with a `refused` history entry carrying its own reason and one refused-mail notice, as REQ-022 handles a server's permanent refusal; the answer and its kept files stay, downloadable from the Job page. This is a boundary on the stored email, not on attached files. New AC-015.3. The Refused-mail notice row, REQ-013's notice list and the job scope's `mail` entries name the daemon's refusal too, and REQ-015 sends its notice only when a notice address is set (consistency review). No identifier retired. | CR-004 Feature Architecture, ADR-016 decision 5, Spec finding 4, 2026-12-01; Architect consistency review, 2026-12-01. | CR-004's tasks |
