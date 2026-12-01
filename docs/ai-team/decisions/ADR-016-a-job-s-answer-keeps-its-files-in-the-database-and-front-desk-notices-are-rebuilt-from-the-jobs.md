@@ -62,16 +62,19 @@ ends the daemon (ADR-001 decision 5). Pages run outside a secure context (ADR-00
    `blockedReason` entry of the same write, and a Done notice at the `status` entry to `done`, with the resolution and
    the answer. A notice's time is its history entry's `at`, and its key is the job's number, the kind and that time.
    - **Watching.** The model tracks the front desk's jobs that aren't Done, from `jobs.list` with `frontDesk` and each
-     status but Done, and from each `job_created` delta whose job's origin names the front desk. A `job_status_changed`
-     or `job_done` delta of a tracked job leads to `jobs.get`, and the new notice shows.
+     status but Done, and from each `job_created` delta whose job's origin names the front desk. Each job tracked at
+     start has its `updatedAt` then as its baseline. A `job_status_changed` or `job_done` delta of a tracked job leads
+     to `jobs.get`, and only its notices after the baseline show, so a block from before the shown history never
+     shows live (amended 2026-12-01, at Gate 2).
    - **Rebuilding.** A shown history has a lower bound, the `at` of its oldest entry that has one, or no bound once the
      transcript's start is shown. The model reads `jobs.get` for each front desk job whose `updatedAt` isn't before the
      bound, since a block and a completion both set `updatedAt`, and shows the notices at or after the bound.
-   - **Catching up.** After a new instance snapshot, the model reads `jobs.list` with `frontDesk` newest first until it
-     meets a job it already knows, and `jobs.get` for every job it tracks or newly found. It shows each notice whose key
-     it hasn't shown, once.
-   - **Without a terminal.** `bob chat` rebuilds nothing. It takes each tracked job's `updatedAt` at start as that job's
-     baseline and shows only the notices after it, on standard error.
+   - **Catching up.** At start the model also takes the newest front desk job as known. After a new instance snapshot,
+     it reads `jobs.list` with `frontDesk` newest first until it meets a job it already knows, and `jobs.get` for every
+     job it tracks or newly found. It shows each notice after the job's baseline whose key it hasn't shown, once; a
+     newly found job has no baseline.
+   - **Without a terminal.** `bob chat` rebuilds nothing, and shows the notices the watching and the catching up give
+     on standard error.
 7. **A notice goes before the first later timed entry.** Among the entries shown, a notice goes just before the first
    entry whose `at` is later than the notice's time, and after the last entry when none is. An entry without `at`
    (ADR-015) keeps its place in the transcript, and the rule never compares a notice with it. Notices with the same
