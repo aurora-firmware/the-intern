@@ -116,6 +116,7 @@ describe("job store migration 2", () => {
                     mail_account: _d,
                     mail_message: _e,
                     request_mark: _f,
+                    answer_text: _g,
                     ...rest
                 }) => ({ ...rest }),
             ),
@@ -232,8 +233,8 @@ describe("scoped idempotency", () => {
 });
 
 describe("job store schedule runs", () => {
-    it("is at schema version 7", () => {
-        assert.equal(JOB_SCHEMA_VERSION, 7);
+    it("is at schema version 8", () => {
+        assert.equal(JOB_SCHEMA_VERSION, 8);
     });
 
     it("orders the local-offset runs and UTC skips of a version 4 file by instant after migrating", async () => {

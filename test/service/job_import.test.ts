@@ -213,6 +213,10 @@ describe("the import step", () => {
         older.exec("DROP TABLE intern_schedule_skips");
         older.exec("ALTER TABLE intern_jobs DROP COLUMN schedule_entry");
         older.exec("ALTER TABLE intern_jobs DROP COLUMN schedule_fired_at");
+        older.exec("DROP INDEX intern_jobs_by_front_desk");
+        older.exec("DROP TABLE intern_answer_chunks");
+        older.exec("DROP TABLE intern_answer_files");
+        older.exec("ALTER TABLE intern_jobs DROP COLUMN answer_text");
         older.exec("UPDATE intern_schema SET version = 2");
         older.close();
         const target = await newEnv();
