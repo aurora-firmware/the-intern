@@ -202,7 +202,7 @@ describe("static files on the network listener", () => {
         }
     });
 
-    it("serves the four table addresses and answers 404 for any other address outside the folder", async () => {
+    it("serves the five table addresses and answers 404 for any other address outside the folder", async () => {
         const env = await createHermeticEnv();
         envs.push(env);
         const root = await filesIn(env);
@@ -211,6 +211,7 @@ describe("static files on the network listener", () => {
         for (const path of [
             "/ui/client/client.ts",
             "/ui/client/browser_transport.ts",
+            "/ui/client/desk_notices.ts",
             "/ui/vendor/preact.mjs",
             "/ui/vendor/hooks.mjs",
         ]) {
@@ -221,6 +222,9 @@ describe("static files on the network listener", () => {
         const client = await get(network, "/ui/client/client.ts");
         assert.match(client.body, /createClient/);
         assert.ok(!client.body.includes("export type StreamEvent ="), "the types are stripped");
+        const notices = await get(network, "/ui/client/desk_notices.ts");
+        assert.match(notices.body, /noticesOfJob/);
+        assert.ok(!notices.body.includes("export type DeskNotice ="), "the types are stripped");
         for (const path of [
             "/ui/client/node_transport.ts",
             "/ui/client/",
