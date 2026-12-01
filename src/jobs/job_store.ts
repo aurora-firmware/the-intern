@@ -165,6 +165,8 @@ export type JobListFilter = {
     schedule?: string;
     /** Only the jobs that came through this mail account. */
     mailAccount?: string;
+    /** Only the jobs the front desk created with its create job tool, not a schedule run it started. */
+    frontDesk?: true;
     limit?: number;
     cursor?: string;
 };
@@ -631,6 +633,12 @@ async function listConditions(
     if (filter.mailAccount !== undefined) {
         where.push("j.mail_account = ?");
         params.push(filter.mailAccount);
+    }
+    if (filter.frontDesk === true) {
+        // The first condition is the partial index's own, so the index serves the query.
+        where.push(
+            "json_extract(j.origin, '$.frontDesk') IS NOT NULL AND json_extract(j.origin, '$.kind') = 'request'",
+        );
     }
     if (filter.cursor !== undefined) {
         const cursor = decodeCursor(filter.cursor);
