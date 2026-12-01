@@ -33,7 +33,12 @@ export const defaultScript: ReplyScript = (transcript) => {
         return { toolCall: { name: "update_job", arguments: { definitionOfDone: JOB_DONE_DEFINITION } } };
     }
     if (results === 1) {
-        return { toolCall: { name: "complete_job", arguments: { justification: "The request is answered." } } };
+        return {
+            toolCall: {
+                name: "complete_job",
+                arguments: { answer: "The request is answered.", justification: "The request is answered." },
+            },
+        };
     }
     return "The job is done.";
 };

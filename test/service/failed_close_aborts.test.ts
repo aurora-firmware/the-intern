@@ -277,7 +277,7 @@ describe("the lead's own complete whose mark and abort are both rejected", () =>
             { name: "update_job", args: { definitionOfDone: "the work is stopped" } },
             {
                 name: "complete_job",
-                args: { justification: "stopped" },
+                args: { answer: "The work is stopped.", justification: "stopped" },
                 before: async () => {
                     await waitFor(() => rigOf !== undefined && leadOf !== undefined, "the lead's id");
                     injectCloseFailures((rigOf as Rig).ctx.host, { failMark: 1, failAbortOf: leadOf as string });
