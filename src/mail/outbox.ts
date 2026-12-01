@@ -358,6 +358,24 @@ export function createOutbox(deps: OutboxDeps): Outbox {
     const holdBack = (row: OutboxRow, account: MailAccount, notAllowed: string[]): Promise<void> =>
         jobStore.writeMail((tx) => writeHeldBack(tx, row, account, notAllowed));
 
+    // The result reply carries the kept copy of each file of its job's answer, under its name only (S-009 REQ-015).
+    async function answerAttachments(row: OutboxRow): Promise<ComposeAttachment[]> {
+        if (!row.key.startsWith("result:")) return [];
+        const { answer } = await jobStore.getJob(row.job);
+        const attachments: ComposeAttachment[] = [];
+        for (let position = 1; position <= (answer?.files.length ?? 0); position++) {
+            const kept = await jobStore.readAnswerFile(row.job, position);
+            const chunks: Uint8Array[] = [];
+            for await (const chunk of kept.content) chunks.push(chunk);
+            attachments.push({
+                filename: kept.name,
+                contentType: "application/octet-stream",
+                content: Buffer.concat(chunks),
+            });
+        }
+        return attachments;
+    }
+
     async function markSending(row: OutboxRow, account: MailAccount): Promise<{ raw: Uint8Array }> {
         // A row that was sent once before goes out again as the same bytes, under its Message-ID and its thread row.
         if (row.raw !== null) {
@@ -365,11 +383,13 @@ export function createOutbox(deps: OutboxDeps): Outbox {
             await deps.afterWrite?.("mail-sending");
             return { raw: row.raw };
         }
+        const attachments = await answerAttachments(row);
         const composed = await composeMessage({
             from: account.address,
             to: row.recipients,
             subject: row.subject ?? "",
             text: row.mailText ?? "",
+            ...(attachments.length > 0 && { attachments }),
             ...(row.inReplyTo !== null && { inReplyTo: row.inReplyTo }),
             ...(referencesOf(row.references) !== undefined && { references: referencesOf(row.references) as string[] }),
         });

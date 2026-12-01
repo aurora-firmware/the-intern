@@ -41,11 +41,7 @@ const SCRIPTS: Record<string, Call[]> = {
     "A result": [
         call("mark_request", { marked: true }, "call-mark"),
         call("update_job", { definitionOfDone: "The change is made" }, "call-define"),
-        call(
-            "complete_job",
-            { answer: "The change is made.", justification: "Done", mailText: "The change is made." },
-            "call-complete",
-        ),
+        call("complete_job", { answer: "The change is made.", justification: "Done" }, "call-complete"),
     ],
     "B sending": [
         call("mail_send", { account: "gmail", to: [RECIPIENT], subject: "Hello", text: "Here it is." }, "call-send"),
