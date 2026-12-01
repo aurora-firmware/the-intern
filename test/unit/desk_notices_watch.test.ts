@@ -156,21 +156,39 @@ describe("createNoticeWatcher delta", () => {
 });
 
 describe("createNoticeWatcher start", () => {
-    it("reads every page of the to_do, in_progress and blocked front desk jobs", async () => {
-        const jobs = [
-            makeJob("J-5", "to_do", T1),
-            makeJob("J-4", "in_progress", T1),
-            makeJob("J-3", "blocked", T1),
-            makeJob("J-2", "done", T1),
-            makeJob("J-1", "blocked", T1),
-        ];
-        const { invoke, calls } = fakeWorld(jobs);
+    it("follows the cursor of each open status and gives each tracked job its updatedAt as baseline", async () => {
+        const secondPage = makeJob("J-1", "in_progress", T1);
+        block(secondPage, T2, "asked before start");
+        secondPage.history.push({ at: T3, field: "status", old: "blocked", new: "in_progress" });
+        secondPage.status = "in_progress";
+        secondPage.updatedAt = T3;
+        const jobs = [makeJob("J-6", "in_progress", T1), makeJob("J-5", "in_progress", T1), secondPage];
+        const world = fakeWorld(jobs);
+        const watcher = createNoticeWatcher(world.invoke);
 
-        await createNoticeWatcher(invoke).start();
+        await watcher.start();
 
-        const statuses = calls.filter((c) => c.name === "jobs.list").map((c) => c.input.status);
-        assert.deepEqual([...new Set(statuses)].sort(), ["blocked", "in_progress", "to_do", undefined]);
-        assert.equal(calls.filter((c) => c.input.status === "blocked").length, 1);
+        const lists = world.calls.filter((c) => c.name === "jobs.list");
+        const cursors = (status: string | undefined) =>
+            lists.filter((c) => c.input.status === status).map((c) => c.input.cursor);
+        assert.deepEqual(cursors("blocked"), [undefined]);
+        assert.deepEqual(cursors("in_progress"), [undefined, "2"]);
+        assert.deepEqual(cursors("to_do"), [undefined]);
+        complete(secondPage, T4);
+        assert.deepEqual(summary(await watcher.delta(doneDelta("J-1"))), ["J-1 done"]);
+    });
+
+    it("reads the first page only of the read with no status", async () => {
+        const jobs = [5, 4, 3, 2, 1].map((n) => makeJob(`J-${n}`, "done", T1));
+        const world = fakeWorld(jobs);
+
+        await createNoticeWatcher(world.invoke).start();
+
+        const unfiltered = world.calls.filter((c) => c.name === "jobs.list" && c.input.status === undefined);
+        assert.deepEqual(
+            unfiltered.map((c) => c.input.cursor),
+            [undefined],
+        );
     });
 });
 
