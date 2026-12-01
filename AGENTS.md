@@ -158,6 +158,9 @@ code change alone.
 
 ### ai-team version
 
-`ai-team` is installed per project by `mise run setup:ai-team`, into the git-ignored `.tmp/tools`, at the released
-version pinned as `AI_TEAM_REF` in `mise.toml`. Bump that pin to move to a new release. Report errors at
+`ai-team` comes from the ai-team Claude Code plugin
+(`/plugin install ai-team --marketplace aurora-firmware/the-ai-team`), which runs the CLI release matching the plugin
+version through `uvx`. The project's agents and skills record their version as `[init] framework_version` in the
+git-ignored `.ai-team.toml`. After a plugin update, run `ai-team init --update-skills --update-docs` so they match;
+the plugin warns at session start when they differ. Report errors at
 https://github.com/aurora-firmware/the-ai-team/issues.
