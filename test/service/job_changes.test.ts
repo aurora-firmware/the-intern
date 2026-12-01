@@ -206,7 +206,10 @@ describe("migration 7", () => {
 
         await migrateJobStore(db);
 
-        assert.equal((await db.get<{ version: number }>("SELECT version FROM intern_schema"))?.version, 7);
+        assert.equal(
+            (await db.get<{ version: number }>("SELECT version FROM intern_schema"))?.version,
+            JOB_SCHEMA_VERSION,
+        );
         const { changes } = await createJobStore(db).listChanges({});
         assert.deepEqual(
             changes.map((change) => [change.kind, change.at, change.number, change.title]),

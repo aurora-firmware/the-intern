@@ -7,8 +7,8 @@ import {
     createJobStore,
     JOB_MIGRATIONS,
     JOB_SCHEMA_VERSION,
-    JobRefusedError,
     type JobChange,
+    JobRefusedError,
     migrateJobStore,
     type NewJob,
 } from "../../src/jobs/job_store.ts";
@@ -60,12 +60,17 @@ describe("job schema version 8", () => {
             for (let step = 0; step < 7; step++) await tx.exec(JOB_MIGRATIONS[step] as string);
             await tx.run("INSERT INTO intern_schema (id, version) VALUES (1, 7)");
         });
-        const old = await createJobStore(db).insertJob(newJob());
+        await db.run(
+            `INSERT INTO intern_jobs (id, letter, n, title, description, definition_of_done, status, request_text,
+                origin, lead_start, created_at, updated_at)
+             VALUES ('j1', 'E', 1, 'Old job', '', '', 'to_do', 'a request', '{"kind":"request","wayIn":"email"}',
+                '{}', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`,
+        );
         await migrateJobStore(db);
 
         assert.equal(JOB_SCHEMA_VERSION, 8);
         assert.equal((await db.get<{ version: number }>("SELECT version FROM intern_schema"))?.version, 8);
-        const read = await createJobStore(db).getJob(old.job.number);
+        const read = await createJobStore(db).getJob("E-1");
         assert.equal("answer" in read, false);
         const columns = (await db.all<{ name: string }>("SELECT name FROM pragma_table_info('intern_jobs')")).map(
             (row) => row.name,
@@ -143,15 +148,12 @@ describe("a job's answer in the job store", () => {
         const jobBefore = await store.getJob(job.id);
         const before = await store.listHistory(job.id, {});
 
-        await assert.rejects(
-            store.updateFields(job.id, { answer: "x" } as never, author),
-            (error: unknown) => {
-                assert.ok(error instanceof JobRefusedError);
-                assert.equal(error.code, "invalid_input");
-                assert.equal(error.field, "answer");
-                return true;
-            },
-        );
+        await assert.rejects(store.updateFields(job.id, { answer: "x" } as never, author), (error: unknown) => {
+            assert.ok(error instanceof JobRefusedError);
+            assert.equal(error.code, "invalid_input");
+            assert.equal(error.field, "answer");
+            return true;
+        });
         assert.deepEqual(await store.getJob(job.id), jobBefore);
         assert.deepEqual(await store.listHistory(job.id, {}), before);
     });

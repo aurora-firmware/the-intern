@@ -159,7 +159,12 @@ describe("the instance feed's jobs", () => {
         await started.invoke("jobs.update", { job: job.id, title: "Renamed", definitionOfDone: "it ends" });
         await blockJob(started.deps, job.id, BLOCKED_REASON, author);
         await resumeJob(started.deps, job.id, author);
-        await completeJob(started.deps, job.id, "finished", author);
+        await started.ctx.jobStore.applyAction(
+            job.id,
+            "complete",
+            { justification: "finished", answer: { text: "It is finished." } },
+            author,
+        );
         const rest = await until(subscription, (d) => d.type === "job_done");
 
         const all = [...first, ...rest];
@@ -188,7 +193,12 @@ describe("the instance feed's jobs", () => {
                     blockedReason: BLOCKED_REASON,
                 },
                 { type: "job_status_changed", number, old: "blocked", new: "in_progress" },
-                { type: "job_done", number, resolution: { kind: "completed", justification: "finished" } },
+                {
+                    type: "job_done",
+                    number,
+                    resolution: { kind: "completed", justification: "finished" },
+                    answer: { text: "It is finished.", files: [] },
+                },
             ],
         );
         subscription.close();
