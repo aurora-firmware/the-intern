@@ -72,8 +72,11 @@ async function serveFile(options: AnswerRouteOptions, req: IncomingMessage, res:
     const observed = options.observe(req);
     const caller: Caller = { actor: { kind: "team_member", wayIn: options.wayIn, observed } };
     let file: AnswerFileRead;
+    let number: string;
     try {
         file = (await options.invoke("jobs.answer.read", target, caller)) as AnswerFileRead;
+        // The reference in the URL may be the job's ID; the log line names the job by its short number.
+        number = ((await options.invoke("jobs.get", { job: target.job }, caller)) as { number: string }).number;
     } catch (error) {
         if (error instanceof ServiceError) return sendError(res, error);
         options.logger.error("answer file read failed", { error: describeError(error) });
@@ -86,7 +89,7 @@ async function serveFile(options: AnswerRouteOptions, req: IncomingMessage, res:
         wayIn: options.wayIn,
         remoteAddress: observed.remoteAddress ?? "",
         remotePort: observed.remotePort ?? 0,
-        job: target.job,
+        job: number,
         file: file.name,
     });
     res.writeHead(200, {

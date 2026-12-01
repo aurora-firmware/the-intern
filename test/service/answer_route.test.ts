@@ -149,7 +149,10 @@ async function readyDaemon(extra: DaemonComponent[] = []): Promise<Fixture> {
 }
 
 /** A Done job whose answer keeps one file per entry of `files`, each given as the chunks it is stored in. */
-async function doneJobWith(fixture: Fixture, files: { path: string; chunks: Uint8Array[] }[]): Promise<string> {
+async function doneJobWith(
+    fixture: Fixture,
+    files: { path: string; chunks: Uint8Array[] }[],
+): Promise<{ id: string; number: string }> {
     const { jobStore } = fixture.ctx();
     const { job } = await jobStore.insertJob({
         letter: "C",
@@ -171,7 +174,7 @@ async function doneJobWith(fixture: Fixture, files: { path: string; chunks: Uint
         { justification: "done", answer: { text: "see the files", stagedFiles } },
         daemonAuthor,
     );
-    return job.number;
+    return { id: job.id, number: job.number };
 }
 
 const text = (value: string): Uint8Array => new TextEncoder().encode(value);
@@ -179,7 +182,7 @@ const text = (value: string): Uint8Array => new TextEncoder().encode(value);
 describe("GET /jobs/<job>/answer/<n> on the network listener", () => {
     it("sends the kept file as an attachment named for it and logs the download", async () => {
         const fixture = await readyDaemon();
-        const number = await doneJobWith(fixture, [
+        const { number } = await doneJobWith(fixture, [
             { path: KEPT_PATH, chunks: [text("first part, "), text("second part")] },
         ]);
 
@@ -203,9 +206,22 @@ describe("GET /jobs/<job>/answer/<n> on the network listener", () => {
         assert.ok(logged.includes("report.pdf"), "the line holds the file's name");
     });
 
+    it("logs the job's short number when the request names the job by its ID", async () => {
+        const fixture = await readyDaemon();
+        const { id, number } = await doneJobWith(fixture, [{ path: KEPT_PATH, chunks: [text("x")] }]);
+
+        const answer = await get(fixture.target, `/jobs/${encodeURIComponent(id)}/answer/1`);
+
+        assert.equal(answer.status, 200);
+        const logged = fixture.lines.find((line) => line.includes("answer file download"));
+        assert.ok(logged, "the daemon logs the download");
+        assert.ok(logged.includes(number), `the line holds ${number}`);
+        assert.ok(!logged.includes(id), "the line does not hold the ID");
+    });
+
     it("sends the file at position 2 when the answer keeps two", async () => {
         const fixture = await readyDaemon();
-        const number = await doneJobWith(fixture, [
+        const { number } = await doneJobWith(fixture, [
             { path: "/work/a.txt", chunks: [text("A")] },
             { path: "/work/b.txt", chunks: [text("B")] },
         ]);
@@ -218,7 +234,7 @@ describe("GET /jobs/<job>/answer/<n> on the network listener", () => {
 
     it("replaces each character outside the ASCII set in filename and percent-encodes filename*", async () => {
         const fixture = await readyDaemon();
-        const number = await doneJobWith(fixture, [{ path: "/work/año 'x'\";é.txt", chunks: [text("x")] }]);
+        const { number } = await doneJobWith(fixture, [{ path: "/work/año 'x'\";é.txt", chunks: [text("x")] }]);
 
         const answer = await get(fixture.target, `/jobs/${number}/answer/1`);
 
@@ -230,7 +246,7 @@ describe("GET /jobs/<job>/answer/<n> on the network listener", () => {
 
     it("answers 404 not_found for a job that does not exist, a file the answer lacks and an n that is not from 1", async () => {
         const fixture = await readyDaemon();
-        const number = await doneJobWith(fixture, [{ path: KEPT_PATH, chunks: [text("x")] }]);
+        const { number } = await doneJobWith(fixture, [{ path: KEPT_PATH, chunks: [text("x")] }]);
         const paths = [
             "/jobs/C-999/answer/1",
             `/jobs/${number}/answer/2`,
@@ -252,7 +268,7 @@ describe("GET /jobs/<job>/answer/<n> on the network listener", () => {
 
     it("answers 404 on the local socket", async () => {
         const fixture = await readyDaemon();
-        const number = await doneJobWith(fixture, [{ path: KEPT_PATH, chunks: [text("x")] }]);
+        const { number } = await doneJobWith(fixture, [{ path: KEPT_PATH, chunks: [text("x")] }]);
 
         const answer = await get(fixture.socket, `/jobs/${number}/answer/1`);
 
@@ -296,7 +312,7 @@ describe("GET /jobs/<job>/answer/<n> on the network listener", () => {
     it("closes the connection short of its length when the daemon stops during a download", async () => {
         const fixture = await readyDaemon();
         const chunk = new Uint8Array(BIG_CHUNK_BYTES).fill(7);
-        const number = await doneJobWith(fixture, [
+        const { number } = await doneJobWith(fixture, [
             { path: "/work/big.bin", chunks: Array.from({ length: BIG_CHUNK_COUNT }, () => chunk) },
         ]);
         const target = fixture.target;
