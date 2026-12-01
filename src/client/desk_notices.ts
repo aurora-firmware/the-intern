@@ -95,3 +95,102 @@ export function placeNotices<E extends { at?: number }>(
     for (; next < byTime.length; next++) placed.push({ notice: byTime[next] as DeskNotice });
     return placed;
 }
+
+export type NoticeWatcher = {
+    start(): Promise<void>;
+    delta(delta: unknown): Promise<DeskNotice[]>;
+    catchUp(): Promise<DeskNotice[]>;
+    markShown(notices: readonly DeskNotice[]): void;
+};
+
+const OPEN_STATUSES = ["to_do", "in_progress", "blocked"];
+
+/** Every job of `jobs.list` for the front desk with `filter`, newest first, page by page as the caller reads on. */
+async function* listedJobs(
+    invoke: Invoke,
+    filter: { status?: string },
+): AsyncGenerator<{ number: string; updatedAt: string }> {
+    let cursor: string | undefined;
+    do {
+        const page = asRecord(
+            await invoke("jobs.list", { frontDesk: true, ...filter, ...(cursor !== undefined && { cursor }) }),
+        );
+        yield* (Array.isArray(page.jobs) ? page.jobs : []) as { number: string; updatedAt: string }[];
+        cursor = typeof page.cursor === "string" ? page.cursor : undefined;
+    } while (cursor !== undefined);
+}
+
+/**
+ * Watches the front desk's jobs live and catches up after a new instance snapshot (ADR-016 decision 6). A tracked job
+ * maps to its baseline in milliseconds, or to undefined when it was found after start.
+ */
+export function createNoticeWatcher(invoke: Invoke): NoticeWatcher {
+    const tracked = new Map<string, number | undefined>();
+    const known = new Set<string>();
+    const shown = new Set<string>();
+
+    /** The notices of `number` after its baseline that weren't shown, recorded as shown; a Done job is untracked. */
+    async function fresh(number: string): Promise<DeskNotice[]> {
+        const baseline = tracked.get(number);
+        const job = await invoke("jobs.get", { job: number });
+        if (asRecord(job).status === "done") tracked.delete(number);
+        const notices = noticesOfJob(job).filter(
+            (notice) => !shown.has(notice.key) && (baseline === undefined || Date.parse(notice.at) > baseline),
+        );
+        for (const notice of notices) shown.add(notice.key);
+        return notices;
+    }
+
+    return {
+        async start() {
+            for (const status of OPEN_STATUSES) {
+                for await (const listed of listedJobs(invoke, { status })) {
+                    tracked.set(listed.number, Date.parse(listed.updatedAt));
+                    known.add(listed.number);
+                }
+            }
+            for await (const newest of listedJobs(invoke, {})) {
+                known.add(newest.number);
+                break;
+            }
+        },
+
+        async delta(delta) {
+            const record = asRecord(delta);
+            const number = String(asRecord(record.job).number ?? record.number);
+            if (record.type === "job_created") {
+                const origin = asRecord(asRecord(record.job).origin);
+                if (origin.kind === "request" && origin.frontDesk !== undefined) {
+                    tracked.set(number, undefined);
+                    known.add(number);
+                }
+                return [];
+            }
+            if (!tracked.has(number)) return [];
+            const isBlock = record.type === "job_status_changed" && record.new === "blocked";
+            if (!isBlock && record.type !== "job_done") return [];
+            const notices = await fresh(number);
+            if (record.type === "job_done") tracked.delete(number);
+            return notices;
+        },
+
+        async catchUp() {
+            const found: string[] = [];
+            for await (const listed of listedJobs(invoke, {})) {
+                if (known.has(listed.number)) break;
+                found.push(listed.number);
+            }
+            for (const number of found) {
+                tracked.set(number, undefined);
+                known.add(number);
+            }
+            const notices: DeskNotice[] = [];
+            for (const number of [...tracked.keys()]) notices.push(...(await fresh(number)));
+            return notices;
+        },
+
+        markShown(notices) {
+            for (const notice of notices) shown.add(notice.key);
+        },
+    };
+}
