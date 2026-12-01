@@ -109,13 +109,19 @@ async function streamAnswerFile(store: JobStore, jobId: string, file: string, st
     if (!(await isRegularFile(file).catch(() => false))) throw fail("is not a regular file you can read");
     const id = await store.stageAnswerFile(jobId, file);
     staged.push(id);
-    const chunks = createReadStream(file, { highWaterMark: ANSWER_CHUNK_BYTES })[Symbol.asyncIterator]();
-    for (;;) {
-        const next = await chunks.next().catch(() => {
-            throw fail("can't be read");
-        });
-        if (next.done === true) return;
-        await store.appendAnswerChunk(id, next.value as Uint8Array);
+    const stream = createReadStream(file, { highWaterMark: ANSWER_CHUNK_BYTES });
+    const chunks = stream[Symbol.asyncIterator]();
+    try {
+        for (;;) {
+            const next = await chunks.next().catch(() => {
+                throw fail("can't be read");
+            });
+            if (next.done === true) return;
+            await store.appendAnswerChunk(id, next.value as Uint8Array);
+        }
+    } finally {
+        // A failed store write leaves the stream paused; the manual iterator never closes the file on its own.
+        stream.destroy();
     }
 }
 
