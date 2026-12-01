@@ -1898,6 +1898,9 @@ holds the durable decisions; this section adds the local design.
   it turns the row `refused` with the daemon's reason in place of a server's answer, its `refused` history entry and
   the refused-mail notice, in one transaction, and is never sent (ADR-016 decision 5). A row sent once before keeps
   its stored bytes, as today.
+- **The bound in tests.** The figure is `MAX_STORED_MAIL_BYTES` in `src/mail/outbox.ts`. `OutboxDeps` takes a
+  test-only `maxStoredMailBytes` that replaces it, so S-009 AC-015.3 lowers it to a few KiB instead of attaching a
+  gigabyte, as `readFreeSpace` stands in for the export route's free space.
 
 ### Front desk notices
 
