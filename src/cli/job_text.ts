@@ -5,7 +5,7 @@
  * data starts where a line of the listing starts (the margin, or the two spaces of a worklog or history entry).
  */
 import type { JobAuthor, JobStatus } from "../jobs/job_model.ts";
-import type { HistoryEntry, Job, WorklogEntry } from "../jobs/job_store.ts";
+import type { HistoryEntry, Job, JobAnswer, WorklogEntry } from "../jobs/job_store.ts";
 import type { JobEmail } from "../jobs/mail_policy.ts";
 import { continued, flat } from "./terminal_text.ts";
 
@@ -92,12 +92,19 @@ function emailLines(job: JobRecord): string[] {
     return lines;
 }
 
+export function answerLines(answer: JobAnswer): string[] {
+    const lines = [`Answer: ${orNothing(answer.text)}`];
+    for (const file of answer.files) lines.push(`  File: ${flat(file.path)} (${file.size} bytes)`);
+    return lines;
+}
+
 export function formatJobDetail({ job, worklog, history }: JobDetail): string[] {
     const lines = [`${flat(job.number)}  ${flat(job.title)}`, ...statusLines(job)];
     lines.push(`Description: ${orNothing(job.description)}`);
     lines.push(`Definition of done: ${orNothing(job.definitionOfDone)}`);
     lines.push(`Related jobs: ${job.related.length === 0 ? NOTHING : flat(job.related.join(", "))}`);
     lines.push(...emailLines(job));
+    if (job.answer !== undefined) lines.push(...answerLines(job.answer));
     lines.push("Worklog:");
     for (const entry of latest(worklog))
         lines.push(`  ${flat(entry.at)} ${authorText(entry.author)}: ${continued(entry.text)}`);
