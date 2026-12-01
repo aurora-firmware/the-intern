@@ -103,20 +103,20 @@ class AnswerRefusal extends Error {
 
 const isRegularFile = async (file: string): Promise<boolean> => (await stat(file)).isFile();
 
-async function streamAnswerFile(store: JobStore, jobId: string, file: string): Promise<string> {
+// Only a failure of the read is the file's; a failure of the store is a real failure and is thrown as it is.
+async function streamAnswerFile(store: JobStore, jobId: string, file: string, staged: string[]): Promise<void> {
     const fail = (reason: string) => new AnswerRefusal(`The file ${file} ${reason}; the job stays In progress.`);
     if (!(await isRegularFile(file).catch(() => false))) throw fail("is not a regular file you can read");
     const id = await store.stageAnswerFile(jobId, file);
-    try {
-        for await (const chunk of createReadStream(file, { highWaterMark: ANSWER_CHUNK_BYTES })) {
-            await store.appendAnswerChunk(id, chunk as Uint8Array);
-        }
-    } catch (error) {
-        await store.removeStagedAnswerFiles([id]);
-        if (error instanceof Error && "code" in error) throw fail("can't be read");
-        throw error;
+    staged.push(id);
+    const chunks = createReadStream(file, { highWaterMark: ANSWER_CHUNK_BYTES })[Symbol.asyncIterator]();
+    for (;;) {
+        const next = await chunks.next().catch(() => {
+            throw fail("can't be read");
+        });
+        if (next.done === true) return;
+        await store.appendAnswerChunk(id, next.value as Uint8Array);
     }
-    return id;
 }
 
 /** Keeps a copy of each file of the answer, in order, and returns the staged ids. A refusal leaves no staged row. */
@@ -134,7 +134,7 @@ async function stageAnswerFiles(
                 throw new AnswerRefusal(`The file ${path} can't be resolved: the conversation has no workspace.`);
             }
             const file = isAbsolute(path) ? path : resolve(workspace as string, path);
-            staged.push(await streamAnswerFile(store, jobId, file));
+            await streamAnswerFile(store, jobId, file, staged);
         }
     } catch (error) {
         await store.removeStagedAnswerFiles(staged).catch((removeError: unknown) => {
