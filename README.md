@@ -42,8 +42,9 @@ Prerequisites:
   minimum).
 - Using [mise](https://mise.jdx.dev/) is suggested, to fix the tool versions for everyone working on the project;
   `mise.toml` pins Node, uv and Python. Any other way to get the same versions works as well.
-- The `ai-team` CLI drives the development process. `mise run setup:ai-team` installs the pinned release into
-  `.tmp/tools`. A git-ignored `mise.local.toml` may override `AI_TEAM_REF` to try another version.
+- The `ai-team` CLI drives the development process. It comes with the ai-team Claude Code plugin: run
+  `/plugin install ai-team --marketplace aurora-firmware/the-ai-team` in Claude Code. The plugin runs the CLI through
+  `uvx`, so it needs uv. The CLI is on Claude's PATH, not your terminal's: ask Claude to run `ai-team` commands.
 - The development skills, such as the usability review: `mise run setup:dev-skills` links them into `.claude/skills`.
 - util-linux `script`, for the tests of `bob chat` on a terminal: it gives them a pseudo-terminal. Where it is missing
   those tests are skipped, and they fail when the environment variable `CI` is set.
@@ -63,8 +64,8 @@ directories and must not touch your own pi configuration.
 These steps take a fresh clone to a checked working copy:
 
 1. Clone the repository and check out `dev-pi-durable`.
-2. Install the tools (with mise: `mise install`, then `mise run setup:ai-team`) and confirm `node --version`
-   reports 24.
+2. Install the tools (with mise: `mise install`) and the ai-team plugin in Claude Code, and confirm
+   `node --version` reports 24.
 3. Install the dependencies from the lockfile: `npm ci`.
 4. Run all checks (typecheck, `biome check` for lint and format, and the tests): `npm run check`.
 5. Build the user manual: `npm run docs:build`.
