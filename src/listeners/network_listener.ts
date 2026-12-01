@@ -5,6 +5,7 @@
 import type { IncomingMessage } from "node:http";
 import type { DaemonComponent } from "../daemon/daemon.ts";
 import type { ObservedDetails } from "../service/operations.ts";
+import { type AnswerRoute, createAnswerRoute } from "./answer_route.ts";
 import { createExportRoute, type ExportRoute, removeExportLeftovers } from "./export_route.ts";
 import { createHttpFront, type Fallback } from "./http_front.ts";
 import { type ListenerServer, startListenerServer } from "./listener_server.ts";
@@ -36,6 +37,7 @@ export function createNetworkListenerComponent(options: NetworkListenerOptions =
     let listener: ListenerServer | undefined;
     let inUse: { host: string; port: number } | undefined;
     let exportRoute: ExportRoute | undefined;
+    let answerRoute: AnswerRoute | undefined;
     return {
         name: "network listener",
         async start(ctx) {
@@ -51,12 +53,20 @@ export function createNetworkListenerComponent(options: NetworkListenerOptions =
                 ...(options.readFreeSpace && { readFreeSpace: options.readFreeSpace }),
             });
             exportRoute = route;
+            const answers = createAnswerRoute({
+                invoke: (name, input, caller) => ctx.catalogue.invoke(name, input, caller),
+                wayIn: "web interface",
+                observe: observePeer,
+                logger: ctx.logger,
+            });
+            answerRoute = answers;
             const otherFiles = options.fallback ?? createStaticFiles(WEB_UI_DIR);
             const front = createHttpFront({
                 catalogue: ctx.catalogue,
                 wayIn: "web interface",
                 observe: observePeer,
-                fallback: async (req, res) => (await route(req, res)) || (await otherFiles(req, res)),
+                fallback: async (req, res) =>
+                    (await route(req, res)) || (await answers(req, res)) || (await otherFiles(req, res)),
             });
             const started = await startListenerServer(front, { host: settings.address, port });
             listener = started;
@@ -70,6 +80,9 @@ export function createNetworkListenerComponent(options: NetworkListenerOptions =
             inUse = undefined;
             const route = exportRoute;
             exportRoute = undefined;
+            const answers = answerRoute;
+            answerRoute = undefined;
+            await answers?.stopDownloads();
             await running?.stop();
             await route?.settled();
         },
