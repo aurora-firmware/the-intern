@@ -328,13 +328,18 @@ export const refusedNotice = (refused: {
     account: string;
     recipients: string[];
     subject: string;
-    serverAnswer: string;
+    serverAnswer?: string;
+    daemonReason?: string;
 }): MailNoticeText => ({
     subject: `Email refused: ${refused.subject}`,
     text: [
-        `The mail server refused the email "${refused.subject}" from the account ${refused.account}.`,
+        refused.daemonReason === undefined
+            ? `The mail server refused the email "${refused.subject}" from the account ${refused.account}.`
+            : `The Intern refused the email "${refused.subject}" from the account ${refused.account}.`,
         `Recipients: ${refused.recipients.join(", ")}.`,
-        `Server answer: ${refused.serverAnswer}`,
+        refused.daemonReason === undefined
+            ? `Server answer: ${refused.serverAnswer}`
+            : `Reason: ${refused.daemonReason}`,
         "It will not be tried again.",
     ].join("\n"),
 });

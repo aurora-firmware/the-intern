@@ -56,6 +56,8 @@ export type MailComponentOptions = {
     oauthEndpoints?: ProviderEndpoints;
     /** Test only: called after each write point. */
     afterWrite?: (point: MailWritePoint) => Promise<void>;
+    /** Test only: replaces the bound of one stored email. */
+    maxStoredMailBytes?: number;
 };
 
 /** What the account operations ask of the running accounts. */
@@ -360,6 +362,7 @@ export async function createMailComponent(options: MailComponentOptions): Promis
                 fail: (name, message) => accountStatus.report(MAIL_OWNER, name, { kind: "failing", message }),
                 logger,
                 ...(options.afterWrite && { afterWrite: options.afterWrite }),
+                ...(options.maxStoredMailBytes !== undefined && { maxStoredMailBytes: options.maxStoredMailBytes }),
             });
             const configured = ctx.config.current(mailAccountSection);
             await accounts.removeUnknownAccounts(configured.map((account) => accountKey(account.name)));
