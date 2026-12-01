@@ -182,8 +182,10 @@ export type MailHistoryEntry = {
     subject: string;
     /** `held_back`: the recipients the allowlist didn't allow. */
     notAllowed?: string[];
-    /** `refused`: the server's message. */
+    /** `refused` by the server: its message. */
     serverAnswer?: string;
+    /** `refused` by the daemon: its reason. */
+    daemonReason?: string;
 };
 
 /** The mail store's functions in one job store transaction, with the writer of `mail` history entries. */
@@ -843,7 +845,8 @@ async function addMailHistory(
     entry: MailHistoryEntry,
     author: JobAuthor,
 ): Promise<void> {
-    const text = MAIL_TEXTS[entry.mail];
+    const text =
+        entry.daemonReason === undefined ? MAIL_TEXTS[entry.mail] : `refused by The Intern: ${entry.daemonReason}`;
     const detail = text === undefined ? entry : { ...entry, text };
     await addHistory(tx, jobId, { at: new Date().toISOString(), author, field: "mail", old: null, new: detail });
 }
