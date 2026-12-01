@@ -165,7 +165,7 @@ describe("mail store", () => {
                         from: "bob@example.org",
                         to: [],
                         subject: "Hi",
-                        text: "result reply not sent: no mail text",
+                        text: "result reply not sent: no answer",
                     },
                 ],
                 ["mail", null, { mail: "sent", from: "bob@example.org", to: ["z@example.net"], subject: "Hi" }],
