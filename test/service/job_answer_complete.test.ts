@@ -4,7 +4,7 @@
  * answer and no staged row, when a path can't be kept. Run on the fake model.
  */
 import assert from "node:assert/strict";
-import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readlink, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
@@ -348,7 +348,36 @@ describe("complete_job when a file can't be kept", () => {
         assert.equal(job.status, "in_progress");
         assert.equal(await stagedRows(started), 0);
     });
+
+    // The daemon runs in this process, so its open files are this process's descriptors.
+    it("closes the file when the job store fails while keeping it", {
+        skip: process.platform !== "linux",
+    }, async () => {
+        const started = await start();
+        const { lead } = await started.leadOf("C");
+        const report = join(started.workspace, "report.txt");
+        await writeFile(report, "content");
+        started.ctx.jobStore.appendAnswerChunk = async () => {
+            throw Object.assign(new Error("database or disk is full"), { code: "ERR_SQLITE_ERROR" });
+        };
+
+        await started.run(lead, complete({ answer: LEAD_ANSWER, files: ["report.txt"] }));
+
+        const deadline = Date.now() + WAIT_MS;
+        while ((await openDescriptorsOf(report)) > 0 && Date.now() < deadline) {
+            await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+        }
+        assert.equal(await openDescriptorsOf(report), 0);
+    });
 });
+
+/** How many of this process's file descriptors are open on `file`. */
+async function openDescriptorsOf(file: string): Promise<number> {
+    const links = await Promise.all(
+        (await readdir("/proc/self/fd")).map((fd) => readlink(join("/proc/self/fd", fd)).catch(() => "")),
+    );
+    return links.filter((target) => target === file).length;
+}
 
 describe("complete_job on a job with the request mark", () => {
     it("asks the mail policy with the answer's text as its mailText", async () => {
