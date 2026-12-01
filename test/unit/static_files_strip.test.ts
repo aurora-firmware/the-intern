@@ -8,7 +8,11 @@ import { transformSync } from "amaro";
 import { WEB_UI_DIR } from "../../src/listeners/static_files.ts";
 
 const CLIENT_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "src", "client");
-const CLIENT_MODULES = [join(CLIENT_DIR, "client.ts"), join(CLIENT_DIR, "browser_transport.ts")];
+const CLIENT_MODULES = [
+    join(CLIENT_DIR, "client.ts"),
+    join(CLIENT_DIR, "browser_transport.ts"),
+    join(CLIENT_DIR, "desk_notices.ts"),
+];
 
 async function tsFilesUnder(dir: string): Promise<string[]> {
     const entries = await readdir(dir, { withFileTypes: true });
