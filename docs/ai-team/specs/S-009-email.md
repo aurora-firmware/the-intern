@@ -820,6 +820,12 @@ a file gets one email, the result reply, and not the agent's own send and then t
 action; without it, no reply is sent and the history records "result reply not sent: no answer". A job without the
 mark, or a cancelled job, SHALL send nothing. The justification is never mailed.
 
+The daemon stores each email it sends before sending it, and one stored email holds at most 1,000,000,000 bytes. A
+result reply whose message would be larger SHALL NOT be stored or sent: the daemon refuses it itself, as a mail server's
+permanent refusal is handled (REQ-022), recording a `refused` history entry with its own reason in place of a server's
+message (S-004 Interfaces) and sending one refused-mail notice to the notice address (REQ-013). The job's answer and
+its kept files are unchanged, and the files stay downloadable from the Job page (S-006 REQ-003; ADR-016 decision 5).
+
 #### AC-015.1 — Only a completed request answers
 
 - **Given:** three triage jobs from allowed senders: one marked and completed with an answer, one unmarked and
@@ -840,6 +846,17 @@ mark, or a cancelled job, SHALL send nothing. The justification is never mailed.
 
 **Verification:** test — a service test against the fake mail server on the fake model, holding the send until the
 file is deleted.
+
+#### AC-015.3 — A result reply too large to store
+
+- **Given:** a marked triage job from an allowed sender, a notice address, and a test bound on a stored email lowered
+  below the size of the reply its answer's file makes
+- **When:** the lead completes the job with an answer attaching that file
+- **Then:** the fake server receives no reply; the job's history holds a `refused` entry with the daemon's reason; the
+  notice address receives one refused-mail notice; and `jobs.answer.read` still returns the kept file
+
+**Verification:** test — a service test against the fake mail server on the fake model, with the stored email's bound
+lowered for the test.
 
 ### REQ-016 — No internals in mail
 
@@ -1188,3 +1205,4 @@ and the request id of an email follow-up in ADR-004 decisions 3 and 5.
 | 2026-11-24 | v0.6. Work without a model (CR-002). REQ-007 and new AC-007.2: intake doesn't change when the triage role's seat has no model; the email is saved, the triage job is created, and its lead waits for a model with the no-model notice and runs once a model is available; a reply to an open job whose lead has no model waits the same way. Workflow follows. No identifier changed or retired. | CR-002, approved by the product owner on 2026-11-24. | CR-002's tasks |
 | 2026-11-24 | v0.6, same version, revised on the planning branch after the Architect's consistency review (corrections C2, C13). AC-007.2: the lead runs within 30 seconds of the default model appearing. Implementation Order: new phase 6. No identifier added or retired. | Architect's consistency review of 2026-11-24; product owner, CR-002 settled details, 2026-11-24. | CR-002's tasks |
 | 2026-12-01 | v0.7. A job's answer (CR-004). REQ-015 changed: the result reply sends the job's answer (S-004 REQ-025), with the kept copy of each file it attaches, each under its file name only, so a request that asks for a file gets one email; a team member's `jobs.complete` gives the answer as text through `bob jobs complete --answer`, and without one the history records "result reply not sent: no answer". AC-015.1 changed (an answer in place of a mail text); new AC-015.2 (one email with the attached file, after the workspace file is deleted). REQ-016 changed: the no-internals rule covers every answer, mailed or not, and an answer shows no file path either, and an attached file carries its file name only; AC-016.1 and AC-016.2 changed. REQ-019 and AC-019.1 changed: the triage lead writes an answer whenever it completes, a discarded or information-only email included, which no one is mailed. REQ-022 changed: an owed result reply sent after a restart carries the kept files; AC-022.2 and AC-022.3 changed. Definitions (Mail text kept for the blocked question; the result reply's text is the job's answer), journey 2, Interfaces (the service operations paragraph, `jobs.complete`'s `answer`; the feed events paragraph, the `not_sent` wording; the complete job tool row; the result reply row and the sentence under the mail table), Workflow, Success Criterion 2 and Implementation Order (phase 7) follow. No identifier retired. | CR-004, approved by the product owner on 2026-12-01, with the Architect's consistency review (corrections C5, C12, C19). | CR-004's tasks |
+| 2026-12-01 | v0.7, same version, revised on the planning branch with CR-004's Feature Architecture (ADR-016 decision 5). REQ-015: a stored email holds at most 1,000,000,000 bytes, so a result reply whose message would be larger is refused by the daemon itself, never stored or sent, with a `refused` history entry carrying its own reason and one refused-mail notice, as REQ-022 handles a server's permanent refusal; the answer and its kept files stay, downloadable from the Job page. This is a boundary on the stored email, not on attached files. New AC-015.3. No identifier retired. | CR-004 Feature Architecture, ADR-016 decision 5, Spec finding 4, 2026-12-01. | CR-004's tasks |
