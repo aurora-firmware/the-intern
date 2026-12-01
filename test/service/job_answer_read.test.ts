@@ -19,6 +19,7 @@ import { createProvider } from "@earendil-works/pi-ai/models";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
 import { type DaemonComponent, type RunningDaemon, runDaemon, type ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
+import { createDeskComponent } from "../../src/desk/desk_component.ts";
 import { submitInput, waitForSubmission } from "../../src/host/conversation_control.ts";
 import { createSeatedConversation } from "../../src/host/seating.ts";
 import { JOB_TOOL_NAMES, type Letter } from "../../src/jobs/job_model.ts";
@@ -90,6 +91,7 @@ async function start() {
     );
     const agents = await createAgentsComponent({ logger: quietLogger });
     const jobs = await createJobsComponent({ agents, logger: quietLogger, turnEndRule: false });
+    const desk = await createDeskComponent({ agents, jobs, logger: quietLogger });
     let captured: ServiceContext | undefined;
     const probe: DaemonComponent = {
         name: "probe",
@@ -103,8 +105,8 @@ async function start() {
         homeDir: env.root,
         logger: quietLogger,
         sections: agents.sections,
-        components: [agents.component, jobs.component, probe],
-        operations: [...agents.operations, ...jobs.operations],
+        components: [agents.component, jobs.component, desk.component, probe],
+        operations: [...agents.operations, ...jobs.operations, ...desk.operations],
         prepareModels: (runtime) => {
             const implementation = getApiProvider(fake.api);
             if (!implementation) throw new Error("the fake model's api is not registered");
@@ -253,4 +255,14 @@ describe("jobs.answer.read", () => {
             assert.match(refusal.message, /file/);
         });
     }
+
+    it("refuses the front desk's conversation id invalid_input", async () => {
+        const started = await start();
+        const { conversationId } = (await started.invoke("desk.get", {})) as { conversationId: string };
+
+        const refusal = await refusalOf(started, { job: conversationId, file: 1 });
+
+        assert.equal(refusal.code, "invalid_input");
+        assert.match(refusal.message, /not a job conversation/);
+    });
 });
