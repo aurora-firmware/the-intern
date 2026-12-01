@@ -173,7 +173,10 @@ describe("the mail policy asked by block and complete", () => {
         assert.equal((await blockJob(started.deps, blocked.id, "stuck", author, "ignored")).status, "blocked");
         assert.equal((await cancelJob(started.deps, blocked.id, "no longer needed", author)).status, "done");
         const finished = await started.create();
-        assert.equal((await completeJob(started.deps, finished.id, "done", author, undefined, "text")).status, "done");
+        assert.equal(
+            (await completeJob(started.deps, finished.id, "done", author, undefined, { text: "text" })).status,
+            "done",
+        );
         assert.deepEqual(await mailEntries(started.ctx, finished.id), []);
         assert.equal(await started.ctx.jobStore.readMail((tx) => tx.outboxByKey("question:x:1")), undefined);
     });
@@ -206,7 +209,7 @@ describe("the mail policy asked by block and complete", () => {
         const stub = stubPolicy(started.ctx, { complete: { kind: "owe", row } }, key);
         setMailPolicy(started.ctx.host, stub.policy);
 
-        const done = await completeJob(started.deps, job.id, "finished", author, undefined, "All done");
+        const done = await completeJob(started.deps, job.id, "finished", author, undefined, { text: "All done" });
 
         assert.equal(done.status, "done");
         assert.deepEqual(stub.asked, ["complete:All done"]);

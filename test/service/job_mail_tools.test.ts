@@ -1,6 +1,6 @@
 /**
  * The job tools of Email (S-004 REQ-013, S-009 REQ-008, REQ-014, REQ-015): `mark_request`, and the `mailText` of
- * `block_job` and `complete_job`, on the fake model with a stub mail policy.
+ * `block_job`, and the answer of `complete_job`, on the fake model with a stub mail policy.
  */
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
@@ -279,22 +279,31 @@ describe("mark_request", () => {
 });
 
 describe("complete_job and block_job with a mail text", () => {
-    it("refuses complete_job without a mail text, then completes with one", async () => {
+    it("refuses complete_job without an answer, then completes with one and asks the policy with its text", async () => {
         const started = await start();
-        setMailPolicy(started.ctx.host, REQUIRING);
+        const asked: (string | undefined)[] = [];
+        setMailPolicy(started.ctx.host, {
+            ...REQUIRING,
+            forComplete: async ({ mailText }) => {
+                asked.push(mailText);
+                return { kind: "none" };
+            },
+        });
         const job = await started.emailJob("saved-5");
         await started.ctx.jobStore.updateFields(job.id, { definitionOfDone: "answered" }, { kind: "daemon" });
         const lead = await started.seat(job.id, true);
 
         const refused = await started.run(lead, [{ name: "complete_job", arguments: { justification: "all done" } }]);
         assert.equal(refused.results[0]?.isError, true);
-        assert.match(refused.results[0]?.text ?? "", /mail text/);
+        assert.match(refused.results[0]?.text ?? "", /answer/);
         assert.equal((await started.ctx.jobStore.getJob(job.id)).status, "in_progress");
+        assert.deepEqual(asked, []);
 
         await started.run(lead, [
-            { name: "complete_job", arguments: { justification: "all done", mailText: "It is done." } },
+            { name: "complete_job", arguments: { justification: "all done", answer: "It is done." } },
         ]);
         assert.equal((await started.ctx.jobStore.getJob(job.id)).status, "done");
+        assert.deepEqual(asked, ["It is done."]);
     });
 
     it("refuses block_job without a mail text and the job stays In progress", async () => {

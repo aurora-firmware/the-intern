@@ -186,6 +186,35 @@ function logFinishFailure(ctx: ServiceContext, jobId: string, what: string, erro
     ctx.logger.error(what, { jobId, cause: error instanceof Error ? error.message : String(error) });
 }
 
+type JobAnswerInput = { text: string; stagedFiles?: string[] };
+
+// The answer's staged files are the caller's to keep until the commit: a refusal or failure before it removes them.
+async function writeFinish(
+    ctx: ServiceContext,
+    action: "complete" | "cancel",
+    jobId: string,
+    justification: string,
+    author: JobAuthor,
+    answer?: JobAnswerInput,
+): Promise<Job> {
+    try {
+        const job = await ctx.jobStore.getJob(jobId);
+        const asked =
+            action === "complete"
+                ? await askMailPolicy(ctx, "complete", job, author, answer?.text)
+                : ({ decision: { kind: "none" }, committed: () => {} } satisfies MailAsked);
+        const input = { justification, ...(answer !== undefined && { answer }), ...mailInput(asked) };
+        const done = await ctx.jobStore.applyAction(job.id, action, input, author);
+        if (asked.decision.kind === "owe") asked.committed();
+        return done;
+    } catch (error) {
+        await ctx.jobStore.removeStagedAnswerFiles(answer?.stagedFiles ?? []).catch((removeError: unknown) => {
+            logFinishFailure(ctx, jobId, "could not remove the staged answer files", removeError);
+        });
+        throw error;
+    }
+}
+
 async function finishJob(
     deps: JobActionDeps,
     action: "complete" | "cancel",
@@ -193,28 +222,22 @@ async function finishJob(
     justification: string,
     author: JobAuthor,
     ownConversationId?: string,
-    mailText?: string,
+    answer?: JobAnswerInput,
 ): Promise<Job> {
     const { ctx } = deps;
-    const job = await ctx.jobStore.getJob(jobId);
-    const asked =
-        action === "complete"
-            ? await askMailPolicy(ctx, "complete", job, author, mailText)
-            : ({ decision: { kind: "none" }, committed: () => {} } satisfies MailAsked);
-    const done = await ctx.jobStore.applyAction(job.id, action, { justification, ...mailInput(asked) }, author);
-    if (asked.decision.kind === "owe") asked.committed();
+    const done = await writeFinish(ctx, action, jobId, justification, author, answer);
     // The job is Done, so a failure after the write must still abort what it can. A lead's own tool call does not
     // fail on it: that would drop `terminate` and start another model turn. A team member's call fails `internal`
     // with the original error. Repair rule 4 finishes what failed at the next start.
     const failures: CloseFailures = { hook: [], aborts: [] };
     try {
-        await closeAfterFinish(deps, action, job.id, failures, ownConversationId);
+        await closeAfterFinish(deps, action, done.id, failures, ownConversationId);
     } catch (error) {
         if (ownConversationId === undefined && failures.hook.includes(error)) throw error;
-        logFinishFailure(ctx, job.id, "could not finish closing the job after the Done write", error);
+        logFinishFailure(ctx, done.id, "could not finish closing the job after the Done write", error);
         const onAbortError = (abortError: unknown) =>
-            logFinishFailure(ctx, job.id, "could not abort a conversation", abortError);
-        await abortAfterFailedClose(ctx.host, job.id, ownConversationId, onAbortError).catch(onAbortError);
+            logFinishFailure(ctx, done.id, "could not abort a conversation", abortError);
+        await abortAfterFailedClose(ctx.host, done.id, ownConversationId, onAbortError).catch(onAbortError);
         if (ownConversationId === undefined) throw error;
     }
     if (ownConversationId === undefined && failures.aborts.length > 0) throw failures.aborts[0];
@@ -232,9 +255,9 @@ export function completeJob(
     justification: string,
     author: JobAuthor,
     ownConversationId?: string,
-    mailText?: string,
+    answer?: JobAnswerInput,
 ) {
-    return finishJob(deps, "complete", jobId, justification, author, ownConversationId, mailText);
+    return finishJob(deps, "complete", jobId, justification, author, ownConversationId, answer);
 }
 
 /** Cancels the job with its justification, then closes and aborts every conversation of the job. */

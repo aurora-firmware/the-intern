@@ -105,7 +105,14 @@ export function jobActionOperations(options: JobsComponentOptions) {
             await refuseFrontDesk(ctx.host, input.job);
             const author = await authorOf(caller, ctx.host);
             return refusing(
-                completeJob({ ctx, options }, input.job, input.justification, author, undefined, input.mailText),
+                completeJob(
+                    { ctx, options },
+                    input.job,
+                    input.justification,
+                    author,
+                    undefined,
+                    input.mailText === undefined ? undefined : { text: input.mailText },
+                ),
             );
         },
     });

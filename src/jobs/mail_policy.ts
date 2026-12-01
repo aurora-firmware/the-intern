@@ -41,6 +41,7 @@ export type JobEmail = {
     }[];
 };
 
+/** For a completion, `mailText` carries the answer's text. */
 export type MailAsk = { job: Job; author: JobAuthor; mailText: string | undefined };
 
 export type MailPolicy = {
