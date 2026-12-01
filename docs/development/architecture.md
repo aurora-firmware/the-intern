@@ -1913,8 +1913,10 @@ decision 4). It is given an `invoke` and the entries shown, and returns the noti
   entry whose `new` is `done`, with the job's resolution kind and its answer when it has one.
 - **Tracking.** At start the model reads every page of `jobs.list` with `frontDesk: true` for `to_do`, `in_progress`
   and `blocked`, after the instance feed's snapshot, applying the deltas that came in meanwhile. A `job_created` delta
-  adds a job whose origin is a request with `frontDesk`. A `job_status_changed` to `blocked` or a `job_done` of a
-  tracked job leads to `jobs.get`; a `job_done` stops tracking it.
+  adds a job whose origin is a request with `frontDesk`. A job tracked at start keeps its `updatedAt` then as its
+  baseline, in every mode. A `job_status_changed` to `blocked` or a `job_done` of a tracked job leads to `jobs.get`,
+  which gives only the notices after the baseline; a `job_done` stops tracking it. The first page of `jobs.list` with
+  `frontDesk: true` and no status gives the newest front desk job at start, which the catch-up stops at.
 - **Rebuilding.** The model reads `jobs.list` with `frontDesk: true` and no status, newest first, every page, and
   `jobs.get` for each job whose `updatedAt` isn't before the history's bound (ADR-016 decision 6). Loading older
   entries on the page lowers the bound, and the model reads the jobs the new bound adds.
@@ -1923,13 +1925,14 @@ decision 4). It is given an `invoke` and the entries shown, and returns the noti
 - **Catching up.** A new instance snapshot after a `lagging` or lost feed starts ADR-016 decision 6's catch-up. The
   shown keys stay in memory for the page's or the command's life; a reload or a new `bob chat` rebuilds instead.
 - **The Front desk page.** The page runs the model in its tab. It asks the shared worker for the instance feed, as
-  the Board does, and gets its `instance-snapshot` and `instance-delta` messages. A notice renders as its own item among the entries, never as a
-  transcript entry, with Download and Copy path for each file as on the Job page.
+  the Board does, and gets its `instance-snapshot` and `instance-delta` messages. A notice renders as its own item
+  among the entries, never as a transcript entry, with Download and Copy path for each file as on the Job page. The
+  page holds its notices by key, so a notice that both a rebuild and a delta give shows once.
 - **`bob chat` on a terminal.** It merges the rebuilt notices into the history it read before it cuts the history to
   its last `HISTORY_LINES` lines, and prints a live notice as it prints the front desk's entries. Its feed comes from
   `followFeed`, whose new snapshot after `lagging` starts the catch-up.
 - **`bob chat` without a terminal.** It follows the instance feed while it runs and writes each new notice to standard
-  error, using the baselines of ADR-016 decision 6.
+  error. It rebuilds nothing, so the baselines alone keep older notices out.
 - **Text.** The command line prints a notice, `bob jobs show` and `bob jobs follow` through `job_text.ts`: the short
   number, how it ended or the Blocked reason, the answer's text, and each file's original path and size. Data an agent
   wrote goes through the same terminal-text cleaning as other agent text.
