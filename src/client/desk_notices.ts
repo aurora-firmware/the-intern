@@ -176,8 +176,8 @@ export function createNoticeWatcher(invoke: Invoke): NoticeWatcher {
 
         async catchUp() {
             const found: string[] = [];
-            search: for await (const listed of listedJobs(invoke, {})) {
-                if (known.has(listed.number)) break search;
+            for await (const listed of listedJobs(invoke, {})) {
+                if (known.has(listed.number)) break;
                 found.push(listed.number);
             }
             for (const number of found) {
