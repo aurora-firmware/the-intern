@@ -4,7 +4,7 @@
  * answer and no staged row, when a path can't be kept. Run on the fake model.
  */
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
@@ -306,6 +306,47 @@ describe("complete_job with an answer", () => {
 
         assert.equal(results[0]?.isError, true);
         assert.equal((await started.ctx.jobStore.getJob(jobId)).status, "in_progress");
+    });
+});
+
+describe("complete_job when a file can't be kept", () => {
+    // A file mode of 0 passes the regular file check and fails the read; the owner of a file reads it whatever its mode.
+    it("names a file that can't be read, keeps the job In progress and leaves no staged row", {
+        skip: process.getuid?.() === 0,
+    }, async () => {
+        const started = await start();
+        const { jobId, lead } = await started.leadOf("C");
+        const locked = join(started.workspace, "locked.txt");
+        await writeFile(locked, "secret");
+        await chmod(locked, 0);
+
+        const results = await started.run(lead, complete({ answer: LEAD_ANSWER, files: ["locked.txt"] }));
+
+        assert.equal(results[0]?.isError, true);
+        assert.ok(results[0]?.text.includes(locked), results[0]?.text);
+        const job = await started.ctx.jobStore.getJob(jobId);
+        assert.equal(job.status, "in_progress");
+        assert.equal(job.answer, undefined);
+        assert.equal(await stagedRows(started), 0);
+    });
+
+    it("does not report a file as unreadable when the job store fails while keeping it", async () => {
+        const started = await start();
+        const { jobId, lead } = await started.leadOf("C");
+        await writeFile(join(started.workspace, "report.txt"), "content");
+        started.ctx.jobStore.appendAnswerChunk = async () => {
+            throw Object.assign(new Error("database or disk is full"), { code: "ERR_SQLITE_ERROR" });
+        };
+
+        const results = await started.run(lead, complete({ answer: LEAD_ANSWER, files: ["report.txt"] }));
+
+        assert.deepEqual(
+            results.filter((result) => result.text.includes("can't be read")),
+            [],
+        );
+        const job = await started.ctx.jobStore.getJob(jobId);
+        assert.equal(job.status, "in_progress");
+        assert.equal(await stagedRows(started), 0);
     });
 });
 
