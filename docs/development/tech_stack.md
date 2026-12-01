@@ -202,13 +202,17 @@ Table's measures. Lucide's icons are copied as path data. The fonts are copied `
 License.
 
 **How do the installed package and CI get the files?** They are source files, so nothing is generated: a release carries
-`web/ui/`, the two browser-safe client modules, `preact` and `amaro`. `npm run typecheck` adds `web/tsconfig.json` and
+`web/ui/`, the three browser-safe client modules, `preact` and `amaro`. `npm run typecheck` adds `web/tsconfig.json` and
 `web/tsconfig.worker.json`, and `web/types/preact.d.ts` gives `tsc` a stricter `h()` (ADR-006 decision 3). Biome adds
 `web/**`. There is no `web:build` script and no CI build step.
 
 **How do tabs share the browser's connections?**
 One module `SharedWorker` holds at most two feed streams per browser profile (ADR-007). It also keeps the instance
 view every page shows: the Blocked count, whether an agent is running and each job's lead role (ADR-007 decision 11).
+
+**How does Copy path reach the clipboard?** With `document.execCommand("copy")` on a selected, hidden text area, which
+works outside a secure context; the Clipboard API needs one (ADR-016 decision 8, ADR-007 decision 8). No clipboard
+library is added.
 
 **How are times shown?** With the browser's built-in `Intl.DateTimeFormat` in its local time zone, from one module,
 `web/ui/model/time_text.ts`. No date library is added (S-006 REQ-005, CR-003).

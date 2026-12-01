@@ -1,7 +1,7 @@
 ---
 id: S-004
 title: Jobs
-version: '0.20'
+version: '0.21'
 status: approved  # draft | review | approved | superseded
 created: '2026-11-02'
 author: planner
@@ -18,7 +18,8 @@ record in the-intern's own tables in the instance's database, the four statuses 
 them, the worklog agents keep for each other, the history of every change, the job operations and the job tools every
 role carries, and the export and import of the whole database. When it is done, a team member creates a job from any
 way in, its lead agent writes the definition of done or blocks the job with a reason, an answer resumes it, and it
-ends Done with a resolution and justification that team members can see (Success Criteria).
+ends Done with a resolution and justification that team members can see and, when its lead completes it, an answer for
+the person who asked (Success Criteria).
 
 ## Definitions
 
@@ -37,13 +38,14 @@ source, origin, front desk, way in, caller, service operation, observation feed)
 | Definition of done | A clear deliverable, action or end state that decides whether the job is done. Goal, needs, plan and analysis belong in the description. |
 | Blocked reason | Why no agent works on the job: it lacks missing information, a decision, or access the service account doesn't have, or a team member stopped its lead (REQ-008). Set when the job blocks, cleared when it resumes. |
 | Resolution | How a Done job ended: `completed` or `cancelled`, with a short justification. |
+| Answer | The text a job's lead writes for the person who asked for the job, apart from the justification, which is written for the team and shows that the definition of done was met. It may attach files, each kept as a copy in the job record (REQ-025). A cancelled job has none. Not the input a team member gives a Blocked job's lead, which resumes it (REQ-006). |
 | Action | One of the five named moves of a job's status: start, block, resume, complete, cancel (REQ-005). |
 | Worklog | The notes agents and team members write on a job: what was tried, what was done, what is left. It lets another agent take over without the conversation history (REQ-010). |
 | History | The automatic, append-only record of every change to a job's fields, status and resolution, of every repair, and of the mail a job receives and sends (REQ-011, REQ-018). |
 | Related | An undirected link between two jobs (REQ-009). |
 | Follow-up job | A job an agent creates while it works on another job; its origin letter is `A`. |
 | Request mark | A flag on a job that came by email, set by its lead when the email asks The Intern for something; it decides whether a result reply goes out (S-009 REQ-008, REQ-015). |
-| Mail text | The text a lead writes for the person an email goes to, apart from the Blocked reason or justification it writes for the team. Only mail text is mailed (S-009 REQ-014, REQ-015). |
+| Mail text | The text a lead writes for the person a blocked question is mailed to, apart from the Blocked reason it writes for the team (S-009 REQ-014). The result reply mails the job's answer instead (S-009 REQ-015). |
 | Repair rule | One of the four startup checks that bring a job and its lead conversation back in step after a crash (REQ-018). |
 
 ## Users and Journeys
@@ -52,7 +54,7 @@ source, origin, front desk, way in, caller, service operation, observation feed)
 |---|---|
 | Team member | Hands The Intern a job from the command line, the web interface or email, directly or through the front desk, follows it, answers it when it is blocked, edits it or cancels it. |
 | Front desk agent | Creates jobs for team members, lists and reads jobs, edits them, adds to their worklog and relates them, naming each job (REQ-021). |
-| Lead agent | Writes the definition of done, keeps the description and the worklog, blocks the job when it lacks something and completes it. |
+| Lead agent | Writes the definition of done, keeps the description and the worklog, blocks the job when it lacks something and completes it with an answer for the person who asked. |
 | Specialist agent | Reads the job it works on, adds to its worklog and creates new jobs it finds. |
 | Job sources and Email (downstream systems) | Schedules create jobs in-process with their own origin details; Email (S-009), a way in, passes a team member's request with the account, the message ID and the sender it observes, and sends the mail a job owes. |
 | Later specs (downstream systems) | The Command line and Web interface specs present jobs; all call this spec's operations and follow its feed events. |
@@ -61,8 +63,9 @@ source, origin, front desk, way in, caller, service operation, observation feed)
 Journeys, in priority order:
 
 1. **Hand over a job.** A team member creates a job; it gets a short number, its lead conversation starts, the lead
-   writes the definition of done and the description, works, logs its steps and completes it with a justification.
-   Delivered by REQ-001 to REQ-008, REQ-010, REQ-012, REQ-013.
+   writes the definition of done and the description, works, logs its steps and completes it with a justification and
+   an answer for the person who asked, which may attach files (CR-004). Delivered by REQ-001 to REQ-008, REQ-010,
+   REQ-012, REQ-013, REQ-025.
 2. **Answer a blocked job.** The lead can't write a definition of done, or can't go on, and blocks the job with a
    reason; its lead conversation parks without a worker thread; a team member answers from any way in and the job
    resumes. Delivered by REQ-005, REQ-006, REQ-007, REQ-008.
@@ -89,7 +92,8 @@ What this specification explicitly does NOT cover:
   field orders or schedules jobs.
 - **Assigning jobs to people, watchers, votes, labels and attachments.** All team members are equal (ADR-002), and the
   lead conversation is the only owner a job has. The saved attachments of a job that came by email are part of its
-  email details (S-009 REQ-007), not attachments a team member adds.
+  email details (S-009 REQ-007), and the files a lead attaches to its answer are part of the answer (REQ-025), not
+  attachments a team member adds.
 - **Reopening a Done job.** Done is final, and the job's conversations are closed for good (S-001 REQ-026); more
   work becomes a new job, which may be Related to the old one.
 - **Sub-jobs and dependencies between jobs.** Related is the only link. Invoked agents take the place of sub-jobs
@@ -103,8 +107,8 @@ What this specification explicitly does NOT cover:
 - **How jobs are presented.** The `bob` commands, the web board and the import command's name belong to the Command
   line and Web interface specs.
 - **Reading mail, sending notices about blocked jobs, and when schedules fire.** S-009 (Email) and S-007 own them.
-  This spec records the origin details they pass, a job's email details, request mark and mail history, and the mail
-  text a lead or team member gives, and publishes job events on the feed.
+  This spec records the origin details they pass, a job's email details, request mark and mail history, the mail text
+  a lead gives with a block and the answer a job completes with, and publishes job events on the feed.
 - **How agents work, hand off and invoke one another.** S-001 owns it.
 - **The front desk itself.** S-001 owns the front desk. It has no job record, so it is never on the board, has no
   definition of done, and the reminder rule, the actions and the repair rules don't apply to it (REQ-022).
@@ -149,6 +153,7 @@ What this specification explicitly does NOT cover:
 | `status` | actions only | no | `to_do`, `in_progress`, `blocked` or `done` (REQ-005) |
 | `blockedReason` | the block action | no | Present only while `status` is `blocked` |
 | `resolution` | the complete and cancel actions | no | `{ "kind": "completed" \| "cancelled", "justification": <text> }`, present only when `status` is `done` |
+| `answer` | the complete action | no | `{ "text": <text>, "files": [ { "path": <the file's original absolute path>, "size": <bytes> } ] }`, present only when the job was completed with an answer; `files` is empty when none is attached (REQ-025) |
 | `related` | relate and unrelate | through those operations | The short numbers of the Related jobs |
 | `requestMark` | the lead agent, through the mark request tool | through that tool only | Present only for a job that came by email: whether its email asks The Intern for something (S-009 REQ-008) |
 | `email` | the job store, from Email | no | Present only for a job that came by email: the account, the sender, the subject, the saved message and attachments, and the job thread (S-009 REQ-007, REQ-009) |
@@ -167,11 +172,13 @@ entry has `old` null and `new` naming what happened to one email, as `{ "mail": 
   REQ-012)
 - `may_not_have_gone_out`: an email whose sending began before a crash and is not sent again (S-009 REQ-022)
 - `refused`: an email the mail server permanently refused; the entry also carries the server's message, and its `new`
-  says "refused by the server" (S-009 REQ-022)
+  says "refused by the server" (S-009 REQ-022). A result reply too large for the daemon to store, over 1,000,000,000
+  bytes, is a `refused` entry too: the daemon refuses it, never sends it, and the entry carries the daemon's reason in
+  place of a server's message, its `new` saying "refused by The Intern: too large to store" (S-009 REQ-015)
 - `account_removed`: an owed email never sent because its account was removed; its `new` says "not sent: account
   removed" (S-009 REQ-003)
-- `not_sent`: a result reply not sent because a team member completed a job with the request mark without a mail
-  text; its `new` also says "result reply not sent: no mail text" (S-009 REQ-015)
+- `not_sent`: a result reply not sent because a team member completed a job with the request mark without an answer;
+  its `new` also says "result reply not sent: no answer" (S-009 REQ-015)
 
 **Contract** (author of a worklog or history entry): an agent, with its conversation and seated role; a team member,
 with the way in and the observed details of REQ-003; or the daemon, for automatic changes (start, a resume on input to
@@ -186,8 +193,8 @@ job accepts its job ID or its short number in any letter case (REQ-002).
 | Operation | Kind | Input | Result | Requirement |
 |---|---|---|---|---|
 | `jobs.create` | control | `text` (required), `title`, `statedBy`, `idempotencyKey` (S-002 REQ-013), the role, model, thinking level and registered workspace a team member or schedule entry may name (S-001 REQ-012), and `origin`: job sources only (a schedule's entry and fire time, and for a run on demand what REQ-003 lists); refused from any other caller (S-002 AC-012.5) | the new job | REQ-003, REQ-007 |
-| `jobs.get` | read | job | the job with its worklog and history, newest last, and, for a job that came by email, its email details and request mark | REQ-014 |
-| `jobs.list` | read | optional `status`, `letter`, `relatedTo`, `schedule` (a schedule entry's name, S-007 REQ-009), `mailAccount` (a mail account's name, S-009), `limit`, `cursor` | jobs without worklog and history, newest first, and a cursor | REQ-014 |
+| `jobs.get` | read | job | the job with its worklog and history, newest last, its answer when it has one, and, for a job that came by email, its email details and request mark | REQ-014, REQ-025 |
+| `jobs.list` | read | optional `status`, `letter`, `relatedTo`, `schedule` (a schedule entry's name, S-007 REQ-009), `mailAccount` (a mail account's name, S-009), `frontDesk` (`true` only: the jobs the front desk created with its create job tool, REQ-021), `limit`, `cursor` | jobs without worklog and history, newest first, and a cursor | REQ-014 |
 | `jobs.update` | control | job and any of `title`, `description`, `definitionOfDone` | the job | REQ-004 |
 | `jobs.worklog.add` | control | job, `text` | the entry | REQ-010 |
 | `jobs.worklog.list`, `jobs.history.list` | read | job, `limit`, `cursor` | entries, oldest first, and a cursor | REQ-010, REQ-011 |
@@ -195,9 +202,10 @@ job accepts its job ID or its short number in any letter case (REQ-002).
 | `jobs.changes.list` | read | optional `limit`, `cursor` | the recent changes across all jobs, newest first, and a cursor | REQ-024 |
 | `jobs.relate`, `jobs.unrelate` | control | two jobs | both jobs' `related` | REQ-009 |
 | `jobs.resume` | control | job, optional `text` delivered to the lead | the job | REQ-005, REQ-006 |
-| `jobs.complete` | control | job, `justification`, optional `mailText`: the result reply for a job with the request mark (S-009 REQ-015) | the job | REQ-005, REQ-007 |
+| `jobs.complete` | control | job, `justification`, optional `answer`: the job's answer as text, with no files, which a job with the request mark sends as its result reply (S-009 REQ-015) | the job | REQ-005, REQ-007, REQ-025 |
 | `jobs.cancel` | control | job, `justification` | the job | REQ-005, REQ-007 |
 | `jobs.export` | control | `path`: an absolute file path on the machine that doesn't exist yet | the path and size written | REQ-016 |
+| `jobs.answer.read` | read, its result a stream | `job`, and `file`, the file's position in the answer, from 1 | the file's `name`, `size` and `content`, the kept copy as a stream; served only at the network listener's answer file route (S-003 REQ-017) | REQ-025 |
 
 There is no block operation for team members. Starting a job's lead conversation (S-001 REQ-012, S-002 REQ-012) isn't a
 catalogue operation: `jobs.create` does it in-process, so no lead conversation exists without a job.
@@ -230,7 +238,7 @@ states.
 | create job | every agent of the job | creates a follow-up job, keyed by its tool call id; an optional `related` flag, when true, relates it to this job (REQ-003, REQ-007, REQ-009) |
 | relate jobs | every agent of the job | relates or unrelates this job and another (REQ-009) |
 | block job | the lead agent | blocks with a Blocked reason, and a `mailText`, the question as the person asked by email reads it, required whenever the question will be mailed (REQ-005, REQ-006; S-009 REQ-014) |
-| complete job | the lead agent | completes with a justification and ends the lead's run; must be the only tool call of its model turn; takes a `mailText`, the result reply, required for a job with the request mark (REQ-005, REQ-007; S-009 REQ-015) |
+| complete job | the lead agent | completes with a justification and an answer, required for every job, which may name files to attach, and ends the lead's run; must be the only tool call of its model turn (REQ-005, REQ-007, REQ-025; S-009 REQ-015) |
 | mark request | the lead agent of a job that came by email, whatever its role's tool set | sets or clears the request mark (REQ-013; S-009 REQ-008) |
 
 In the front desk, which belongs to no job, the seat carries other job tools instead, each naming the job it acts
@@ -259,7 +267,7 @@ with its short number, title and status, and these deltas (REQ-015):
 | worklog entry added | the short number and the entry |
 | related changed | both short numbers |
 | status changed | the short number, old and new status, and the Blocked reason when it blocks. A change to Done publishes "job done" instead |
-| job done | the short number and the resolution |
+| job done | the short number, the resolution, and the answer when the job has one, with each attached file's original path and size (REQ-025) |
 
 ### Consumed
 
@@ -314,8 +322,11 @@ Lead's turn ends with the job neither Blocked nor Done                          
   → reminder once → ends again → Blocked "the lead stopped without completing or blocking"
   → no definition of done → Blocked "no definition of done"
   ↓
-complete (definition of done and justification) → Done, completed                          REQ-005, REQ-007
-cancel at any time but Done (justification) → Done, cancelled                               REQ-005, REQ-007
+complete (definition of done, justification, answer) → Done, completed, answer recorded  REQ-005, REQ-007, REQ-025
+  (lead's complete tool with no answer, or an attached path it can't read → refused)       REQ-013, REQ-025
+  (attached files → a copy of each kept with the answer, in the same change)               REQ-025
+  (a team member's jobs.complete → an answer as text with no files, or none)               REQ-025
+cancel at any time but Done (justification) → Done, cancelled, no answer                    REQ-005, REQ-007
   ↓
 Done → every conversation of the job closed, read only for good, and aborted,  REQ-007; S-001 REQ-026
        except a lead that completes through its tool, whose run ends at that call
@@ -454,9 +465,9 @@ stated and not checked. Nothing in a call's input SHALL replace an observed orig
 ### REQ-004 — Editable fields
 
 Any team member, through `jobs.update`, and any agent of the job, through the job tools, SHALL be able to change the
-title, the description and the definition of done of a job that isn't Done. Every other field MUST NOT change through
-an edit: an edit naming one is refused `invalid_input` and changes nothing. When two edits change the same field, the
-later one wins and both are in the history.
+title, the description and the definition of done of a job that isn't Done. Every other field, the answer included
+(REQ-025), MUST NOT change through an edit: an edit naming one is refused `invalid_input` and changes nothing. When
+two edits change the same field, the later one wins and both are in the history.
 
 #### AC-004.1 — An edit is recorded
 
@@ -470,7 +481,7 @@ later one wins and both are in the history.
 #### AC-004.2 — Automatic fields can't be edited
 
 - **Given:** job `C-7`
-- **When:** `jobs.update` names `number`, `status`, `resolution`, `blockedReason`, `request` or `createdAt`
+- **When:** `jobs.update` names `number`, `status`, `resolution`, `answer`, `blockedReason`, `request` or `createdAt`
 - **Then:** each call is refused `invalid_input` naming the field, and the job and its history are unchanged
 
 **Verification:** test — a service test.
@@ -484,8 +495,8 @@ A job's status SHALL be one of To do, In progress, Blocked and Done, and SHALL c
 | start | To do → In progress | the daemon | — | written when the lead conversation's first run takes a worker thread, before its first model request; a run that resumes after a crash with the job still To do writes it then |
 | block | In progress → Blocked | the lead agent; the daemon, under the reminder rule (REQ-008) | Blocked reason not empty; no invoked conversation of the job still running or awaited | parks the lead conversation (REQ-006) |
 | resume | Blocked → In progress | the daemon, on any input to the lead conversation; a team member, through `jobs.resume` | — | clears the Blocked reason; the lead continues (REQ-006) |
-| complete | In progress → Done | the lead agent, or a team member through `jobs.complete` | definition of done not empty; justification not empty; when the lead uses the tool, the only tool call of its model turn | resolution `completed`; aborts the job's remaining conversations, and, when the lead completes through its tool, ends its own run at that call, and closes every conversation of the job (REQ-007) |
-| cancel | To do, In progress or Blocked → Done | anyone through `jobs.cancel` | justification not empty | resolution `cancelled`; aborts and closes every conversation of the job (REQ-007) |
+| complete | In progress → Done | the lead agent, or a team member through `jobs.complete` | definition of done not empty; justification not empty; when the lead uses the tool, an answer not empty, each file it attaches readable, and the only tool call of its model turn | resolution `completed` and the answer recorded (REQ-025); aborts the job's remaining conversations, and, when the lead completes through its tool, ends its own run at that call, and closes every conversation of the job (REQ-007) |
+| cancel | To do, In progress or Blocked → Done | anyone through `jobs.cancel` | justification not empty | resolution `cancelled`, with no answer; aborts and closes every conversation of the job (REQ-007) |
 
 A job SHALL never return to To do, and Done is final: no edit, worklog entry or action changes a Done job; relate and
 unrelate still do (REQ-009). An action from a status it doesn't start from is refused `conflict`; a failed guard is
@@ -612,6 +623,9 @@ the job Done, resolution `cancelled`, with a justification naming the refusal an
 
 `jobs.create` SHALL accept an optional `idempotencyKey` (S-002 REQ-013): a repeated call with the same key returns the
 original job and uses no number. The create job tool keys each call by its tool call id.
+
+Completing SHALL record the answer the completion gives, with the kept copy of each file the lead attaches, in the same
+change as the resolution (REQ-025). Cancelling SHALL record no answer.
 
 Completing or cancelling SHALL abort every conversation of the job that still runs, is parked or awaits a report (S-001
 REQ-008), leaving nothing parked or awaited, and SHALL close every conversation of the job, idle ones included (S-001
@@ -844,7 +858,7 @@ and Related links, as one change with it, with the old value, the new value, the
 REQ-018 writes one `repair` entry (Interfaces); the changes it makes to the status, the Blocked reason or the resolution
 are recorded as any change is. The daemon SHALL also write one `mail` entry (Interfaces) for each email a job receives,
 each email sent from it, each email the allowlist holds back, each email that may not have gone out, each result reply
-not sent for lack of a mail text, each email the mail server permanently refused, and each owed email not sent because
+not sent for lack of an answer, each email the mail server permanently refused, and each owed email not sent because
 its account was removed (S-009 REQ-003, REQ-009, REQ-012, REQ-015, REQ-022). The history is append-only and separate
 from the worklog. Creating a job writes no history entry; its creation time and Request are on the job.
 
@@ -884,8 +898,9 @@ complete tools SHALL be refused for any agent but the lead agent.
 The mark request tool SHALL be offered to the lead agent of a job that came by email, whatever its role's tool set, and
 refused with an error result for any other agent and in any other job (S-009 REQ-008). It sets or clears the request
 mark until the job is Done. The block tool SHALL refuse a call without a mail text whenever the question will be
-mailed (S-009 REQ-014), and the complete tool SHALL refuse a call without a mail text for a job with the request mark
-(S-009 REQ-015); each refusal returns an error result and leaves the job's status unchanged.
+mailed (S-009 REQ-014), and the complete tool SHALL refuse a call without an answer, for every job whatever its origin
+(REQ-025; product owner, 2026-12-01, CR-004); each refusal returns an error result and leaves the job's status
+unchanged.
 
 #### AC-013.1 — A tool set can't remove them
 
@@ -912,21 +927,24 @@ mailed (S-009 REQ-014), and the complete tool SHALL refuse a call without a mail
 
 **Verification:** test — a service test on the fake model.
 
-#### AC-013.4 — A marked job needs a mail text to complete
+#### AC-013.4 — The lead needs an answer to complete
 
-- **Given:** a job `E-5` In progress with the request mark and a definition of done
-- **When:** its lead calls complete job with a justification and no mail text, and then with a mail text
-- **Then:** the first call returns an error result naming the mail text and `E-5` stays In progress; the second
-  completes it
+- **Given:** jobs `C-5`, `S-6`, `A-7` and `E-5`, each In progress with a definition of done, `E-5` with the request mark
+- **When:** each lead calls complete job with a justification and no answer, and then with a justification and an
+  answer
+- **Then:** each first call returns an error result naming the answer and the job stays In progress; each second call
+  completes the job, and `jobs.get` returns the answer apart from the justification
 
 **Verification:** test — a service test on the fake model.
 
 ### REQ-014 — Reading and listing jobs
 
-`jobs.get` SHALL return one job with its worklog and history, and, for a job that came by email, its email details and
-request mark (S-009 REQ-007 to REQ-009). `jobs.list` SHALL return jobs newest first, filtered by status, origin letter,
-Related job, schedule entry and mail account when given, in pages of at most `limit` (default 50, at most 500) with a
-cursor for the next page. An unknown status or letter is refused `invalid_input`.
+`jobs.get` SHALL return one job with its worklog and history, its answer when it has one (REQ-025), and, for a job that
+came by email, its email details and request mark (S-009 REQ-007 to REQ-009). `jobs.list` SHALL return jobs newest
+first, filtered by status, origin letter, Related job, schedule entry and mail account when given, in pages of at most
+`limit` (default 50, at most 500) with a cursor for the next page. An unknown status or letter is refused
+`invalid_input`. With `frontDesk` `true`, `jobs.list` SHALL keep only the jobs the front desk created with its create
+job tool (REQ-021); a schedule run the front desk started isn't one (product owner, 2026-12-01, CR-004).
 
 #### AC-014.1 — Filtering and paging
 
@@ -940,7 +958,8 @@ cursor for the next page. An unknown status or letter is refused `invalid_input`
 
 The instance scope of the observation feed SHALL carry the jobs that aren't Done in its snapshot and the job deltas of
 Interfaces, each published after the change is written. A job ending SHALL publish one "job done" delta with its
-resolution. A relate or unrelate that changes a link SHALL
+resolution and, when it has one, its answer with each attached file's original path and size (REQ-025), so a watcher
+needn't read the job for it. A relate or unrelate that changes a link SHALL
 publish one "related changed" delta with both short numbers, and one that changes nothing publishes none.
 
 #### AC-015.1 — A subscriber sees the lifecycle
@@ -948,8 +967,8 @@ publish one "related changed" delta with both short numbers, and one that change
 - **Given:** a subscriber to the instance scope
 - **When:** a job is created, its lead's first run starts, and the job is edited, blocked, resumed and completed
 - **Then:** it receives "job created"; "status changed" from To do to In progress; "job changed"; "status changed" to
-  Blocked with the Blocked reason; "status changed" back to In progress; and one "job done" with resolution `completed`,
-  in that order
+  Blocked with the Blocked reason; "status changed" back to In progress; and one "job done" with resolution `completed`
+  and the lead's answer, in that order
 
 **Verification:** test — a service test on the fake model.
 
@@ -965,7 +984,8 @@ publish one "related changed" delta with both short numbers, and one that change
 ### REQ-016 — Export
 
 `jobs.export` SHALL write a consistent copy of the instance's whole database (the job record and the conversations),
-with every saved email message and attachment of the jobs that came by email (S-009 REQ-024), to the given absolute
+with every saved email message and attachment of the jobs that came by email (S-009 REQ-024) and the kept copy of every
+file attached to an answer (REQ-025), to the given absolute
 path while the daemon keeps working, and refuse a relative path or an existing file with `invalid_input`. The export
 SHALL stay one file. It refuses `busy` when the database stays in a transaction. Work in progress SHALL go on during the
 export. The copy SHALL be created owner-only (S-002 REQ-006; ADR-002 decision 6). It holds the database and the saved
@@ -978,14 +998,16 @@ and shipped skills (S-008 REQ-002) aren't in it.
 - **Given:** a daemon with jobs running on the fake model
 - **When:** a team member exports to a new file
 - **Then:** the call returns the path and size, the jobs go on, the file is owner-only, and it opens as a database
-  holding every job, worklog entry, history entry and conversation committed before the export began
+  holding every job, worklog entry, history entry, answer with its kept files, and conversation committed before the
+  export began
 
 **Verification:** test — a service test.
 
 ### REQ-017 — Import
 
 The package SHALL offer an import step, run by the command line while the instance's daemon is stopped, that places an
-exported file as the instance's database and restores the saved mail it carries with their jobs (S-009 REQ-024). The
+exported file as the instance's database and restores the saved mail and the kept answer files it carries with their
+jobs (S-009 REQ-024; REQ-025). The
 import step SHALL hold single ownership of the instance while it runs (S-002 REQ-001), so it never replaces the database
 of a running daemon and no daemon starts while it runs. It SHALL refuse when the instance's daemon is running, when the
 state directory holds the database file or anything left of one, when the file's job schema version is newer than the
@@ -998,8 +1020,8 @@ does that work twice.
 
 - **Given:** an exported file and a new instance on another computer running the same version
 - **When:** the file is imported and the daemon starts
-- **Then:** every job, worklog entry, history entry, Related link, counter and conversation of the export is there,
-  and the next job created over the local socket continues its letter's counter
+- **Then:** every job, worklog entry, history entry, answer with its kept files, Related link, counter and
+  conversation of the export is there, and the next job created over the local socket continues its letter's counter
 
 **Verification:** test — a service test with two temporary instances.
 
@@ -1189,6 +1211,73 @@ no job record (REQ-022), is in neither.
 **Verification:** test — a service test with a job store whose history was written before the operation existed
 (seeded as the previous release writes it).
 
+### REQ-025 — The answer
+
+When a job's lead completes it, the job SHALL record an answer: the text the lead writes for the person who asked,
+apart from the justification, which stays written for the team and shows that the definition of done was met (product
+owner, 2026-12-01, CR-004). The answer generalises S-009's mail text of a result reply, which only a job that came by
+email had.
+
+- **Every origin.** The complete tool SHALL require an answer for every job, whatever its origin letter, `C`, `W`, `E`,
+  `S` and `A` alike, so every job its lead completes has a readable result (REQ-013). A team member's `jobs.complete`
+  MAY give one, as text with no files.
+- **Attached files.** With the answer, the lead MAY name files to attach: paths of files of the job's agents, as the
+  send tool takes them (S-009 REQ-011). A relative path SHALL be resolved against the lead's workspace, and a file's
+  original path is the absolute path it had when the lead completed. When the lead completes, the daemon SHALL read
+  each file and keep a copy of it with the answer in the job record, in the same change as the completion (REQ-007), so
+  the answer holds what was attached even when the workspace file later changes or is deleted (product owner,
+  2026-12-01, option B of the Architect's escalation). A path the daemon can't read as a file SHALL refuse the complete
+  tool with an error result naming the path, and the job SHALL stay In progress with no answer. Only the lead attaches
+  files, through the complete tool. No size limit is set on an attached file (product owner, 2026-12-01).
+- **No answer.** A cancelled job SHALL have no answer. A job a team member completed without one, and a job completed
+  before this change, have none: the migration of REQ-001 leaves every stored job with no answer. `jobs.get`, the feed
+  and every way in SHALL show such a Done job as they show any Done job, with no answer.
+- **Where it goes.** `jobs.get` returns the answer (REQ-014) and the "job done" delta carries it (REQ-015). The result
+  reply of an email job with the request mark sends it with its kept files (S-009 REQ-015). The front desk's chat shows
+  it for the jobs the front desk created (S-005 REQ-009, S-006 REQ-008). The Job page, `bob jobs show` and
+  `bob jobs follow` show it (S-006 REQ-003, S-005 REQ-004, REQ-006). The answer of a schedule run or a follow-up job
+  goes nowhere beyond the job itself and the read tools a later run or agent uses (REQ-013; S-007).
+- **The kept files.** The read operation `jobs.answer.read` SHALL return the kept copy of one file of a job's answer,
+  named by its position in the answer from 1, with its name and size, as a stream, for the network listener's answer
+  file route (S-003 REQ-017). It SHALL refuse an unknown job, or a position the job's answer doesn't hold, with
+  `not_found`. Export and import
+  carry the kept copies (REQ-016, REQ-017).
+
+The shipped instructions SHALL tell leads that an answer shows no short number, job, role or file path unless the
+person who asked for the job asked for one (S-008 REQ-001; S-009 REQ-016).
+
+#### AC-025.1 — Attached files are kept
+
+- **Given:** a lead whose workspace holds `report.pdf` and `notes/summary.txt`
+- **When:** it completes its job with an answer that attaches `report.pdf` by its relative path and `notes/summary.txt`
+  by its absolute path, and the first workspace file is then changed and the second deleted
+- **Then:** `jobs.get` returns the answer's text apart from the justification, and both files, each with its original
+  absolute path and its size at completion; `jobs.answer.read` returns each kept copy, identical to the file as it
+  was at completion; and it refuses a file the answer doesn't hold, and an unknown job, with `not_found`
+
+**Verification:** test — a service test on the fake model.
+
+#### AC-025.2 — A file that can't be attached
+
+- **Given:** a lead whose job has a definition of done
+- **When:** it calls complete job with an answer attaching a path that doesn't exist, then with one attaching a folder,
+  then with one attaching a readable file
+- **Then:** the first two calls return an error result naming the path, and the job stays In progress with no answer;
+  the third completes the job, with the file kept
+
+**Verification:** test — a service test on the fake model.
+
+#### AC-025.3 — Jobs with no answer
+
+- **Given:** a job store written by the version before the answer existed, holding a Done job, and, once the daemon
+  starts on it, three jobs In progress with a definition of done
+- **When:** a team member completes the first job with `jobs.complete` giving an answer, completes the second giving
+  none, and cancels the third
+- **Then:** the first has the team member's answer as text with no files; the older Done job and the second and third
+  have no answer; `jobs.get` and `jobs.list` return all four without error
+
+**Verification:** test — a service test with a job store seeded as the previous release writes it.
+
 ## Quality Requirements
 
 ### REQ-018 — Ordered changes and startup repair
@@ -1340,6 +1429,9 @@ setting changes the statuses, the actions or the letters.
   each email for its job, and sends the mail a job owes; until it is built, tests and the live checks stand in for that
   job source.
 - **Node's SQLite.** The daemon's Node 24 SQLite support provides the online backup that REQ-016 uses.
+- **CR-004's other specs.** S-009 sends the answer as the result reply; S-005 and S-006 show it and the front desk's
+  notices; S-003 adds the answer file route; S-002 lists `jobs.answer.read`; S-008's common prompt keeps internals
+  out of answers.
 
 ## Success Criteria
 
@@ -1358,6 +1450,9 @@ setting changes the statuses, the actions or the letters.
 8. With no default model in the pi agent folder, a job a team member creates is To do with its lead waiting, gets no
    reminder and no block, and goes In progress once a default model appears, without a restart (REQ-023). Measured by
    `npm test`.
+9. Every job its lead completes, whatever its origin letter, has an answer apart from its justification, and the files
+   the lead attached are kept with it after the workspace files change or go (REQ-013, REQ-025). Measured by
+   `npm test`.
 
 ## Implementation Order
 
@@ -1371,10 +1466,16 @@ setting changes the statuses, the actions or the letters.
 | 6 | The job tools in the front desk, `list_jobs`, and keeping the front desk out of the job rules | Phase 5, S-001 phase 6 |
 | 7 | A job whose lead waits for a model: no refusal, no action and no reminder for want of a model (CR-002) | Phase 6, S-001 phase 8 |
 | 8 | `jobs.counts` and `jobs.changes.list` across all jobs, for the web interface's overview (CR-003) | Phase 7 |
+| 9 | The answer: its field and migration, the complete tool's answer and attached files with their kept copies, `jobs.complete`'s answer, `jobs.get`, the "job done" delta, `jobs.answer.read`, `jobs.list`'s `frontDesk` filter, and export and import (CR-004) | Phase 8 |
 
 ## Open Questions
 
-None.
+None. CR-004's Feature Architecture (ADR-016) resolved both of its questions:
+
+- **The name of the answer file read:** `jobs.answer.read`, a read whose result is a stream, taking the job and the
+  file's position from 1 (Interfaces, REQ-025).
+- **A filter for the jobs the front desk created:** `jobs.list` gains `frontDesk`, `true` only, for the notices of the
+  Front desk page and `bob chat` (Interfaces, REQ-014; ADR-016 decision 6).
 
 ## Amendment Log
 
@@ -1408,3 +1509,5 @@ None.
 | 2026-11-24 | v0.19, same version, revised on the planning branch with CR-002's Feature Architecture (ADR-014, following Spec finding SF4 in S-001 REQ-026). REQ-023: REQ-007's close and REQ-018 rule 4 end the wait for a model rather than dropping the input, which is already settled `unanswered` with reason `no_model` and stays in the transcript. No identifier added or retired. | CR-002 Feature Architecture, ADR-014, 2026-11-24; keeps S-004 consistent with S-001 REQ-026 as SF4 amends it. | CR-002's tasks |
 | 2026-11-27 | v0.20. Counts and recent changes across jobs (CR-003). Interfaces, job operations: new read operations `jobs.counts` (the number of jobs in each status, Done included) and `jobs.changes.list` (`limit`, `cursor`; the changes across all jobs, newest first), and a job change Contract with the kinds `created`, `blocked`, `answered`, `completed` and `cancelled`; a start and an edit are not changes. New REQ-024 with AC-024.1 to AC-024.3: the counts over the whole record, the changes paged as `jobs.list` is, including changes recorded before the operation existed, and the front desk in neither. Journey 3, Workflow and Implementation Order (phase 8) follow. No identifier changed or retired. | Cross-spec amendment carried by CR-003 (S-006 v0.11 REQ-025), approved by the product owner on 2026-11-27; the Architect's consistency review of CR-003 named S-004 as the owner of both reads. | CR-003's tasks |
 | 2026-11-27 | v0.20, same version, revised on the planning branch after the Architect's consistency review (corrections C7, C8). The job change Contract and REQ-024: changes with an equal `at` are listed newest written first, and a job's creation counts as written before any later change of that job. AC-024.3's Verification: a job store whose history was written as the previous release writes it. REQ-019 and AC-019.1: the timing test also reports `jobs.counts` and the first page of `jobs.changes.list` over 10,000 jobs, beside reference targets of 200 ms each, reported and not failed. Product owner decision, 2026-11-27: `jobs.changes.list` includes the changes recorded before the operation existed (REQ-024, AC-024.3). No identifier added or retired. | Architect's consistency review of CR-003's amendments, 2026-11-27 (REQ-019 timings at the Architect's non-blocking suggestion); product owner decision of the same day. | CR-003's tasks |
+| 2026-12-01 | v0.21. A job's answer (CR-004). New REQ-025 with AC-025.1 to AC-025.3: the lead's complete tool requires an answer for every job, whatever its origin; a team member's `jobs.complete` may give one as text; the lead may attach files by path, relative to its workspace, of which the daemon keeps a copy with the answer in the same change as the completion, and a path it can't read as a file refuses the tool; a cancelled job, a job completed without one and a job completed before this change have no answer; the answer file read returns one kept file, `not_found` for an unknown job or file; the shipped instructions keep internals out of the answer. Changed: REQ-004 and AC-004.2 (`answer` isn't editable); REQ-005 (the complete row's guard and side effect, the cancel row); REQ-007 (completing records the answer, cancelling none); REQ-011 and the history entry Contract (`not_sent` reads "result reply not sent: no answer"); REQ-013 and AC-013.4 (the complete tool needs an answer for every job, in place of a mail text for a marked job); REQ-014 (`jobs.get` returns it); REQ-015 and AC-015.1 ("job done" carries it); REQ-016, AC-016.1, REQ-017 and AC-017.1 (export and import carry the kept files). Definitions (new Answer; Mail text narrows to the blocked question), Purpose, Users and Journeys (journey 1), Exclusions, Interfaces (the `answer` field; `jobs.get`; `jobs.complete`'s `answer`, replacing `mailText`; the answer file read; the complete job tool; the "job done" delta), Workflow, Assumptions (CR-004's other specs), Success Criterion 9, Implementation Order (phase 9) and Open Questions (two for Feature Architecture) follow. No identifier retired. | CR-004, approved by the product owner on 2026-12-01, with the Architect's consistency review (corrections C6, C15, C16, C21). No size limit (product owner, 2026-12-01). | CR-004's tasks |
+| 2026-12-01 | v0.21, same version, revised on the planning branch with CR-004's Feature Architecture (ADR-016). Interfaces and REQ-025: the answer file read is `jobs.answer.read`, a read whose result is a stream, with input `job` and `file`, the file's position from 1, and result `name`, `size` and `content`; AC-025.1 names it. REQ-014 and the `jobs.list` row: a `frontDesk` filter, `true` only, keeps the jobs the front desk created with its create job tool. The history entry Contract, `refused`: a result reply too large for the daemon to store, over 1,000,000,000 bytes, is refused by the daemon with its own reason and never sent (S-009 REQ-015). Open Questions: both resolved. Implementation Order phase 9 names both. No identifier added or retired. | CR-004 Feature Architecture, ADR-016 decisions 5 and 6, Spec findings 1 and 4, 2026-12-01. | CR-004's tasks |

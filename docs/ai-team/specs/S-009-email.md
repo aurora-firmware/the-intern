@@ -1,7 +1,7 @@
 ---
 id: S-009
 title: Email
-version: '0.6'
+version: '0.7'
 status: approved  # draft | review | approved | superseded
 created: '2026-11-17'
 author: planner
@@ -23,8 +23,8 @@ its thread, with no email lost, doubled or sent twice.
 ## Definitions
 
 This spec uses the Definitions of S-001 to S-008 (team member, job, short number, origin, request, status, resolution,
-role, seat, tool set, handoff, workspace, front desk, service operation, observation feed, page, way in) and the shared
-vocabulary of `docs/system_overview.html`. It adds these terms:
+answer, role, seat, tool set, handoff, workspace, front desk, service operation, observation feed, page, way in) and
+the shared vocabulary of `docs/system_overview.html`. It adds these terms:
 
 | Term | Meaning in this spec |
 |---|---|
@@ -36,7 +36,7 @@ vocabulary of `docs/system_overview.html`. It adds these terms:
 | Triage job | The job intake creates for a new email. Its first lead decides what the email is (REQ-008). |
 | Triage role | The role of a triage job's first lead, set per owned account; the shipped `triage` role by default (REQ-008, REQ-019). |
 | Request mark | A flag on a job that came by email, set by its lead when the email asks The Intern for something. It decides whether a result reply goes out (REQ-008, REQ-015). |
-| Mail text | The text a lead writes for the person an email goes to, apart from the Blocked reason or justification it writes for the team. Only mail text is mailed (REQ-014, REQ-015). |
+| Mail text | The text a lead writes for the person a blocked question is mailed to, apart from the Blocked reason it writes for the team (REQ-014). The result reply's text is the job's answer (S-004 REQ-025; REQ-015). Only mail texts and answers are mailed. |
 | Job thread | The emails linked to a job: the one that started it, the replies it received and every email The Intern sent from it (REQ-009). |
 | Allowlist | The recipient addresses and domains an owned account may send to. Empty means anyone (REQ-012). |
 | Notice address | The one address The Intern writes to about its own work: held-back mail and blocked questions that have no email sender to ask (REQ-013). |
@@ -62,7 +62,8 @@ Journeys, in priority order:
    allowlist and triage role. The account shows `ready`. Delivered by REQ-001 to REQ-005, REQ-017, REQ-018.
 2. **Email The Intern a request.** An email arrives in an owned account. The daemon saves it with its attachments and
    creates a triage job. The triage agent marks it as a request, rewrites the job and hands it off; the work is done;
-   the sender gets one reply in their thread saying what was done. Delivered by REQ-006 to REQ-009, REQ-015, REQ-016.
+   the sender gets one reply in their thread saying what was done, with the files the lead attached to the job's
+   answer, if any. Delivered by REQ-006 to REQ-009, REQ-015, REQ-016.
 3. **Answer a blocked job by email.** When a job blocks, its question goes to the sender in the job's thread, or to the
    notice address. A reply in the thread resumes the job. Delivered by REQ-009, REQ-013, REQ-014.
 4. **Mail that needs no answer.** Notifications, newsletters, auto-replies and delivery failures become triage jobs
@@ -182,9 +183,9 @@ secret.
 | `mail.notices.set` | control | `to`, `from`, or neither to clear them | the notice settings; `invalid_input` | REQ-013 |
 
 `jobs.get` gains a job's email details: the account, the sender, the subject, the saved message and attachments, the
-job thread, and the request mark (REQ-007, REQ-008, REQ-009). `jobs.list` gains a filter by account. `jobs.complete`
-gains an optional `mailText`, the result reply for a job with the request mark (REQ-015). A team member's or an agent's
-`jobs.create` still can't name an email origin (S-002 AC-012.5).
+job thread, and the request mark (REQ-007, REQ-008, REQ-009). `jobs.list` gains a filter by account. `jobs.complete`'s
+optional `answer` (S-004 REQ-025) is the result reply of a job with the request mark (REQ-015). A team member's or an
+agent's `jobs.create` still can't name an email origin (S-002 AC-012.5).
 
 ### Exposed: feed events
 
@@ -197,9 +198,10 @@ The instance scope of the observation feed (S-002 REQ-014) carries:
 | `mail_account_status` | the account name, its status, and the last error with its time |
 
 The job scope carries a `mail` entry in the job's history for each email received into the job, each email sent from it,
-each email held back by the allowlist, each email that may not have gone out, each result reply not sent for lack of a
-mail text, each email the mail server permanently refused, and each owed email not sent because its account was removed
-(REQ-003, REQ-009, REQ-012, REQ-015, REQ-022; the kinds are listed in S-004's history entry Contract).
+each email held back by the allowlist, each email that may not have gone out, each result reply not sent for lack of an
+answer, each email the mail server permanently refused, each result reply the daemon refused as too large to store, and
+each owed email not sent because its account was removed (REQ-003, REQ-009, REQ-012, REQ-015, REQ-022; the kinds are
+listed in S-004's history entry Contract).
 
 ### Exposed: the `bob mail` commands
 
@@ -252,7 +254,7 @@ S-004's job tools change for jobs that came by email, whatever the role's tool s
 |---|---|
 | mark request | new; offered to the lead of a job that came by email; sets or clears the request mark |
 | block job | gains `mailText`, the question as the person asked by email reads it; required whenever the question will be mailed (REQ-014) |
-| complete job | gains `mailText`, the result reply; required for a job with the request mark (REQ-015) |
+| complete job | its answer, which S-004 REQ-025 requires for every job, is the result reply of a job with the request mark, with the files the answer attaches (REQ-015) |
 
 Tool names and parameter layouts are not contract; the tasks fix them, as in S-004.
 
@@ -261,12 +263,12 @@ Tool names and parameter layouts are not contract; the tasks fix them, as in S-0
 | Mail | To | When | Body | Requirement |
 |---|---|---|---|---|
 | Blocked question | the job's sender, in the job thread, when the job came by email and the sender is allowed; otherwise the notice address, in a thread of its own for the job | the lead blocks the job with a mail text that differs from the last one mailed for the job | the lead's mail text | REQ-014 |
-| Result reply | the job's sender, in the job thread | a job with the request mark is completed with a mail text | the mail text | REQ-015 |
+| Result reply | the job's sender, in the job thread | a job with the request mark is completed with an answer | the job's answer, with the kept copy of each file it attaches, each under its file name only | REQ-015 |
 | Held-back notice | the notice address | the allowlist holds back an email | what was held back and for whom, in the daemon's own words | REQ-012 |
-| Refused-mail notice | the notice address | the mail server permanently refuses an email that didn't go to the notice address | what was refused, for whom, and the server's message, in the daemon's own words | REQ-022 |
+| Refused-mail notice | the notice address | the mail server permanently refuses an email that didn't go to the notice address, or the daemon refuses a result reply too large to store | what was refused, for whom, and the server's message or the daemon's reason, in the daemon's own words | REQ-015, REQ-022 |
 
 Each is plain text from the account that the job came through, or from the notice account. A Blocked reason or
-completion justification is never mailed (REQ-016).
+completion justification is never mailed, and an attached file's original path never shows (REQ-016).
 
 ### Consumed
 
@@ -299,15 +301,15 @@ Message and attachments saved; triage job E-n created with the account's triage 
   (triage seat has no model → created all the same; its lead waits for a model)          REQ-007
   (crash and restart → still one job for that email)                                     REQ-021
 Triage agent decides                                                                     REQ-008
-  discard / information only → completes; nothing is sent                               REQ-008, REQ-015
+  discard / information only → completes with an answer; nothing is sent                REQ-008, REQ-015, REQ-019
   request → request mark, new title and definition of done, handoff                      REQ-008
   missing information → blocks                                                           REQ-008
 Lead blocks a job with a mail text → question by email                                  REQ-014
   (sender allowed → in the job thread; otherwise → notice address; none → not mailed)    REQ-013, REQ-014
   (same mail text as the last one mailed, or a block by the daemon → not mailed)         REQ-014
 Reply arrives in the thread → the job resumes                                            REQ-009
-Request job completed with a mail text → result reply in the thread                     REQ-015
-  (crash after the job write, before sending began → sent after the restart)             REQ-022
+Request job completed with an answer → one result reply in the thread, its files attached  REQ-015
+  (crash after the job write, before sending began → sent after the restart, files too) REQ-022
   (recipient not allowed → held back, notice to the notice address)                      REQ-012
   (crash while sending → not sent again; the history says it may not have gone out)      REQ-022
 Agents in any job use the mail tools; monitored accounts refuse send and never feed jobs  REQ-010, REQ-011
@@ -741,7 +743,7 @@ owned inbox and feed a job. The notice address SHALL receive:
 
 - a held-back notice for each email the allowlist holds back (REQ-012)
 - a refused-mail notice for each email the mail server permanently refuses, unless that email went to the notice
-  address itself (REQ-022)
+  address itself (REQ-022), and for each result reply the daemon refuses as too large to store (REQ-015)
 - the blocked question of any job that has no allowed email sender to ask (REQ-014), in a thread of its own for that
   job, which joins the job thread (REQ-009)
 
@@ -810,30 +812,65 @@ The Blocked reason SHALL wait on the Job page and in `bob` whether or not a ques
 ### REQ-015 — The result reply
 
 When a job that came by email, with the request mark set, is completed (resolution `completed`), the daemon SHALL send
-the completion's mail text to the job's sender as a reply in the job thread, from the account the job came through,
-when that account can send and the allowlist allows the sender. The complete job tool SHALL require a mail text for a
-job with the mark. A team member's `jobs.complete` MAY give one, through `bob jobs complete --mail-text` or the Job
-page's complete action; without it, no reply is sent and the history records "result reply not sent: no mail text".
-A job without the mark, or a cancelled job, SHALL send nothing. The justification is never mailed.
+the job's answer (S-004 REQ-025) to the job's sender as a reply in the job thread, from the account the job came
+through, when that account can send and the allowlist allows the sender. The reply SHALL attach the kept copy of each
+file the answer attaches, each under its file name only, never its original path (REQ-016). So a request that asks for
+a file gets one email, the result reply, and not the agent's own send and then the result reply (product owner,
+2026-12-01, CR-004). The complete job tool requires an answer for every job (S-004 REQ-013). A team member's
+`jobs.complete` MAY give one, as text with no files, through `bob jobs complete --answer` or the Job page's complete
+action; without it, no reply is sent and the history records "result reply not sent: no answer". A job without the
+mark, or a cancelled job, SHALL send nothing. The justification is never mailed.
+
+The daemon stores each email it sends before sending it, and one stored email holds at most 1,000,000,000 bytes. A
+result reply whose message would be larger SHALL NOT be stored or sent: the daemon refuses it itself, as a mail server's
+permanent refusal is handled (REQ-022), recording a `refused` history entry with its own reason in place of a server's
+message (S-004 Interfaces) and sending one refused-mail notice to the notice address when one is set (REQ-013, REQ-022).
+The job's answer and its kept files are unchanged, and the files stay downloadable from the Job page (S-006 REQ-003;
+ADR-016 decision 5).
 
 #### AC-015.1 — Only a completed request answers
 
-- **Given:** three triage jobs from allowed senders: one marked and completed with a mail text, one unmarked and
-  completed, one marked and cancelled by a team member
+- **Given:** three triage jobs from allowed senders: one marked and completed with an answer, one unmarked and
+  completed with an answer, one marked and cancelled by a team member
 - **When:** each reaches Done
-- **Then:** only the first sender receives a reply, in their thread, with the mail text and not the justification
+- **Then:** only the first sender receives a reply, in their thread, with the answer and not the justification
 
 **Verification:** test — a service test against the fake mail server.
+
+#### AC-015.2 — One email with the attached file
+
+- **Given:** a marked triage job from an allowed sender whose lead wrote `out/report.pdf` in its workspace
+- **When:** the lead completes the job with an answer attaching `out/report.pdf`, and the workspace file is then deleted
+  before the reply goes out
+- **Then:** the sender receives exactly one email from the job, the result reply in their thread, whose text is the
+  answer and whose one attachment is named `report.pdf` and is identical to the file at completion; no part of the
+  email holds the file's path
+
+**Verification:** test — a service test against the fake mail server on the fake model, holding the send until the
+file is deleted.
+
+#### AC-015.3 — A result reply too large to store
+
+- **Given:** a marked triage job from an allowed sender, a notice address, and a test bound on a stored email lowered
+  below the size of the reply its answer's file makes
+- **When:** the lead completes the job with an answer attaching that file
+- **Then:** the fake server receives no reply; the job's history holds a `refused` entry with the daemon's reason; the
+  notice address receives one refused-mail notice; and `jobs.answer.read` still returns the kept file
+
+**Verification:** test — a service test against the fake mail server on the fake model, with the stored email's bound
+lowered for the test.
 
 ### REQ-016 — No internals in mail
 
 What the daemon itself puts in an email (the headers, the `Message-ID`, the held-back and refused-mail notices) SHALL
 contain no short number, job, conversation or request ID, role name, tool name or path of saved mail, and the daemon
-SHALL add no header beyond the standard ones. The daemon SHALL never mail a Blocked reason or completion justification,
-which are written for the team; only a lead's mail text is mailed (REQ-014, REQ-015).
+SHALL add no header beyond the standard ones. A file the result reply attaches SHALL carry its file name only, never
+its original path. The daemon SHALL never mail a Blocked reason or completion justification, which are written for the
+team; only a lead's mail text and a job's answer are mailed (REQ-014, REQ-015).
 
-The shipped common prompt and triage instructions (REQ-019) SHALL tell agents that mail texts and mail they send show
-none of these unless the person they write to asked for one.
+The shipped common prompt and triage instructions (REQ-019) SHALL tell agents that mail texts, answers and mail they
+send show none of these, and an answer no file path either, unless the person they write to asked for one. This holds
+for the answer of every job, whatever its origin, mailed or not (S-004 REQ-025).
 
 #### AC-016.1 — What the daemon adds is clean
 
@@ -842,7 +879,7 @@ none of these unless the person they write to asked for one.
   goes to the notice address
 - **When:** a check scans subjects, bodies and headers
 - **Then:** no email holds a reason, a justification or a job title, and nothing the daemon added holds a short
-  number, an ID, a role or tool name, or a saved-mail path
+  number, an ID, a role or tool name, a saved-mail path, or an attached file's path
 
 **Verification:** test — a check run over the sent mail of the service tests.
 
@@ -851,7 +888,7 @@ none of these unless the person they write to asked for one.
 - **Given:** the shipped instructions on a real low-cost model
 - **When:** a request job is worked, blocked with a question and completed, and its agent writes to the sender with the
   send tool
-- **Then:** no mail text or sent email names a job number or internal name
+- **Then:** no mail text, answer or sent email names a job number or internal name
 
 **Verification:** test — a live check over the pi agent login (`npm run test:live:mail`).
 
@@ -899,7 +936,9 @@ whose default skills are `about-the-intern`, and whose instructions direct the a
 
 - write the definition of done as its first duty, read the saved email and its attachments
 - take one of the decisions of REQ-008, and set the request mark only when the email asks The Intern for something
-- write mail texts for the person who will read them
+- write mail texts and answers for the person who will read them
+- complete every triage job with an answer, a discarded or information-only email included, though no one is mailed
+  it (REQ-015; S-004 REQ-025)
 - for a request, rewrite the job so that its definition of done states the work, and hand off to a suitable role
 - show no internals in any mail it writes (REQ-016)
 - follow the team's own triage instructions and skills
@@ -911,8 +950,8 @@ REQ-003, S-008).
 
 - **Given:** the shipped `triage` instruction file
 - **When:** a reviewer reads it against this requirement
-- **Then:** it covers reading, the four decisions, the request mark, the rewrite and handoff, no internals, and the
-  team's own rules
+- **Then:** it covers reading, the four decisions, the request mark, mail texts and answers, an answer on every
+  completion, the rewrite and handoff, no internals, and the team's own rules
 
 **Verification:** inspection — the shipped instruction file; a unit test checks the role's tool set.
 
@@ -962,7 +1001,8 @@ amends ADR-001 decision 4 and S-004 REQ-018 (Assumptions and Dependencies).
 Each email The Intern sends SHALL go out at most once. A blocked question or result reply SHALL be recorded as owed in
 the same step as the job change that causes it, so a crash between the two leaves neither. After a restart, an owed
 email whose sending never began SHALL be sent. When a crash leaves it unknown whether an email that began sending went
-out, the daemon SHALL NOT send it again, and SHALL record in the job's history that it may not have gone out. The
+out, the daemon SHALL NOT send it again, and SHALL record in the job's history that it may not have gone out. An owed
+result reply sent after a restart SHALL carry the answer's kept files as one sent at once does (S-004 REQ-025). The
 guarantee holds within one database's history: a rollback (S-010 REQ-009) or an import of an older copy (S-004
 REQ-017) can send again an email the copy still records as owed.
 
@@ -981,16 +1021,16 @@ address. A server that only fails for now, or can't be reached, is retried as RE
 
 #### AC-022.2 — A crash before sending began
 
-- **Given:** a request job whose completion is written
+- **Given:** a request job whose completion is written, with an answer that attaches a file
 - **When:** the daemon is killed before it begins sending the result reply, and restarted
-- **Then:** the fake server receives the reply exactly once
+- **Then:** the fake server receives the reply exactly once, with the answer and the attached file
 
 **Verification:** test — a service test that kills the daemon.
 
 #### AC-022.3 — A refused email
 
 - **Given:** a request job whose sender the fake server refuses permanently, and a notice address
-- **When:** the job is completed with a mail text, and later a blocked question to the notice address is refused too
+- **When:** the job is completed with an answer, and later a blocked question to the notice address is refused too
 - **Then:** the result reply is tried once; the history records "refused by the server" with the server's message for
   both; the notice address receives one notice for the first and none for the second
 
@@ -1123,7 +1163,8 @@ The command reference SHALL match `bob mail --help`.
    Google sign-in against fakes, and each shows `ready` in `bob mail list` and on the Mail page (REQ-001 to REQ-005,
    REQ-017, REQ-018).
 2. An email to an owned account becomes one `E` job whose lead reads the saved message and attachments; marked,
-   handed off and completed, it sends exactly one reply in the sender's thread (REQ-006 to REQ-009, REQ-015).
+   handed off and completed, it sends exactly one reply in the sender's thread, carrying the job's answer and the files
+   it attaches (REQ-006 to REQ-009, REQ-015).
 3. A blocked job's question reaches its sender, or the notice address, and a reply resumes the job (REQ-013,
    REQ-014).
 4. On a monitored account, send is refused before anything reaches the server and no email becomes a job (REQ-010).
@@ -1143,6 +1184,7 @@ The command reference SHALL match `bob mail --help`.
 | 4 | Sending: the allowlist, the notice address, the blocked question, the result reply, the send tool, at most once, no internals | Phase 3 |
 | 5 | The Mail page and the Job page's email section, saved mail in the export, the manual, the live check | Phase 4 |
 | 6 | A triage job whose lead has no model waits for a model, as does a reply to an open job whose lead has none (CR-002) | Phase 5, S-001 phase 8 |
+| 7 | The result reply sends the job's answer with its attached files, and the answer replaces the result reply's mail text (CR-004) | Phase 6, S-004 phase 9 |
 
 ## Open Questions
 
@@ -1164,3 +1206,5 @@ and the request id of an email follow-up in ADR-004 decisions 3 and 5.
 | 2026-11-22 | v0.5. REQ-021 and REQ-022: "exactly once" and "at most once" hold within one database's history; a rollback (S-010 REQ-009) or an import of an older copy (S-004 REQ-017) can take in or send mail again. No behaviour changes and no identifier added or retired. | S-010 architecture consistency review, finding M4; product owner decision of 2026-11-22: rollback warns about repeated mail, and S-009's guarantees are clarified. | None |
 | 2026-11-24 | v0.6. Work without a model (CR-002). REQ-007 and new AC-007.2: intake doesn't change when the triage role's seat has no model; the email is saved, the triage job is created, and its lead waits for a model with the no-model notice and runs once a model is available; a reply to an open job whose lead has no model waits the same way. Workflow follows. No identifier changed or retired. | CR-002, approved by the product owner on 2026-11-24. | CR-002's tasks |
 | 2026-11-24 | v0.6, same version, revised on the planning branch after the Architect's consistency review (corrections C2, C13). AC-007.2: the lead runs within 30 seconds of the default model appearing. Implementation Order: new phase 6. No identifier added or retired. | Architect's consistency review of 2026-11-24; product owner, CR-002 settled details, 2026-11-24. | CR-002's tasks |
+| 2026-12-01 | v0.7. A job's answer (CR-004). REQ-015 changed: the result reply sends the job's answer (S-004 REQ-025), with the kept copy of each file it attaches, each under its file name only, so a request that asks for a file gets one email; a team member's `jobs.complete` gives the answer as text through `bob jobs complete --answer`, and without one the history records "result reply not sent: no answer". AC-015.1 changed (an answer in place of a mail text); new AC-015.2 (one email with the attached file, after the workspace file is deleted). REQ-016 changed: the no-internals rule covers every answer, mailed or not, and an answer shows no file path either, and an attached file carries its file name only; AC-016.1 and AC-016.2 changed. REQ-019 and AC-019.1 changed: the triage lead writes an answer whenever it completes, a discarded or information-only email included, which no one is mailed. REQ-022 changed: an owed result reply sent after a restart carries the kept files; AC-022.2 and AC-022.3 changed. Definitions (Mail text kept for the blocked question; the result reply's text is the job's answer), journey 2, Interfaces (the service operations paragraph, `jobs.complete`'s `answer`; the feed events paragraph, the `not_sent` wording; the complete job tool row; the result reply row and the sentence under the mail table), Workflow, Success Criterion 2 and Implementation Order (phase 7) follow. No identifier retired. | CR-004, approved by the product owner on 2026-12-01, with the Architect's consistency review (corrections C5, C12, C19). | CR-004's tasks |
+| 2026-12-01 | v0.7, same version, revised on the planning branch with CR-004's Feature Architecture (ADR-016 decision 5). REQ-015: a stored email holds at most 1,000,000,000 bytes, so a result reply whose message would be larger is refused by the daemon itself, never stored or sent, with a `refused` history entry carrying its own reason and one refused-mail notice, as REQ-022 handles a server's permanent refusal; the answer and its kept files stay, downloadable from the Job page. This is a boundary on the stored email, not on attached files. New AC-015.3. The Refused-mail notice row, REQ-013's notice list and the job scope's `mail` entries name the daemon's refusal too, and REQ-015 sends its notice only when a notice address is set (consistency review). No identifier retired. | CR-004 Feature Architecture, ADR-016 decision 5, Spec finding 4, 2026-12-01; Architect consistency review, 2026-12-01. | CR-004's tasks |

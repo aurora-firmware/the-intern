@@ -190,7 +190,7 @@ how.
 - Erasable TypeScript only, and relative `.ts` imports between modules. The listener strips the types as it serves a
   file, so there is no build step.
 - Pages call Preact's `h()` and use no JSX. Write props as an object literal or `null`, so `tsc` checks every prop.
-- A module in `web/ui/` imports only other modules of `web/ui/`, `preact`, `preact/hooks` and the two browser-safe
+- A module in `web/ui/` imports only other modules of `web/ui/`, `preact`, `preact/hooks` and the three browser-safe
   client modules.
 - Worker code imports only by relative path, because a worker gets no import map.
 - Use no secure-context API: the service is plain HTTP. The browser tests open the pages at a non-loopback name, so a
