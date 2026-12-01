@@ -39,6 +39,7 @@ type ListInput = {
     letter?: Letter;
     relatedTo?: string;
     mailAccount?: string;
+    frontDesk?: true;
     limit?: number;
     cursor?: string;
 };
@@ -94,6 +95,10 @@ function parseList(raw: unknown): ListInput {
     if (record.letter !== undefined) input.letter = parseOneOf<Letter>(record, "letter", LETTERS);
     if (record.relatedTo !== undefined) input.relatedTo = requireString(record, "relatedTo");
     if (record.mailAccount !== undefined) input.mailAccount = requireString(record, "mailAccount");
+    if (record.frontDesk !== undefined) {
+        if (record.frontDesk !== true) throw new Error("frontDesk must be true");
+        input.frontDesk = true;
+    }
     if (record.cursor !== undefined) input.cursor = requireString(record, "cursor");
     return input;
 }
