@@ -178,7 +178,6 @@ describe("the result reply with the answer's files", { timeout: TEST_TIMEOUT_MS 
                     arguments: {
                         answer: ANSWER,
                         justification: JUSTIFICATION,
-                        mailText: ANSWER,
                         files: [reportPath(root)],
                     },
                 }),
