@@ -23,7 +23,6 @@ import { submitInput, waitForSubmission } from "../../src/host/conversation_cont
 import { createSeatedConversation } from "../../src/host/seating.ts";
 import { JOB_TOOL_NAMES, type Letter } from "../../src/jobs/job_model.ts";
 import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
-import { type MailDecision, type MailPolicy, setMailPolicy } from "../../src/jobs/mail_policy.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
 

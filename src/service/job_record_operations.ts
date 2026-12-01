@@ -159,7 +159,8 @@ export async function refusing<T>(action: Promise<T>): Promise<T> {
         return await action;
     } catch (error) {
         if (error instanceof JobRefusedError) throw new ServiceError(error.code, error.message);
-        if (error instanceof JobNotFoundError || error instanceof AnswerFileNotFoundError) throw new ServiceError("not_found", error.message);
+        if (error instanceof JobNotFoundError || error instanceof AnswerFileNotFoundError)
+            throw new ServiceError("not_found", error.message);
         if (error instanceof RangeError) throw new ServiceError("invalid_input", error.message);
         throw error;
     }

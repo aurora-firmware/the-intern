@@ -62,8 +62,11 @@ const SHORT_NUMBER = /\b[CWESTA]-\d+\b/g;
 const OBSERVED_KEY = "observed";
 const ISO_TIME = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z/g;
 const WAY_IN = /"(in-process|command line|web interface)"/g;
-/** Served as a stream, so it has no operation route (S-003 REQ-006). */
-const STREAM_OPERATION = "feed.subscribe";
+/** Served as a stream, so it has no operation route (S-003 REQ-003, REQ-006). */
+const STREAM_OPERATIONS: ReadonlyMap<string, RegExp> = new Map([
+    ["feed.subscribe", /GET \/feed/],
+    ["jobs.answer.read", /GET \/jobs\/<job>\/answer\/<n>/],
+]);
 /**
  * Not an operation any more: `jobs.create` starts the lead in-process (S-004 AC-012.1). Written in parts, so a search
  * for the name finds only the code that still calls it.
@@ -637,7 +640,7 @@ describe("catalogue through both listeners", () => {
         );
         const called = fixture.daemon.catalogue
             .list()
-            .filter(({ name }) => name !== STREAM_OPERATION && !name.startsWith(TEST_OPERATION_PREFIX));
+            .filter(({ name }) => !STREAM_OPERATIONS.has(name) && !name.startsWith(TEST_OPERATION_PREFIX));
         const ordered = [...called.filter((op) => op.kind === "read"), ...called.filter((op) => op.kind === "control")];
 
         for (const { name, kind } of ordered) {
@@ -870,7 +873,7 @@ function errorOf(answer: Answer): { code: string; message: string } {
 }
 
 describe("routes and request validation through both listeners", () => {
-    it("answers unknown routes 404 and feed.subscribe at the operation route 400 naming GET /feed", async () => {
+    it("answers unknown routes 404 and each stream operation at the operation route 400 naming its route", async () => {
         const fixture = await startFixture();
 
         for (const way of LISTENERS) {
@@ -878,13 +881,6 @@ describe("routes and request validation through both listeners", () => {
             const unknownName = await send(target, "POST", "/operations/no.such", JSON_HEADERS, "{}");
             const wrongMethod = await send(target, "GET", "/operations/daemon.status", {});
             const unknownPath = await send(target, "GET", "/nothing", {});
-            const stream = await send(
-                target,
-                "POST",
-                "/operations/feed.subscribe",
-                JSON_HEADERS,
-                '{"scope":"instance"}',
-            );
 
             for (const [answer, named] of [
                 [unknownName, "no.such"],
@@ -895,9 +891,12 @@ describe("routes and request validation through both listeners", () => {
                 assert.equal(errorOf(answer).code, "not_found");
                 assert.ok(errorOf(answer).message.includes(named), `${errorOf(answer).message} names ${named}`);
             }
-            assert.equal(stream.status, 400, `feed.subscribe over the ${way}`);
-            assert.equal(errorOf(stream).code, "invalid_input");
-            assert.match(errorOf(stream).message, /GET \/feed/);
+            for (const [name, route] of STREAM_OPERATIONS) {
+                const stream = await send(target, "POST", `/operations/${name}`, JSON_HEADERS, "{}");
+                assert.equal(stream.status, 400, `${name} over the ${way}`);
+                assert.equal(errorOf(stream).code, "invalid_input");
+                assert.match(errorOf(stream).message, route);
+            }
         }
     });
 
