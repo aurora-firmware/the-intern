@@ -204,6 +204,25 @@ describe("bob chat without a terminal, notices of the front desk's jobs", () => 
         assert.ok(!child.stderr().includes("desk reply"), `no answer on standard error; got ${child.stderr()}`);
     });
 
+    it("writes the cancelled notice to standard error and only the answer to standard output", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async () => {
+        const started = await startDaemon();
+        const job = await createRunningDeskJob(started);
+        const child = chatWithQuestion(started);
+        await waitFor("the front desk to take the question", started.isQuestionAsked);
+
+        await started.invoke("jobs.cancel", { job: job.id, justification: "Not needed" });
+        await child.waitFor("stderr", `${job.number} cancelled`);
+        assert.equal(child.stdout(), "", "the answer is still held while the notice shows");
+        started.releaseDesk();
+        child.endInput();
+
+        assert.equal(await child.exited, 0, child.stderr());
+        assert.equal(child.stdout(), `desk reply ${QUESTION}\n`);
+        assert.ok(!child.stderr().includes("desk reply"), `no answer on standard error; got ${child.stderr()}`);
+    });
+
     it("writes no notice of a front desk job that was Done before the command started", {
         timeout: TEST_TIMEOUT_MS,
     }, async () => {
