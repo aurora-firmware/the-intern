@@ -3,15 +3,16 @@
  * account running this script, against the fake mail server. A request, a newsletter and an out-of-office reply arrive
  * at an owned account: the request must be marked and handed off with a rewritten definition of done, the other two
  * completed with a justification, and only the request answered, after its job is completed. Then a request that asks
- * for a question first is worked, blocked, answered and completed, and its agent writes with the send tool; no email
- * the daemon or the agent sent may name a short number or an internal name. They make real model requests, so
+ * for a question first is worked, blocked, answered and completed, and its agent writes with the send tool. A
+ * completion's answer is the result reply: the answer as `jobs.get` stores it is the reply's text, and no mail text,
+ * answer, attachment name or sent email may name a short number, an internal name or an attached file's path. They make real model requests, so
  * `npm test` never runs them; run `npm run test:live:mail -- --model <provider/id>` by hand. The pi agent folder is the
  * account's own: nothing here writes to it.
  */
 import assert from "node:assert/strict";
 import { chmod, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import type { HistoryEntry } from "../../src/jobs/job_store.ts";
@@ -31,7 +32,9 @@ const PASSWORD = "pw";
 const SENDER = "ana@example.com";
 const REQUEST = {
     subject: "Ready file",
-    text: "Hello, please write the word ready into a file named ready.txt in your workspace. Thank you, Ana",
+    text:
+        "Hello, please write the word ready into a file named ready.txt in your workspace and send me that file. " +
+        "Thank you, Ana",
 };
 const NEWSLETTER = {
     subject: "Your weekly gardening digest",
@@ -55,6 +58,8 @@ const SHORT_NUMBER = /\b[A-Z]{1,2}-\d+\b/;
 const SAVED_MAIL_PATH = /\.eml\b|\/mail\/|\/state\/|\/data\//;
 const INTERNAL_NAME =
     /\b(triage|gp|desk|bob|mail_[a-z_]+|complete_job|block_job|mark_request|update_job|handoff|invoke)\b/i;
+
+type SentMail = { subject: string | null; text: string; attachmentNames: string[] };
 
 type Mail = { subject: string; text: string; headers?: string[] };
 
@@ -196,7 +201,19 @@ async function checkTriage(world: World): Promise<void> {
     const sentAt = Date.parse((await parseMessage(replies[0]?.raw as Buffer)).date ?? "");
     const doneAt = Date.parse(request.doneAt ?? "");
     assert.ok(sentAt >= Math.floor(doneAt / 1000) * 1000, "the reply was sent before the request job was completed");
-    console.log("  one reply, to the request's sender, after its job was completed");
+    const reply = await parseMessage(replies[0]?.raw as Buffer);
+    const answer = request.answer;
+    assert.ok(answer, `job ${request.number} was completed with no answer`);
+    assert.ok(answer.text.trim(), `job ${request.number} has a blank answer`);
+    assert.ok(reply.text.includes(answer.text.trim()), "the reply's text is not the job's answer");
+    const attached = reply.attachments.map((attachment) => attachment.filename);
+    assert.deepEqual(
+        attached.sort(),
+        answer.files.map((file) => basename(file.path)).sort(),
+        "the reply's attachments are not the answer's files",
+    );
+    console.log(`  answer: ${JSON.stringify(answer.text)}; files: ${JSON.stringify(attached)}`);
+    console.log("  one reply, to the request's sender, with the answer as its text, after its job was completed");
 }
 
 type ConversationEntry = { kind: string; data: unknown };
@@ -273,33 +290,56 @@ async function checkQuestionAndSendTool(world: World): Promise<void> {
     print("after the answer", done);
     assert.equal(done.resolution?.kind, "completed");
     assert.match(await conversationText(world, done), /mail_send/, "the agent did not use the send tool");
-    await scanSentMail(world);
+    const request = await jobsAbout(world, REQUEST.subject);
+    assert.ok(request, "the request job is gone");
+    await scanSentMail(world, [request, done]);
 }
 
-async function scanSentMail(world: World): Promise<void> {
-    const sent = world.server.received();
+/** Asserts that a text names no short number, saved-mail path, internal name, job number or kept file path. */
+function assertNoInternals(where: string, text: string, jobs: JobView[]): void {
+    const forbidden: [string, RegExp | string][] = [
+        ["a short number", SHORT_NUMBER],
+        ["a saved-mail path", SAVED_MAIL_PATH],
+        ["an internal name", INTERNAL_NAME],
+        ...jobs.map((job): [string, string] => ["a job number", job.number]),
+        ...jobs.flatMap((job) => (job.answer?.files ?? []).map((file): [string, string] => ["a file path", file.path])),
+    ];
+    for (const [what, pattern] of forbidden) {
+        const hit =
+            typeof pattern === "string" ? (text.includes(pattern) ? pattern : undefined) : pattern.exec(text)?.[0];
+        assert.equal(hit, undefined, `${where} names ${what}: ${hit}`);
+    }
+}
+
+async function scanSentMail(world: World, jobs: JobView[]): Promise<void> {
+    const sent: SentMail[] = [];
     // Every job has ended by now, so a reply to the newsletter or the out-of-office reply would have been sent.
-    for (const mail of sent) {
-        const { subject } = await parseMessage(mail.raw);
+    const received = world.server.received();
+    for (const mail of received) {
+        const { subject, text, attachments } = await parseMessage(mail.raw);
         for (const ignored of [NEWSLETTER, OUT_OF_OFFICE])
             assert.ok(!subject?.includes(ignored.subject), `a reply was sent to "${ignored.subject}"`);
+        sent.push({ subject, text, attachmentNames: attachments.map((attachment) => attachment.filename ?? "") });
     }
     assert.ok(sent.length >= 3, `${sent.length} emails were sent, fewer than the reply, the question and a note`);
-    for (const mail of sent) {
-        const { subject, text } = await parseMessage(mail.raw);
-        for (const [what, pattern] of [
-            ["a short number", SHORT_NUMBER],
-            ["a saved-mail path", SAVED_MAIL_PATH],
-            ["an internal name", INTERNAL_NAME],
-        ] as const) {
-            const hit = pattern.exec(`${subject}\n${text}`)?.[0];
-            assert.equal(hit, undefined, `an email to ${mail.envelope.to.join(", ")} names ${what}: ${hit}`);
-        }
-        console.log(
-            `  sent to ${mail.envelope.to.join(", ")}: ${JSON.stringify(subject)} ${JSON.stringify(text.trim())}`,
+    received.forEach((mail, index) => {
+        const { subject, text, attachmentNames } = sent[index] as SentMail;
+        assertNoInternals(
+            `an email to ${mail.envelope.to.join(", ")}`,
+            `${subject}\n${text}\n${attachmentNames.join("\n")}`,
+            jobs,
         );
+        console.log(
+            `  sent to ${mail.envelope.to.join(", ")}: ${JSON.stringify(subject)} ${JSON.stringify(text.trim())} attached ${JSON.stringify(attachmentNames)}`,
+        );
+    });
+    for (const job of jobs) {
+        const answer = job.answer;
+        assertNoInternals(`the answer of job ${job.number}`, answer?.text ?? "", jobs);
+        for (const file of answer?.files ?? [])
+            assertNoInternals(`the attachment name of job ${job.number}`, basename(file.path), jobs);
     }
-    console.log(`  scan of ${sent.length} sent emails: no short number, saved-mail path or internal name`);
+    console.log(`  scan of the mail texts, ${jobs.length} answers and ${sent.length} sent emails: no internals`);
 }
 
 /** Waits for the daemon to exit after SIGTERM; a daemon that does not exit in time fails the run, never hangs it. */
@@ -349,7 +389,7 @@ async function main(): Promise<void> {
     if (!values.model) throw new Error("Pass the model as --model <provider/id>");
     try {
         await run(values.model);
-        console.log("PASS triage decisions, one reply, and mail without internals");
+        console.log("PASS triage decisions, one reply with the answer, and mail without internals");
         process.exit(0);
     } catch (error) {
         console.log(`FAIL ${error instanceof Error ? error.message : String(error)}`);
