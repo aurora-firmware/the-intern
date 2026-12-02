@@ -773,7 +773,10 @@ describe("runTerminalChat with front desk jobs", () => {
 
         chat.feed({
             seq: 1,
-            delta: { type: "job_created", job: { number: "C-9", origin: { kind: "request", frontDesk: DESK_ID } } },
+            delta: {
+                type: "job_created",
+                job: { number: "C-9", request: { origin: { kind: "request", frontDesk: DESK_ID } } },
+            },
         });
         chat.feed({ seq: 2, delta: { type: "job_status_changed", number: "C-9", old: "in_progress", new: "blocked" } });
         await chat.see("C-9 blocked: need the key");
