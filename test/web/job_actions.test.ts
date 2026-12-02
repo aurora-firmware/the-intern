@@ -11,7 +11,8 @@ const POLL_MS = 100;
 const TEST_TIMEOUT_MS = scaled(120_000);
 const ACTIONS = "main .job-actions";
 const JUSTIFICATION = `${ACTIONS} .job-finish textarea`;
-const MAIL_TEXT = `${ACTIONS} .job-finish [name="mailText"]`;
+const ANSWER = `${ACTIONS} .job-finish [name="answer"]`;
+const ANSWER_SECTION = "main [data-section='answer']";
 const REFUSAL = `${ACTIONS} .refusal`;
 const RELATED_LINKS = "main [data-section='related'] a";
 const BANNER = ".connection-banner";
@@ -186,7 +187,9 @@ describe("editing, finishing and relating a job from its page in chrome", () => 
         t.assert.equal(await fieldText(page, "status").textContent(), before);
     });
 
-    it("calls jobs.complete with the mail text when the field is filled", { timeout: TEST_TIMEOUT_MS }, async (t) => {
+    it("calls jobs.complete with the answer and shows it when the field is filled", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
         const { daemon, port, jobs } = await startJobs(1);
         await daemon.invoke("jobs.update", { job: jobs[0].id, definitionOfDone: "The shed is green" });
         const browser = await launchBrowser(t, "chrome");
@@ -195,15 +198,17 @@ describe("editing, finishing and relating a job from its page in chrome", () => 
         await openJob(page, port, jobs[0].number);
 
         await page.fill(JUSTIFICATION, "both coats dry");
-        await page.fill(MAIL_TEXT, "The shed is painted.");
+        await page.fill(ANSWER, "The shed is painted.");
         const body = await bodyOfCall(page, "jobs.complete", `${ACTIONS} .job-complete`, "Complete job");
 
-        t.assert.equal(body.mailText, "The shed is painted.");
+        t.assert.equal(body.answer, "The shed is painted.");
         await waitForField(page, "status", "Done");
-        t.assert.equal(await page.inputValue(MAIL_TEXT), "");
+        await waitForField(page, "resolution", "completed");
+        await page.waitForSelector(ANSWER_SECTION, { timeout: WAIT_MS });
+        t.assert.match((await page.locator(ANSWER_SECTION).textContent()) ?? "", /The shed is painted\./);
     });
 
-    it("calls jobs.complete without mailText when the field is empty", { timeout: TEST_TIMEOUT_MS }, async (t) => {
+    it("calls jobs.complete without answer when the field is empty", { timeout: TEST_TIMEOUT_MS }, async (t) => {
         const { port, jobs } = await startJobs(1);
         const browser = await launchBrowser(t, "chrome");
         if (browser === undefined) return;
@@ -213,10 +218,10 @@ describe("editing, finishing and relating a job from its page in chrome", () => 
         await page.fill(JUSTIFICATION, "both coats dry");
         const body = await bodyOfCall(page, "jobs.complete", `${ACTIONS} .job-complete`, "Complete job");
 
-        t.assert.equal("mailText" in body, false);
+        t.assert.equal("answer" in body, false);
     });
 
-    it("calls jobs.cancel without mailText even when the field is filled", { timeout: TEST_TIMEOUT_MS }, async (t) => {
+    it("calls jobs.cancel without answer even when the field is filled", { timeout: TEST_TIMEOUT_MS }, async (t) => {
         const { port, jobs } = await startJobs(1);
         const browser = await launchBrowser(t, "chrome");
         if (browser === undefined) return;
@@ -224,11 +229,11 @@ describe("editing, finishing and relating a job from its page in chrome", () => 
         await openJob(page, port, jobs[0].number);
 
         await page.fill(JUSTIFICATION, "no longer needed");
-        await page.fill(MAIL_TEXT, "Never mind.");
+        await page.fill(ANSWER, "Never mind.");
         const body = await bodyOfCall(page, "jobs.cancel", `${ACTIONS} .job-cancel`, "Cancel job");
 
         t.assert.equal(body.justification, "no longer needed");
-        t.assert.equal("mailText" in body, false);
+        t.assert.equal("answer" in body, false);
     });
 
     it("sends nothing and keeps the job In progress when the cancel confirmation is declined", {
