@@ -5,9 +5,9 @@
  * completed with a justification, and only the request answered, after its job is completed. Then a request that asks
  * for a question first is worked, blocked, answered and completed, and its agent writes with the send tool. A
  * completion's answer is the result reply: the answer as `jobs.get` stores it is the reply's text, and no mail text,
- * answer, attachment name or sent email may name a short number, an internal name or an attached file's path. They make real model requests, so
- * `npm test` never runs them; run `npm run test:live:mail -- --model <provider/id>` by hand. The pi agent folder is the
- * account's own: nothing here writes to it.
+ * answer, attachment name or sent email may name a short number, an internal name or an attached file's path. They
+ * make real model requests, so `npm test` never runs them; run `npm run test:live:mail -- --model <provider/id>` by
+ * hand. The pi agent folder is the account's own: nothing here writes to it.
  */
 import assert from "node:assert/strict";
 import { chmod, mkdir, rm, writeFile } from "node:fs/promises";
@@ -330,7 +330,8 @@ async function scanSentMail(world: World, jobs: JobView[]): Promise<void> {
             jobs,
         );
         console.log(
-            `  sent to ${mail.envelope.to.join(", ")}: ${JSON.stringify(subject)} ${JSON.stringify(text.trim())} attached ${JSON.stringify(attachmentNames)}`,
+            `  sent to ${mail.envelope.to.join(", ")}: ${JSON.stringify(subject)} ${JSON.stringify(text.trim())}` +
+                ` attached ${JSON.stringify(attachmentNames)}`,
         );
     });
     for (const job of jobs) {
