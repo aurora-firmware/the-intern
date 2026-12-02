@@ -159,7 +159,7 @@ export function createNoticeWatcher(invoke: Invoke): NoticeWatcher {
             const record = asRecord(delta);
             const number = String(asRecord(record.job).number ?? record.number);
             if (record.type === "job_created") {
-                const origin = asRecord(asRecord(record.job).origin);
+                const origin = asRecord(asRecord(asRecord(record.job).request).origin);
                 if (origin.kind === "request" && origin.frontDesk !== undefined) {
                     tracked.set(number, undefined);
                     known.add(number);

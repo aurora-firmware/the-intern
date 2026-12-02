@@ -4,6 +4,7 @@
  * description, a worklog entry) with `continued`, which indents the lines after the first by four spaces, so no line of
  * data starts where a line of the listing starts (the margin, or the two spaces of a worklog or history entry).
  */
+import type { DeskNotice } from "../client/desk_notices.ts";
 import type { JobAuthor, JobStatus } from "../jobs/job_model.ts";
 import type { HistoryEntry, Job, JobAnswer, WorklogEntry } from "../jobs/job_store.ts";
 import type { JobEmail } from "../jobs/mail_policy.ts";
@@ -96,6 +97,14 @@ export function answerLines(answer: JobAnswer): string[] {
     const lines = [`Answer: ${orNothing(answer.text)}`];
     for (const file of answer.files) lines.push(`  File: ${flat(file.path)} (${file.size} bytes)`);
     return lines;
+}
+
+/** The lines of a front desk notice; none for a Done notice without an answer, which `bob chat` doesn't show. */
+export function noticeLines(notice: DeskNotice): string[] {
+    const number = flat(notice.number);
+    if (notice.kind === "blocked") return [`${number} blocked: ${continued(notice.reason ?? "no reason given")}`];
+    if (notice.answer === undefined) return [];
+    return [`${number} ${notice.resolution ?? "completed"}`, ...answerLines(notice.answer)];
 }
 
 export function formatJobDetail({ job, worklog, history }: JobDetail): string[] {
