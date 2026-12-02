@@ -111,7 +111,11 @@ function chatWithLaggingFeed(jobs: DeskJob[]) {
                 await new Promise((resolve) => setTimeout(resolve, 5));
             }
         },
-        async watcherStarted() {
+        /** Sends the first instance snapshot and waits until the watcher it starts has listed the jobs. */
+        async startWatcher() {
+            // Reading the history lists jobs too, before any snapshot: only a list after the snapshot counts.
+            hasListedNewest = false;
+            subscriptions[0]?.push({ snapshot: { jobs: [] } });
             const deadline = Date.now() + scaled(5000);
             while (!hasListedNewest) {
                 assert.ok(Date.now() < deadline, "timed out waiting for the watcher to list the newest job");
@@ -139,8 +143,7 @@ describe("runTerminalChat when the instance feed ends lagging", () => {
         const jobs = [job("C-1", 1, "in_progress"), job("C-2", 2, "in_progress"), job("C-3", 3, "in_progress")];
         const chat = chatWithLaggingFeed(jobs);
         await chat.subscribed(1);
-        chat.first()?.push({ snapshot: { jobs: [] } });
-        await chat.watcherStarted();
+        await chat.startWatcher();
         // A notice shown before the feed ends.
         const [one, two, three] = jobs as [DeskJob, DeskJob, DeskJob];
         const blockedAt = isoAt(10);
