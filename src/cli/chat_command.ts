@@ -2,17 +2,21 @@
  * `bob chat` (S-005 REQ-010). Without a terminal it reads lines from standard input, submits each to the front desk
  * in turn, waits for the submission to settle and prints the answer: no prompt, no history, no colour. A front desk
  * with no model has every line submitted without waiting, the notice once on standard error, and exit 1. A daemon that
- * goes away while it runs is waited for. Imports the client library types only, never the daemon.
+ * goes away while it runs is waited for. The notices of the front desk's jobs that reach Blocked or Done while it runs
+ * go to standard error. Imports the client library types only, never the daemon.
  */
 import { randomUUID } from "node:crypto";
 import { createInterface } from "node:readline";
 import { type Client, createClient } from "../client/client.ts";
+import { createNoticeWatcher } from "../client/desk_notices.ts";
 import { nodeTransport } from "../client/node_transport.ts";
 import { assistantText } from "./chat_screen.ts";
 import { runTerminalChat } from "./chat_terminal.ts";
 import type { CommandIo, CommandSpec } from "./command_line.ts";
 import { EXIT_CODES } from "./command_line.ts";
 import { socketPathFor, withClient } from "./connection.ts";
+import { followFeed } from "./feed_follower.ts";
+import { noticeLines } from "./job_text.ts";
 import { writeError, writeJson, writeLine } from "./output.ts";
 import { patientClient } from "./patient_client.ts";
 
@@ -120,7 +124,52 @@ async function submitWithoutModel(client: Client, io: CommandIo, conversationId:
     return EXIT_CODES.refused;
 }
 
-export async function runPipedChat(client: Client, io: CommandIo, json: boolean, reset = false): Promise<number> {
+/**
+ * Writes the notices of the front desk's jobs that reach Blocked or Done to standard error while the command runs
+ * (ADR-016 decision 6); none is rebuilt at start. Resolves once the watcher has its baselines; `stop` ends the feed.
+ */
+async function followNotices(connect: () => Client, patient: Client, io: CommandIo): Promise<() => void> {
+    const watcher = createNoticeWatcher((name, input) => patient.invoke(name, input));
+    const stop = new AbortController();
+    let isWatching = false;
+    const show = (notices: Awaited<ReturnType<typeof watcher.catchUp>>) => {
+        for (const line of notices.flatMap(noticeLines)) writeError(io, line);
+    };
+    const started = Promise.withResolvers<void>();
+    followFeed({
+        connect,
+        scope: { scope: "instance" },
+        signal: stop.signal,
+        // The patient client reports the daemon's outages.
+        onNotice: () => {},
+        async onSnapshot() {
+            // The instance feed doesn't replay what happened while it was down: a later snapshot catches up.
+            if (isWatching) {
+                show(await watcher.catchUp());
+                return;
+            }
+            await watcher.start();
+            isWatching = true;
+            started.resolve();
+        },
+        async onDelta(delta) {
+            if (isWatching) show(await watcher.delta(delta));
+        },
+    }).catch((error) => {
+        started.reject(error);
+        if (isWatching) writeError(io, `The notices of the front desk's jobs stopped: ${String(error)}`);
+    });
+    await started.promise;
+    return () => stop.abort();
+}
+
+export async function runPipedChat(
+    client: Client,
+    io: CommandIo,
+    json: boolean,
+    reset = false,
+    connect?: () => Client,
+): Promise<number> {
     // A daemon that is absent at the start ends the command (S-005 AC-002.2); one that is starting or stopping, or lost
     // later, is waited for (REQ-015).
     const patient = patientClient(client, { onNotice: (text) => writeError(io, text), isAbsentFatalAtStart: true });
@@ -130,12 +179,17 @@ export async function runPipedChat(client: Client, io: CommandIo, json: boolean,
     };
     if (reset) await patient.invoke("conversations.reset", { conversationId });
     if (seat?.model === null) return submitWithoutModel(patient, io, conversationId);
-    const lines = createInterface({ input: io.stdin, crlfDelay: Number.POSITIVE_INFINITY });
-    for await (const line of lines) {
-        if (line.trim() === "") continue;
-        if (!(await exchange(patient, io, conversationId, line, json))) return EXIT_CODES.refused;
+    const stopNotices = connect === undefined ? () => {} : await followNotices(connect, patient, io);
+    try {
+        const lines = createInterface({ input: io.stdin, crlfDelay: Number.POSITIVE_INFINITY });
+        for await (const line of lines) {
+            if (line.trim() === "") continue;
+            if (!(await exchange(patient, io, conversationId, line, json))) return EXIT_CODES.refused;
+        }
+        return EXIT_CODES.ok;
+    } finally {
+        stopNotices();
     }
-    return EXIT_CODES.ok;
 }
 
 export const chatCommand: CommandSpec = {
@@ -152,6 +206,7 @@ export const chatCommand: CommandSpec = {
             const connect = () => createClient(nodeTransport({ socketPath: socketPathFor(input) }));
             return withClient(input, () => runTerminalChat(connect, input.io, { reset, json: input.json }));
         }
-        return withClient(input, (client) => runPipedChat(client, input.io, input.json, reset));
+        const connect = () => createClient(nodeTransport({ socketPath: socketPathFor(input) }));
+        return withClient(input, (client) => runPipedChat(client, input.io, input.json, reset, connect));
     },
 };
