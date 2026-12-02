@@ -260,7 +260,10 @@ export async function runTerminalChat(
     function showNotices(found: readonly DeskNotice[]): void {
         const lines = found.flatMap(noticeLines);
         if (lines.length === 0) return;
-        tail = tail.then(() => screen.notice(() => lines.forEach((line) => writeLine(io, line)))).catch(outcome.reject);
+        const write = () => {
+            for (const line of lines) writeLine(io, line);
+        };
+        tail = tail.then(() => screen.notice(write)).catch(outcome.reject);
     }
 
     // The instance feed brings the front desk's job notices. Its outages are reported by the conversation feed.

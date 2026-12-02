@@ -8,8 +8,8 @@ import { PassThrough } from "node:stream";
 import { afterEach, describe, it } from "node:test";
 import { runTerminalChat } from "../../src/cli/chat_terminal.ts";
 import type { CommandIo } from "../../src/cli/command_line.ts";
-import { type Client, UnreachableError } from "../../src/client/client.ts";
 import { noticeLines } from "../../src/cli/job_text.ts";
+import { type Client, UnreachableError } from "../../src/client/client.ts";
 import type { DeskNotice } from "../../src/client/desk_notices.ts";
 import { renderTerminal } from "../support/screen_renderer.ts";
 
@@ -644,7 +644,8 @@ function chatWithDeskJobs(entries: Entry[], jobs: DeskJob[]) {
         async invoke(name, input) {
             if (name === "desk.get") return { conversationId: DESK_ID };
             if (name === "jobs.list") return { jobs: jobs.map(({ number, updatedAt }) => ({ number, updatedAt })) };
-            if (name === "jobs.get") return structuredClone(jobs.find((job) => job.number === (input as any).job));
+            if (name === "jobs.get")
+                return structuredClone(jobs.find((job) => job.number === (input as { job: string }).job));
             return { entries: [...entries] };
         },
         subscribe: async function* (scope) {
