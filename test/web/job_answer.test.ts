@@ -136,12 +136,13 @@ async function startWorld(): Promise<World> {
     });
     cleanups.push(() => daemon.stop());
     const deadline = Date.now() + WAIT_MS;
-    let port = network.address()?.port;
-    while (port === undefined) {
-        if (Date.now() > deadline) throw new Error("timed out waiting for the network listener");
+    // The listener binds before the daemon is ready, and the operations of the ready phase refuse until then.
+    while (daemon.phase() !== "ready") {
+        if (Date.now() > deadline) throw new Error(`timed out waiting for the daemon to be ready (${daemon.phase()})`);
         await sleep(POLL_MS);
-        port = network.address()?.port;
     }
+    const port = network.address()?.port;
+    if (port === undefined) throw new Error("the daemon is ready but the network listener has no port");
     return { daemon, port, first, second, releaseLead: gate.resolve };
 }
 
@@ -272,11 +273,18 @@ describe("the job's answer on the Job page in chrome", () => {
         await field.waitFor({ timeout: WAIT_MS });
         t.assert.equal(await field.inputValue(), world.second);
         t.assert.equal(await field.getAttribute("readonly"), "");
-        t.assert.equal(
-            await field.evaluate((input: HTMLInputElement) =>
-                input.value.slice(input.selectionStart ?? 0, input.selectionEnd ?? 0),
-            ),
+        // The page selects the path in an effect after paint, so the field can show before its selection is set.
+        await field.evaluate(
+            (input: HTMLInputElement, expected: string) =>
+                new Promise<void>((resolve) => {
+                    const check = () =>
+                        input.value.slice(input.selectionStart ?? 0, input.selectionEnd ?? 0) === expected
+                            ? resolve()
+                            : setTimeout(check, 10);
+                    check();
+                }),
             world.second,
+            { timeout: WAIT_MS },
         );
         t.assert.match((await row.textContent()) ?? "", /Ctrl\+C|Cmd\+C/);
 
