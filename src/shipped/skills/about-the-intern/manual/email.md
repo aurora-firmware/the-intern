@@ -289,14 +289,15 @@ triage role. It reads the saved email and takes one decision:
 
 | Decision | What the lead does |
 | -------- | ------------------ |
-| Discard | For spam, auto-replies and delivery failures. It completes the job and says why. |
-| Information only | It records what matters, relates the job to others where useful and completes it. |
+| Discard | For spam, auto-replies and delivery failures. It completes the job, says why in the justification and writes an answer that no one is mailed. |
+| Information only | It records what matters, relates the job to others where useful and completes it with an answer that no one is mailed. |
 | Request | It sets the request mark, rewrites the job and hands it off to `bob`, or to the role your triage rules name. The job stays one job. |
 | Missing information | It blocks the job with a question for the sender. |
 
 The **request mark** says that the email asks The Intern for something. Only the lead of a job that came by email sets
 it, and the Job page shows it. A completed job with the mark sends a [result reply](#what-the-intern-sends). A job
-without it, such as a discarded email, sends nothing.
+without it, such as a discarded email, sends nothing, though its lead still completes it with an answer. The lead
+completes every triage job with an answer, whether or not anyone is mailed it.
 
 Replies stay in the job. An email in an owned inbox that answers an email of a job reaches the job's lead, and it
 resumes a Blocked job. The Intern links replies only by the mail's own `In-Reply-To` and `References` headers. A reply
@@ -320,8 +321,9 @@ You can also create a role of your own, name it as an account's triage role, and
 
 ### Check the agents' work
 
-A team member can complete a job that came by email with `bob jobs complete --mail-text <text>` or the Job page's
-complete action. A job with the request mark and no mail text sends no reply, and the history records that. See
+A team member can complete a job that came by email with `bob jobs complete --answer <text>` or the Job page's
+complete action, which has an answer box. The answer is text with no files. A job with the request mark and no answer
+sends no reply, and the history says "result reply not sent: no answer". See
 [Complete or cancel a job](jobs.md#complete-or-cancel-a-job).
 
 ## The allowlist
@@ -360,8 +362,8 @@ notice_from = "intern"
 | `notice_from` | With `notice_to` | The name of an owned account with an SMTP server. |
 
 `bob mail notices` shows the settings, and `bob mail notices clear` removes them. `bob mail remove` refuses the account
-that sends the notices. Without a notice address, no notice is mailed: held-back mail and blocked questions stay in the
-job's history, on the Job page and in `bob`.
+that sends the notices. Without a notice address, no notice is mailed: held-back mail, refused mail and blocked
+questions stay in the job's history, on the Job page and in `bob`.
 
 ## What The Intern sends
 
@@ -371,20 +373,35 @@ from a monitored account. An agent's own mail, through the mail tools, follows t
 | Mail | To | When |
 | ---- | -- | ---- |
 | Blocked question | The job's sender, as a reply in the job's thread. When the job didn't come by email, or the sender isn't allowed, the notice address, in a thread of its own. | The lead blocks the job with a mail text that differs from the last one mailed for the job. |
-| Result reply | The job's sender, in the job's thread. | A job with the request mark is completed with a mail text. |
+| Result reply | The job's sender, in the job's thread. | A job with the request mark is completed with an answer. |
 | Held-back notice | The notice address. | The allowlist holds back an email. |
-| Refused-mail notice | The notice address. | The mail server permanently refuses an email, unless it was addressed to the notice address. |
+| Refused-mail notice | The notice address. | The mail server permanently refuses an email, unless it was addressed to the notice address. Also when The Intern refuses a result reply too large to store. |
 
-A lead writes the mail text, for the person who reads it. The Blocked reason and the completion justification are
-written for the team and never mailed. Mail shows no short number, job, role or file path unless the person asked
-for one. The same mail text isn't mailed twice, so an auto-reply that resumes a job can't start a loop. Each email goes
-out at most once: if the service stops while one is going out, it doesn't send it again, and the history says it
-may not have gone out.
+A lead writes the mail text of a blocked question and the answer that the result reply carries, each for the person who
+reads it. The Blocked reason and the completion justification are written for the team and never mailed. Mail shows no
+short number, job, role or file path unless the person asked for one. The same mail text isn't mailed twice, so an
+auto-reply that resumes a job can't start a loop. Each email goes out at most once: if the service stops while one is
+going out, it doesn't send it again, and the history says it may not have gone out.
 
 The same mail text isn't mailed twice and each email goes out at most once within one database's history. A rollback, or
 an import of an older copy, brings back a database from before some of that history. It can take in again mail that
 arrived since the copy, and send again mail the copy still records as owed. See [Installing and
 upgrading](installing.md#roll-back).
+
+### The result reply
+
+The result reply is one email. Its text is the job's [answer](jobs.md#the-answer), and it carries the kept copy of each
+file the lead attached to the answer, each under its file name only. The sender never sees a file's path. A request that
+asks for a file gets one email, the result reply. If the service restarts before the reply goes out, it is sent after
+the restart with its files. A file deleted from the workspace in between doesn't change it, because the kept copies
+are the ones attached.
+
+The Intern stores each email before it sends it, and one stored email holds at most 1,000,000,000 bytes. A result reply
+that would be larger can't be stored. The Intern refuses it itself and never sends it. The job's history gets a
+`refused` entry that says why, and the notice address gets a refused-mail notice when you have set one. Nothing else
+changes: the job keeps its answer and its files, and you can still download each file from the Job page. See
+[Download an answer file](jobs.md#download-an-answer-file). This is a boundary of one stored email, not a size limit on
+the files a lead attaches.
 
 ## Use the Mail page
 
