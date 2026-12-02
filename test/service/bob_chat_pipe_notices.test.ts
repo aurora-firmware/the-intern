@@ -35,8 +35,11 @@ const envs: HermeticEnv[] = [];
 const daemons: RunningDaemon[] = [];
 const fakes: { unregister(): void }[] = [];
 const children: BobChild[] = [];
+const releases: (() => void)[] = [];
 
 afterEach(async () => {
+    // A held answer would keep a failed test from ending.
+    for (const release of releases.splice(0)) release();
     for (const child of children.splice(0)) {
         child.endInput();
         await child.exited.catch(() => {});
@@ -55,14 +58,16 @@ async function waitFor(what: string, isDone: () => Promise<boolean> | boolean): 
 }
 
 const toolResults = (transcript: FakeTranscript) => transcript.filter((turn) => turn.role === "toolResult").length;
+const firstUserText = (transcript: FakeTranscript) => transcript.find((turn) => turn.role === "user")?.text ?? "";
 const lastUserText = (transcript: FakeTranscript) => transcript.findLast((turn) => turn.role === "user")?.text ?? "";
 
-/** A job whose text is `BLOCK_TEXT` blocks with it; one whose text is `DIRECT_TEXT` completes at once. */
+/** A job whose text is `BLOCK_TEXT` defines its done, then blocks with it; one whose text is `DIRECT_TEXT` completes at once. */
 function script(transcript: FakeTranscript): FakeReply {
-    const first = transcript.find((turn) => turn.role === "user")?.text ?? "";
+    const first = firstUserText(transcript);
     const results = toolResults(transcript);
     if (first.includes(BLOCK_TEXT)) {
-        return results === 0 ? { toolCall: { name: "block_job", arguments: { reason: BLOCK_TEXT } } } : "blocked";
+        if (results === 0) return { toolCall: { name: "update_job", arguments: { definitionOfDone: "Done" } } };
+        return results === 1 ? { toolCall: { name: "block_job", arguments: { reason: BLOCK_TEXT } } } : "blocked";
     }
     if (first.includes(DIRECT_TEXT)) {
         if (results === 0) return { toolCall: { name: "update_job", arguments: { definitionOfDone: "Done" } } };
@@ -74,19 +79,38 @@ function script(transcript: FakeTranscript): FakeReply {
     return `desk reply ${lastUserText(transcript)}`;
 }
 
+/** A promise and the call that settles it, for a test that decides when a held answer goes on. */
+function holdBack() {
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => {
+        release = resolve;
+    });
+    return { held, release };
+}
+
 async function startDaemon() {
     const env = await createHermeticEnv();
     envs.push(env);
-    let release: () => void = () => {};
-    const gate = new Promise<void>((resolve) => {
-        release = resolve;
-    });
+    // The front desk and the leads of its jobs run on one model. It holds back the lead's turn that blocks the job
+    // and the front desk's answer to the question, each until its own promise settles.
+    const jobsHold = holdBack();
+    const deskHold = holdBack();
+    releases.push(jobsHold.release, deskHold.release);
+    let heldUntil = jobsHold.held;
     let isQuestionAsked = false;
     const fake = createFakeModel(script, {
-        gate,
-        isGated: (transcript) => lastUserText(transcript) === QUESTION,
-        onRequest: (transcript) => {
-            if (lastUserText(transcript) === QUESTION) isQuestionAsked = true;
+        // `createFakeModel` reads `gate` right after `isGated` answers, so the gate is the one of that request.
+        get gate() {
+            return heldUntil;
+        },
+        isGated: (transcript) => {
+            if (lastUserText(transcript) === QUESTION) {
+                isQuestionAsked = true;
+                heldUntil = deskHold.held;
+                return true;
+            }
+            heldUntil = jobsHold.held;
+            return toolResults(transcript) === 1 && firstUserText(transcript).includes(BLOCK_TEXT);
         },
     });
     fakes.push(fake);
@@ -127,7 +151,14 @@ async function startDaemon() {
         daemon.catalogue.invoke(name, input, caller);
     const deskId = ((await invoke("desk.get", {})) as { conversationId: string }).conversationId;
     const asDesk: Caller = { actor: { kind: "front_desk", conversationId: deskId, wayIn: "command line" } };
-    return { env, invoke, asDesk, release, isQuestionAsked: () => isQuestionAsked };
+    return {
+        env,
+        invoke,
+        asDesk,
+        releaseJobs: jobsHold.release,
+        releaseDesk: deskHold.release,
+        isQuestionAsked: () => isQuestionAsked,
+    };
 }
 
 type Started = Awaited<ReturnType<typeof startDaemon>>;
@@ -146,18 +177,26 @@ function chatWithQuestion(started: Started): BobChild {
     return child;
 }
 
+/** A front desk job that is In progress, its lead held back before it blocks. */
+async function createRunningDeskJob(started: Started): Promise<JobView> {
+    const job = await createDeskJob(started, BLOCK_TEXT);
+    await waitFor("the job to be In progress", async () => (await jobOf(started, job.id)).status === "in_progress");
+    return job;
+}
+
 describe("bob chat without a terminal, notices of the front desk's jobs", () => {
     it("writes only the answer to standard output and the Blocked notice with its reason to standard error", {
         timeout: TEST_TIMEOUT_MS,
     }, async () => {
         const started = await startDaemon();
+        const job = await createRunningDeskJob(started);
         const child = chatWithQuestion(started);
         await waitFor("the front desk to take the question", started.isQuestionAsked);
 
-        const job = await createDeskJob(started, BLOCK_TEXT);
+        started.releaseJobs();
         await child.waitFor("stderr", `${job.number} blocked: ${BLOCK_TEXT}`);
         assert.equal(child.stdout(), "", "the answer is still held while the notice shows");
-        started.release();
+        started.releaseDesk();
         child.endInput();
 
         assert.equal(await child.exited, 0, child.stderr());
@@ -171,12 +210,13 @@ describe("bob chat without a terminal, notices of the front desk's jobs", () => 
         const started = await startDaemon();
         const done = await createDeskJob(started, DIRECT_TEXT);
         await waitFor("the job to be Done", async () => (await jobOf(started, done.id)).status === "done");
+        const running = await createRunningDeskJob(started);
         const child = chatWithQuestion(started);
         await waitFor("the front desk to take the question", started.isQuestionAsked);
 
-        const blocked = await createDeskJob(started, BLOCK_TEXT);
-        await child.waitFor("stderr", `${blocked.number} blocked: ${BLOCK_TEXT}`);
-        started.release();
+        started.releaseJobs();
+        await child.waitFor("stderr", `${running.number} blocked: ${BLOCK_TEXT}`);
+        started.releaseDesk();
         child.endInput();
 
         assert.equal(await child.exited, 0, child.stderr());
