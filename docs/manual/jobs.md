@@ -23,6 +23,7 @@ A job holds these fields:
 | `status`           | `to_do`, `in_progress`, `blocked` or `done`.                                                 |
 | `blockedReason`    | What the job lacks, while it is Blocked.                                                     |
 | `resolution`       | How a Done job ended: `completed` or `cancelled`, with a justification.                      |
+| `answer`           | For a job its lead completed: the text for the person who asked, and the files attached to it. |
 | `related`          | The short numbers of the jobs Related to this one.                                           |
 | `statedBy`         | A name the creator gave itself. It is kept apart from the request and is not checked.        |
 | `requestMark`      | For a job that came by email only: whether its email asks The Intern for something.           |
@@ -63,7 +64,7 @@ A job has one of four statuses and moves between them only through five actions.
 | start    | To do to In progress                   | The Intern, when the lead's first run gets a worker thread.                   |
 | block    | In progress to Blocked                 | The lead agent only. It needs a Blocked reason.                               |
 | resume   | Blocked to In progress                 | The Intern, on any message to the lead; or you, with `jobs.resume`.           |
-| complete | In progress to Done, `completed`       | The lead agent, or you with `jobs.complete`. It needs a definition of done and a justification. |
+| complete | In progress to Done, `completed`       | The lead agent, or you with `jobs.complete`. It needs a definition of done and a justification; the lead also gives an answer. |
 | cancel   | To do, In progress or Blocked to Done, `cancelled` | You, with `jobs.cancel`. It needs a justification. |
 
 An action from a status that doesn't allow it is refused as `conflict`. An action with a missing reason or
@@ -138,6 +139,29 @@ the evidence that the definition of done is met, and for a cancelled job the rea
 C-7". If The Intern can't start the lead of a new job after it wrote the job, it cancels the job with a justification
 that names the refusal.
 
+## The answer
+
+A job's answer is the text its lead writes for the person who asked for the job. The justification is written for the
+team and shows that the definition of done is met. The answer is for the asker, so it says what the asker needs to know
+and leaves out short numbers, roles and file paths unless the asker asked for them.
+
+The lead's complete tool requires an answer for every job, whatever letter its number has. The lead can also attach
+files to the answer. It names paths of files its agents wrote, and a relative path counts from the lead's workspace.
+When the lead completes the job, The Intern reads each file and keeps a copy with the answer. The answer holds what the
+lead attached even after the workspace file changes or goes. If The Intern can't read a path as a file, the tool returns
+an error that names the path, and the job stays In progress with no answer. Only the lead attaches files.
+
+These jobs have no answer:
+
+- A cancelled job.
+- A job you completed with `jobs.complete` and no `answer`.
+- A job completed before the release that added answers.
+
+You read the answer in `jobs.get`, on the Job page and with `bob jobs show`, and `bob jobs follow` and the front desk's
+chat show it too. You download a kept file as
+[Download an answer file](#download-an-answer-file) says. A job that came by email sends its answer as the
+[result reply](#the-result-reply).
+
 ## Jobs that come by email
 
 Every new email in the inbox of an owned mail account becomes a job. Its short number has the letter `E`. The
@@ -166,7 +190,8 @@ show the mark, and `bob jobs show` prints it under `Email:`. The mark decides wh
 ### Questions and replies by email
 
 When the lead of a job blocks it, it writes the Blocked reason for the team and, when the question can be mailed, a
-mail text for the person who answers. The block is refused without the mail text in that case. The Intern mails the
+mail text for the person who answers, as the `mailText` of its block tool. The block is refused without the mail text
+in that case. The Intern mails the
 mail text and never the Blocked reason:
 
 - To the job's sender, as a reply in the job's thread, when the job came by email, its account can send and the
@@ -186,15 +211,16 @@ relates to nothing.
 
 ### The result reply
 
-When the lead completes a job that has the request mark, it gives a mail text, and The Intern mails it to the job's
-sender as a reply in the job's thread, from the account the job came through, when that account can send and the
-allowlist allows the sender. The completion justification is never mailed.
+When the lead completes a job that has the request mark, The Intern mails the job's [answer](#the-answer) to the
+job's sender as a reply in the job's thread, from the account the job came through, when that account can send and the
+allowlist allows the sender. The reply carries the kept copy of each file the answer attaches, under its file name. The
+completion justification is never mailed.
 
 A job without the mark sends nothing when it completes, and a cancelled job sends nothing. When you complete a job with
-the mark yourself, give a mail text with `bob jobs complete <job> <justification> --mail-text <text>`, with the
-`mailText` of `jobs.complete`, or in the Mail text box of the Job page. Without it no reply goes out, and the history
-says "result reply not sent: no mail text". See [Complete or cancel a job](#complete-or-cancel-a-job) and
-[What The Intern sends](email.md#what-the-intern-sends).
+the mark yourself, give an answer with `bob jobs complete <job> <justification> --answer <text>`, with the `answer` of
+`jobs.complete`, or in the answer box of the Job page. Your answer has text only, with no files. Without it no reply
+goes out, and the history says "result reply not sent: no answer". See
+[Complete or cancel a job](#complete-or-cancel-a-job) and [What The Intern sends](email.md#what-the-intern-sends).
 
 ## The worklog and the history
 
@@ -218,9 +244,12 @@ Each job has two records. You read both with `jobs.get`, or page them with `jobs
   - `sent`: an email sent from the job, by The Intern or by an agent.
   - `held_back`: an email the allowlist held back. The entry names the recipients that weren't allowed.
   - `may_not_have_gone_out`: an email whose sending began when the service stopped. It is not sent again.
-  - `refused`: an email the mail server permanently refused, with the server's message.
+  - `refused`: an email the mail server permanently refused, with the server's message. A result reply too large for
+    The Intern to store is refused by The Intern instead, never sent, and its entry says "refused by The Intern: too
+    large to store".
   - `account_removed`: an email owed but never sent because its account was removed.
-  - `not_sent`: a result reply not sent because it was completed with the request mark and no mail text.
+  - `not_sent`: a result reply not sent because the job was completed with the request mark and no answer. The entry
+    says "result reply not sent: no answer".
 
   When The Intern starts, it checks each job against its conversations and repairs what a crash left out of step. Each
   repair is one history entry with the field `repair`, the daemon as author, an old value of null, and a new value
@@ -286,7 +315,8 @@ Intern records it from the way in you used.
 List jobs, newest first. `jobs.list` takes the optional `status` (`to_do`, `in_progress`, `blocked` or `done`),
 `letter` (`C`, `W`, `E`, `S` or `A`), `relatedTo` (a job), `schedule` (a schedule entry's name, for the jobs it ran),
 `mailAccount` (a mail account's name, for the jobs that came through it; `bob jobs list --mail <name>` does the same),
-`limit` (1 to 500, 50 when you give none) and `cursor`.
+`frontDesk` (`true` only: the jobs the front desk created with its create job tool), `limit` (1 to 500, 50 when you
+give none) and `cursor`.
 It answers a page of jobs without worklog and history, and a `cursor` for the next page when there is one:
 
 ```
@@ -294,7 +324,16 @@ curl --unix-socket "$SOCKET" -X POST -H 'Content-Type: application/json' \
   -d '{"status": "blocked", "letter": "E"}' http://localhost/operations/jobs.list
 ```
 
-Read one job with its worklog and history, oldest entry first:
+To list only the jobs the front desk created:
+
+```
+curl --unix-socket "$SOCKET" -X POST -H 'Content-Type: application/json' \
+  -d '{"frontDesk": true}' http://localhost/operations/jobs.list
+```
+
+Read one job with its worklog and history, oldest entry first. A job with an [answer](#the-answer) also shows it as
+`answer`: its `text` and its `files`, each with the original `path` and the `size` in bytes. A job with no answer has
+no `answer`:
 
 ```
 curl --unix-socket "$SOCKET" -X POST -H 'Content-Type: application/json' \
@@ -324,7 +363,7 @@ curl --unix-socket "$SOCKET" -X POST -H 'Content-Type: application/json' \
 To follow changes as they happen, open the feed. It starts with a `snapshot` event that lists the jobs that aren't Done
 with their number, title and status, then sends a `delta` event for each change: `job_created`, `job_changed`,
 `job_worklog_added`, `job_status_changed` (with the Blocked reason when the job blocks) and `job_done` (with the
-resolution):
+resolution and, when the job has an answer, the answer with the original path and size of each attached file):
 
 ```
 curl -N --unix-socket "$SOCKET" 'http://localhost/feed?scope=instance'
@@ -362,12 +401,13 @@ member resumed the job. `jobs.resume` on a job that isn't Blocked is refused as 
 
 Both take `job` and a `justification`. The lead completes a job through its own tool, so you complete one only when you
 have checked the result yourself; the job must have a definition of done. `jobs.complete` takes one more optional
-input, `mailText`: the result reply for a job that came by email and has the request mark (see
-[The result reply](#the-result-reply)). Without it that job sends no reply.
+input, `answer`: the job's [answer](#the-answer) as text, with no files. A job that came by email and has the request
+mark sends it as the result reply (see [The result reply](#the-result-reply)). Without it that job sends no reply, and
+the job has no answer.
 
 ```
 curl --unix-socket "$SOCKET" -X POST -H 'Content-Type: application/json' \
-  -d '{"job": "C-1", "justification": "Checked: the staging site serves the new certificate."}' \
+  -d '{"job": "C-1", "justification": "Checked: the staging site serves the new certificate.", "answer": "The staging site now serves the new certificate."}' \
   http://localhost/operations/jobs.complete
 
 curl --unix-socket "$SOCKET" -X POST -H 'Content-Type: application/json' \
@@ -378,10 +418,34 @@ curl --unix-socket "$SOCKET" -X POST -H 'Content-Type: application/json' \
 You can cancel a job in any status except Done. You can complete only a job that is In progress. A team member has no
 operation to block a job.
 
+### Download an answer file
+
+The network listener serves each file kept with an answer as a download. Request
+`GET /jobs/<job>/answer/<n>`, where `<job>` is the job's short number and `<n>` is the file's position in the answer,
+counted from 1, in the order `jobs.get` lists the files. The response is the kept copy as a file attachment under the
+file's name. It is the copy made when the job was completed, not the file in the workspace. Take the address from
+[Running The Intern](running_the_intern.md#reach-the-intern-over-the-network):
+
+```
+curl -OJ http://<address>:<port>/jobs/C-1/answer/1
+```
+
+The route refuses these requests:
+
+| Answer | When                                                                                              |
+| ------ | ------------------------------------------------------------------------------------------------- |
+| `404`  | No job has that number, the job has no answer, or `<n>` isn't a whole number from 1 that the answer holds. |
+| `503`  | The service is starting or stopping.                                                              |
+
+A download that fails after it began ends with the connection closed before the whole file arrived, so check the size.
+The local socket has no such route and answers `404`. The operation behind it, `jobs.answer.read`, is served only at
+this route; a `POST` to `/operations/jobs.answer.read` is refused as `invalid_input`.
+
 ### Export and import
 
 `jobs.export` copies the whole database to a new file while The Intern keeps working. It holds the jobs, their
-worklogs and histories, and the conversations and queued work, but not `config.toml`, so back that file up on its own:
+worklogs and histories, the answers with their kept files, and the conversations and queued work, but not
+`config.toml`, so back that file up on its own:
 
 ```
 curl --unix-socket "$SOCKET" -X POST -H 'Content-Type: application/json' \
@@ -391,14 +455,15 @@ curl --unix-socket "$SOCKET" -X POST -H 'Content-Type: application/json' \
 The answer is the path and the size written. The path must be absolute and name a file that doesn't exist yet in a
 folder that does. [Running The Intern](running_the_intern.md#copy-the-database-as-a-backup) describes the copy.
 
-The import step places an exported file as the database of an instance that has none. It runs while the service is
+The import step places an exported file as the database of an instance that has none, and the job answers and their
+kept files come back with it. It runs while the service is
 stopped, as [`bob import <file>`](commands.md#bob-import-file). See
 [Running The Intern](running_the_intern.md#restore-a-copy-as-the-database) for what it checks and refuses.
 
 ## What jobs don't do
 
 - **No priorities, due dates, estimates or time tracking.** Jobs start in the order they arrive.
-- **No assignees, watchers, votes, labels or attachments.** Every team member is equal, and the lead conversation is
+- **No assignees, watchers, votes or labels.** Every team member is equal, and the lead conversation is
   the only owner a job has.
 - **No reopening.** A Done job stays Done, and its conversations stay closed. More work is a new job.
 - **No sub-jobs and no dependencies between jobs.** Related is the only link. To split work, the lead invokes
