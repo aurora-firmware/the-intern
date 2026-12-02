@@ -1912,11 +1912,14 @@ decision 4). It is given an `invoke` and the entries shown, and returns the noti
   entry whose `new` is `blocked`, with the `blockedReason` entry of the same `at`; a Done notice from the `status`
   entry whose `new` is `done`, with the job's resolution kind and its answer when it has one.
 - **Tracking.** At start the model reads every page of `jobs.list` with `frontDesk: true` for `to_do`, `in_progress`
-  and `blocked`, after the instance feed's snapshot, applying the deltas that came in meanwhile. A `job_created` delta
-  adds a job whose origin is a request with `frontDesk`. A job tracked at start keeps its `updatedAt` then as its
-  baseline, in every mode. A `job_status_changed` to `blocked` or a `job_done` of a tracked job leads to `jobs.get`,
-  which gives only the notices after the baseline; a `job_done` stops tracking it. The first page of `jobs.list` with
-  `frontDesk: true` and no status gives the newest front desk job at start, which the catch-up stops at.
+  and `blocked`, applying the deltas that came in meanwhile. `bob chat` starts it at the instance feed's first
+  snapshot. The Front desk page starts it when the page opens, not at a snapshot, because the shared worker usually
+  sends the first snapshot before the page is drawn; a later snapshot starts the catch-up, or runs a start that failed
+  again. A `job_created` delta adds a job whose origin is a request with `frontDesk`. A job tracked at start keeps its
+  `updatedAt` then as its baseline, in every mode. A `job_status_changed` to `blocked` or a `job_done` of a tracked job
+  leads to `jobs.get`, which gives only the notices after the baseline; a `job_done` stops tracking it. The first page
+  of `jobs.list` with `frontDesk: true` and no status gives the newest front desk job at start, which the catch-up
+  stops at.
 - **Rebuilding.** The model reads `jobs.list` with `frontDesk: true` and no status, newest first, every page, and
   `jobs.get` for each job whose `updatedAt` isn't before the history's bound (ADR-016 decision 6). Loading older
   entries on the page lowers the bound, and the model reads the jobs the new bound adds.
