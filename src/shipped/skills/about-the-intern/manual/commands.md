@@ -174,7 +174,8 @@ Talk to the front desk. Its behaviour depends on where your input comes from.
   each job the front desk created that is Done or Blocked, in its place by time. A Blocked notice reads
   `C-3 blocked: <reason>`, one for every block. A Done notice reads `C-3 completed` or `C-3 cancelled`, then the job's
   `Answer:` and a `File:` line with the original path and size of each file it attached. A job that is Done with no
-  answer, such as a cancelled one, gets no notice, and neither does a job you created yourself or a schedule's run.
+  answer, such as a cancelled one, gets the Done notice alone: `C-3 completed` or `C-3 cancelled`, with no `Answer:`
+  or `File:` line. A job you created yourself or a schedule's run gets no notice.
   New notices print above the prompt while the chat is open, and nothing a notice shows reaches the front desk's
   history. A line you type while the front desk
   is busy queues and is answered after the current one. The answer streams: a line still being written shows as one
@@ -197,7 +198,8 @@ Talk to the front desk. Its behaviour depends on where your input comes from.
   for the answer, prints it and exits 0 at the end of input. If the daemon isn't running when the command starts, it
   exits 3. If the daemon goes away later, it prints a notice on standard error, waits for the daemon and goes on. While
   it runs, it writes a notice on standard error for each job the front desk created that reaches Blocked or Done,
-  in the lines a terminal shows (`C-3 blocked: <reason>`, or `C-3 completed` with its `Answer:` and `File:` lines), so
+  in the lines a terminal shows (`C-3 blocked: <reason>`, `C-3 completed` with its `Answer:` and `File:` lines, or
+  `C-3 completed` or `C-3 cancelled` alone for a Done job with no answer), so
   standard output keeps only the front desk's answers. It prints none for a job that was Done before the command
   started, or for one you created yourself, and it rebuilds none at start. While
   pi's settings name no default model and the `desk` role has no `model` of its own in `config.toml`, it submits every

@@ -68,8 +68,8 @@ command put it among the front desk's lines at that time.
 - **A Done notice** names the job by its short number and says how it ended, completed or cancelled. When the job has
   an answer, the notice shows the answer and the original path and size of each file attached to it. On the Front desk
   page, each file has Download and Copy path, as on the Job page. A cancelled job, a job you completed without an
-  answer and a job completed before answers existed have none. For these the Front desk page shows the Done notice
-  without an answer, and `bob chat` shows no notice.
+  answer and a job completed before answers existed have none. For these the Front desk page and `bob chat` both
+  show the Done notice without an answer.
 - **A Blocked notice** names the job and gives its Blocked reason, which is its question. Every block gets one, the
   ones The Intern sets itself too.
 
