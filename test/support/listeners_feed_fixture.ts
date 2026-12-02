@@ -30,8 +30,11 @@ export const WAIT_TIMEOUT_MS = scaled(20_000);
 export const POLL_INTERVAL_MS = 10;
 export const SETTLE_WAIT_MS = scaled(30_000);
 export const EVENT_TIMEOUT_MS = scaled(10_000);
-/** How long the loop may run again before a client that stops reading must have been ended. */
-export const STALL_DEADLINE_MS = scaled(60_000);
+/**
+ * How many times the loop may run before a client that stops reading must have been ended. The stream closes after
+ * about 6 runs; the margin is wide because the bound counts runs, which never depend on how fast the machine is.
+ */
+export const MAX_STALL_RUNS = 40;
 
 export const ENTRIES_PAGE_LIMIT = 500;
 export const LOOPBACK = "127.0.0.1";
@@ -478,7 +481,7 @@ export async function runLoops(fixture: Fixture, conversationId: string, count: 
  * closed, and returns how many runs that took. The conversation made `runsBefore` loop runs already. The deltas a
  * client that stops reading leaves behind wait in its subscription only once its connection holds no more, and how
  * much a connection holds depends on the system, so the runs go on until the bound has closed the stream. Fails when
- * a subscription is still open at the deadline.
+ * a subscription is still open after `MAX_STALL_RUNS` runs.
  */
 export async function loopUntilClosed(
     fixture: Fixture,
@@ -489,10 +492,9 @@ export async function loopUntilClosed(
         runsBefore = 0,
     }: { reads: readonly unknown[][]; subscriptions: number; runsBefore?: number },
 ): Promise<number> {
-    const deadline = Date.now() + STALL_DEADLINE_MS;
     let runs = 0;
     while (!haveClosed(reads, subscriptions)) {
-        assert.ok(Date.now() < deadline, `a subscription is still open after ${runs} runs of the loop`);
+        assert.ok(runs < MAX_STALL_RUNS, `a subscription is still open after ${runs} runs of the loop`);
         await runLoop(fixture, conversationId, runsBefore + ++runs);
     }
     return runs;
