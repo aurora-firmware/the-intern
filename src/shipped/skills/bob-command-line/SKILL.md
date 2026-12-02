@@ -66,8 +66,8 @@ Changing your seat resets your enabled skills to the new role's defaults.
 - `bob jobs answer <job> <text>` sends text to a job's lead, which resumes a Blocked job.
 - `bob jobs complete <job> <justification>` completes an In-progress job, and
   `bob jobs cancel <job> <justification>` cancels a job. Each needs a justification.
-- `bob jobs complete <job> <justification> --mail-text <text>` also gives the text that the sender of a job that came by
-  email receives as the reply. The justification is never mailed.
+- `bob jobs complete <job> <justification> --answer <text>` gives the answer for the person who asked for the job. The
+  justification is for the team and is never mailed.
 
 ## Conversations
 
