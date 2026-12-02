@@ -248,14 +248,14 @@ describe("the front desk's notices on the Front desk page in chrome", () => {
         timeout: TEST_TIMEOUT_MS,
     }, async (t) => {
         const world = await startWorld();
-        const job = await createByFrontDesk(world, GATED);
-        await waitForJobStatus(() => statusOf(world, job), "in_progress");
         const browser = await launchBrowser(t, "chrome");
         if (browser === undefined) return;
         const page = await browser.newPage();
         const calls = trackOperations(page);
         await openDesk(page, world.port);
         await calls.settled();
+        const job = await createByFrontDesk(world, GATED);
+        await waitForJobStatus(() => statusOf(world, job), "in_progress");
 
         world.releaseLead();
         await noticeOf(page, `${job.number} blocked`).filter({ hasText: REASON }).waitFor({ timeout: WAIT_MS });
