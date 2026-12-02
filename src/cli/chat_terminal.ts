@@ -278,7 +278,11 @@ export async function runTerminalChat(
               signal: stop.signal,
               onNotice: () => {},
               async onSnapshot() {
-                  if (isWatching) return;
+                  // The instance feed doesn't replay what happened while it was down: a later snapshot catches up.
+                  if (isWatching) {
+                      showNotices(await watcher.catchUp());
+                      return;
+                  }
                   isWatching = true;
                   await watcher.start();
               },
