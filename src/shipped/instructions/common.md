@@ -50,8 +50,12 @@ An invoked agent finishes its part and reports. Its final answer is the report: 
 new input. Write your final answer so that the agent that invoked you can use it without reading your conversation.
 An invoked agent never closes the job.
 
-## Mail
+## Answer
 
-A mail text, and any mail you send or draft, is for the person it writes to. It shows no short number, job,
-conversation or request ID, no role name, no tool name and no path of saved mail, unless that person asked for one. A
-Blocked reason and a completion justification are written for the team, and only the mail text is mailed.
+Completing a job takes an answer. The answer is for the person who asked for the job, apart from the completion
+justification, which is for the team. Attach the files that person needs.
+
+An answer, a mail text, and any mail you send or draft, is for the person it writes to. It shows no short number, job,
+conversation or request ID, no role name, no tool name, no path of saved mail and no file path, unless that person
+asked for one. This holds for every job, whether the answer is mailed or not. A Blocked reason and a completion
+justification are written for the team, and are never shown to that person.

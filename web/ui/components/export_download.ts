@@ -1,20 +1,11 @@
 import { h } from "preact";
 import { useContext, useRef, useState } from "preact/hooks";
 import { isConnected } from "./connection_banner.ts";
+import { FrameDownload, refusalMessageOf } from "./frame_download.ts";
 import { RefusalMessage } from "./refusal.ts";
 
 const EXPORT_PATH = "/export";
 const GENERAL_ERROR = "The export could not be made. Check the daemon's log, then try again.";
-
-/** The refusal's `message` from the text the frame loaded; a text that doesn't parse, such as an error page, gives none. */
-const refusalMessageOf = (text: string | null | undefined): string => {
-    try {
-        const message = (JSON.parse(text ?? "") as { error?: { message?: unknown } }).error?.message;
-        return typeof message === "string" ? message : GENERAL_ERROR;
-    } catch {
-        return GENERAL_ERROR;
-    }
-};
 
 /**
  * The export download (S-006 REQ-012): one confirmation in a native dialog, then a hidden same-origin frame at
@@ -33,11 +24,6 @@ export const ExportDownload = () => {
         setFailure(undefined);
         setAttempt(attempt + 1);
     };
-    const onFrameLoad = (event: Event) => {
-        const frame = event.currentTarget as HTMLIFrameElement;
-        setFailure(refusalMessageOf(frame.contentDocument?.body?.textContent));
-    };
-
     return h(
         "section",
         { class: "export-download" },
@@ -87,14 +73,10 @@ export const ExportDownload = () => {
                   "The copy is being made, and your browser will show the download. Only a finished download is a good backup.",
               )
             : null,
-        attempt > 0
-            ? h("iframe", {
-                  key: attempt,
-                  src: EXPORT_PATH,
-                  hidden: true,
-                  title: "Export download",
-                  onLoad: onFrameLoad,
-              })
-            : null,
+        h(FrameDownload, {
+            path: EXPORT_PATH,
+            attempt,
+            onRefusal: (text) => setFailure(refusalMessageOf(text, GENERAL_ERROR)),
+        }),
     );
 };

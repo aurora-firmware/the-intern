@@ -21,6 +21,7 @@ import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
 import { createMailComponent, type MailComponent, type MailWritePoint } from "../../src/mail/mail_component.ts";
 import type { MailAccount } from "../../src/mail/mail_model.ts";
 import type { OutboxRow, OutboxState } from "../../src/mail/mail_store.ts";
+import { parseMessage } from "../../src/mail/mime.ts";
 import { createMailPolicy } from "../../src/mail/outbox.ts";
 import { hasSavedCopy, writeSavedCopy } from "../../src/mail/saved_copy.ts";
 import { type DaemonProcess, startDaemon as startChildDaemon } from "../support/daemon_process.ts";
@@ -211,6 +212,7 @@ async function completeWithReply(
     job: Job,
     account: string,
     text: string,
+    keptFile?: { path: string; content: Buffer },
 ): Promise<void> {
     const policy = createMailPolicy({
         jobStore: ctx.jobStore,
@@ -224,10 +226,20 @@ async function completeWithReply(
     const decision = await policy.forComplete({ job: current, author: lead, mailText: text });
     assert.equal(decision.kind, "owe");
     const owedMail = decision.kind === "owe" ? decision.row : undefined;
+    const stagedFiles: string[] = [];
+    if (keptFile) {
+        const id = await ctx.jobStore.stageAnswerFile(job.id, keptFile.path);
+        await ctx.jobStore.appendAnswerChunk(id, keptFile.content);
+        stagedFiles.push(id);
+    }
     await ctx.jobStore.applyAction(
         job.id,
         "complete",
-        { justification: "the internal justification", ...(owedMail && { owedMail }) },
+        {
+            justification: "the internal justification",
+            ...(keptFile && { answer: { text, stagedFiles } }),
+            ...(owedMail && { owedMail }),
+        },
         lead,
     );
 }
@@ -310,6 +322,33 @@ describe("the mail repair at startup", () => {
             (await mailHistory(started.ctx, job)).map((entry) => entry.mail),
             ["sent"],
         );
+    });
+
+    it("sends once, with the answer's attached file, a reply owed whose sending never began (AC-022.2)", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async () => {
+        const rig = await startRig(["work"]);
+        const seed = await startDaemon(rig, false);
+        const job = await emailJob(seed.ctx, "work");
+        const content = Buffer.from([0, 1, 2, 250, 251, 252, 10, 13, 65, 66]);
+        await completeWithReply(rig, seed.ctx, job, "work", "All done.", { path: "/work/report.bin", content });
+        await stopDaemon(seed);
+        await writeConfig(rig, ["work"]);
+        rig.server.pause();
+        const child = await startChild(rig);
+        child.kill9();
+        await untilKilled(child);
+        rig.server.resume();
+
+        const started = await startDaemon(rig, true);
+        await untilTrue("the reply to be sent", async () => (await rowsIn(started.ctx, "sent")).length === 1);
+
+        assert.equal(rig.server.received().length, 1);
+        const parsed = await parseMessage(rig.server.received()[0]?.raw as Buffer);
+        assert.equal(parsed.text.trim(), "All done.");
+        assert.equal(parsed.attachments.length, 1);
+        assert.equal(parsed.attachments[0]?.filename, "report.bin");
+        assert.deepEqual(Buffer.from(parsed.attachments[0]?.content as Uint8Array), content);
     });
 
     it("removes the intake row of a removed account, turns its owed rows account_removed and never sends them (AC-3)", {

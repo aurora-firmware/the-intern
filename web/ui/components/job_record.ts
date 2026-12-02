@@ -4,6 +4,7 @@
 import { type ComponentChildren, h } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import { pageClient } from "../feed_connection.ts";
+import type { JobAnswerData } from "./job_answer.ts";
 
 export type Observed = { remoteAddress?: string; remotePort?: number };
 export type Author =
@@ -26,6 +27,7 @@ export type JobRecord = {
     blockedReason?: string;
     request: { origin: Origin };
     resolution?: { kind: string; justification: string };
+    answer?: JobAnswerData;
     related?: string[];
 };
 export type WorklogEntry = { at: string; author: Author; text: string };
