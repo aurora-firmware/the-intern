@@ -23,7 +23,7 @@ A job holds these fields:
 | `status`           | `to_do`, `in_progress`, `blocked` or `done`.                                                 |
 | `blockedReason`    | What the job lacks, while it is Blocked.                                                     |
 | `resolution`       | How a Done job ended: `completed` or `cancelled`, with a justification.                      |
-| `answer`           | For a job its lead completed: the text for the person who asked, and the files attached to it. |
+| `answer`           | For a job completed with one: the text for the person who asked, and the files attached to it. |
 | `related`          | The short numbers of the jobs Related to this one.                                           |
 | `statedBy`         | A name the creator gave itself. It is kept apart from the request and is not checked.        |
 | `requestMark`      | For a job that came by email only: whether its email asks The Intern for something.           |
@@ -157,8 +157,8 @@ These jobs have no answer:
 - A job you completed with `jobs.complete` and no `answer`.
 - A job completed before the release that added answers.
 
-You read the answer in `jobs.get`, on the Job page and with `bob jobs show`, and `bob jobs follow` and the front desk's
-chat show it too. You download a kept file as
+You read the answer in `jobs.get`, on the Job page and with `bob jobs show`, and `bob jobs follow` shows it too. The
+front desk's chat shows it only for the jobs the front desk created. You download a kept file as
 [Download an answer file](#download-an-answer-file) says. A job that came by email sends its answer as the
 [result reply](#the-result-reply).
 
