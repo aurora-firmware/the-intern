@@ -11,6 +11,7 @@ import { ConversationControls } from "../components/conversation_controls.ts";
 import { ConversationSettings } from "../components/conversation_settings.ts";
 import { JobActions, UnrelateButton } from "../components/job_actions.ts";
 import { JobActivity } from "../components/job_activity.ts";
+import { JobAnswer } from "../components/job_answer.ts";
 import { type EmailJobRecord, JobEmail } from "../components/job_email.ts";
 import {
     Entries,
@@ -175,6 +176,9 @@ export const JobPage = ({ feed, number }: { feed: FeedConnection | null | undefi
         view.phase === "missing" ? h(Missing, { number }) : null,
         view.phase === "found" && view.record !== undefined
             ? [
+                  view.record.status === "done" && view.record.answer !== undefined
+                      ? h(JobAnswer, { number, answer: view.record.answer })
+                      : null,
                   h(JobFields, { record: view.record }),
                   h(RelatedJobs, {
                       numbers: view.record.related ?? [],
