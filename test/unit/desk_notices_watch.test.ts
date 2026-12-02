@@ -12,7 +12,7 @@ type FakeJob = {
     status: string;
     updatedAt: string;
     history: Entry[];
-    origin: Record<string, unknown>;
+    request: { text: string; origin: Record<string, unknown> };
     resolution?: { kind: string; justification: string };
 };
 
@@ -41,7 +41,7 @@ function complete(job: FakeJob, at: string): void {
 }
 
 function makeJob(number: string, status: string, updatedAt: string, origin: Record<string, unknown> = DESK): FakeJob {
-    return { number, status, updatedAt, history: [], origin };
+    return { number, status, updatedAt, history: [], request: { text: "a request", origin } };
 }
 
 /** `jobs` newest first, two to a page. */
@@ -55,7 +55,8 @@ function fakeWorld(jobs: FakeJob[]) {
         assert.equal(record.frontDesk, true);
         const matching = jobs.filter(
             (entry) =>
-                entry.origin.frontDesk !== undefined && (record.status === undefined || entry.status === record.status),
+                entry.request.origin.frontDesk !== undefined &&
+                (record.status === undefined || entry.status === record.status),
         );
         const from = record.cursor === undefined ? 0 : Number(record.cursor);
         const page = matching
@@ -118,9 +119,11 @@ describe("createNoticeWatcher delta", () => {
 
     it("tracks a job a job_created delta names with a front desk origin", async () => {
         const created = makeJob("J-4", "to_do", T2);
-        const { invoke } = fakeWorld([created]);
+        const jobs: FakeJob[] = [];
+        const { invoke } = fakeWorld(jobs);
         const watcher = createNoticeWatcher(invoke);
         await watcher.start();
+        jobs.push(created);
         await watcher.delta({ type: "job_created", job: created });
 
         block(created, T3, "Why?");
