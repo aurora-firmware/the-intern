@@ -6,13 +6,13 @@
 import { type Client, createClient } from "../client/client.ts";
 import { nodeTransport } from "../client/node_transport.ts";
 import type { JobStatus } from "../jobs/job_model.ts";
-import type { Job } from "../jobs/job_store.ts";
+import type { Job, JobAnswer } from "../jobs/job_store.ts";
 import type { CommandInput, CommandSpec } from "./command_line.ts";
 import { EXIT_CODES } from "./command_line.ts";
 import { socketPathFor, withClient } from "./connection.ts";
 import { createCatchUpQueue, createEntryTracker, followFeed } from "./feed_follower.ts";
 import { conversationEntryLine, doneLine, instanceEventLine, jobEventLine } from "./feed_text.ts";
-import { statusLabel } from "./job_text.ts";
+import { answerLines, statusLabel } from "./job_text.ts";
 import { writeError, writeJson, writeLine } from "./output.ts";
 import { patientClient } from "./patient_client.ts";
 
@@ -142,9 +142,14 @@ async function statusChangesOf(client: Client, job: string): Promise<StatusChang
     return changes;
 }
 
-/** How a job that is Done reads: with its resolution when it has one. */
-function endLine(job: Job): string {
-    return job.resolution === undefined ? `${job.number} done` : doneLine(job.number, job.resolution);
+function answerOf(answer: JobAnswer | undefined): string[] {
+    return answer === undefined ? [] : answerLines(answer);
+}
+
+/** How a job that is Done reads: its resolution line, when it has one, then its answer, when it has one. */
+function endLines(job: Job): string[] {
+    const resolutionLine = job.resolution === undefined ? `${job.number} done` : doneLine(job.number, job.resolution);
+    return [resolutionLine, ...answerOf(job.answer)];
 }
 
 async function followJob(follow: JobFollow, client: Client): Promise<void> {
@@ -178,18 +183,18 @@ async function followJob(follow: JobFollow, client: Client): Promise<void> {
         }
     }
 
-    async function finish(resolutionLine: string | undefined): Promise<void> {
+    async function finish(endText: string[]): Promise<void> {
         if (!input.json) {
             await Promise.all([...conversations.values()].map((followed) => followed.catchUp(client)));
             await printMissedChanges();
-            if (resolutionLine !== undefined) writeLine(input.io, resolutionLine);
+            for (const line of endText) writeLine(input.io, line);
         }
         finished.resolve();
     }
 
     async function finishIfDone(): Promise<void> {
         const current = (await client.invoke("jobs.get", { job: job.id })) as Job;
-        if (current.status === "done") await finish(endLine(current));
+        if (current.status === "done") await finish(endLines(current));
     }
 
     const instance = followFeed({
@@ -215,7 +220,9 @@ async function followJob(follow: JobFollow, client: Client): Promise<void> {
             if (!isAbout(event, job.number, new Set(conversations.keys()))) return;
             if (input.json) writeJson(input.io, delta);
             if (event.type === "job_done") {
-                await finish(input.json ? undefined : jobEventLine(delta));
+                const { answer } = event as { answer?: JobAnswer };
+                const resolutionLine = jobEventLine(delta);
+                await finish(resolutionLine === undefined ? [] : [resolutionLine, ...answerOf(answer)]);
                 return;
             }
             if (event.type === "job_status_changed") printedChanges.push(event as unknown as StatusChange);
@@ -240,7 +247,7 @@ async function jobsFollow(input: CommandInput): Promise<number> {
         const job = (await starting.invoke("jobs.get", { job: input.positionals[0] })) as Job;
         if (json) writeJson(io, job);
         if (job.status === "done") {
-            if (!json) writeLine(io, endLine(job));
+            if (!json) for (const line of endLines(job)) writeLine(io, line);
             return EXIT_CODES.ok;
         }
         if (!json) writeLine(io, `${job.number} ${statusLabel(job)}`);
