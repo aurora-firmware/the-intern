@@ -7,6 +7,7 @@
 import { type ComponentChild, h } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { ClientError, UnreachableError } from "../client/client.ts";
+import { type DeskNotice, placeNotices } from "../client/desk_notices.ts";
 import { type FeedConnection, type FeedEvent, pageClient } from "../feed_connection.ts";
 import {
     type ActivityEntry,
@@ -22,6 +23,7 @@ import {
     toolOutcome,
 } from "../model/activity.ts";
 import { timeText } from "../model/time_text.ts";
+import { JobAnswer } from "./job_answer.ts";
 
 /** What a conversation's feed state says: whether a run is going on, and the answer being written. */
 export type FeedState = { busy: boolean; live: unknown };
@@ -281,10 +283,29 @@ type SectionProps = {
     conversationId: string;
     role: string;
     controls?: Controls;
+    /** Front desk notices, each an item of its own at its place by time among the entries; no transcript entry. */
+    notices?: readonly DeskNotice[];
 };
 
+/** A notice of a job the front desk created: its short number and how it ended or why it is Blocked, then its answer. */
+const NoticeItem = ({ notice }: { notice: DeskNotice }) =>
+    h(
+        "li",
+        { class: `card activity-job-notice activity-job-notice-${notice.kind}`, "data-notice": notice.key },
+        h("span", { class: "caption" }, notice.kind === "blocked" ? "Blocked" : "Done"),
+        h("span", { class: "activity-time" }, entryTimeText(Date.parse(notice.at))),
+        h(
+            "p",
+            { style: TEXT_STYLE, "data-verbatim": "" },
+            notice.kind === "blocked"
+                ? `${notice.number} blocked${notice.reason === undefined ? "" : `: ${notice.reason}`}`
+                : `${notice.number} ${notice.resolution ?? "done"}`,
+        ),
+        notice.answer === undefined ? null : h(JobAnswer, { number: notice.number, answer: notice.answer }),
+    );
+
 /** One conversation's section: its entries, the answer being written, and what `controls` draws. */
-export const ConversationActivity = ({ feed, conversationId, role, controls }: SectionProps) => {
+export const ConversationActivity = ({ feed, conversationId, role, controls, notices }: SectionProps) => {
     const [entries, setEntries] = useState<ActivityEntry[]>([]);
     const [state, setState] = useState<FeedState>({ busy: false, live: null });
     const [failure, setFailure] = useState<string | undefined>();
@@ -336,7 +357,15 @@ export const ConversationActivity = ({ feed, conversationId, role, controls }: S
         { class: "activity", open: true, "data-conversation": conversationId },
         h("summary", null, verbatim(seatRole(entries) ?? role)),
         failure !== undefined ? h("div", { class: "error", role: "alert" }, failure) : null,
-        h("ul", { style: LIST_STYLE }, ...entries.map((entry) => h(EntryItems, { entry, entries, key: entry.id }))),
+        h(
+            "ul",
+            { style: LIST_STYLE },
+            ...placeNotices(entries, notices ?? []).map((item) =>
+                "notice" in item
+                    ? h(NoticeItem, { notice: item.notice, key: item.notice.key })
+                    : h(EntryItems, { entry: item.entry, entries, key: item.entry.id }),
+            ),
+        ),
         answer !== "" ? h("p", { class: "activity-live", style: TEXT_STYLE, "data-verbatim": "" }, answer) : null,
         controls?.(conversationId, state) ?? null,
     );
