@@ -36,6 +36,8 @@ afterEach(() => {
 
 /** A chat whose instance feed the test controls: it ends `lagging` on demand and subscribes again on demand. */
 function chatWithLaggingFeed(jobs: DeskJob[]) {
+    // The watcher's start ends with the unfiltered `jobs.list` that finds the newest job.
+    let hasListedNewest = false;
     const subscriptions: { push(item: unknown): void; end(): void }[] = [];
     const client: Client = {
         subscribeConversations: () => {
@@ -45,6 +47,7 @@ function chatWithLaggingFeed(jobs: DeskJob[]) {
             if (name === "desk.get") return { conversationId: DESK_ID };
             if (name === "jobs.list") {
                 const { status } = input as { status?: string };
+                if (status === undefined) hasListedNewest = true;
                 const listed = jobs.filter((one) => status === undefined || one.status === status);
                 return { jobs: listed.map(({ number, updatedAt }) => ({ number, updatedAt })).reverse() };
             }
@@ -108,6 +111,13 @@ function chatWithLaggingFeed(jobs: DeskJob[]) {
                 await new Promise((resolve) => setTimeout(resolve, 5));
             }
         },
+        async watcherStarted() {
+            const deadline = Date.now() + scaled(5000);
+            while (!hasListedNewest) {
+                assert.ok(Date.now() < deadline, "timed out waiting for the watcher to list the newest job");
+                await new Promise((resolve) => setTimeout(resolve, 5));
+            }
+        },
         async see(text: string) {
             const deadline = Date.now() + scaled(5000);
             while (!screen.includes(text)) {
@@ -130,7 +140,7 @@ describe("runTerminalChat when the instance feed ends lagging", () => {
         const chat = chatWithLaggingFeed(jobs);
         await chat.subscribed(1);
         chat.first()?.push({ snapshot: { jobs: [] } });
-        await new Promise((resolve) => setTimeout(resolve, scaled(20)));
+        await chat.watcherStarted();
         // A notice shown before the feed ends.
         const [one, two, three] = jobs as [DeskJob, DeskJob, DeskJob];
         const blockedAt = isoAt(10);
