@@ -196,6 +196,10 @@ Talk to the front desk. Its behaviour depends on where your input comes from.
   `bob chat > answers.txt`, it shows no prompt, history or colour. It sends each line of standard input in turn, waits
   for the answer, prints it and exits 0 at the end of input. If the daemon isn't running when the command starts, it
   exits 3. If the daemon goes away later, it prints a notice on standard error, waits for the daemon and goes on. While
+  it runs, it writes a notice on standard error for each job the front desk created that reaches Blocked or Done,
+  in the lines a terminal shows (`C-3 blocked: <reason>`, or `C-3 completed` with its `Answer:` and `File:` lines), so
+  standard output keeps only the front desk's answers. It prints none for a job that was Done before the command
+  started, or for one you created yourself, and it rebuilds none at start. While
   pi's settings name no default model and the `desk` role has no `model` of its own in `config.toml`, it submits every
   line without waiting for answers, prints the daemon's no-default-model notice once on standard error, prints nothing
   on standard output and exits 1. The lines wait in the front desk and are answered once a model is available; send
