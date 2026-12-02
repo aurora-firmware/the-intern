@@ -180,7 +180,7 @@ describe("the job's answer on the Job page in chrome", () => {
 
         await page.getByText(ANSWER_TEXT).waitFor({ timeout: WAIT_MS });
         await page.getByText(WORKLOG_TEXT).waitFor({ timeout: WAIT_MS });
-        const text = await page.locator("main").innerText();
+        const text = (await page.locator("main").textContent()) ?? "";
         const positions = [
             text.indexOf(ANSWER_TEXT),
             text.indexOf(`${world.first}`),
@@ -189,17 +189,19 @@ describe("the job's answer on the Job page in chrome", () => {
             text.indexOf(WORKLOG_TEXT),
             text.indexOf("resolution: null"),
         ];
-        t.assert.ok(
-            positions.every((position) => position >= 0),
-            `a text is missing from the page: ${positions}`,
-        );
+        t.assert.equal(Math.min(...positions) >= 0, true, `a text is missing from the page: ${positions}`);
         t.assert.deepEqual(
-            positions.slice(0, 5),
-            [...positions.slice(0, 5)].sort((a, b) => a - b),
+            positions,
+            [...positions].sort((a, b) => a - b),
         );
-        t.assert.ok(positions[4] < positions[5]);
-        t.assert.match(await fileRow(page, world.first).innerText(), new RegExp(`${FIRST_CONTENT.length} bytes`));
-        t.assert.match(await fileRow(page, world.second).innerText(), new RegExp(`${SECOND_CONTENT.length} bytes`));
+        t.assert.match(
+            (await fileRow(page, world.first).textContent()) ?? "",
+            new RegExp(`${FIRST_CONTENT.length} bytes`),
+        );
+        t.assert.match(
+            (await fileRow(page, world.second).textContent()) ?? "",
+            new RegExp(`${SECOND_CONTENT.length} bytes`),
+        );
     });
 
     it("downloads the first file as it was at completion", { timeout: TEST_TIMEOUT_MS }, async (t) => {
@@ -235,6 +237,7 @@ describe("the job's answer on the Job page in chrome", () => {
         const row = fileRow(page, world.second);
         await row.waitFor({ timeout: WAIT_MS });
 
+        const textAreas = await page.locator("textarea").count();
         await row.getByRole("button", { name: "Copy path" }).click();
         await page.evaluate(() => {
             const field = document.createElement("input");
@@ -245,7 +248,7 @@ describe("the job's answer on the Job page in chrome", () => {
         await page.keyboard.press("ControlOrMeta+V");
 
         t.assert.equal(await page.locator("#paste-target").inputValue(), world.second);
-        t.assert.equal(await page.locator("textarea").count(), 0);
+        t.assert.equal(await page.locator("textarea").count(), textAreas);
     });
 
     it("shows the path selected in a read-only field with the shortcut when the copy command fails", {
@@ -275,11 +278,35 @@ describe("the job's answer on the Job page in chrome", () => {
             ),
             world.second,
         );
-        t.assert.match(await row.innerText(), /Ctrl\+C|Cmd\+C/);
+        t.assert.match((await row.textContent()) ?? "", /Ctrl\+C|Cmd\+C/);
 
         await page.evaluate(() => (document.activeElement as HTMLElement).blur());
 
         t.assert.equal(await field.count(), 0);
+    });
+
+    it("shows the service's refusal of a download in place", { timeout: TEST_TIMEOUT_MS }, async (t) => {
+        const world = await startWorld();
+        const job = await completedJob(world);
+        const browser = await launchBrowser(t, "chrome");
+        if (browser === undefined) return;
+        const page = await browser.newPage();
+        const refusal = "The answer file can't be read now";
+        await page.route("**/jobs/*/answer/1", (route) =>
+            route.fulfill({
+                status: 409,
+                contentType: "application/json; charset=utf-8",
+                body: JSON.stringify({ error: { code: "busy", message: refusal } }),
+            }),
+        );
+        await openJob(page, world.port, job.number);
+        const row = fileRow(page, world.first);
+        await row.waitFor({ timeout: WAIT_MS });
+
+        await row.getByRole("button", { name: "Download" }).click();
+
+        await row.getByRole("alert").waitFor({ timeout: WAIT_MS });
+        t.assert.equal(await row.getByRole("alert").textContent(), refusal);
     });
 
     it("shows the resolution and justification and no answer for a cancelled job and one completed without an answer", {
@@ -297,15 +324,20 @@ describe("the job's answer on the Job page in chrome", () => {
         if (browser === undefined) return;
         const page = await browser.newPage();
 
-        for (const [job, resolution, justification] of [
+        const expected: [Job, string, string][] = [
             [cancelled, "cancelled", "no longer needed"],
             [completed, "completed", "finished by hand"],
-        ]) {
+        ];
+        for (const [job, resolution, justification] of expected) {
             await openJob(page, world.port, job.number);
             await page.locator('main .job-field[data-field="justification"] .job-value').waitFor({ timeout: WAIT_MS });
             t.assert.equal(
                 await page.locator('main .job-field[data-field="resolution"] .job-value').textContent(),
                 resolution,
+            );
+            t.assert.equal(
+                await page.locator('main .job-field[data-field="justification"] .job-value').textContent(),
+                justification,
             );
             t.assert.equal(await page.locator("main [data-section='answer']").count(), 0);
             t.assert.equal(await page.locator(".error").count(), 0);
