@@ -170,7 +170,13 @@ Options: `--json`, `--runtime-dir <value>`, `--help`.
 
 Talk to the front desk. Its behaviour depends on where your input comes from.
 
-- On a terminal, it shows the last lines of the front desk's history and a prompt. A line you type while the front desk
+- On a terminal, it shows the last lines of the front desk's history and a prompt. Among them it shows a notice for
+  each job the front desk created that is Done or Blocked, in its place by time. A Blocked notice reads
+  `C-3 blocked: <reason>`, one for every block. A Done notice reads `C-3 completed` or `C-3 cancelled`, then the job's
+  `Answer:` and a `File:` line with the original path and size of each file it attached. A job that is Done with no
+  answer, such as a cancelled one, gets no notice, and neither does a job you created yourself or a schedule's run.
+  New notices print above the prompt while the chat is open, and nothing a notice shows reaches the front desk's
+  history. A line you type while the front desk
   is busy queues and is answered after the current one. The answer streams: a line still being written shows as one
   row, its last part, and when the line ends it is written whole, so a long URL or command copies as one line. Ctrl-C
   stops the current turn, drops the queued lines and names each on standard error, so you can send it again; the chat

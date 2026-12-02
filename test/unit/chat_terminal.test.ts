@@ -8,7 +8,9 @@ import { PassThrough } from "node:stream";
 import { afterEach, describe, it } from "node:test";
 import { runTerminalChat } from "../../src/cli/chat_terminal.ts";
 import type { CommandIo } from "../../src/cli/command_line.ts";
+import { noticeLines } from "../../src/cli/job_text.ts";
 import { type Client, UnreachableError } from "../../src/client/client.ts";
+import type { DeskNotice } from "../../src/client/desk_notices.ts";
 import { renderTerminal } from "../support/screen_renderer.ts";
 
 const DESK_ID = "desk-1";
@@ -37,12 +39,13 @@ function clientWithFailingCatchUp(failures: number) {
         },
         async invoke(name) {
             if (name === "desk.get") return { conversationId: DESK_ID };
+            if (name === "jobs.list") return { jobs: [] };
             entriesReads++;
             if (entriesReads > 1 && entriesReads <= 1 + failures) throw new UnreachableError("/run/bob.sock", "gone");
             return { entries: [] };
         },
-        subscribe: async function* () {
-            yield { snapshot: "s" };
+        subscribe: async function* (scope) {
+            yield { snapshot: scope.scope === "instance" ? { jobs: [] } : "s" };
             await new Promise<never>(() => {});
             return { end: "unsubscribed" };
         },
@@ -101,9 +104,14 @@ function chatOnScriptedFeed(reportedColumns = SCREEN_COLUMNS) {
             if (name === "desk.get") return { conversationId: DESK_ID };
             if (name === "conversations.submit") return { submissionId: "s-1" };
             if (name === "submissions.wait") return { state: "done" };
+            if (name === "jobs.list") return { jobs: [] };
             return { entries: [...entries] };
         },
-        subscribe: async function* () {
+        subscribe: async function* (scope) {
+            if (scope.scope === "instance") {
+                yield { snapshot: { jobs: [] } };
+                await new Promise<never>(() => {});
+            }
             for (;;) {
                 while (queue.length > 0) yield queue.shift() as never;
                 await new Promise<void>((resolve) => {
@@ -597,5 +605,181 @@ describe("runTerminalChat on a terminal that reports no width", () => {
         await chat.leave();
 
         assert.deepEqual(rows.slice(-2), ["two jobs are running and one is blocked", ">"]);
+    });
+});
+
+const ONE_HOUR_MS = 3_600_000;
+const T0 = Date.parse("2026-12-01T10:00:00.000Z");
+const isoAt = (hours: number) => new Date(T0 + hours * ONE_HOUR_MS).toISOString();
+
+type DeskJob = {
+    number: string;
+    status: string;
+    updatedAt: string;
+    history: { at: string; field: string; old: string | null; new: string }[];
+    resolution?: { kind: string; justification: string };
+    answer?: { text: string; files: { path: string; size: number }[] };
+};
+
+function deskJob(number: string, hours: number, status: string, extra: Partial<DeskJob> = {}): DeskJob {
+    const at = isoAt(hours);
+    const history: DeskJob["history"] = [{ at, field: "status", old: "in_progress", new: status }];
+    if (status === "blocked") history.push({ at, field: "blockedReason", old: null, new: "need the key" });
+    return { number, status, updatedAt: at, history, ...extra };
+}
+
+const textEntry = (id: string, text: string, hours: number) => ({
+    ...answerEntry(id, text, 0),
+    at: T0 + hours * ONE_HOUR_MS,
+});
+
+/** A chat whose front desk has `entries` and `jobs`, and whose instance feed the test feeds by hand. */
+function chatWithDeskJobs(entries: Entry[], jobs: DeskJob[]) {
+    const instanceQueue: unknown[] = [];
+    let wake = () => {};
+    const client: Client = {
+        subscribeConversations: () => {
+            throw new Error("this test never subscribes to several conversations");
+        },
+        async invoke(name, input) {
+            if (name === "desk.get") return { conversationId: DESK_ID };
+            if (name === "jobs.list") return { jobs: jobs.map(({ number, updatedAt }) => ({ number, updatedAt })) };
+            if (name === "jobs.get")
+                return structuredClone(jobs.find((job) => job.number === (input as { job: string }).job));
+            return { entries: [...entries] };
+        },
+        subscribe: async function* (scope) {
+            if (scope.scope === "conversation") {
+                yield { snapshot: { entries: [], live: {} } };
+                await new Promise<never>(() => {});
+            }
+            for (;;) {
+                while (instanceQueue.length > 0) yield instanceQueue.shift() as never;
+                await new Promise<void>((resolve) => {
+                    wake = resolve;
+                });
+            }
+        },
+    };
+    const io = terminalIo();
+    Object.assign(io.stdout, { columns: 80, rows: SCREEN_ROWS });
+    let screen = "";
+    io.stdout.on("data", (chunk) => {
+        screen += chunk;
+    });
+    openChats.push(io.stdin as PassThrough);
+    const finished = runTerminalChat(() => client, io, { reset: false, json: false });
+    return {
+        screen: () => screen,
+        jobs,
+        feed(item: unknown) {
+            instanceQueue.push(item);
+            wake();
+        },
+        async see(text: string) {
+            const deadline = Date.now() + 5000;
+            while (!screen.includes(text)) {
+                assert.ok(Date.now() < deadline, `timed out waiting for ${JSON.stringify(text)} in ${screen}`);
+                await new Promise((resolve) => setTimeout(resolve, 5));
+            }
+        },
+        async leave() {
+            (io.stdin as PassThrough).end();
+            assert.equal(await finished, 0);
+        },
+    };
+}
+
+const WITH_ANSWER = { text: "It is attached.", files: [{ path: "/work/report.txt", size: 12 }] };
+
+describe("noticeLines", () => {
+    const base = { key: "k", number: "C-1", at: isoAt(0) };
+
+    it("gives_the_number_and_the_reason_of_a_blocked_notice", () => {
+        const notice: DeskNotice = { ...base, kind: "blocked", reason: "need the key" };
+
+        assert.deepEqual(noticeLines(notice), ["C-1 blocked: need the key"]);
+    });
+
+    it("gives_completed_with_the_answer_and_each_file_of_a_done_notice", () => {
+        const notice: DeskNotice = { ...base, kind: "done", resolution: "completed", answer: WITH_ANSWER };
+
+        assert.deepEqual(noticeLines(notice), [
+            "C-1 completed",
+            "Answer: It is attached.",
+            "  File: /work/report.txt (12 bytes)",
+        ]);
+    });
+
+    it("gives_cancelled_for_a_cancelled_job_with_an_answer", () => {
+        const notice: DeskNotice = { ...base, kind: "done", resolution: "cancelled", answer: WITH_ANSWER };
+
+        assert.equal(noticeLines(notice)[0], "C-1 cancelled");
+    });
+
+    it("gives_no_line_for_a_done_notice_without_an_answer", () => {
+        const notice: DeskNotice = { ...base, kind: "done", resolution: "completed" };
+
+        assert.deepEqual(noticeLines(notice), []);
+    });
+});
+
+describe("runTerminalChat with front desk jobs", () => {
+    it("shows_each_notice_in_its_place_by_time_among_the_entries_and_none_for_a_job_without_an_answer", async () => {
+        const entries = [textEntry("e1", "first words", 0), textEntry("e2", "last words", 5)];
+        const jobs = [
+            deskJob("C-1", 1, "blocked"),
+            deskJob("C-1", 2, "done", { resolution: { kind: "completed", justification: "j" }, answer: WITH_ANSWER }),
+            deskJob("C-2", 3, "done", { resolution: { kind: "cancelled", justification: "j" } }),
+            deskJob("C-3", 4, "done", { resolution: { kind: "completed", justification: "j" } }),
+        ];
+        // One job per number: C-1 holds both of its history entries.
+        const first = jobs[0] as DeskJob;
+        first.history.push(...(jobs[1] as DeskJob).history);
+        first.status = "done";
+        first.resolution = { kind: "completed", justification: "j" };
+        first.answer = WITH_ANSWER;
+        first.updatedAt = isoAt(2);
+        const chat = chatWithDeskJobs(entries, [first, jobs[2] as DeskJob, jobs[3] as DeskJob]);
+
+        await chat.see("last words");
+        const shown = chat.screen();
+        await chat.leave();
+
+        const positions = [
+            "first words",
+            "C-1 blocked: need the key",
+            "C-1 completed",
+            "File: /work/report.txt",
+            "last words",
+        ].map((text) => shown.indexOf(text));
+        assert.ok(
+            positions.every((position) => position >= 0),
+            `all shown in ${shown}`,
+        );
+        assert.deepEqual(
+            positions,
+            [...positions].sort((a, b) => a - b),
+        );
+        assert.ok(!shown.includes("C-2") && !shown.includes("C-3"), `no notice without an answer in ${shown}`);
+    });
+
+    it("prints_a_blocked_notice_from_a_delta_of_a_job_the_front_desk_created", async () => {
+        const chat = chatWithDeskJobs([], []);
+        chat.feed({ snapshot: { jobs: [] } });
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        const job = deskJob("C-9", 1, "blocked");
+        chat.jobs.push(job);
+
+        chat.feed({
+            seq: 1,
+            delta: {
+                type: "job_created",
+                job: { number: "C-9", request: { origin: { kind: "request", frontDesk: DESK_ID } } },
+            },
+        });
+        chat.feed({ seq: 2, delta: { type: "job_status_changed", number: "C-9", old: "in_progress", new: "blocked" } });
+        await chat.see("C-9 blocked: need the key");
+        await chat.leave();
     });
 });
