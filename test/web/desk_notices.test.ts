@@ -26,7 +26,7 @@ import { createNetworkListenerComponent } from "../../src/listeners/network_list
 import { networkSection } from "../../src/listeners/network_section.ts";
 import { launchBrowser, pageUrl } from "../support/browser.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
-import { holdNextRead, trackOperations } from "../support/hold_read.ts";
+import { trackOperations } from "../support/hold_read.ts";
 import { waitForJobStatus } from "../support/job_status.ts";
 import { scaled } from "../support/time_scale.ts";
 
@@ -208,22 +208,28 @@ async function sendToFrontDesk(world: World, content: string): Promise<void> {
     }
 }
 
+async function until(wanted: string, isTrue: () => Promise<boolean>): Promise<void> {
+    const deadline = Date.now() + WAIT_MS;
+    while (!(await isTrue())) {
+        if (Date.now() > deadline) throw new Error(`timed out waiting for ${wanted}`);
+        await sleep(POLL_MS);
+    }
+}
+
 async function openDesk(page: Page, port: number): Promise<void> {
     await page.goto(pageUrl(port, "/ui/#/desk"));
     await page.waitForSelector("main details.activity");
 }
 
 /**
- * Holds the answers to the page's calls to `jobs.list` for the front desk's jobs of any status, each asked of the
- * service at once, until the returned function releases them. The page then reads the jobs after what happened meanwhile.
+ * Holds the answer to every call the page makes to `operation`, each asked of the service at once, until the returned
+ * function releases them. The page then goes on from what it asked before what happened meanwhile.
  */
-async function holdUnfilteredLists(page: Page, port: number): Promise<() => void> {
+async function holdReads(page: Page, port: number, operation: string): Promise<() => void> {
     const released = Promise.withResolvers<void>();
-    await page.route("**/operations/jobs.list", async (route) => {
+    await page.route(`**/operations/${operation}`, async (route) => {
         const body = route.request().postData() ?? "{}";
-        const input = JSON.parse(body) as { frontDesk?: boolean; status?: string };
-        if (input.frontDesk !== true || input.status !== undefined) return route.fallback();
-        const answer = await fetch(`http://127.0.0.1:${port}/operations/jobs.list`, {
+        const answer = await fetch(`http://127.0.0.1:${port}/operations/${operation}`, {
             method: "POST",
             headers: { "content-type": "application/json" },
             body,
@@ -359,17 +365,19 @@ describe("the front desk's notices on the Front desk page in chrome", () => {
         if (browser === undefined) return;
         const page = await browser.newPage();
         const calls = trackOperations(page);
-        const releaseLists = await holdUnfilteredLists(page, world.port);
+        let readsOfJob = 0;
+        page.on("request", (request) => {
+            if (request.url().endsWith("/operations/jobs.get")) readsOfJob++;
+        });
+        // The rebuild starts with its read of the entries, so holding it keeps the rebuild behind the watcher.
+        const releaseRebuild = await holdReads(page, world.port, "conversations.entries");
         await openDesk(page, world.port);
 
         world.releaseLead();
-        await waitForJobStatus(() => statusOf(world, job), "blocked");
-        // The first of the rebuild's and the watcher's reads of the job is held, so the other's notice shows first.
-        const held = await holdNextRead(page, world.port, "jobs.get");
-        releaseLists();
-        await held.isRead;
         await noticeOf(page, `${job.number} blocked`).waitFor({ timeout: WAIT_MS });
-        held.release();
+        t.assert.equal(readsOfJob, 1);
+        releaseRebuild();
+        await until("the rebuild's read of the job", async () => readsOfJob >= 2);
         await calls.settled();
 
         t.assert.equal(await noticeOf(page, `${job.number} blocked`).count(), 1);
