@@ -76,8 +76,9 @@ const FIRST_ENTRIES = { order: "descending", limit: 200 } as const;
 /**
  * The notices of the front desk's jobs (S-006 REQ-008): rebuilt at load from the jobs since the oldest entry shown, and
  * kept current from the instance feed by a watcher. The worker's first snapshot is usually sent before the page is
- * drawn, so the watcher starts with the page, reading the jobs as they are then, and takes every delta after. Held by
- * key, so a notice that both a rebuild and a delta give shows once.
+ * drawn, so the watcher starts with the page, reading the jobs as they are then, and takes every delta after. Each
+ * later snapshot, which follows a feed that ended, has the watcher catch up on the jobs missed meanwhile; a start that
+ * had failed runs again instead. Held by key, so a notice that both a rebuild and a delta give shows once.
  */
 const useDeskNotices = (
     feed: FeedConnection | null | undefined,
@@ -110,12 +111,18 @@ const useDeskNotices = (
         };
         const started = createNoticeWatcher(invoke);
         watcher.current = started;
-        run(async () => {
+        let isStarted = false;
+        const start = async () => {
             await started.start();
+            isStarted = true;
             started.markShown([...held.current.values()]);
-        });
+        };
+        run(start);
         const unlisten = listen(feed, (event) => {
             if (event.type === "instance-delta") run(async () => add(await started.delta(event.delta)));
+            // A start that failed, as the page opened while the feed couldn't be reached, is run again.
+            else if (event.type === "instance-snapshot")
+                run(async () => (isStarted ? add(await started.catchUp()) : start()));
         });
         return () => {
             isClosed = true;

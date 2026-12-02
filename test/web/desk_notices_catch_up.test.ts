@@ -5,8 +5,7 @@
  * The daemon runs in this process, with a scripted model that leads the jobs; the browser goes through the test proxy,
  * which forces the feed's end.
  */
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -189,12 +188,11 @@ async function until(wanted: string, isTrue: () => boolean): Promise<void> {
 }
 
 /** Ends the feed with `lagging` and waits until the page has read the jobs again, which is how it catches up. */
-async function endFeedAndWaitForReads(proxy: WebProxy, page: Page, calls: { settled(): Promise<void> }) {
+async function endFeedAndWaitForReads(proxy: WebProxy, calls: { settled(): Promise<void> }) {
     const before = callsTo(proxy, "jobs.list");
     proxy.forceFeedEnd("lagging");
     await until("the page's read of the jobs after the new snapshot", () => callsTo(proxy, "jobs.list") > before);
     await calls.settled();
-    await page.evaluate(() => undefined);
 }
 
 describe("the front desk's missed notices on the Front desk page in chrome", () => {
@@ -242,7 +240,7 @@ describe("the front desk's missed notices on the Front desk page in chrome", () 
         await noticeOf(page, `${blocked.number} blocked`).waitFor({ timeout: WAIT_MS });
         await calls.settled();
 
-        await endFeedAndWaitForReads(proxy, page, calls);
+        await endFeedAndWaitForReads(proxy, calls);
 
         t.assert.equal(await noticeOf(page, `${answered.number} completed`).count(), 1);
         t.assert.equal(await noticeOf(page, `${blocked.number} blocked`).count(), 1);
@@ -264,7 +262,7 @@ describe("the front desk's missed notices on the Front desk page in chrome", () 
         await openDesk(page, world.port);
         await calls.settled();
         release();
-        await endFeedAndWaitForReads(proxy, page, calls);
+        await endFeedAndWaitForReads(proxy, calls);
 
         proxy.dropFeedEvents();
         const { answered, blocked } = await finishOneAndBlockOne(world);
