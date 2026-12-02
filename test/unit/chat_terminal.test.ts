@@ -717,15 +717,21 @@ describe("noticeLines", () => {
         assert.equal(noticeLines(notice)[0], "C-1 cancelled");
     });
 
-    it("gives_no_line_for_a_done_notice_without_an_answer", () => {
+    it("gives_only_the_number_and_completed_for_a_done_notice_without_an_answer", () => {
         const notice: DeskNotice = { ...base, kind: "done", resolution: "completed" };
 
-        assert.deepEqual(noticeLines(notice), []);
+        assert.deepEqual(noticeLines(notice), ["C-1 completed"]);
+    });
+
+    it("gives_only_the_number_and_cancelled_for_a_cancelled_notice_without_an_answer", () => {
+        const notice: DeskNotice = { ...base, kind: "done", resolution: "cancelled" };
+
+        assert.deepEqual(noticeLines(notice), ["C-1 cancelled"]);
     });
 });
 
 describe("runTerminalChat with front desk jobs", () => {
-    it("shows_each_notice_in_its_place_by_time_among_the_entries_and_none_for_a_job_without_an_answer", async () => {
+    it("shows_each_notice_in_its_place_by_time_among_the_entries_including_a_job_without_an_answer", async () => {
         const entries = [textEntry("e1", "first words", 0), textEntry("e2", "last words", 5)];
         const jobs = [
             deskJob("C-1", 1, "blocked"),
@@ -751,6 +757,8 @@ describe("runTerminalChat with front desk jobs", () => {
             "C-1 blocked: need the key",
             "C-1 completed",
             "File: /work/report.txt",
+            "C-2 cancelled",
+            "C-3 completed",
             "last words",
         ].map((text) => shown.indexOf(text));
         assert.ok(
@@ -761,7 +769,6 @@ describe("runTerminalChat with front desk jobs", () => {
             positions,
             [...positions].sort((a, b) => a - b),
         );
-        assert.ok(!shown.includes("C-2") && !shown.includes("C-3"), `no notice without an answer in ${shown}`);
     });
 
     it("prints_a_blocked_notice_from_a_delta_of_a_job_the_front_desk_created", async () => {

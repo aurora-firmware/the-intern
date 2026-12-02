@@ -226,7 +226,7 @@ describe("bob chat on a terminal, notices of the front desk's jobs", { skip: !ha
         assert.ok(!kinds.includes("pi.assistant"), `no model turn of the front desk; got ${kinds}`);
     });
 
-    it("rebuilds the notices at start in their place by time, none for a job without an answer", {
+    it("rebuilds the notices at start in their place by time, with one for a job without an answer", {
         timeout: TEST_TIMEOUT_MS,
     }, async () => {
         const started = await startDaemon();
@@ -254,6 +254,8 @@ describe("bob chat on a terminal, notices of the front desk's jobs", { skip: !ha
             "desk reply one",
             `${answered.number} completed`,
             "desk reply two",
+            `${cancelled.number} cancelled`,
+            `${plain.number} completed`,
             "desk reply three",
             `${blocked.number} blocked: ${BLOCK_TEXT}`,
         ]);
@@ -262,7 +264,5 @@ describe("bob chat on a terminal, notices of the front desk's jobs", { skip: !ha
             [...positions].sort((a, b) => a - b),
             `in order; got ${output}`,
         );
-        assert.ok(!output.includes(cancelled.number), `no notice of ${cancelled.number}; got ${output}`);
-        assert.ok(!output.includes(plain.number), `no notice of ${plain.number}; got ${output}`);
     });
 });
