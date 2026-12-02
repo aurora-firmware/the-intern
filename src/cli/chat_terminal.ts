@@ -10,11 +10,19 @@ import { randomUUID } from "node:crypto";
 import { createInterface } from "node:readline";
 import type { Writable } from "node:stream";
 import type { Client } from "../client/client.ts";
+import {
+    createNoticeWatcher,
+    type DeskNotice,
+    historyBound,
+    placeNotices,
+    rebuildNotices,
+} from "../client/desk_notices.ts";
 import { assistantText, createChatScreen, partialAnswer, responseTimestamps } from "./chat_screen.ts";
 import type { CommandIo } from "./command_line.ts";
 import { EXIT_CODES } from "./command_line.ts";
 import { type AttributedEntryLike, createEntryTracker, followFeed, outageNoticeFor } from "./feed_follower.ts";
 import { conversationEntryLine } from "./feed_text.ts";
+import { noticeLines } from "./job_text.ts";
 import { writeError, writeJson, writeLine } from "./output.ts";
 import { patientClient } from "./patient_client.ts";
 import { flat } from "./terminal_text.ts";
@@ -108,11 +116,22 @@ export async function runTerminalChat(
     if (options.reset) await starting.invoke("conversations.reset", { conversationId });
 
     const tracker = createEntryTracker(conversationId);
+    // Its calls go through the patient client made below, which waits out an outage.
+    const watcher = createNoticeWatcher((name, input) => patient.invoke(name, input));
     const history = await readHistory(starting, conversationId, io, json);
     for (const entry of history) tracker.markPrinted(entry.id);
     if (desk.seat?.model === null) await printNoModelNotice(starting, io);
     if (!json) {
-        const lines = history.flatMap((entry) => historyText(entry) ?? []).flatMap((l) => l.split("\n"));
+        // The whole transcript was read, so its start is shown and every front desk job's notices are rebuilt.
+        const rebuilt = await rebuildNotices(
+            (name, input) => starting.invoke(name, input),
+            historyBound(history, true),
+        );
+        watcher.markShown(rebuilt);
+        const placed = placeNotices(history, rebuilt);
+        const lines = placed
+            .flatMap((item) => ("entry" in item ? (historyText(item.entry) ?? []) : noticeLines(item.notice)))
+            .flatMap((l) => l.split("\n"));
         for (const line of lines.slice(-HISTORY_LINES)) writeLine(io, line);
     }
 
@@ -237,6 +256,33 @@ export async function runTerminalChat(
     });
     feed.catch(outcome.reject);
 
+    /** Prints each notice above the prompt, in order with the entries printed from the feed. */
+    function showNotices(found: readonly DeskNotice[]): void {
+        const lines = found.flatMap(noticeLines);
+        if (lines.length === 0) return;
+        tail = tail.then(() => screen.notice(() => lines.forEach((line) => writeLine(io, line)))).catch(outcome.reject);
+    }
+
+    // The instance feed brings the front desk's job notices. Its outages are reported by the conversation feed.
+    let isWatching = false;
+    const noticeFeed = json
+        ? Promise.resolve()
+        : followFeed({
+              connect,
+              scope: { scope: "instance" },
+              signal: stop.signal,
+              onNotice: () => {},
+              async onSnapshot() {
+                  if (isWatching) return;
+                  isWatching = true;
+                  await watcher.start();
+              },
+              async onDelta(delta) {
+                  if (isWatching) showNotices(await watcher.delta(delta));
+              },
+          });
+    noticeFeed.catch(outcome.reject);
+
     /** Submits the line, waiting out an outage; after Ctrl-D it tries once more and then leaves the line unadmitted. */
     async function submitLine(typed: TypedLine): Promise<void> {
         let answer: SubmitAnswer;
@@ -319,6 +365,8 @@ export async function runTerminalChat(
         if (!json) await catchUp(client);
         stop.abort();
         await feed;
+        await noticeFeed;
+        await tail;
         screen.settle();
         for (const { line } of unadmitted) warn(`Not sent, the front desk was unreachable: ${line}`);
         outcome.resolve(EXIT_CODES.ok);
