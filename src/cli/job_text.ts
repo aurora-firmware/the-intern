@@ -99,12 +99,12 @@ export function answerLines(answer: JobAnswer): string[] {
     return lines;
 }
 
-/** The lines of a front desk notice; none for a Done notice without an answer, which `bob chat` doesn't show. */
+/** The lines of a front desk notice; a Done notice without an answer is one line, its number and resolution. */
 export function noticeLines(notice: DeskNotice): string[] {
     const number = flat(notice.number);
     if (notice.kind === "blocked") return [`${number} blocked: ${continued(notice.reason ?? "no reason given")}`];
-    if (notice.answer === undefined) return [];
-    return [`${number} ${notice.resolution ?? "completed"}`, ...answerLines(notice.answer)];
+    const resolved = `${number} ${notice.resolution ?? "completed"}`;
+    return notice.answer === undefined ? [resolved] : [resolved, ...answerLines(notice.answer)];
 }
 
 export function formatJobDetail({ job, worklog, history }: JobDetail): string[] {

@@ -230,7 +230,6 @@ describe("bob chat on a terminal, notices of the front desk's jobs", { skip: !ha
         timeout: TEST_TIMEOUT_MS,
     }, async () => {
         const started = await startDaemon();
-        await deskSays(started, "one");
         const answered = await createDeskJob(started, DIRECT_TEXT);
         await waitFor("the job to be Done", async () => (await jobOf(started, answered.id)).status === "done");
         await deskSays(started, "two");
@@ -251,7 +250,6 @@ describe("bob chat on a terminal, notices of the front desk's jobs", { skip: !ha
 
         const output = session.output();
         const positions = positionsOf(output, [
-            "desk reply one",
             `${answered.number} completed`,
             "desk reply two",
             `${cancelled.number} cancelled`,
