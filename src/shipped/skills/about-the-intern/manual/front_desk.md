@@ -55,6 +55,41 @@ still read them. It can't pass answers or steering to them: its tools get an err
 front desk's run goes on. More work after a Done job is a new job. Ask the front desk to create one, and to relate it
 to the first.
 
+A completed job may have an answer, the text its lead wrote for you, with the files it attached (see
+[The answer](jobs.md#the-answer)). When you ask the front desk about a Done job, it reads the job, answer included, and
+tells you what the answer says.
+
+## Notices of the jobs it created
+
+When a job the front desk created is Done or Blocked, `bob chat` and the Front desk page show a notice of it in the
+chat, so you don't have to ask. A notice shows when The Intern reports the job Done or Blocked, and the page and the
+command put it among the front desk's lines at that time.
+
+- **A Done notice** names the job by its short number and says how it ended, completed or cancelled. When the job has
+  an answer, the notice shows the answer and the original path and size of each file attached to it. On the Front desk
+  page, each file has Download and Copy path, as on the Job page. A cancelled job, a job you completed without an
+  answer and a job completed before answers existed have none. For these the Front desk page shows the Done notice
+  without an answer, and `bob chat` shows no notice.
+- **A Blocked notice** names the job and gives its Blocked reason, which is its question. Every block gets one, the
+  ones The Intern sets itself too.
+
+A job you created directly, and a run a schedule started, get no notice. Their answers stay with the job.
+
+The front desk doesn't see a notice. It isn't in the front desk's history, and the front desk takes no turn for it. To
+answer a Blocked job's question, ask the front desk to pass your answer on to the job's lead, as
+[What it does](#what-it-does) says.
+
+A notice isn't kept as a line of its own. The page and the command rebuild each one from the jobs:
+
+- **Reload and start.** After you reload the Front desk page, or when `bob chat` starts on a terminal, each notice from the
+  time of the oldest front desk line shown on comes back in its place, by time, so none of the lines you see lacks its
+  notice.
+- **Reconnect.** After the daemon restarts, or after a feed lags and the page or `bob chat` subscribes again, the
+  notices of the jobs that ended or blocked in between show once. A notice already shown doesn't show again.
+- **Without a terminal.** `bob chat` writes the notice of each job that reaches Blocked or Done while it runs to
+  standard error, in the lines a terminal shows. It rebuilds none at start, and standard output keeps only the front
+  desk's answers. See [Chat without a terminal](#chat-without-a-terminal).
+
 ## Chat on a terminal
 
 Run:
