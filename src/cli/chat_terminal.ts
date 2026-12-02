@@ -35,7 +35,9 @@ const WAIT_MS = 300_000;
 
 export type TerminalChatOptions = { reset: boolean; json: boolean };
 
-type EntryPage = { entries: AttributedEntryLike[]; next?: string };
+/** A transcript entry; `at` is when it was written, in milliseconds, absent when the entry holds no time. */
+type HistoryEntry = AttributedEntryLike & { at?: number };
+type EntryPage = { entries: HistoryEntry[]; next?: string };
 type SubmitAnswer = { submissionId: string } | { held: true };
 type SentLine = { submissionId: string; line: string };
 /** What the chat knows of a transcript entry: its kind, and the text of a typed line. */
@@ -51,7 +53,7 @@ function historyText(entry: AttributedEntryLike): string | undefined {
 }
 
 async function readHistory(client: Client, conversationId: string, io: CommandIo, json: boolean) {
-    const entries: AttributedEntryLike[] = [];
+    const entries: HistoryEntry[] = [];
     let after: string | undefined;
     do {
         const page = (await client.invoke("conversations.entries", {

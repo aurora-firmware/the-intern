@@ -616,14 +616,14 @@ type DeskJob = {
     number: string;
     status: string;
     updatedAt: string;
-    history: { at: string; field: string; old: unknown; new: unknown }[];
+    history: { at: string; field: string; old: string | null; new: string }[];
     resolution?: { kind: string; justification: string };
     answer?: { text: string; files: { path: string; size: number }[] };
 };
 
 function deskJob(number: string, hours: number, status: string, extra: Partial<DeskJob> = {}): DeskJob {
     const at = isoAt(hours);
-    const history = [{ at, field: "status", old: "in_progress", new: status }];
+    const history: DeskJob["history"] = [{ at, field: "status", old: "in_progress", new: status }];
     if (status === "blocked") history.push({ at, field: "blockedReason", old: null, new: "need the key" });
     return { number, status, updatedAt: at, history, ...extra };
 }
