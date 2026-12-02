@@ -77,13 +77,12 @@ The overview stays current without a reload. Times in the Board and the overview
 The Job page shows one job: its short number, title, description, definition of done, status, the Blocked reason while
 it is Blocked, where it came from, its related jobs with links, its worklog and history, and, once it is Done, its
 resolution and justification. A Done job that has an [answer](jobs.md#the-answer) shows it first, before the
-justification, the worklog and the history. A job you created on these pages shows the way in and the network address, and one
-created from the command line shows the way in. A job the front desk created for you shows the way in and
+justification, the worklog and the history. A job you created on these pages shows the way in and the network address,
+and one created from the command line shows the way in. A job the front desk created for you shows the way in and
 "through the front desk". A scheduled run shows the schedule entry and its fire time, as in "Schedule nightly-backups,
 fire time 2026-11-07T02:00:00.000+01:00". A run started with run now adds "on demand by" and the way in, with the
 network address for a run from these pages, or "through the front desk". A follow-up job shows the short number of the
-job it came from. The page stays current without
-a reload.
+job it came from. The page stays current without a reload.
 
 ### The job's answer
 
@@ -205,9 +204,9 @@ The page also shows a notice for each job the front desk created, when the job i
 ask. See [Notices of the jobs it created](front_desk.md#notices-of-the-jobs-it-created). A notice is a card in the chat,
 at the time the job was Done or Blocked, among the front desk's entries by time. The front desk doesn't see it.
 
-- A **Done** notice names the job by its short number and says whether it was completed or cancelled. When the job has an
-  answer, the notice shows it and each attached file with its original path, its size, **Download** and **Copy path**, as
-  on the Job page.
+- A **Done** notice names the job by its short number and says whether it was completed or cancelled. When the job has
+  an answer, the notice shows it and each attached file with its original path, its size, **Download** and
+  **Copy path**, as on the Job page.
 - A **Blocked** notice names the job and gives its Blocked reason, which is its question. Every block gets one. To
   answer it, ask the front desk to pass your answer on, or answer on the Job page.
 
