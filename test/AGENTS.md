@@ -47,3 +47,31 @@ these causes:
    or less there, and use `MAX_SUBMISSION_WAIT_MS` itself for a longer one.
 9. **Treat a test that fails now and then as a finding.** File a bug, and reproduce it by forcing the interleaving,
    not by loading the machine. Several were real product races.
+
+## Fixtures clean up after themselves
+
+A test gets its environment, daemon and browser from the fixtures in `test/support`, and never writes their cleanup:
+no array of daemons, no `afterEach` that stops them. Each fixture registers its own undo with `deferCleanup` from
+`test/support/cleanup.ts`:
+
+- `createHermeticEnv()` removes its root, `startDaemon()` kills the daemon child, `launchBrowser(t, ...)` closes the
+  browser.
+- `runTestDaemon()` from `test/support/in_process_daemon.ts` is `runDaemon` that stops the daemon. Call it, not
+  `runDaemon`.
+- The fake model, fake mail server and OAuth provider, web proxy, `spawnBob`, `runInPty`, `watchFeed` and the rigs
+  (`startMailRig`, `startScheduleRig`, `startSkillsRig` and the others) do the same.
+
+Where the fixture is called sets how long it lasts:
+
+- In a test or a `beforeEach` hook, it lasts until that test ends, so the service folder's parallel files don't pile
+  up daemons.
+- At the top of a file, in a `before` hook, or inside `keepForFile(...)`, it lasts until the file ends. Use
+  `keepForFile` for a rig a test builds and later tests share.
+
+Cleanups run last registered first, so a browser closes and a daemon stops before the directories it uses are
+removed. They run after the file's `afterEach` hooks, so an `afterEach` that releases held answers runs while the
+daemon still lives. A cleanup that fails fails the test.
+
+A test may stop or kill a daemon itself, as restart and crash tests do: the cleanup that follows does nothing more. For
+something a test opens that no fixture makes, such as a harness host or an HTTP server, register the undo where it is
+made: `deferCleanup(() => host.close())`. The tests of a file run one at a time, which `cleanup.ts` relies on.
