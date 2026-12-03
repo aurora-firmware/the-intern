@@ -44,6 +44,18 @@ function sleep(ms: number): Promise<void> {
     return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+/**
+ * Whether `promise` has settled by now. A promise settled earlier runs its reaction before the already resolved
+ * marker's, so the race gives its value only if it had settled when this was called.
+ */
+async function hasSettled(promise: Promise<unknown>): Promise<boolean> {
+    const notYet = Symbol("not yet");
+    return Promise.race([promise, Promise.resolve(notYet)]).then(
+        (value) => value !== notYet,
+        () => true,
+    );
+}
+
 function modelsFor(fake: FakeModel): Models {
     const implementation = getApiProvider(fake.api);
     assert.ok(implementation, "the fake model's api is registered");
@@ -255,18 +267,14 @@ describe("runDaemon shutdown", () => {
         const daemon = fixture.start({ components: [slow, capture.component] });
         await until(() => daemon.phase() === "ready", "the daemon to be ready");
         const { host } = capture.context();
-        let isSettled = false;
-        daemon.exited.then(() => {
-            isSettled = true;
-        });
 
         const first = daemon.stop();
         await hookEntered.promise;
+        // stop() has done all its work when it returns: it joined the running shutdown (RunningDaemon.stop).
         const second = daemon.stop();
-        // Not an event: nothing marks that the second stop has done all it does while the hook holds the shutdown.
-        await sleep(100);
 
-        assert.equal(isSettled, false, "exited settled before the first shutdown finished");
+        assert.equal(await hasSettled(daemon.exited), false, "exited settled before the first shutdown finished");
+        assert.equal(await hasSettled(second), false, "the second stop settled before the first shutdown finished");
         hookRelease.resolve();
         assert.equal(await first, 0);
         assert.equal(await second, 0);
@@ -409,9 +417,9 @@ describe("runDaemon storage failure during a requested stop", () => {
         storageSwitch.isFailing = true;
         await host.createConversation({ agent: { model: fixture.modelId } }).catch(() => undefined);
         await hookEntered.promise;
+        // stop() has done all its work when it returns: it joined the failure's shutdown (RunningDaemon.stop).
         const stopping = daemon.stop();
-        // Not an event: nothing marks that the stop has done all it does while the hook holds the failure's shutdown.
-        await sleep(100);
+        assert.equal(await hasSettled(stopping), false, "the stop settled before the failure's shutdown finished");
         hookRelease.resolve();
 
         assert.notEqual(await stopping, 0);
