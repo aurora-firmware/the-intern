@@ -3,7 +3,8 @@
  * an account whose server stops answering turns `failing`, retries at growing pauses and returns to `ready` while
  * another account goes on; a slow server keeps an account `connecting`; a certificate that doesn't verify and a failing
  * password command turn an account `failing` with the reason. The mail component runs on a clock the test moves, so the
- * retry times are read from the account's last check.
+ * retry times are read from the account's last check, and the outage test starts the daemon with a short connection
+ * timeout of the mail clients, so a check of a server that holds a connection fails without a long wait.
  */
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
@@ -14,11 +15,10 @@ import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts"
 import { type MailRig, startMailRig } from "../support/mail_rig.ts";
 import { scaled } from "../support/time_scale.ts";
 
-// A server that holds a connection fails the product's check after its own 30 seconds of real time, so each failing
-// check of the outage test takes that long whatever the scale.
-const OUTAGE_TEST_TIMEOUT_MS = scaled(300_000);
 const TEST_TIMEOUT_MS = scaled(60_000);
-const FAILURE_BOUND_MS = scaled(90_000);
+// A server that holds a connection fails a check once the connection timeout has passed, in real time.
+const SHORT_CONNECTION_TIMEOUT_MS = 5_000;
+const FAILURE_BOUND_MS = scaled(30_000);
 const WAIT_BOUND_MS = scaled(20_000);
 const POLL_INTERVAL_MS = 10;
 const CLOCK_START = Date.parse("2026-03-02T09:00:00.000Z");
@@ -105,7 +105,11 @@ function ownedInput(server: FakeMailServer, name: string, address: string, extra
 }
 
 async function startRig(): Promise<MailRig> {
-    const rig = await startMailRig({ accounts: [], clockStart: new Date(CLOCK_START) });
+    const rig = await startMailRig({
+        accounts: [],
+        clockStart: new Date(CLOCK_START),
+        timings: { mailConnectionTimeoutMs: SHORT_CONNECTION_TIMEOUT_MS },
+    });
     rigs.push(rig);
     return rig;
 }
@@ -127,7 +131,7 @@ const intakeWatching = (daemon: { stderr(): string }, name: string) =>
 
 describe("an account whose server stops answering for an hour of test time (S-009 AC-005.1)", () => {
     it("shows it failing with the error, retries at growing pauses of at most 30 minutes, takes in mail for the other account and returns it to ready", {
-        timeout: OUTAGE_TEST_TIMEOUT_MS,
+        timeout: scaled(120_000),
     }, async () => {
         const rig = await startRig();
         const daemon = rig.process();
