@@ -10,7 +10,7 @@ const POLL_MS = 100;
 const TEST_TIMEOUT_MS = scaled(180_000);
 const INVOKED_COUNT = 8;
 const TAB_COUNT = 3;
-const SETTLE_MS = 1500;
+const SETTLE_MS = scaled(1500);
 const WORKER_THREADS = INVOKED_COUNT + 2;
 
 type Job = { id: string; number: string };
@@ -73,6 +73,8 @@ async function runInThreeTabs(t: TestContext, name: BrowserName): Promise<void> 
     if (browser === undefined) return;
     const context = await browser.newContext();
     const pages = await openTabs(context, rig.port, rig.job);
+    // Kept: this run goes through no proxy, so nothing marks the end of the feeds' first rounds of events after which
+    // a section could vanish or a banner appear.
     await new Promise((resolve) => setTimeout(resolve, SETTLE_MS));
     await expectAllAgentsShown(t, pages);
 

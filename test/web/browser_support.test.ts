@@ -8,6 +8,7 @@ import { join, sep } from "node:path";
 import { type TestContext, test } from "node:test";
 import { promisify } from "node:util";
 import { type BrowserName, launchBrowser, launchFailureAction, pageUrl } from "../support/browser.ts";
+import { scaled } from "../support/time_scale.ts";
 
 const run = promisify(execFile);
 const BROWSERS = ["chrome", "msedge", "firefox"] as const;
@@ -174,7 +175,8 @@ async function leftInTemporaryDirectory(name: BrowserName) {
         if (browser !== undefined) {
             const page = await browser.newPage();
             await page.goto(pageUrl(server.address().port, "/"));
-            await new Promise((resolve) => setTimeout(resolve, 1500));
+            // Kept: the browser may write to TMPDIR some time after the page loaded, and there is no signal for that.
+            await new Promise((resolve) => setTimeout(resolve, ${scaled(1500)}));
         }
         for (const callback of afters.reverse()) {
             await callback();

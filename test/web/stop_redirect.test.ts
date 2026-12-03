@@ -89,6 +89,27 @@ async function openJob(page: Page, port: number, rig: Rig, isRunning: boolean): 
     if (isRunning) await page.waitForSelector(`${controls}[data-busy="true"]`, { timeout: WAIT_MS });
 }
 
+/**
+ * Starts waiting for the page's read of each conversation's status, which decides whether it draws Stop and Redirect.
+ * Call it before the page loads. The promise resolves once every read is answered and the page has drawn the answer.
+ */
+function waitForStatusReads(page: Page, conversationIds: string[]): () => Promise<void> {
+    const reads = conversationIds.map((conversationId) =>
+        page.waitForResponse(
+            (response) =>
+                response.url().endsWith("/operations/conversations.get") &&
+                (response.request().postData()?.includes(`"${conversationId}"`) ?? false),
+            { timeout: WAIT_MS },
+        ),
+    );
+    return async () => {
+        await Promise.all(reads);
+        await page.evaluate(
+            () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+        );
+    };
+}
+
 async function confirmStop(page: Page, conversationId: string): Promise<void> {
     const controls = controlsOf(page, conversationId);
     await controls.locator(STOP_OPEN).click();
@@ -269,11 +290,16 @@ describe("stopping and redirecting a conversation from the Job page in chrome", 
                 [tree, ...tree.invoked].length === 3 && [tree, ...tree.invoked].every((node) => node.status === "idle")
             );
         });
+        const tree = (await rig.daemon.invoke("conversations.invocations", { conversationId: rig.lead })) as Tree;
         const page = await browser.newPage();
+        const statusesRead = waitForStatusReads(
+            page,
+            [tree, ...tree.invoked].map((node) => node.id),
+        );
         await page.goto(pageUrl(rig.port, `/ui/#/jobs/${rig.job.number}`));
 
         await waitFor(page, `document.querySelectorAll("main details.activity").length === 3`);
-        await new Promise((resolve) => setTimeout(resolve, 1500));
+        await statusesRead();
         t.assert.equal(await page.locator("main .conversation-controls").count(), 0);
     });
 
@@ -289,11 +315,12 @@ describe("stopping and redirecting a conversation from the Job page in chrome", 
         });
         t.assert.equal(await statusOf(rig.daemon, rig.lead), "parked");
         const page = await browser.newPage();
+        const statusesRead = waitForStatusReads(page, [rig.lead]);
         await page.goto(pageUrl(rig.port, `/ui/#/jobs/${rig.job.number}`));
 
         await waitForField(page, "status", "Blocked");
         await page.waitForSelector(`main details.activity[data-conversation="${rig.lead}"]`, { timeout: WAIT_MS });
-        await new Promise((resolve) => setTimeout(resolve, 1500));
+        await statusesRead();
         t.assert.equal(await page.locator("main .conversation-controls").count(), 0);
         t.assert.equal(await page.locator(`main ${STOP_OPEN}`).count(), 0);
         t.assert.equal(await page.locator(`main ${REDIRECT_SEND}`).count(), 0);
