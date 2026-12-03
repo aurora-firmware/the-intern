@@ -17,9 +17,9 @@ import { createFakeModel } from "../support/fake_model.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_TIMEOUT_MS = scaled(10_000);
-const POLL_INTERVAL_MS = 10;
 const RUN_DELAY_MS = 60_000;
 /** The longest wait the daemon takes, sent to the product, so never scaled. */
 const WAIT_CALL_TIMEOUT_MS = MAX_SUBMISSION_WAIT_MS;
@@ -34,10 +34,6 @@ afterEach(async () => {
     mock.restoreAll();
     syncBuiltinESMExports();
 });
-
-function sleep(ms: number): Promise<void> {
-    return new Promise((resolve) => setTimeout(resolve, ms));
-}
 
 function modelsFor(fake: FakeModel): Models {
     const implementation = getApiProvider(fake.api);
@@ -82,14 +78,6 @@ async function createFixture(): Promise<Fixture> {
             return daemon;
         },
     };
-}
-
-async function until(condition: () => boolean | Promise<boolean>, what: string): Promise<void> {
-    const deadline = Date.now() + WAIT_TIMEOUT_MS;
-    while (!(await condition())) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-        await sleep(POLL_INTERVAL_MS);
-    }
 }
 
 async function exists(path: string): Promise<boolean> {
@@ -161,7 +149,7 @@ describe("local socket listener", () => {
     it("answers daemon.status on bob.sock, a file only the service account can use", async () => {
         const fixture = await createFixture();
         const daemon = fixture.start([createLocalSocketComponent()]);
-        await until(() => daemon.phase() === "ready", "the daemon to be ready");
+        await until("the daemon to be ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_TIMEOUT_MS });
         const socketPath = localSocketPath(fixture.env.runtimeDir);
 
         const answer = await call(socketPath, "POST", "/operations/daemon.status", {});
@@ -178,7 +166,7 @@ describe("local socket listener", () => {
         await writeFile(socketPath, "left behind by a killed daemon");
 
         const daemon = fixture.start([createLocalSocketComponent()]);
-        await until(() => daemon.phase() === "ready", "the daemon to be ready");
+        await until("the daemon to be ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_TIMEOUT_MS });
 
         assert.equal((await call(socketPath, "POST", "/operations/daemon.status", {})).status, 200);
     });
@@ -191,7 +179,7 @@ describe("local socket listener", () => {
         leftover.unref();
 
         const daemon = fixture.start([createLocalSocketComponent()]);
-        await until(() => daemon.phase() === "ready", "the daemon to be ready");
+        await until("the daemon to be ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_TIMEOUT_MS });
 
         assert.equal((await call(socketPath, "POST", "/operations/daemon.status", {})).status, 200);
         leftover.close();
@@ -265,7 +253,7 @@ describe("local socket listener", () => {
         assert.equal(feed.status, 503);
         assert.equal(JSON.parse(feed.body).error.code, "unavailable");
         hookRelease.resolve();
-        await until(() => daemon.phase() === "ready", "the daemon to be ready");
+        await until("the daemon to be ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_TIMEOUT_MS });
     });
 
     it("ends a feed stream stopped, ends a submissions.wait, removes bob.sock and exits 0 when the daemon stops", {
@@ -274,7 +262,7 @@ describe("local socket listener", () => {
         const fixture = await createFixture();
         const capture = capturingComponent();
         const daemon = fixture.start([createLocalSocketComponent(), capture.component]);
-        await until(() => daemon.phase() === "ready", "the daemon to be ready");
+        await until("the daemon to be ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_TIMEOUT_MS });
         const socketPath = localSocketPath(fixture.env.runtimeDir);
         const { host } = capture.context();
         const conversationId = await host.createConversation({ agent: { model: fixture.modelId } });

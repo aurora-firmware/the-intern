@@ -29,9 +29,9 @@ import { deferCleanup } from "../support/cleanup.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
 const LOOPBACK = "127.0.0.1";
 const NETWORK_CONFIG = `[network]\naddress = "${LOOPBACK}"\nport = 8080\n`;
 const KEPT_PATH = "/work/report.pdf";
@@ -41,14 +41,6 @@ const daemonAuthor = { kind: "daemon" } as const;
 
 type Target = { socketPath: string } | { host: string; port: number };
 type Answer = { status: number; headers: IncomingMessage["headers"]; body: Buffer };
-
-async function waitFor(check: () => boolean, what: string): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!check()) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
-}
 
 function get(target: Target, path: string): Promise<Answer> {
     return new Promise((resolve, reject) => {
@@ -143,7 +135,7 @@ async function startDaemon(extra: DaemonComponent[] = [], options: ExtraOptions 
 
 async function readyDaemon(extra: DaemonComponent[] = [], options: ExtraOptions = {}): Promise<Fixture> {
     const fixture = await startDaemon(extra, options);
-    await waitFor(() => fixture.daemon.phase() === "ready", "the daemon to be ready");
+    await until("the daemon to be ready", () => fixture.daemon.phase() === "ready", { timeoutMs: WAIT_MS });
     return fixture;
 }
 
@@ -278,13 +270,17 @@ describe("GET /jobs/<job>/answer/<n> on the network listener", () => {
         const startGate = Promise.withResolvers<void>();
         const slow: DaemonComponent = { name: "slow start", start: () => startGate.promise };
         const fixture = await startDaemon([slow]);
-        await waitFor(() => {
-            try {
-                return fixture.daemon.phase() === "starting" && fixture.target.port > 0;
-            } catch {
-                return false;
-            }
-        }, "the listener to be up");
+        await until(
+            "the listener to be up",
+            () => {
+                try {
+                    return fixture.daemon.phase() === "starting" && fixture.target.port > 0;
+                } catch {
+                    return false;
+                }
+            },
+            { timeoutMs: WAIT_MS },
+        );
 
         const answer = await get(fixture.target, "/jobs/C-1/answer/1");
 
@@ -298,7 +294,7 @@ describe("GET /jobs/<job>/answer/<n> on the network listener", () => {
         const slow: DaemonComponent = { name: "slow stop", stop: () => stopGate.promise };
         const fixture = await readyDaemon([slow]);
         const stopped = fixture.daemon.stop();
-        await waitFor(() => fixture.daemon.phase() === "stopping", "the daemon to be stopping");
+        await until("the daemon to be stopping", () => fixture.daemon.phase() === "stopping", { timeoutMs: WAIT_MS });
 
         const answer = await get(fixture.target, "/jobs/C-1/answer/1");
 

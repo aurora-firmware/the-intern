@@ -8,6 +8,7 @@ import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts"
 import { hasScript, type PtySession, runInPty } from "../support/pty.ts";
 import { renderTerminal } from "../support/screen_renderer.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const CTRL_C = "\x03";
 const CTRL_D = "\x04";
@@ -16,21 +17,12 @@ const LONG_LINE = "tell me everything about the running jobs please";
 const PROMPT = "> ";
 const UNREACHABLE_NOTICE = "The Intern isn't reachable; trying again";
 const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
 const SKIP_REASON = "util-linux `script` is missing";
 
 async function readyDaemon(env: HermeticEnv, script: FakeScript = "gated"): Promise<DaemonProcess> {
     const daemon = startDaemon({ hermetic: env, script, turnEndRule: false });
     await daemon.ready;
     return daemon;
-}
-
-async function until(isDone: () => Promise<boolean>, what: string): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await isDone())) {
-        assert.ok(Date.now() < deadline, `timed out waiting for ${what}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
 }
 
 async function entriesText(daemon: DaemonProcess): Promise<string> {
@@ -41,11 +33,15 @@ async function entriesText(daemon: DaemonProcess): Promise<string> {
 // The text output has no marker of a subscription, so probe jobs are created until one shows as a line.
 async function waitUntilFollowing(daemon: DaemonProcess, follow: BobChild): Promise<void> {
     const before = occurrences(follow.stdout(), " created ");
-    await until(async () => {
-        await daemon.invoke("jobs.create", { text: "probe" });
-        await new Promise((resolve) => setTimeout(resolve, 200));
-        return occurrences(follow.stdout(), " created ") > before;
-    }, "the follow to print a probe job");
+    await until(
+        "the follow to print a probe job",
+        async () => {
+            await daemon.invoke("jobs.create", { text: "probe" });
+            await new Promise((resolve) => setTimeout(resolve, 200));
+            return occurrences(follow.stdout(), " created ") > before;
+        },
+        { timeoutMs: WAIT_MS },
+    );
 }
 
 function occurrences(text: string, part: string): number {
@@ -63,7 +59,9 @@ async function restartWhileWaiting(): Promise<Scenario> {
     await chat.waitFor("output", PROMPT);
 
     chat.write(`${LINE}\r`);
-    await until(async () => (await entriesText(first)).includes(LINE), "the line to reach the front desk");
+    await until("the line to reach the front desk", async () => (await entriesText(first)).includes(LINE), {
+        timeoutMs: WAIT_MS,
+    });
     await waitUntilFollowing(first, follow);
 
     first.kill9();
@@ -109,7 +107,9 @@ describe("piped bob chat across a daemon restart", () => {
         const first = await readyDaemon(env);
         const chat = spawnBob(["chat"], { runtimeDir: env.runtimeDir, env: env.env });
         chat.write(`${LINE}\n`);
-        await until(async () => (await entriesText(first)).includes(LINE), "the line to reach the front desk");
+        await until("the line to reach the front desk", async () => (await entriesText(first)).includes(LINE), {
+            timeoutMs: WAIT_MS,
+        });
 
         first.kill9();
         await first.exited;
@@ -135,7 +135,9 @@ async function chatInOutage(): Promise<{ env: HermeticEnv; chat: PtySession; fir
     const chat = runInPty(["chat"], { runtimeDir: env.runtimeDir });
     await chat.waitFor("output", PROMPT);
     chat.write(`${LINE}\r`);
-    await until(async () => (await entriesText(first)).includes(LINE), "the line to reach the front desk");
+    await until("the line to reach the front desk", async () => (await entriesText(first)).includes(LINE), {
+        timeoutMs: WAIT_MS,
+    });
     first.kill9();
     await first.exited;
     await chat.waitFor("stderr", UNREACHABLE_NOTICE);
@@ -236,7 +238,9 @@ describe("bob chat waiting for an answer after Ctrl-D", {
         await chat.waitFor("output", PROMPT);
         for (const line of lines) {
             chat.write(`${line}\r`);
-            await until(async () => (await entriesText(daemon)).includes(line), `${line} to reach the front desk`);
+            await until(`${line} to reach the front desk`, async () => (await entriesText(daemon)).includes(line), {
+                timeoutMs: WAIT_MS,
+            });
         }
         chat.write(CTRL_D);
         // Not an event: nothing shows that the chat has taken Ctrl-D and begun to wait for the answers.
@@ -264,10 +268,14 @@ describe("bob chat waiting for an answer after Ctrl-D", {
         daemon.releaseRuns();
         // A turn the abort missed would answer now and then go idle, so idle comes after any answer it gives.
         const { conversationId } = (await daemon.invoke("desk.get", {})) as { conversationId: string };
-        await until(async () => {
-            const { status } = (await daemon.invoke("conversations.get", { conversationId })) as { status: string };
-            return status === "idle";
-        }, "the front desk to be idle");
+        await until(
+            "the front desk to be idle",
+            async () => {
+                const { status } = (await daemon.invoke("conversations.get", { conversationId })) as { status: string };
+                return status === "idle";
+            },
+            { timeoutMs: WAIT_MS },
+        );
         assert.equal((await entriesText(daemon)).includes(`echo: ${LINE}`), false, "the aborted turn didn't answer");
     });
 });
@@ -282,7 +290,9 @@ describe("bob chat dropping several lines on Ctrl-C during the Ctrl-D wait", {
         const chat = runInPty(["chat"], { runtimeDir: env.runtimeDir });
         await chat.waitFor("output", PROMPT);
         chat.write(`${lines[0]}\r`);
-        await until(async () => (await entriesText(daemon)).includes(lines[0] as string), "the first line to run");
+        await until("the first line to run", async () => (await entriesText(daemon)).includes(lines[0] as string), {
+            timeoutMs: WAIT_MS,
+        });
         // The others queue behind the running turn and are not entries until it ends. The chat sends lines one at a
         // time in the order it read them, and the line editor echoes each as it reads it.
         for (const line of lines.slice(1)) {
@@ -356,7 +366,9 @@ describe("bob chat and bob follow across a daemon restart", {
 
         restarted.releaseRuns();
         await chat.waitFor("output", `echo: ${LINE}`);
-        await until(async () => occurrences(await entriesText(restarted), `echo: ${LINE}`) > 0, "the answer entry");
+        await until("the answer entry", async () => occurrences(await entriesText(restarted), `echo: ${LINE}`) > 0, {
+            timeoutMs: WAIT_MS,
+        });
         // Not an event: nothing shows that the chat has drawn every live delta the daemon sent.
         await new Promise((resolve) => setTimeout(resolve, 500));
         chat.write(CTRL_D);
@@ -369,10 +381,14 @@ describe("bob chat and bob follow across a daemon restart", {
         const { follow, restarted } = await restartWhileWaiting();
         const before = occurrences(follow.stdout(), " created ");
 
-        await until(async () => {
-            await restarted.invoke("jobs.create", { text: "after the restart" });
-            return occurrences(follow.stdout(), " created ") > before;
-        }, "the follow to print a job created after the restart");
+        await until(
+            "the follow to print a job created after the restart",
+            async () => {
+                await restarted.invoke("jobs.create", { text: "after the restart" });
+                return occurrences(follow.stdout(), " created ") > before;
+            },
+            { timeoutMs: WAIT_MS },
+        );
 
         assert.equal(await Promise.race([follow.exited, Promise.resolve("running")]), "running");
     });
@@ -391,12 +407,16 @@ async function startSleepingRun(daemon: DaemonProcess): Promise<void> {
         content: LONG_SLEEP_SECONDS,
         requestId: "request-sleep",
     });
-    await until(async () => {
-        const { entries } = (await daemon.invoke("conversations.entries", { conversationId })) as {
-            entries: { kind: string; data: unknown }[];
-        };
-        return entries.some((entry) => JSON.stringify(entry.data).includes("toolCall"));
-    }, "the sleeping tool call");
+    await until(
+        "the sleeping tool call",
+        async () => {
+            const { entries } = (await daemon.invoke("conversations.entries", { conversationId })) as {
+                entries: { kind: string; data: unknown }[];
+            };
+            return entries.some((entry) => JSON.stringify(entry.data).includes("toolCall"));
+        },
+        { timeoutMs: WAIT_MS },
+    );
 }
 
 const ANY_OUTAGE_NOTICE = /The Intern (isn't reachable|is starting or stopping); trying again/;
@@ -423,7 +443,9 @@ describe("bob follow across a daemon that stops and starts again", () => {
         const env = await createHermeticEnv();
         const starting = startDaemon({ hermetic: env, script: "bash-sleep", turnEndRule: false, holdStart: true });
         // The socket opens while the start is held, and the daemon answers unavailable on it until it is released.
-        await until(async () => existsSync(join(env.runtimeDir, "bob.sock")), "the held daemon to open its socket");
+        await until("the held daemon to open its socket", async () => existsSync(join(env.runtimeDir, "bob.sock")), {
+            timeoutMs: WAIT_MS,
+        });
         const follow = spawnBob(["follow"], { runtimeDir: env.runtimeDir, env: env.env });
 
         await follow.waitFor("stderr", UNAVAILABLE_NOTICE);
@@ -440,7 +462,9 @@ describe("bob follow across a daemon that stops and starts again", () => {
 /** A daemon whose start is held: it opens its socket and answers `unavailable` on it until the test releases it. */
 async function heldDaemon(env: HermeticEnv): Promise<DaemonProcess> {
     const held = startDaemon({ hermetic: env, script: "echo", turnEndRule: false, holdStart: true });
-    await until(async () => existsSync(join(env.runtimeDir, "bob.sock")), "the held daemon to open its socket");
+    await until("the held daemon to open its socket", async () => existsSync(join(env.runtimeDir, "bob.sock")), {
+        timeoutMs: WAIT_MS,
+    });
     return held;
 }
 

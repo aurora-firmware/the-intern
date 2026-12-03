@@ -16,9 +16,9 @@ import { SHORT_READ_PERIOD_MS, type StartDaemonOptions, startDaemon } from "../s
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { JOB_STATUS_DEADLINE_MS, waitForJobStatus } from "../support/job_status.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(30_000);
-const POLL_MS = 20;
 const FAKE_MODEL = "faux/faux-1";
 const DESK_TEXT = "desk question";
 const JOB_A_TEXT = "alpha job";
@@ -32,14 +32,6 @@ type SeatData = {
 };
 type Status = { workerThreads: { inUse: number; waiting: { conversationId: string; position: number }[] } };
 type Request = { firstUserText: string };
-
-async function until(condition: () => boolean | Promise<boolean>, what: string): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await condition())) {
-        if (Date.now() > deadline) assert.fail(`timed out waiting for ${what}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
-}
 
 // The folder names no default model: the daemon starts with the front desk and every lead having none.
 async function startWithNoDefault(options: Partial<StartDaemonOptions> = {}) {
@@ -74,7 +66,7 @@ async function startWithNoDefault(options: Partial<StartDaemonOptions> = {}) {
         });
     };
     const waitForNotice = (conversationId: string) =>
-        until(async () => (await kindsOf(conversationId)).includes(NOTICE_KIND), "the notice");
+        until("the notice", async () => (await kindsOf(conversationId)).includes(NOTICE_KIND), { timeoutMs: WAIT_MS });
     // A job whose lead has taken its first input and waits for a model.
     const createWaitingJob = async (text: string): Promise<JobView & { leadConversation: string }> => {
         const job = (await daemon.invoke("jobs.create", { text })) as JobView & { leadConversation: string };
@@ -120,10 +112,14 @@ describe("a daemon whose pi agent folder comes to name a default model", () => {
         await rig.setDefaultModel(true);
 
         // One worker thread: the desk holds it, and the leads wait for it in the order they waited for a model.
-        await until(async () => {
-            const { workerThreads } = (await rig.daemon.invoke("daemon.status", {})) as Status;
-            return workerThreads.inUse === 1 && workerThreads.waiting.length === 2;
-        }, "the desk to hold the worker thread and both leads to wait for one");
+        await until(
+            "the desk to hold the worker thread and both leads to wait for one",
+            async () => {
+                const { workerThreads } = (await rig.daemon.invoke("daemon.status", {})) as Status;
+                return workerThreads.inUse === 1 && workerThreads.waiting.length === 2;
+            },
+            { timeoutMs: WAIT_MS },
+        );
         const { workerThreads } = (await rig.daemon.invoke("daemon.status", {})) as Status;
         assert.deepEqual(
             [...workerThreads.waiting].sort((a, b) => a.position - b.position).map((w) => w.conversationId),
@@ -132,7 +128,9 @@ describe("a daemon whose pi agent folder comes to name a default model", () => {
         assert.notEqual(await rig.statusOf(jobA.id), "in_progress");
 
         rig.daemon.releaseRuns();
-        await until(async () => (await rig.requestsFor(JOB_B_TEXT)) >= 1, "the second lead's request");
+        await until("the second lead's request", async () => (await rig.requestsFor(JOB_B_TEXT)) >= 1, {
+            timeoutMs: WAIT_MS,
+        });
         await waitForJobStatus(() => rig.statusOf(jobA.id), "in_progress", JOB_STATUS_DEADLINE_MS);
 
         const started = (await rig.requests()).filter(
@@ -143,7 +141,9 @@ describe("a daemon whose pi agent folder comes to name a default model", () => {
         assert.ok(started[1]?.includes(JOB_A_TEXT));
         assert.ok(started[2]?.includes(JOB_B_TEXT));
         for (const id of [desk, jobA.leadConversation, jobB.leadConversation]) {
-            await until(async () => (await rig.kindsOf(id)).includes("pi.assistant"), "the answer");
+            await until("the answer", async () => (await rig.kindsOf(id)).includes("pi.assistant"), {
+                timeoutMs: WAIT_MS,
+            });
             const kinds = await rig.kindsOf(id);
             assert.equal(kinds.filter((kind) => kind === "pi.assistant").length, 1);
             assert.equal(kinds.filter((kind) => kind === NOTICE_KIND).length, 1);
@@ -158,7 +158,9 @@ describe("a daemon whose pi agent folder comes to name a default model", () => {
         await rig.setDefaultModel(true);
 
         for (const id of [desk, job.leadConversation]) {
-            await until(async () => (await rig.seatRecordsOf(id)).length === 2, "the take-up's seat record");
+            await until("the take-up's seat record", async () => (await rig.seatRecordsOf(id)).length === 2, {
+                timeoutMs: WAIT_MS,
+            });
             const [, taken] = await rig.seatRecordsOf(id);
             assert.equal(taken?.actor.kind, "daemon");
             assert.equal(taken?.previous?.model, null);
@@ -176,7 +178,9 @@ describe("a team member who reseats a waiting lead with a role whose model resol
 
         await rig.daemon.invoke("conversations.seat", { conversationId: job.leadConversation, role: "worker" });
 
-        await until(async () => (await rig.kindsOf(job.leadConversation)).includes("pi.assistant"), "the answer");
+        await until("the answer", async () => (await rig.kindsOf(job.leadConversation)).includes("pi.assistant"), {
+            timeoutMs: WAIT_MS,
+        });
         const kinds = await rig.kindsOf(job.leadConversation);
         assert.equal(kinds.filter((kind) => kind === "pi.user").length, 1);
         assert.equal(kinds.filter((kind) => kind === "pi.assistant").length, 1);
@@ -194,7 +198,9 @@ describe("a team member who reseats a waiting lead with a role whose model resol
             reset: { note: "Start again." },
         });
 
-        await until(async () => (await rig.kindsOf(job.leadConversation)).includes("pi.assistant"), "the answer");
+        await until("the answer", async () => (await rig.kindsOf(job.leadConversation)).includes("pi.assistant"), {
+            timeoutMs: WAIT_MS,
+        });
         assert.equal(await rig.requestsFor("Start again."), 1);
     });
 });
@@ -206,23 +212,29 @@ describe("a pi agent folder that stops naming a default model", () => {
         // The registry the daemon opens when the folder changes lacks the fake model, so the probe is made before.
         const probe = await rig.createWaitingJob("probe");
         await rig.setDefaultModel(true);
-        await until(async () => (await rig.seatRecordsOf(desk)).length === 2, "the desk to take up the default");
+        await until("the desk to take up the default", async () => (await rig.seatRecordsOf(desk)).length === 2, {
+            timeoutMs: WAIT_MS,
+        });
 
         await rig.setDefaultModel(false);
         // A seat change resolves the seat from the folder as the daemon last read it, so it shows when the daemon noticed.
         // Until then the registry of the folder's new reading refuses the fake model the folder still names.
-        await until(async () => {
-            try {
-                const seat = (await rig.daemon.invoke("conversations.seat", {
-                    conversationId: probe.leadConversation,
-                    role: "bob",
-                })) as { model: string | null };
-                return seat.model === null;
-            } catch (error) {
-                if (error instanceof ServiceError && error.code === "invalid_input") return false;
-                throw error;
-            }
-        }, "the daemon to notice that the folder names no default model");
+        await until(
+            "the daemon to notice that the folder names no default model",
+            async () => {
+                try {
+                    const seat = (await rig.daemon.invoke("conversations.seat", {
+                        conversationId: probe.leadConversation,
+                        role: "bob",
+                    })) as { model: string | null };
+                    return seat.model === null;
+                } catch (error) {
+                    if (error instanceof ServiceError && error.code === "invalid_input") return false;
+                    throw error;
+                }
+            },
+            { timeoutMs: WAIT_MS },
+        );
         const job = await rig.createWaitingJob(JOB_B_TEXT);
 
         const [seatRecord] = await rig.seatRecordsOf(job.leadConversation);

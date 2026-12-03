@@ -4,6 +4,7 @@ import { launchBrowser, pageUrl } from "../support/browser.ts";
 import { type DaemonProcess, type FakeScript, freeLoopbackPort, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 import { startWebProxy } from "../support/web_proxy.ts";
 
 const WAIT_MS = scaled(45_000);
@@ -62,14 +63,6 @@ const entriesOf = async (daemon: DaemonProcess, conversationId: string): Promise
 const SHOWN_KINDS = ["pi.user", "pi.assistant"];
 const shownEntries = async (daemon: DaemonProcess, conversationId: string): Promise<Entry[]> =>
     (await entriesOf(daemon, conversationId)).filter((entry) => SHOWN_KINDS.includes(entry.kind));
-
-async function until(describeWait: string, check: () => Promise<boolean>): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await check())) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${describeWait}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
-}
 
 const waitFor = (page: Page, condition: string) =>
     page.waitForFunction(condition, undefined, { timeout: WAIT_MS, polling: POLL_MS });
@@ -207,14 +200,17 @@ describe("a Job page that loses its connection, in chrome", () => {
         const answered = (text: string) => async () =>
             JSON.stringify(await entriesOf(daemon, lead)).includes(`echo: ${text}`);
         await submit("first");
-        await until("the first answer", answered("first"));
+        await until("the first answer", answered("first"), { timeoutMs: WAIT_MS, pollMs: POLL_MS });
         await page.goto(pageUrl(rig.port, `/ui/#/jobs/${job.number}`));
         const known = (await shownEntries(daemon, lead)).length;
-        await until("the page to show the first entries", async () => (await shownIds()).length >= known);
+        await until("the page to show the first entries", async () => (await shownIds()).length >= known, {
+            timeoutMs: WAIT_MS,
+            pollMs: POLL_MS,
+        });
 
         proxy.dropFeedEvents();
         await submit("second");
-        await until("the second answer", answered("second"));
+        await until("the second answer", answered("second"), { timeoutMs: WAIT_MS, pollMs: POLL_MS });
         // The end of the third run is the last event of what the page must miss.
         const thirdRunFinished = proxy.nextFeedEvent(
             (event) =>
@@ -223,18 +219,24 @@ describe("a Job page that loses its connection, in chrome", () => {
                 event.includes(`"conversationId":${JSON.stringify(lead)}`),
         );
         await submit("third");
-        await until("the third answer", answered("third"));
+        await until("the third answer", answered("third"), { timeoutMs: WAIT_MS, pollMs: POLL_MS });
         await thirdRunFinished;
         t.assert.equal((await shownIds()).length, known);
         proxy.forceFeedEnd("lagging");
         const stored = (await shownEntries(daemon, lead)).length;
-        await until("the missed entries", async () => (await shownIds()).length >= stored);
+        await until("the missed entries", async () => (await shownIds()).length >= stored, {
+            timeoutMs: WAIT_MS,
+            pollMs: POLL_MS,
+        });
         t.assert.equal(await page.locator(BANNER).count(), 0);
 
         await submit("fourth");
-        await until("the fourth answer", answered("fourth"));
+        await until("the fourth answer", answered("fourth"), { timeoutMs: WAIT_MS, pollMs: POLL_MS });
         const finalCount = (await shownEntries(daemon, lead)).length;
-        await until("the new activity", async () => (await shownIds()).length >= finalCount);
+        await until("the new activity", async () => (await shownIds()).length >= finalCount, {
+            timeoutMs: WAIT_MS,
+            pollMs: POLL_MS,
+        });
         const ordered = (await shownEntries(daemon, lead)).map((entry) => entry.id);
         t.assert.deepEqual(await shownIds(), ordered);
         t.assert.equal(await page.locator(BANNER).count(), 0);

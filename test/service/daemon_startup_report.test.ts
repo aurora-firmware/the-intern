@@ -24,9 +24,9 @@ import { createFakeModel } from "../support/fake_model.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_TIMEOUT_MS = scaled(10_000);
-const POLL_INTERVAL_MS = 10;
 const LOOPBACK = "127.0.0.1";
 const LAST_STEP = 8;
 const SERVICE_LABEL = "the-intern.test";
@@ -81,14 +81,6 @@ async function createFixture(): Promise<Fixture> {
     };
 }
 
-async function until(condition: () => boolean, what: string): Promise<void> {
-    const deadline = Date.now() + WAIT_TIMEOUT_MS;
-    while (!condition()) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
-    }
-}
-
 async function reportOf(fixture: Fixture): Promise<StartupReport> {
     const report = await readStartupReport(fixture.env.stateDir);
     assert.ok(report, "the daemon wrote a startup report");
@@ -122,7 +114,7 @@ describe("the daemon's startup report", () => {
         const fixture = await createFixture();
 
         const daemon = fixture.start({}, { BOB_SERVICE_LABEL: SERVICE_LABEL });
-        await until(() => daemon.phase() === "ready", "the daemon to be ready");
+        await until("the daemon to be ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_TIMEOUT_MS });
 
         const report = await reportOf(fixture);
         assert.deepEqual(report, {
@@ -150,7 +142,7 @@ describe("the daemon's startup report", () => {
         );
 
         const daemon = fixture.start();
-        await until(() => daemon.phase() === "ready", "the daemon to be ready");
+        await until("the daemon to be ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_TIMEOUT_MS });
 
         assert.equal((await reportOf(fixture)).noDefaultModel, false);
     });
@@ -159,7 +151,7 @@ describe("the daemon's startup report", () => {
         const fixture = await createFixture();
 
         const daemon = fixture.start();
-        await until(() => daemon.phase() === "ready", "the daemon to be ready");
+        await until("the daemon to be ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_TIMEOUT_MS });
 
         assert.equal((await reportOf(fixture)).serviceLabel, null);
     });

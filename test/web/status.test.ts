@@ -6,6 +6,7 @@ import { type DaemonProcess, type FakeScript, startDaemon } from "../support/dae
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { holdNextRead, refuseOperations, trackOperations } from "../support/hold_read.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 import { startWebProxy, type WebProxy } from "../support/web_proxy.ts";
 
 const WAIT_MS = scaled(30_000);
@@ -144,21 +145,17 @@ const callsTo = (proxy: WebProxy, operation: string): number =>
     proxy.requests().filter((request) => request.url.includes(`/operations/${operation}`)).length;
 
 /** Waits until the page has read the feed's first snapshot, so the next `reconnectFeed` ends an open stream. */
-const waitForFeed = (proxy: WebProxy) => until("the feed to be open", async () => proxy.feedBytes() > 0);
+const waitForFeed = (proxy: WebProxy) =>
+    until("the feed to be open", async () => proxy.feedBytes() > 0, { timeoutMs: WAIT_MS, pollMs: POLL_MS });
 
 /** Ends the feed once and waits for the new stream's snapshot, which makes the page read everything once. */
 async function reconnectFeed(proxy: WebProxy): Promise<void> {
     const bytes = proxy.feedBytes();
     proxy.forceFeedEnd("lagging");
-    await until("the feed to reconnect", async () => proxy.feedBytes() > bytes);
-}
-
-async function until(describeWait: string, check: () => Promise<boolean>): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await check())) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${describeWait}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
+    await until("the feed to reconnect", async () => proxy.feedBytes() > bytes, {
+        timeoutMs: WAIT_MS,
+        pollMs: POLL_MS,
+    });
 }
 
 /** Opens the Status page through a proxy and waits until it shows its usage, models and an open feed. */
@@ -306,7 +303,10 @@ describe("the Status page in chrome", () => {
         const newerCalls = await usageCallsPerRead(daemon);
 
         await reconnectFeed(proxy);
-        await until("the newer read's usage calls", async () => callsTo(proxy, "usage.get") >= before + newerCalls);
+        await until("the newer read's usage calls", async () => callsTo(proxy, "usage.get") >= before + newerCalls, {
+            timeoutMs: WAIT_MS,
+            pollMs: POLL_MS,
+        });
         await calls.settled(1);
         held.release();
         await calls.settled();
@@ -354,7 +354,10 @@ describe("the Status page in chrome", () => {
 
         await reconnectFeed(proxy);
         await held.isRead;
-        await until("the models read", async () => callsTo(proxy, "models.list") > modelCalls);
+        await until("the models read", async () => callsTo(proxy, "models.list") > modelCalls, {
+            timeoutMs: WAIT_MS,
+            pollMs: POLL_MS,
+        });
         await calls.settled(1);
         held.release();
         await calls.settled();

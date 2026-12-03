@@ -22,9 +22,9 @@ import type { Seat } from "../../src/roles/role_model.ts";
 import { deferCleanup } from "../support/cleanup.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(10_000);
-const POLL_MS = 20;
 const logger = createLogger({ stream: { write: () => true } });
 const STEERER: SeatActor = { kind: "team_member", wayIn: "command line" };
 
@@ -134,14 +134,6 @@ async function dataOfKind(host: HarnessHost, conversationId: string, kind: strin
     return (page?.items ?? []).filter((entry) => entry.kind === kind).map((entry) => entry.data as Data);
 }
 
-async function until(condition: () => boolean | Promise<boolean>, what: string): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await condition())) {
-        if (Date.now() > deadline) assert.fail(`timed out waiting for ${what}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
-}
-
 // The Harness runs on its default clock, `Date.now`, because the host passes no `HarnessOptions.now`.
 function assertWithin(data: Data, bounds: { before: number; after: number }): void {
     assert.equal(typeof data.at, "number", "the entry's data carries a number `at`");
@@ -191,7 +183,9 @@ describe("the time on a steer and a report the host writes", () => {
         await continueWithHeld(fixture.host, invokerId);
         const delivered = async () =>
             (await dataOfKind(fixture.host, invokerId, STEER_RECORD_KIND)).filter((data) => data.content !== undefined);
-        await until(async () => (await delivered()).length === 1, "the held steer to be placed");
+        await until("the held steer to be placed", async () => (await delivered()).length === 1, {
+            timeoutMs: WAIT_MS,
+        });
         const after = Date.now();
 
         assertWithin((await delivered())[0] as Data, { before, after });
@@ -205,7 +199,7 @@ describe("the time on a steer and a report the host writes", () => {
         const before = Date.now();
         await fixture.invoke(invokerId, ["job A"]);
         const reports = () => dataOfKind(fixture.host, invokerId, REPORT_KIND);
-        await until(async () => (await reports()).length === 1, "the report to be placed");
+        await until("the report to be placed", async () => (await reports()).length === 1, { timeoutMs: WAIT_MS });
         const after = Date.now();
 
         assertWithin((await reports())[0] as Data, { before, after });
@@ -223,13 +217,15 @@ describe("the time on a steer and a report the host writes", () => {
             ((await readConversationMeta(fixture.host, invokerId))?.held ?? []).filter(
                 (message) => message.kind === REPORT_KIND,
             );
-        await until(async () => (await heldReports()).length === 1, "the first report to be held");
+        await until("the first report to be held", async () => (await heldReports()).length === 1, {
+            timeoutMs: WAIT_MS,
+        });
         assert.equal((await dataOfKind(fixture.host, invokerId, REPORT_KIND)).length, 0, "no report is placed yet");
 
         const before = Date.now();
         releaseB();
         const reports = () => dataOfKind(fixture.host, invokerId, REPORT_KIND);
-        await until(async () => (await reports()).length === 2, "both reports to be placed");
+        await until("both reports to be placed", async () => (await reports()).length === 2, { timeoutMs: WAIT_MS });
         const after = Date.now();
 
         for (const report of await reports()) assertWithin(report, { before, after });

@@ -24,10 +24,10 @@ import { type FakeMailServer, startFakeMailServer } from "../support/fake_mail_s
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const TEST_TIMEOUT_MS = scaled(60_000);
 const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
 const SCRIPT_INPUT = "script";
 const WORK = { name: "work", address: "bob@example.test" };
 const WATCH = { name: "watch", address: "inbox@example.test" };
@@ -53,16 +53,6 @@ function toolsOf(messages: Message[]): string[] {
         for (const tool of message.toolsRemoved ?? []) inEffect.delete(tool.name);
     }
     return [...inEffect.keys()];
-}
-
-const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-
-async function until(what: string, condition: () => Promise<boolean> | boolean): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await condition())) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-        await sleep(POLL_MS);
-    }
 }
 
 async function mailServer(address: string): Promise<FakeMailServer> {
@@ -171,7 +161,7 @@ async function start() {
             return runtime.models;
         },
     });
-    await until("the daemon to be ready", () => daemon.phase() === "ready");
+    await until("the daemon to be ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_MS });
     const ctx = captured as ServiceContext;
     const invoke = (name: string, input: unknown) => daemon.catalogue.invoke(name, input, cliCaller);
     const statusOf = async (name: string) =>
@@ -179,7 +169,7 @@ async function start() {
             (account) => account.name === name,
         )?.status;
     for (const name of [WORK.name, WATCH.name])
-        await until(`${name} to be ready`, async () => (await statusOf(name)) === "ready");
+        await until(`${name} to be ready`, async () => (await statusOf(name)) === "ready", { timeoutMs: WAIT_MS });
     const job = (await invoke("jobs.create", { text: "probe" })) as { id: string };
     let turn = 0;
     const seatedKeys = new Set<string>();

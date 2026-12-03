@@ -24,10 +24,10 @@ import { startFakeMailServer } from "../support/fake_mail_server.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const TEST_TIMEOUT_MS = scaled(90_000);
 const WAIT_MS = scaled(30_000);
-const POLL_MS = 10;
 const OWNED = "bob@example.test";
 const PASSWORD = "pw";
 const ANA = "ana@example.com";
@@ -52,16 +52,6 @@ const ATTACHED_NAME = "report.pdf";
 
 type Call = { name: string; arguments: Record<string, unknown>; id?: string };
 type JobView = { number: string; leadConversation: string };
-
-async function until<T>(what: string, attempt: () => Promise<T | undefined> | T | undefined): Promise<T> {
-    const deadline = Date.now() + WAIT_MS;
-    for (;;) {
-        const found = await attempt();
-        if (found !== undefined) return found;
-        assert.ok(Date.now() < deadline, `timed out waiting for ${what}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
-}
 
 const textOf = (content: unknown): string =>
     typeof content === "string"
@@ -184,7 +174,9 @@ async function start() {
             return runtime.models;
         },
     });
-    await until("intake to watch the inbox", () => (log.join("").includes("mail intake watching") ? true : undefined));
+    await until("intake to watch the inbox", () => (log.join("").includes("mail intake watching") ? true : undefined), {
+        timeoutMs: WAIT_MS,
+    });
     const invoke = (op: string, input: unknown) => daemon.catalogue.invoke(op, input, commandLineCaller);
     return { server, ctx: captured as ServiceContext, invoke, attachedDir };
 }
@@ -259,11 +251,16 @@ describe("no internals in mail", { timeout: TEST_TIMEOUT_MS }, () => {
             role: SORTER,
         })) as JobView;
         // The two question mails, the result reply, the three sends' mails and the two notices.
-        await until("every email to be received", () => (world.server.received().length >= 7 ? true : undefined));
-        await until("the draft and the copies in Sent", () =>
-            world.server.mailbox(OWNED, "Drafts").length >= 1 && world.server.mailbox(OWNED, "Sent").length >= 2
-                ? true
-                : undefined,
+        await until("every email to be received", () => (world.server.received().length >= 7 ? true : undefined), {
+            timeoutMs: WAIT_MS,
+        });
+        await until(
+            "the draft and the copies in Sent",
+            () =>
+                world.server.mailbox(OWNED, "Drafts").length >= 1 && world.server.mailbox(OWNED, "Sent").length >= 2
+                    ? true
+                    : undefined,
+            { timeoutMs: WAIT_MS },
         );
         const mails = await scan(world);
         const { jobs } = (await world.invoke("jobs.list", {})) as { jobs: JobView[] };

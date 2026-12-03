@@ -22,9 +22,9 @@ import { createFakeModel, type FakeTranscript } from "./fake_model.ts";
 import { createHermeticEnv } from "./hermetic_env.ts";
 import { runTestDaemon } from "./in_process_daemon.ts";
 import { scaled } from "./time_scale.ts";
+import { until } from "./wait.ts";
 
 const WAIT_TIMEOUT_MS = scaled(20_000);
-const POLL_INTERVAL_MS = 10;
 export const TEST_TIMEOUT_MS = scaled(90_000);
 const LOOPBACK = "127.0.0.1";
 const IN_PROCESS: Caller = { actor: { kind: "team_member" } };
@@ -32,18 +32,6 @@ const quietLogger = createLogger({ stream: { write: () => true } });
 export const LISTENERS = ["local socket", "network listener"] as const;
 
 export type Listener = (typeof LISTENERS)[number];
-
-function sleep(ms: number): Promise<void> {
-    return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-export async function until(condition: () => boolean | Promise<boolean>, what: string): Promise<void> {
-    const deadline = Date.now() + WAIT_TIMEOUT_MS;
-    while (!(await condition())) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-        await sleep(POLL_INTERVAL_MS);
-    }
-}
 
 export type Fixture = {
     daemon: RunningDaemon;
@@ -87,7 +75,7 @@ export async function startFixture(delayMs: (transcript: FakeTranscript) => numb
             return runtime.models;
         },
     });
-    await until(() => daemon.phase() === "ready", "the daemon to be ready");
+    await until("the daemon to be ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_TIMEOUT_MS });
 
     function targetOf(listener: Listener): string {
         if (listener === "local socket") return localSocketPath(env.runtimeDir);
@@ -127,6 +115,6 @@ export async function idleConversation(fixture: Fixture, listener: Listener, tex
     const conversationId = created.leadConversation;
     const isIdle = async () =>
         ((await fixture.invoke("conversations.get", { conversationId })) as { status: string }).status === "idle";
-    await until(isIdle, `conversation ${conversationId} to be idle`);
+    await until(`conversation ${conversationId} to be idle`, isIdle, { timeoutMs: WAIT_TIMEOUT_MS });
     return conversationId;
 }

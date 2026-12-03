@@ -28,6 +28,7 @@ import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { waitForJobStatus } from "../support/job_status.ts";
 import { createTestClock, type ScheduleRig, startScheduleRig } from "../support/schedule_rig.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 type ReplyFn = Parameters<typeof createFakeModel>[0];
 
@@ -100,7 +101,7 @@ async function fireRig(t: TestContext, extra = "", model: FakeModelOptions & { r
         fake.unregister();
         await env.dispose();
     });
-    await waitFor(async () => daemon.phase() === "ready", "the daemon to be ready");
+    await until("the daemon to be ready", async () => daemon.phase() === "ready", { timeoutMs: WAIT_TIMEOUT_MS });
     assert.ok(captured);
     const ctx = captured;
     return {
@@ -123,29 +124,29 @@ async function fireRig(t: TestContext, extra = "", model: FakeModelOptions & { r
 const untilInProgress = (rig: { ctx: ServiceContext }, job: string): Promise<void> =>
     waitForJobStatus(async () => (await rig.ctx.jobStore.getJob(job)).status, "in_progress");
 
-async function waitFor(check: () => Promise<boolean>, description: string): Promise<void> {
-    const deadline = Date.now() + WAIT_TIMEOUT_MS;
-    while (!(await check())) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${description}`);
-        await sleep(POLL_INTERVAL_MS);
-    }
-}
-
 describe("a skipped schedule fire", { timeout: TEST_TIMEOUT_MS }, () => {
     for (const status of ["in_progress", "to_do"] as const) {
         it(`records the due time and open run and publishes the delta while ${status} (AC-006.1)`, async (t) => {
             const rig = await fireRig(t);
             if (status === "to_do") {
                 await rig.invoke("jobs.create", { text: "Hold the only worker thread." });
-                await waitFor(async () => rig.ctx.admission.state().active.length === 1, "the worker thread");
+                await until("the worker thread", async () => rig.ctx.admission.state().active.length === 1, {
+                    timeoutMs: WAIT_TIMEOUT_MS,
+                });
             }
             rig.clock.set(at(1, 1));
-            await waitFor(async () => (await rig.history()).items.length === 1, "the first scheduled run");
+            await until("the first scheduled run", async () => (await rig.history()).items.length === 1, {
+                timeoutMs: WAIT_TIMEOUT_MS,
+            });
             const first = await rig.ctx.jobStore.latestScheduledRun("nightly");
             assert.ok(first);
-            await waitFor(async () => (await rig.ctx.jobStore.getJob(first.id)).status === status, status);
+            await until(status, async () => (await rig.ctx.jobStore.getJob(first.id)).status === status, {
+                timeoutMs: WAIT_TIMEOUT_MS,
+            });
             if (status === "to_do") {
-                await waitFor(async () => rig.ctx.admission.state().waiting.length === 1, "the waiting lead");
+                await until("the waiting lead", async () => rig.ctx.admission.state().waiting.length === 1, {
+                    timeoutMs: WAIT_TIMEOUT_MS,
+                });
             }
             const sub = (await rig.invoke("feed.subscribe", { scope: "instance" })) as {
                 next(): Promise<{
@@ -159,7 +160,9 @@ describe("a skipped schedule fire", { timeout: TEST_TIMEOUT_MS }, () => {
                 }>;
             };
             rig.clock.set(at(1, 2));
-            await waitFor(async () => (await rig.history()).items.length === 2, "the skipped fire");
+            await until("the skipped fire", async () => (await rig.history()).items.length === 2, {
+                timeoutMs: WAIT_TIMEOUT_MS,
+            });
             const newest = (await rig.history()).items.find((item) => item.kind === "skip");
             assert.ok(newest?.kind === "skip");
             assert.deepEqual(newest.skip, {
@@ -182,18 +185,23 @@ describe("a skipped schedule fire", { timeout: TEST_TIMEOUT_MS }, () => {
     it("starts the next run while the earlier run stays Blocked (AC-006.2)", async (t) => {
         const rig = await fireRig(t);
         rig.clock.set(at(1, 1));
-        await waitFor(async () => (await rig.history()).items.length === 1, "the first scheduled run");
+        await until("the first scheduled run", async () => (await rig.history()).items.length === 1, {
+            timeoutMs: WAIT_TIMEOUT_MS,
+        });
         const first = await rig.ctx.jobStore.latestScheduledRun("nightly");
         assert.ok(first);
-        await waitFor(
-            async () => (await rig.ctx.jobStore.getJob(first.id)).status === "in_progress",
+        await until(
             "the lead to start",
+            async () => (await rig.ctx.jobStore.getJob(first.id)).status === "in_progress",
+            { timeoutMs: WAIT_TIMEOUT_MS },
         );
         await blockJob({ ctx: rig.ctx, options: rig.jobs.options }, first.id, "Waiting for an answer.", {
             kind: "daemon",
         });
         rig.clock.set(at(1, 2));
-        await waitFor(async () => (await rig.history()).items.length === 2, "the second scheduled run");
+        await until("the second scheduled run", async () => (await rig.history()).items.length === 2, {
+            timeoutMs: WAIT_TIMEOUT_MS,
+        });
         const newest = await rig.ctx.jobStore.latestScheduledRun("nightly");
         assert.equal(first.number, "S-1");
         assert.equal(newest?.number, "S-2");
@@ -207,13 +215,16 @@ describe("a skipped schedule fire", { timeout: TEST_TIMEOUT_MS }, () => {
             const workspace = rig.jobs.options.agents.runtime().catalog.seatFor("bob").workspace;
             if (hasOpenRun) {
                 rig.clock.set(at(1, 1));
-                await waitFor(async () => (await rig.history()).items.length === 1, "the first run");
+                await until("the first run", async () => (await rig.history()).items.length === 1, {
+                    timeoutMs: WAIT_TIMEOUT_MS,
+                });
             }
             await rm(workspace, { recursive: true });
             rig.clock.set(at(1, 2));
-            await waitFor(
-                async () => (await rig.history()).items.some((item) => item.kind === "skip"),
+            await until(
                 "the skipped fire",
+                async () => (await rig.history()).items.some((item) => item.kind === "skip"),
+                { timeoutMs: WAIT_TIMEOUT_MS },
             );
             const item = (await rig.history()).items.find((item) => item.kind === "skip");
             assert.ok(item?.kind === "skip");
@@ -223,9 +234,10 @@ describe("a skipped schedule fire", { timeout: TEST_TIMEOUT_MS }, () => {
             await mkdir(workspace, { recursive: true, mode: 0o700 });
             if (hasOpenRun) await rig.invoke("jobs.cancel", { job: "S-1", justification: "Finished." });
             rig.clock.set(at(1, 3));
-            await waitFor(
-                async () => (await rig.ctx.jobStore.listJobs({})).jobs.length === Number(hasOpenRun) + 1,
+            await until(
                 "the next run",
+                async () => (await rig.ctx.jobStore.listJobs({})).jobs.length === Number(hasOpenRun) + 1,
+                { timeoutMs: WAIT_TIMEOUT_MS },
             );
             assert.equal((await rig.ctx.jobStore.latestScheduledRun("nightly"))?.number, hasOpenRun ? "S-2" : "S-1");
         });
@@ -234,7 +246,9 @@ describe("a skipped schedule fire", { timeout: TEST_TIMEOUT_MS }, () => {
     it("records the gone model without using a job number (AC-006.4)", async (t) => {
         const rig = await fireRig(t, 'model = "nowhere/missing-model"\n');
         rig.clock.set(at(1, 1));
-        await waitFor(async () => (await rig.history()).items.length === 1, "the skipped fire");
+        await until("the skipped fire", async () => (await rig.history()).items.length === 1, {
+            timeoutMs: WAIT_TIMEOUT_MS,
+        });
         const item = (await rig.history()).items[0];
         assert.ok(item?.kind === "skip");
         assert.match(item.skip.reason, /nowhere\/missing-model/);
@@ -242,7 +256,9 @@ describe("a skipped schedule fire", { timeout: TEST_TIMEOUT_MS }, () => {
         assert.deepEqual((await rig.ctx.jobStore.listJobs({})).jobs, []);
         await rig.invoke("schedules.change", { name: "nightly", model: null });
         rig.clock.set(at(1, 2));
-        await waitFor(async () => (await rig.history()).items.length === 2, "the next run");
+        await until("the next run", async () => (await rig.history()).items.length === 2, {
+            timeoutMs: WAIT_TIMEOUT_MS,
+        });
         assert.equal((await rig.ctx.jobStore.latestScheduledRun("nightly"))?.number, "S-1");
     });
 
@@ -253,14 +269,18 @@ describe("a skipped schedule fire", { timeout: TEST_TIMEOUT_MS }, () => {
         const file = roleInstructionPath(rig.env.dataDir, "reviewer");
         await rm(file);
         rig.clock.set(at(1, 1));
-        await waitFor(async () => (await rig.history()).items.length === 1, "the skipped fire");
+        await until("the skipped fire", async () => (await rig.history()).items.length === 1, {
+            timeoutMs: WAIT_TIMEOUT_MS,
+        });
         const item = (await rig.history()).items[0];
         assert.ok(item?.kind === "skip");
         assert.ok(item.skip.reason.includes("instructions/roles/reviewer.md"), item.skip.reason);
         assert.deepEqual((await rig.ctx.jobStore.listJobs({})).jobs, []);
         await writeFile(file, "Review.");
         rig.clock.set(at(1, 2));
-        await waitFor(async () => (await rig.history()).items.length === 2, "the next run");
+        await until("the next run", async () => (await rig.history()).items.length === 2, {
+            timeoutMs: WAIT_TIMEOUT_MS,
+        });
         assert.equal((await rig.ctx.jobStore.latestScheduledRun("nightly"))?.number, "S-1");
     });
 
@@ -276,9 +296,10 @@ describe("a skipped schedule fire", { timeout: TEST_TIMEOUT_MS }, () => {
             return result;
         });
         rig.clock.set(at(1, 1));
-        await waitFor(
-            async () => (await rig.ctx.jobStore.latestScheduledRun("nightly"))?.status === "done",
+        await until(
             "the cancelled run",
+            async () => (await rig.ctx.jobStore.latestScheduledRun("nightly"))?.status === "done",
+            { timeoutMs: WAIT_TIMEOUT_MS },
         );
         const { items } = await rig.history();
         assert.equal(items.length, 1);
@@ -295,12 +316,15 @@ describe("a skipped schedule fire", { timeout: TEST_TIMEOUT_MS }, () => {
                 throw new ServiceError(code, `Start failed: ${code}`);
             });
             rig.clock.set(at(1, 1));
-            await waitFor(async () => fault.mock.callCount() === 1, "the attempted start");
+            await until("the attempted start", async () => fault.mock.callCount() === 1, {
+                timeoutMs: WAIT_TIMEOUT_MS,
+            });
             const isFailure = code === "unavailable" || code === "internal";
-            await waitFor(
+            await until(
+                "the handled failure",
                 async () =>
                     isFailure ? rig.logs().includes(`Start failed: ${code}`) : (await rig.history()).items.length === 1,
-                "the handled failure",
+                { timeoutMs: WAIT_TIMEOUT_MS },
             );
             if (isFailure) {
                 assert.match(rig.logs(), /A schedule fire failed/);
@@ -533,9 +557,10 @@ describe("a schedule run on demand", { timeout: TEST_TIMEOUT_MS }, () => {
     it("refuses an open run and starts another after it is blocked", async (t) => {
         const rig = await fireRig(t);
         const first = (await rig.invoke("schedules.run", { name: "nightly" })) as JobSummary;
-        await waitFor(
-            async () => (await rig.ctx.jobStore.getJob(first.id)).status === "in_progress",
+        await until(
             "the lead to start",
+            async () => (await rig.ctx.jobStore.getJob(first.id)).status === "in_progress",
+            { timeoutMs: WAIT_TIMEOUT_MS },
         );
         await assert.rejects(rig.invoke("schedules.run", { name: "nightly" }), { code: "busy", message: /S-1/ });
         assert.equal((await rig.history()).items.length, 1);
@@ -684,10 +709,12 @@ describe("missed due times and job endings", { timeout: TEST_TIMEOUT_MS }, () =>
         const rig = await rigWith(entryToml("nightly", "0 2 * * *"));
         const wait = t.mock.method(rig.clock, "wait");
         rig.clock.set(at(1, 59));
-        await waitFor(async () => wait.mock.callCount() > 0, "the check at 01:59");
+        await until("the check at 01:59", async () => wait.mock.callCount() > 0, { timeoutMs: WAIT_TIMEOUT_MS });
         wait.mock.resetCalls();
         rig.clock.set(at(2, 30));
-        await waitFor(async () => wait.mock.callCount() > 0, "the scheduler's next check");
+        await until("the scheduler's next check", async () => wait.mock.callCount() > 0, {
+            timeoutMs: WAIT_TIMEOUT_MS,
+        });
         await rig.restart();
         assert.deepEqual(await jobsOf(rig), []);
         assert.deepEqual(((await rig.invoke("schedules.runs", { name: "nightly" })) as { items: unknown[] }).items, []);
@@ -705,13 +732,19 @@ describe("missed due times and job endings", { timeout: TEST_TIMEOUT_MS }, () =>
     it("keeps runs through removal and adds fires after the name is restored (AC-003.3)", async (t) => {
         const rig = await fireRig(t);
         rig.clock.set(at(1, 1));
-        await waitFor(async () => (await rig.history()).items.length === 1, "the first run");
+        await until("the first run", async () => (await rig.history()).items.length === 1, {
+            timeoutMs: WAIT_TIMEOUT_MS,
+        });
         await untilInProgress(rig, "S-1");
         await rig.invoke("jobs.update", { job: "S-1", definitionOfDone: "The work is done." });
         await rig.invoke("jobs.complete", { job: "S-1", justification: "Finished." });
         rig.clock.set(at(1, 2));
-        await waitFor(async () => (await rig.history()).items.length === 2, "the second run");
-        await waitFor(async () => (await rig.ctx.jobStore.getJob("S-2")).status === "in_progress", "the second lead");
+        await until("the second run", async () => (await rig.history()).items.length === 2, {
+            timeoutMs: WAIT_TIMEOUT_MS,
+        });
+        await until("the second lead", async () => (await rig.ctx.jobStore.getJob("S-2")).status === "in_progress", {
+            timeoutMs: WAIT_TIMEOUT_MS,
+        });
         const runs = async () =>
             (
                 (await rig.invoke("schedules.runs", { name: "nightly" })) as {
@@ -724,7 +757,9 @@ describe("missed due times and job endings", { timeout: TEST_TIMEOUT_MS }, () =>
         assert.deepEqual(await numbers(), ["S-1", "S-2"]);
         const wait = t.mock.method(rig.clock, "wait");
         rig.clock.set(at(1, 3));
-        await waitFor(async () => wait.mock.callCount() > 0, "the check with the entry removed");
+        await until("the check with the entry removed", async () => wait.mock.callCount() > 0, {
+            timeoutMs: WAIT_TIMEOUT_MS,
+        });
         // Not an event: a fire the check started may still be in flight, and the scheduler shows no fires in flight.
         await sleep(100);
         assert.equal((await rig.ctx.jobStore.listJobs({})).jobs.length, 2);
@@ -736,7 +771,9 @@ describe("missed due times and job endings", { timeout: TEST_TIMEOUT_MS }, () =>
         await rig.invoke("schedules.create", { name: "nightly", cron: "* * * * *", request: "Run again." });
         assert.deepEqual(await numbers(), ["S-1", "S-2"]);
         rig.clock.set(at(1, 4));
-        await waitFor(async () => (await runs()).length === 3, "the restored entry's fire");
+        await until("the restored entry's fire", async () => (await runs()).length === 3, {
+            timeoutMs: WAIT_TIMEOUT_MS,
+        });
         assert.deepEqual(await numbers(), ["S-1", "S-2", "S-3"]);
         assert.ok((await runs()).every((item) => item.kind === "run"));
     });
@@ -744,7 +781,9 @@ describe("missed due times and job endings", { timeout: TEST_TIMEOUT_MS }, () =>
     it("starts no extra jobs when scheduled runs complete and are cancelled (AC-014.1)", async (t) => {
         const rig = await fireRig(t);
         rig.clock.set(at(1, 1));
-        await waitFor(async () => (await rig.history()).items.length === 1, "the first run");
+        await until("the first run", async () => (await rig.history()).items.length === 1, {
+            timeoutMs: WAIT_TIMEOUT_MS,
+        });
         await untilInProgress(rig, "S-1");
         await rig.invoke("jobs.update", { job: "S-1", definitionOfDone: "The work is done." });
         await rig.invoke("jobs.complete", { job: "S-1", justification: "Finished." });
@@ -752,7 +791,9 @@ describe("missed due times and job endings", { timeout: TEST_TIMEOUT_MS }, () =>
         await sleep(100);
         assert.equal((await rig.ctx.jobStore.listJobs({})).jobs.length, 1);
         rig.clock.set(at(1, 2));
-        await waitFor(async () => (await rig.history()).items.length === 2, "the second run");
+        await until("the second run", async () => (await rig.history()).items.length === 2, {
+            timeoutMs: WAIT_TIMEOUT_MS,
+        });
         await rig.invoke("jobs.cancel", { job: "S-2", justification: "No longer needed." });
         // Not an event: nothing shows that the work a cancellation sets off has ended.
         await sleep(100);
@@ -781,14 +822,19 @@ describe("what a scheduled run's lead is told", { timeout: TEST_TIMEOUT_MS }, ()
             },
         });
         rig.clock.set(at(1, 1));
-        await waitFor(async () => (await rig.history()).items.length === 1, "the first scheduled run");
+        await until("the first scheduled run", async () => (await rig.history()).items.length === 1, {
+            timeoutMs: WAIT_TIMEOUT_MS,
+        });
         await rig.invoke("jobs.worklog.add", { job: "S-1", text: "Checked the disk." });
         await rig.invoke("jobs.cancel", { job: "S-1", justification: "Nothing to back up." });
         rig.clock.set(at(1, 2));
-        await waitFor(async () => (await rig.history()).items.length === 2, "the second scheduled run");
-        await waitFor(
-            async () => transcripts.some((one) => one.filter((m) => m.role === "toolResult").length === 2),
+        await until("the second scheduled run", async () => (await rig.history()).items.length === 2, {
+            timeoutMs: WAIT_TIMEOUT_MS,
+        });
+        await until(
             "the script's second tool result",
+            async () => transcripts.some((one) => one.filter((m) => m.role === "toolResult").length === 2),
+            { timeoutMs: WAIT_TIMEOUT_MS },
         );
 
         const last = transcripts.at(-1);
@@ -818,7 +864,7 @@ describe("what a scheduled run's lead is told", { timeout: TEST_TIMEOUT_MS }, ()
             },
         });
         await rig.invoke("jobs.create", { text: "Plain request." });
-        await waitFor(async () => inputs.length > 0, "the lead's first input");
+        await until("the lead's first input", async () => inputs.length > 0, { timeoutMs: WAIT_TIMEOUT_MS });
 
         assert.match(inputs[0] ?? "", /^C-\d+\n\nPlain request\./);
         assert.doesNotMatch(inputs[0] ?? "", /schedule/i);
@@ -827,7 +873,9 @@ describe("what a scheduled run's lead is told", { timeout: TEST_TIMEOUT_MS }, ()
     it("builds the same first input when the lead start is built again (AC-4)", async (t) => {
         const rig = await fireRig(t);
         rig.clock.set(at(1, 1));
-        await waitFor(async () => (await rig.history()).items.length === 1, "the scheduled run");
+        await until("the scheduled run", async () => (await rig.history()).items.length === 1, {
+            timeoutMs: WAIT_TIMEOUT_MS,
+        });
         const run = await rig.ctx.jobStore.latestScheduledRun("nightly");
         assert.ok(run);
 

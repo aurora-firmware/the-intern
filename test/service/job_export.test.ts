@@ -21,9 +21,9 @@ import { deferCleanup } from "../support/cleanup.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
 const OWNER_ONLY = 0o600;
 const SCRIPT_INPUT = "script";
 const quietLogger = createLogger({ stream: { write: () => true } });
@@ -40,14 +40,6 @@ type Started = {
     /** Completes a new In progress job through its lead's complete tool, with an answer that attaches the file. */
     completeWithFile(file: { name: string; content: string }, answer: string): Promise<string>;
 };
-
-async function waitFor(check: () => Promise<boolean> | boolean, what: string): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await check())) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
-}
 
 async function start(): Promise<Started> {
     const env = await createHermeticEnv();
@@ -109,7 +101,7 @@ async function start(): Promise<Started> {
             return runtime.models;
         },
     });
-    await waitFor(() => daemon.phase() === "ready", "the daemon to become ready");
+    await until("the daemon to become ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_MS });
     const ctx = captured as ServiceContext;
     const invoke = <T>(name: string, input: unknown) => daemon.catalogue.invoke(name, input, webCaller) as Promise<T>;
     return {
@@ -129,7 +121,9 @@ async function start(): Promise<Started> {
         },
         async create() {
             const job = await invoke<CreatedJob>("jobs.create", { text: "do it" });
-            await waitFor(async () => (await ctx.host.conversationInfo(job.leadConversation))?.busy === false, "idle");
+            await until("idle", async () => (await ctx.host.conversationInfo(job.leadConversation))?.busy === false, {
+                timeoutMs: WAIT_MS,
+            });
             return job;
         },
         invoke,
@@ -221,9 +215,10 @@ describe("jobs.export", () => {
         assert.equal((await stat(target)).mode & 0o777, OWNER_ONLY);
         assert.deepEqual(await namesStarting(started.env.root, "backup"), ["backup.sqlite"]);
         held.release();
-        await waitFor(
-            async () => (await started.ctx.host.conversationInfo(first.leadConversation))?.busy === false,
+        await until(
             "the held run to finish",
+            async () => (await started.ctx.host.conversationInfo(first.leadConversation))?.busy === false,
+            { timeoutMs: WAIT_MS },
         );
         const copy = await openHostDatabase(target);
         const after = await rowCounts(copy);

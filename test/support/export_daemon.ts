@@ -15,9 +15,9 @@ import { deferCleanup } from "./cleanup.ts";
 import { createHermeticEnv, type HermeticEnv } from "./hermetic_env.ts";
 import { runTestDaemon } from "./in_process_daemon.ts";
 import { scaled } from "./time_scale.ts";
+import { until } from "./wait.ts";
 
 const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
 const NETWORK_CONFIG = `[network]\naddress = "127.0.0.1"\nport = 8080\n`;
 
 export const webCaller = { actor: { kind: "team_member" as const, wayIn: "web interface" as const } };
@@ -31,14 +31,6 @@ export type ExportDaemon = {
     release(): void;
     stop(): Promise<void>;
 };
-
-export async function waitFor(check: () => boolean | Promise<boolean>, what: string): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await check())) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
-}
 
 /** A ready daemon with jobs on a fake model whose first run is held until `release`, and a network listener. */
 export async function startExportDaemon(): Promise<ExportDaemon> {
@@ -98,7 +90,7 @@ export async function startExportDaemon(): Promise<ExportDaemon> {
     });
     // Released before the daemon stops, so no held run outlives the test.
     deferCleanup(() => hold.resolve());
-    await waitFor(() => daemon.phase() === "ready", "the daemon to be ready");
+    await until("the daemon to be ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_MS });
     const bound = listener.address();
     assert.ok(bound, "the network listener is running");
     return {

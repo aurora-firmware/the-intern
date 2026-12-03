@@ -21,9 +21,9 @@ import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
 const LEAD_REQUEST = "Renew the certificate";
 const ANSWER_LINES = ["The certificate is renewed.", "It expires next year."];
 const FILE_CONTENTS = { "renewal.txt": "renewed\n", "expiry.txt": "next year, on the first day\n" };
@@ -39,14 +39,6 @@ const textOf = (content: unknown): string =>
     typeof content === "string"
         ? content
         : (content as { type: string; text?: string }[]).map((block) => block.text ?? "").join("");
-
-async function waitFor(what: string, isDone: () => Promise<boolean> | boolean): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await isDone())) {
-        assert.ok(Date.now() < deadline, `timed out waiting for ${what}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
-}
 
 // A daemon in this process whose lead, for the job asking for LEAD_REQUEST, defines the job's done and completes it
 // with an answer that attaches two files; every other request is answered "done".
@@ -100,7 +92,7 @@ async function daemonWithScriptedLead(files: string[]) {
             return runtime.models;
         },
     });
-    await waitFor("the daemon to become ready", () => daemon.phase() === "ready");
+    await until("the daemon to become ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_MS });
     return {
         env,
         invoke: (name: string, input: unknown) =>
@@ -120,7 +112,9 @@ const bob = (env: HermeticEnv, args: string[]) => runBob(args, { runtimeDir: env
 async function inProgressJob(daemon: DaemonProcess): Promise<JobView> {
     const created = (await daemon.invoke("jobs.create", { text: "Pick the database" })) as JobView;
     const get = async () => (await daemon.invoke("jobs.get", { job: created.id })) as JobView;
-    await waitFor("the job to be In progress", async () => (await get()).status === "in_progress");
+    await until("the job to be In progress", async () => (await get()).status === "in_progress", {
+        timeoutMs: WAIT_MS,
+    });
     return get();
 }
 
@@ -132,9 +126,10 @@ describe("bob jobs show with an answer", () => {
         for (const [name, content] of Object.entries(FILE_CONTENTS)) await writeFile(join(folder, name), content);
         const { env, invoke } = await daemonWithScriptedLead(paths);
         const created = (await invoke("jobs.create", { text: LEAD_REQUEST })) as JobView;
-        await waitFor(
+        await until(
             "the job to be Done",
             async () => ((await invoke("jobs.get", { job: created.id })) as JobView).status === "done",
+            { timeoutMs: WAIT_MS },
         );
 
         const result = await bob(env, ["jobs", "show", created.number]);

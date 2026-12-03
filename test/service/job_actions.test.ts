@@ -29,6 +29,7 @@ import { deferCleanup } from "../support/cleanup.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(20_000);
 const POLL_MS = 10;
@@ -45,14 +46,6 @@ type Started = {
     depsWith(afterWrite: (point: WritePoint, jobId: string) => void | Promise<void>): JobActionDeps;
     create(): Promise<CreatedJob>;
 };
-
-async function waitFor(check: () => Promise<boolean>, what: string): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await check())) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
-}
 
 async function start(): Promise<Started> {
     const env = await createHermeticEnv();
@@ -108,7 +101,7 @@ async function start(): Promise<Started> {
         depsWith: (afterWrite) => ({ ctx, options: { ...jobs.options, afterWrite } }),
         async create() {
             const job = (await daemon.catalogue.invoke("jobs.create", { text: "do it" }, webCaller)) as CreatedJob;
-            await waitFor(() => isIdle(ctx, job.leadConversation), "the lead's first run to end");
+            await until("the lead's first run to end", () => isIdle(ctx, job.leadConversation), { timeoutMs: WAIT_MS });
             return job;
         },
     };
@@ -139,7 +132,7 @@ async function invokeRunningAgents(started: Started, lead: string, count: number
         actor: { kind: "team_member", wayIn: "web interface" },
         parked: { waitingFor: "reports", continueOn: "each" },
     });
-    for (const id of ids) await waitFor(() => isBusy(started.ctx, id), "the invoked run");
+    for (const id of ids) await until("the invoked run", () => isBusy(started.ctx, id), { timeoutMs: WAIT_MS });
     return ids;
 }
 
@@ -301,7 +294,7 @@ describe("completeJob and cancelJob", () => {
                 const meta = await readConversationMeta(started.ctx.host, id);
                 assert.equal(meta?.parked, null);
                 assert.deepEqual(meta?.awaiting, []);
-                await waitFor(() => isIdle(started.ctx, id), "the abort");
+                await until("the abort", () => isIdle(started.ctx, id), { timeoutMs: WAIT_MS });
             }
         });
 
@@ -326,7 +319,7 @@ describe("completeJob and cancelJob", () => {
             assert.deepEqual(seen, [
                 { point: "conversations-closed", jobId: job.id, closed: [true, true], invokedBusy: true },
             ]);
-            await waitFor(() => isIdle(started.ctx, invoked), "the abort");
+            await until("the abort", () => isIdle(started.ctx, invoked), { timeoutMs: WAIT_MS });
         });
 
         it(`${name} leaves Done committed and the conversations untouched when afterWrite throws`, async () => {
@@ -365,7 +358,7 @@ describe("closing the conversations of a Done job", () => {
             assert.equal(meta?.closed, true);
             assert.equal(meta?.parked, null);
             assert.deepEqual(meta?.awaiting, []);
-            await waitFor(() => isIdle(started.ctx, id), "the abort");
+            await until("the abort", () => isIdle(started.ctx, id), { timeoutMs: WAIT_MS });
         }
     });
 
@@ -383,8 +376,8 @@ describe("closing the conversations of a Done job", () => {
             actor: { kind: "team_member", wayIn: "web interface" },
         });
         const invoked = idle as string;
-        await waitFor(() => isIdle(started.ctx, invoked), "the invoked run to end");
-        await waitFor(() => isIdle(started.ctx, job.leadConversation), "the lead to be idle");
+        await until("the invoked run to end", () => isIdle(started.ctx, invoked), { timeoutMs: WAIT_MS });
+        await until("the lead to be idle", () => isIdle(started.ctx, job.leadConversation), { timeoutMs: WAIT_MS });
 
         await completeJob(started.deps, job.id, "shipped", author, job.leadConversation);
 

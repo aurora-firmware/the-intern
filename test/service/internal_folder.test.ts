@@ -13,9 +13,9 @@ import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts"
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { startSkillsRig } from "../support/skills_rig.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_TIMEOUT_MS = scaled(10_000);
-const POLL_INTERVAL_MS = 10;
 const FOLDER_MODE = 0o700;
 const FILE_MODE = 0o600;
 const MODE_BITS = 0o777;
@@ -66,18 +66,10 @@ async function createFixture(): Promise<Fixture> {
                 ],
                 operations: skills.operations,
             });
-            await until(() => daemon.phase() === "ready", "the daemon to be ready");
+            await until("the daemon to be ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_TIMEOUT_MS });
             return daemon;
         },
     };
-}
-
-async function until(condition: () => boolean | Promise<boolean>, what: string): Promise<void> {
-    const deadline = Date.now() + WAIT_TIMEOUT_MS;
-    while (!(await condition())) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
-    }
 }
 
 async function restart(daemon: RunningDaemon, fixture: { start(): Promise<RunningDaemon> }): Promise<RunningDaemon> {
@@ -332,13 +324,15 @@ describe("an edited skill file after a restart", () => {
             const job = (await rig.invoke("jobs.create", { text: "begin", role: "gp" })) as {
                 leadConversation: string;
             };
-            await until(async () => (await rig.systemPrompts(job.leadConversation)).length > 0, "the first request");
+            await until("the first request", async () => (await rig.systemPrompts(job.leadConversation)).length > 0, {
+                timeoutMs: WAIT_TIMEOUT_MS,
+            });
             await rig.invoke("conversations.submit", {
                 conversationId: job.leadConversation,
                 content: "use it",
                 requestId: "use-it",
             });
-            await until(() => toolResults.length > 0, "the skill tool result");
+            await until("the skill tool result", () => toolResults.length > 0, { timeoutMs: WAIT_TIMEOUT_MS });
 
             assert.match(toolResults[0] as string, /Hand-edited carry text\./);
         } finally {

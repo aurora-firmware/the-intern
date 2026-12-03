@@ -8,6 +8,7 @@ import { TEST_CA_FILE } from "../support/fake_mail_server.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { startMailRig } from "../support/mail_rig.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(30_000);
 const TEST_TIMEOUT_MS = scaled(120_000);
@@ -98,16 +99,6 @@ const MAIL_CLOCK = "2026-03-02T09:00:00.000Z";
 const STOP_TIMEOUT_MS = scaled(20_000);
 const POLL_MS = 100;
 
-async function until<T>(description: string, attempt: () => Promise<T | undefined>): Promise<T> {
-    const deadline = Date.now() + WAIT_MS;
-    for (;;) {
-        const found = await attempt();
-        if (found !== undefined) return found;
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${description}`);
-        await sleep(POLL_MS);
-    }
-}
-
 /**
  * A daemon with a network listener, an owned mail account that is ready and one job that came by email with an
  * attachment. The rig's own daemon has no listener, so another takes its directories, as `mail_page` does.
@@ -124,8 +115,10 @@ async function startMailJob(): Promise<{ port: number; job: Job }> {
         networkListener: true,
     });
     await daemon.ready;
-    await until("intake to watch the inbox", async () =>
-        daemon.stderr().includes("mail intake watching") ? true : undefined,
+    await until(
+        "intake to watch the inbox",
+        async () => (daemon.stderr().includes("mail intake watching") ? true : undefined),
+        { timeoutMs: WAIT_MS, pollMs: POLL_MS },
     );
     const sent = await composeMessage({
         from: "ann@example.test",
@@ -135,10 +128,14 @@ async function startMailJob(): Promise<{ port: number; job: Job }> {
         attachments: [{ filename: "report.pdf", contentType: "application/pdf", content: Buffer.alloc(1024, 7) }],
     });
     rig.deliver(MAIL_ACCOUNT.address, sent.raw);
-    const job = await until("the job of the email", async () => {
-        const { jobs } = (await daemon.invoke("jobs.list", {})) as { jobs: Job[] };
-        return jobs[0];
-    });
+    const job = await until(
+        "the job of the email",
+        async () => {
+            const { jobs } = (await daemon.invoke("jobs.list", {})) as { jobs: Job[] };
+            return jobs[0];
+        },
+        { timeoutMs: WAIT_MS, pollMs: POLL_MS },
+    );
     return { port: await daemon.networkPort(), job };
 }
 

@@ -15,6 +15,7 @@ import { deferCleanup } from "../support/cleanup.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(20_000);
 const POLL_MS = 10;
@@ -153,19 +154,12 @@ async function start(options: StartOptions): Promise<Started & { release(): void
     };
 }
 
-async function waitFor(condition: () => Promise<boolean> | boolean, what: string): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await condition())) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
-}
-
 const startAndWaitForNewAgent = async (started: Started) => {
     const conversationId = await started.createLead("first input");
-    await waitFor(
-        async () => (await readConversationMeta(started.ctx.host, conversationId))?.seat.role !== "bob",
+    await until(
         "the seat to change",
+        async () => (await readConversationMeta(started.ctx.host, conversationId))?.seat.role !== "bob",
+        { timeoutMs: WAIT_MS },
     );
     return conversationId;
 };
@@ -175,7 +169,7 @@ describe("the handoff tool", () => {
         const started = await start({ handoff: { role: "gp", contextMode: "full" } });
 
         const conversationId = await startAndWaitForNewAgent(started);
-        await waitFor(() => started.requests.length >= 2, "the new agent's request");
+        await until("the new agent's request", () => started.requests.length >= 2, { timeoutMs: WAIT_MS });
 
         const request = started.requests[1] as Request;
         assert.match(systemText(request), /You are `gp`/);
@@ -194,7 +188,9 @@ describe("the handoff tool", () => {
         const started = await start({ handoff: { role: "gp", contextMode: "compact", note: "KEEP-THE-PLAN" } });
 
         const conversationId = await startAndWaitForNewAgent(started);
-        await waitFor(() => started.requests.some((request) => systemText(request).includes("`gp`")), "the new seat");
+        await until("the new seat", () => started.requests.some((request) => systemText(request).includes("`gp`")), {
+            timeoutMs: WAIT_MS,
+        });
 
         const summaryIndex = started.requests.findIndex(isSummarization);
         const newSeatIndex = started.requests.findIndex((request) => systemText(request).includes("`gp`"));
@@ -212,14 +208,15 @@ describe("the handoff tool", () => {
         const started = await start({ handoff: { role: "gp", contextMode: "clean", note: "CLEAN-NOTE" } });
 
         const conversationId = await startAndWaitForNewAgent(started);
-        await waitFor(() => started.requests.length >= 2, "the new agent's request");
+        await until("the new agent's request", () => started.requests.length >= 2, { timeoutMs: WAIT_MS });
 
         const request = started.requests[1] as Request;
         assert.match(systemText(request), /You are `gp`/);
         assert.deepEqual(userTexts(request), ["CLEAN-NOTE"]);
-        await waitFor(
-            async () => (await started.context(conversationId)).some((e) => e.kind === "pi.assistant"),
+        await until(
             "answer",
+            async () => (await started.context(conversationId)).some((e) => e.kind === "pi.assistant"),
+            { timeoutMs: WAIT_MS },
         );
         const contextTexts = JSON.stringify(await started.context(conversationId));
         assert.ok(!contextTexts.includes("first input"));
@@ -236,14 +233,17 @@ describe("the handoff tool", () => {
             workerThreadCount: 1,
         });
         const first = await started.createLead("first input held");
-        await waitFor(() => started.requests.length >= 1, "the first request");
+        await until("the first request", () => started.requests.length >= 1, { timeoutMs: WAIT_MS });
         const second = await started.createLead("second");
-        await waitFor(async () => (await started.status()).workerThreads.waiting.length === 1, "the second to wait");
+        await until("the second to wait", async () => (await started.status()).workerThreads.waiting.length === 1, {
+            timeoutMs: WAIT_MS,
+        });
 
         started.release();
-        await waitFor(
-            () => started.requests.some((request) => userTexts(request).map(requestTextOf).includes("second")),
+        await until(
             "second",
+            () => started.requests.some((request) => userTexts(request).map(requestTextOf).includes("second")),
+            { timeoutMs: WAIT_MS },
         );
 
         const order = started.requests.map((request) => requestTextOf(userTexts(request).at(-1)));
@@ -264,7 +264,9 @@ describe("the handoff tool", () => {
             const started = await start({ handoff });
 
             const conversationId = await started.createLead("first input");
-            await waitFor(() => started.requests.length >= 2, "the run to continue after the error");
+            await until("the run to continue after the error", () => started.requests.length >= 2, {
+                timeoutMs: WAIT_MS,
+            });
 
             const result = started.requests[1]?.messages.find((message) => message.role === "toolResult");
             assert.equal(result?.role === "toolResult" && result.isError, true);

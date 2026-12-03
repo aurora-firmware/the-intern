@@ -23,10 +23,10 @@ import { startFakeMailServer } from "../support/fake_mail_server.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const TEST_TIMEOUT_MS = scaled(60_000);
 const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
 const OWNED = "bob@example.test";
 const PASSWORD = "pw";
 const ANA = "ana@example.com";
@@ -42,16 +42,6 @@ type Step = { calls: { name: string; arguments: Record<string, unknown> }[] } | 
 type JobView = { id: string; status: string };
 
 const calls = (...named: { name: string; arguments: Record<string, unknown> }[]): Step => ({ calls: named });
-
-async function until<T>(what: string, attempt: () => Promise<T | undefined> | T | undefined): Promise<T> {
-    const deadline = Date.now() + WAIT_MS;
-    for (;;) {
-        const found = await attempt();
-        if (found !== undefined) return found;
-        assert.ok(Date.now() < deadline, `timed out waiting for ${what}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
-}
 
 const textOf = (content: unknown): string =>
     typeof content === "string"
@@ -139,7 +129,9 @@ async function start(
             return runtime.models;
         },
     });
-    await until("intake to watch the inbox", () => (log.join("").includes("mail intake watching") ? true : undefined));
+    await until("intake to watch the inbox", () => (log.join("").includes("mail intake watching") ? true : undefined), {
+        timeoutMs: WAIT_MS,
+    });
     const invoke = (op: string, input: unknown) => daemon.catalogue.invoke(op, input, webCaller);
     return { env, server, ctx: captured as ServiceContext, invoke };
 }
@@ -150,10 +142,14 @@ const rawMail = (subject: string): string =>
     `From: ${ANA}\r\nTo: ${OWNED}\r\nSubject: ${subject}\r\nMessage-ID: <${subject.replaceAll(" ", "-")}@example.test>\r\n\r\nplease look\r\n`;
 
 const jobOf = async (world: World, status: string): Promise<JobView> =>
-    until(`a ${status} job`, async () => {
-        const { jobs } = (await world.invoke("jobs.list", {})) as { jobs: JobView[] };
-        return jobs.find((job) => job.status === status);
-    });
+    until(
+        `a ${status} job`,
+        async () => {
+            const { jobs } = (await world.invoke("jobs.list", {})) as { jobs: JobView[] };
+            return jobs.find((job) => job.status === status);
+        },
+        { timeoutMs: WAIT_MS },
+    );
 
 async function completeWithReport(options: { bound: number; hasNotice: boolean }) {
     const { promise: hold, resolve: release } = Promise.withResolvers<void>();
@@ -180,10 +176,14 @@ async function completeWithReport(options: { bound: number; hasNotice: boolean }
     world.server.deliver(OWNED, rawMail("Make the report"));
     const job = await jobOf(world, "in_progress");
     release();
-    await until("the job to be Done", async () => {
-        const shown = (await world.invoke("jobs.get", { job: job.id })) as JobView;
-        return shown.status === "done" ? shown : undefined;
-    });
+    await until(
+        "the job to be Done",
+        async () => {
+            const shown = (await world.invoke("jobs.get", { job: job.id })) as JobView;
+            return shown.status === "done" ? shown : undefined;
+        },
+        { timeoutMs: WAIT_MS },
+    );
     return { world, job };
 }
 
@@ -197,10 +197,14 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, scaled(500)));
 describe("a result reply too large to store", { timeout: TEST_TIMEOUT_MS }, () => {
     it("sends nothing and writes a refused entry with the daemon's reason, mailing no notice without an address (AC-1, AC-2, AC-3)", async () => {
         const { world, job } = await completeWithReport({ bound: LOWERED_BOUND, hasNotice: false });
-        const [refused] = await until("the refused entry", async () => {
-            const found = (await mailEntries(world, job)).filter((entry) => entry.mail === "refused");
-            return found.length > 0 ? found : undefined;
-        });
+        const [refused] = await until(
+            "the refused entry",
+            async () => {
+                const found = (await mailEntries(world, job)).filter((entry) => entry.mail === "refused");
+                return found.length > 0 ? found : undefined;
+            },
+            { timeoutMs: WAIT_MS },
+        );
         await settle();
         assert.equal(world.server.received().length, 0, "nothing reaches the server");
         assert.equal(refused?.text, "refused by The Intern: too large to store");
@@ -210,8 +214,10 @@ describe("a result reply too large to store", { timeout: TEST_TIMEOUT_MS }, () =
 
     it("sends the notice address one refused-mail notice giving the daemon's reason (AC-3)", async () => {
         const { world, job } = await completeWithReport({ bound: LOWERED_BOUND, hasNotice: true });
-        const [notice] = await until("the notice", () =>
-            world.server.received().length > 0 ? world.server.received() : undefined,
+        const [notice] = await until(
+            "the notice",
+            () => (world.server.received().length > 0 ? world.server.received() : undefined),
+            { timeoutMs: WAIT_MS },
         );
         await settle();
         assert.equal(world.server.received().length, 1, "only the notice");
@@ -226,8 +232,10 @@ describe("a result reply too large to store", { timeout: TEST_TIMEOUT_MS }, () =
 
     it("still returns the kept file from jobs.answer.read (AC-4)", async () => {
         const { world, job } = await completeWithReport({ bound: LOWERED_BOUND, hasNotice: false });
-        await until("the refused entry", async () =>
-            (await mailEntries(world, job)).some((entry) => entry.mail === "refused") ? true : undefined,
+        await until(
+            "the refused entry",
+            async () => ((await mailEntries(world, job)).some((entry) => entry.mail === "refused") ? true : undefined),
+            { timeoutMs: WAIT_MS },
         );
         const read = (await world.invoke("jobs.answer.read", { job: job.id, file: 1 })) as {
             name: string;
@@ -241,8 +249,10 @@ describe("a result reply too large to store", { timeout: TEST_TIMEOUT_MS }, () =
 
     it("sends the reply as before while the message is under the bound (AC-5)", async () => {
         const { world } = await completeWithReport({ bound: ROOMY_BOUND, hasNotice: true });
-        const [mail] = await until("the reply", () =>
-            world.server.received().length > 0 ? world.server.received() : undefined,
+        const [mail] = await until(
+            "the reply",
+            () => (world.server.received().length > 0 ? world.server.received() : undefined),
+            { timeoutMs: WAIT_MS },
         );
         await settle();
         assert.equal(world.server.received().length, 1);

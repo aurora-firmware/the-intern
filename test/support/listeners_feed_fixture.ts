@@ -25,6 +25,7 @@ import { createHermeticEnv } from "./hermetic_env.ts";
 import { runTestDaemon } from "./in_process_daemon.ts";
 import { waitForJobStatus } from "./job_status.ts";
 import { scaled } from "./time_scale.ts";
+import { until } from "./wait.ts";
 
 export const WAIT_TIMEOUT_MS = scaled(20_000);
 export const POLL_INTERVAL_MS = 10;
@@ -61,14 +62,6 @@ export type Answer = { status: number; body: AnswerBody };
 
 export function sleep(ms: number): Promise<void> {
     return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-export async function until(condition: () => Promise<boolean>, what: string): Promise<void> {
-    const deadline = Date.now() + WAIT_TIMEOUT_MS;
-    while (!(await condition())) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-        await sleep(POLL_INTERVAL_MS);
-    }
 }
 
 /** Parses one Server-Sent Event block: `event:`, an optional `id:` and one `data:` line holding JSON. */
@@ -273,7 +266,7 @@ export async function startFixture(
             return runtime.models;
         },
     });
-    await until(async () => daemon.phase() === "ready", "the daemon to be ready");
+    await until("the daemon to be ready", async () => daemon.phase() === "ready", { timeoutMs: WAIT_TIMEOUT_MS });
     const socketPath = localSocketPath(env.runtimeDir);
 
     const invoke = (name: string, input: unknown) => daemon.catalogue.invoke(name, input, IN_PROCESS);
@@ -304,7 +297,7 @@ export async function startFixture(
         assert.equal(waited.state, "done", `submission ${submissionId} is done`);
         const isIdle = async () =>
             ((await invoke("conversations.get", { conversationId })) as { status: string }).status === "idle";
-        await until(isIdle, `conversation ${conversationId} to be idle`);
+        await until(`conversation ${conversationId} to be idle`, isIdle, { timeoutMs: WAIT_TIMEOUT_MS });
     }
 
     const jobIds = new Map<string, string>();

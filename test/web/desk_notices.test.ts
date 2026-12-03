@@ -31,6 +31,7 @@ import { trackOperations } from "../support/hold_read.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { waitForJobStatus } from "../support/job_status.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(30_000);
 const POLL_MS = 20;
@@ -202,14 +203,6 @@ async function sendToFrontDesk(world: World, content: string): Promise<void> {
     }
 }
 
-async function until(wanted: string, isTrue: () => Promise<boolean>): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await isTrue())) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${wanted}`);
-        await sleep(POLL_MS);
-    }
-}
-
 async function openDesk(page: Page, port: number): Promise<void> {
     await page.goto(pageUrl(port, "/ui/#/desk"));
     await page.waitForSelector("main details.activity");
@@ -371,7 +364,7 @@ describe("the front desk's notices on the Front desk page in chrome", () => {
         await noticeOf(page, `${job.number} blocked`).waitFor({ timeout: WAIT_MS });
         t.assert.equal(readsOfJob, 1);
         releaseRebuild();
-        await until("the rebuild's read of the job", async () => readsOfJob >= 2);
+        await until("the rebuild's read of the job", async () => readsOfJob >= 2, { timeoutMs: WAIT_MS });
         await calls.settled();
 
         t.assert.equal(await noticeOf(page, `${job.number} blocked`).count(), 1);

@@ -18,9 +18,9 @@ import { createFakeModel, type FakeTranscript } from "../support/fake_model.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
 const TEST_TIMEOUT_MS = scaled(60_000);
 const STEER_THE_DESK = "steer the desk";
 const STEER_THE_PADDED_DESK = "steer the desk padded with a zero";
@@ -28,16 +28,6 @@ const quietLogger = createLogger({ stream: { write: () => true } });
 const inProcess: Caller = { actor: { kind: "team_member" } };
 const commandLine: Caller = { actor: { kind: "team_member", wayIn: "command line" } };
 const webInterface: Caller = { actor: { kind: "team_member", wayIn: "web interface" } };
-
-const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-
-async function until(condition: () => Promise<boolean> | boolean, what: string): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await condition())) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-        await sleep(POLL_MS);
-    }
-}
 
 async function start() {
     const env = await createHermeticEnv();
@@ -83,7 +73,7 @@ async function start() {
             return runtime.models;
         },
     });
-    await until(() => daemon.phase() === "ready", "the daemon to be ready");
+    await until("the daemon to be ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_MS });
     const invoke = (name: string, input: unknown, caller: Caller = commandLine) =>
         daemon.catalogue.invoke(name, input, caller);
     deskId = ((await invoke("desk.get", {})) as { conversationId: string }).conversationId;
@@ -147,8 +137,9 @@ describe("input to the front desk", { timeout: TEST_TIMEOUT_MS }, () => {
         // The run goes on when the lead answers after the tool result and its run ends.
         const lead = () => fixture.entriesOf(job.leadConversation);
         await until(
-            async () => (await lead()).at(-1)?.kind === "pi.assistant" && (await lead()).length > 5,
             "the lead's final answer",
+            async () => (await lead()).at(-1)?.kind === "pi.assistant" && (await lead()).length > 5,
+            { timeoutMs: WAIT_MS },
         );
         const kinds = (await lead()).map((entry) => entry.kind);
         assert.deepEqual(kinds.slice(-3), ["pi.assistant", "pi.tool-result", "pi.assistant"]);
@@ -190,8 +181,9 @@ describe("input to the front desk", { timeout: TEST_TIMEOUT_MS }, () => {
 
         const lead = () => fixture.entriesOf(job.leadConversation);
         await until(
-            async () => (await lead()).at(-1)?.kind === "pi.assistant" && (await lead()).length > 5,
             "the lead's final answer",
+            async () => (await lead()).at(-1)?.kind === "pi.assistant" && (await lead()).length > 5,
+            { timeoutMs: WAIT_MS },
         );
         const result = (await lead()).find((entry) => entry.kind === "pi.tool-result");
         assert.ok(result, "the lead has a tool result");

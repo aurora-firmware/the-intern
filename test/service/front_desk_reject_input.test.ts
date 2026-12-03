@@ -19,10 +19,10 @@ import { createFakeModel, type FakeTranscript } from "../support/fake_model.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 import { withoutTime } from "../support/without_time.ts";
 
 const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
 const TEST_TIMEOUT_MS = scaled(60_000);
 const MAKE_A_JOB = "make a job";
 const HOLD_THE_RUN = "hold the run";
@@ -30,16 +30,6 @@ const HOLD_MS = 60_000;
 const quietLogger = createLogger({ stream: { write: () => true } });
 const commandLine: Caller = { actor: { kind: "team_member", wayIn: "command line" } };
 const webInterface: Caller = { actor: { kind: "team_member", wayIn: "web interface" } };
-
-const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-
-async function until(condition: () => Promise<boolean> | boolean, what: string): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await condition())) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-        await sleep(POLL_MS);
-    }
-}
 
 const lastUserText = (transcript: FakeTranscript) => transcript.findLast((entry) => entry.role === "user")?.text ?? "";
 
@@ -87,7 +77,7 @@ async function start() {
             return runtime.models;
         },
     });
-    await until(() => daemon.phase() === "ready", "the daemon to be ready");
+    await until("the daemon to be ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_MS });
     const invoke = (name: string, input: unknown, caller: Caller = commandLine) =>
         daemon.catalogue.invoke(name, input, caller);
     const deskId = ((await invoke("desk.get", {})) as { conversationId: string }).conversationId;
@@ -147,10 +137,11 @@ describe("a reject input to the front desk", { timeout: TEST_TIMEOUT_MS }, () =>
         const fixture = await start();
         await fixture.send(commandLine, HOLD_THE_RUN, "hold", "followUp");
         await until(
+            "the desk to run",
             async () =>
                 ((await fixture.invoke("conversations.get", { conversationId: fixture.deskId })) as { status: string })
                     .status === "running",
-            "the desk to run",
+            { timeoutMs: WAIT_MS },
         );
         const entriesBefore = (await fixture.entriesOf()).length;
 
@@ -160,10 +151,11 @@ describe("a reject input to the front desk", { timeout: TEST_TIMEOUT_MS }, () =>
         );
         await fixture.invoke("conversations.abort", { conversationId: fixture.deskId });
         await until(
+            "the desk to stop",
             async () =>
                 ((await fixture.invoke("conversations.get", { conversationId: fixture.deskId })) as { status: string })
                     .status !== "running",
-            "the desk to stop",
+            { timeoutMs: WAIT_MS },
         );
 
         const entries = await fixture.entriesOf();

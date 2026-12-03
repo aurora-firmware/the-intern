@@ -26,9 +26,9 @@ import { deferCleanup } from "../support/cleanup.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
 const TEST_TIMEOUT_MS = scaled(60_000);
 const HANG_PROMPT = "hang until aborted";
 const NOT_A_JOB = /not a job conversation/;
@@ -37,16 +37,6 @@ const commandLine: Caller = { actor: { kind: "team_member", wayIn: "command line
 const email: Caller = { actor: { kind: "team_member", wayIn: "email" } };
 
 type CreatedJob = { id: string; number: string; leadConversation: string };
-
-const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-
-async function until(condition: () => Promise<boolean> | boolean, what: string): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await condition())) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-        await sleep(POLL_MS);
-    }
-}
 
 const textOf = (content: unknown): string =>
     typeof content === "string"
@@ -114,7 +104,7 @@ async function start(options: { turnEndRule: boolean }) {
             return runtime.models;
         },
     });
-    await until(() => daemon.phase() === "ready", "the daemon to be ready");
+    await until("the daemon to be ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_MS });
     const ctx = captured as ServiceContext;
     const invoke = (name: string, input: unknown, caller: Caller = commandLine) =>
         daemon.catalogue.invoke(name, input, caller);
@@ -122,7 +112,7 @@ async function start(options: { turnEndRule: boolean }) {
     const isIdle = async (id: string) => (await ctx.host.conversationInfo(id))?.busy === false;
     async function createJob(): Promise<CreatedJob> {
         const job = (await invoke("jobs.create", { text: "do it" }, email)) as CreatedJob;
-        await until(() => isIdle(job.leadConversation), "the lead's first run to end");
+        await until("the lead's first run to end", () => isIdle(job.leadConversation), { timeoutMs: WAIT_MS });
         await startJob({ ctx, options: jobs.options }, job.id);
         return job;
     }
@@ -142,7 +132,9 @@ describe("the front desk is not a job conversation", { timeout: TEST_TIMEOUT_MS 
     it("refuses to abort the conversations of a job named by the front desk's id and aborts nothing", async () => {
         const fixture = await start({ turnEndRule: false });
         await fixture.submitToDesk(HANG_PROMPT, "hang-1");
-        await until(async () => !(await fixture.isIdle(fixture.deskId)), "the front desk's run to begin");
+        await until("the front desk's run to begin", async () => !(await fixture.isIdle(fixture.deskId)), {
+            timeoutMs: WAIT_MS,
+        });
 
         await assert.rejects(
             abortJobConversations(fixture.ctx.host, fixture.deskId),
@@ -192,11 +184,14 @@ describe("the front desk is not a job conversation", { timeout: TEST_TIMEOUT_MS 
         const first = await fixture.createJob();
         const second = await fixture.createJob();
         await fixture.submitToDesk(HANG_PROMPT, "hang-1");
-        await until(async () => !(await fixture.isIdle(fixture.deskId)), "the front desk's run to begin");
+        await until("the front desk's run to begin", async () => !(await fixture.isIdle(fixture.deskId)), {
+            timeoutMs: WAIT_MS,
+        });
         // The run writes its opening entries after it becomes busy; the hanging model call is the steady state.
         await until(
-            async () => (await fixture.deskEntries()).some((entry) => entry.kind === "pi.system"),
             "the front desk's run to reach the model",
+            async () => (await fixture.deskEntries()).some((entry) => entry.kind === "pi.system"),
+            { timeoutMs: WAIT_MS },
         );
         const entriesBefore = JSON.stringify(await fixture.deskEntries());
 
@@ -214,14 +209,14 @@ describe("the front desk is not a job conversation", { timeout: TEST_TIMEOUT_MS 
     it("sends the front desk no reminder at the end of its turn and changes no job", async () => {
         const fixture = await start({ turnEndRule: true });
         const job = (await fixture.invoke("jobs.create", { text: "do it" }, email)) as CreatedJob;
-        await until(() => fixture.isIdle(job.leadConversation), "the lead's first run to end");
+        await until("the lead's first run to end", () => fixture.isIdle(job.leadConversation), { timeoutMs: WAIT_MS });
         const historyBefore = JSON.stringify(await fixture.invoke("jobs.history.list", { job: job.id }));
         const submissionId = await fixture.submitToDesk("hello", "hello-1");
         const waited = (await fixture.invoke("submissions.wait", { submissionId, timeoutMs: WAIT_MS })) as {
             state: string;
         };
         assert.equal(waited.state, "done");
-        await until(() => fixture.isIdle(fixture.deskId), "the front desk to be idle");
+        await until("the front desk to be idle", () => fixture.isIdle(fixture.deskId), { timeoutMs: WAIT_MS });
 
         // The rule acts on the desk's id as it would on a job, and finds nothing to remind. checkTurnEnd resolves once
         // a reminder it sends is submitted, so the request ids below show one at once.

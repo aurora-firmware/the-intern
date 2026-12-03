@@ -17,6 +17,7 @@ import { deferCleanup } from "../support/cleanup.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(20_000);
 const POLL_MS = 10;
@@ -144,14 +145,6 @@ async function start(leadCall?: { tool: string; args: JsonObject }) {
     };
 }
 
-async function waitFor(condition: () => boolean, what: string): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!condition()) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
-}
-
 const refusal = async (action: Promise<unknown>): Promise<{ code: string; message: string }> => {
     try {
         await action;
@@ -206,7 +199,7 @@ describe("a team role whose instruction file is missing or empty", () => {
         await rm(started.instructionFile);
         started.release();
 
-        await waitFor(() => started.toolResults.length > 0, "the error result");
+        await until("the error result", () => started.toolResults.length > 0, { timeoutMs: WAIT_MS });
 
         const [result] = started.toolResults;
         assert.equal(result?.isError, true);
@@ -227,7 +220,7 @@ describe("a team role whose instruction file is missing or empty", () => {
         await rm(started.instructionFile);
         started.release();
 
-        await waitFor(() => started.toolResults.length > 0, "the error result");
+        await until("the error result", () => started.toolResults.length > 0, { timeoutMs: WAIT_MS });
 
         const [result] = started.toolResults;
         assert.equal(result?.isError, true);
@@ -249,13 +242,17 @@ type Started = Awaited<ReturnType<typeof start>>;
 /** Sends `content` to the conversation and returns the system prompt of the request that answers it. */
 async function say(started: Started, conversationId: string, content: string): Promise<string> {
     await started.invoke("conversations.submit", { conversationId, content, requestId: `request-${content}` });
-    await waitFor(() => started.prompts.some((prompt) => prompt.user === content), `the request for "${content}"`);
+    await until(`the request for "${content}"`, () => started.prompts.some((prompt) => prompt.user === content), {
+        timeoutMs: WAIT_MS,
+    });
     return (started.prompts.findLast((prompt) => prompt.user === content) as { system: string }).system;
 }
 
 const startJob = async (started: Started, role: string, text: string): Promise<string> => {
     const job = (await started.invoke("jobs.create", { text, role })) as { leadConversation: string };
-    await waitFor(() => started.prompts.some((prompt) => prompt.user.includes(text)), `the first request of ${role}`);
+    await until(`the first request of ${role}`, () => started.prompts.some((prompt) => prompt.user.includes(text)), {
+        timeoutMs: WAIT_MS,
+    });
     return job.leadConversation;
 };
 

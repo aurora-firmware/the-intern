@@ -8,6 +8,7 @@ import { type DaemonProcess, freeLoopbackPort, startDaemon } from "../support/da
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { holdNextRead, refuseOperations, trackOperations } from "../support/hold_read.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(30_000);
 const POLL_MS = 100;
@@ -61,14 +62,6 @@ async function untilRun(daemon: DaemonProcess, name = ENTRY): Promise<string> {
         const number = await runNumberOf(daemon, name);
         if (number !== undefined) return number;
         if (Date.now() > deadline) throw new Error("the entry started no scheduled run");
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
-}
-
-async function until(describeWait: string, check: () => Promise<boolean>): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await check())) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${describeWait}`);
         await new Promise((resolve) => setTimeout(resolve, POLL_MS));
     }
 }
@@ -318,12 +311,16 @@ describe("the Schedules page in chrome", () => {
         await page.selectOption(`${card} select[name="role"]`, "");
         await page.click(`${card} .schedule-save`);
 
-        await until("the role to be cleared", async () => {
-            const { schedule } = (await daemon.invoke("schedules.get", { name: "seated" })) as {
-                schedule: { role?: string };
-            };
-            return schedule.role === undefined;
-        });
+        await until(
+            "the role to be cleared",
+            async () => {
+                const { schedule } = (await daemon.invoke("schedules.get", { name: "seated" })) as {
+                    schedule: { role?: string };
+                };
+                return schedule.role === undefined;
+            },
+            { timeoutMs: WAIT_MS, pollMs: POLL_MS },
+        );
     });
 });
 

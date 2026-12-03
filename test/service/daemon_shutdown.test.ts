@@ -21,18 +21,14 @@ import { createFakeModel, type FakeReply } from "../support/fake_model.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const TEAM_MEMBER = { actor: { kind: "team_member" } } as const;
 const WAIT_TIMEOUT_MS = scaled(10_000);
-const POLL_INTERVAL_MS = 10;
 // A shorter stop bound than the built-in one, so the test that lets it pass needs no long wait.
 const SHORT_STOP_BOUND_MS = 250;
 
 type FakeModel = ReturnType<typeof createFakeModel>;
-
-function sleep(ms: number): Promise<void> {
-    return new Promise((resolve) => setTimeout(resolve, ms));
-}
 
 /**
  * Whether `promise` has settled by now. A promise settled earlier runs its reaction before the already resolved
@@ -116,14 +112,6 @@ async function createFixture(reply: FakeReply = "ok"): Promise<Fixture> {
     };
 }
 
-async function until(condition: () => boolean | Promise<boolean>, what: string): Promise<void> {
-    const deadline = Date.now() + WAIT_TIMEOUT_MS;
-    while (!(await condition())) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-        await sleep(POLL_INTERVAL_MS);
-    }
-}
-
 async function exists(path: string): Promise<boolean> {
     try {
         await access(path);
@@ -196,7 +184,7 @@ describe("runDaemon shutdown", () => {
         }));
         const capture = capturingComponent();
         const daemon = fixture.start({ components: [...components, capture.component] });
-        await until(() => daemon.phase() === "ready", "the daemon to be ready");
+        await until("the daemon to be ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_TIMEOUT_MS });
         const { host } = capture.context();
 
         const exitStatus = await daemon.stop();
@@ -225,7 +213,7 @@ describe("runDaemon shutdown", () => {
             },
         };
         const daemon = fixture.start({ components: [slow] });
-        await until(() => daemon.phase() === "ready", "the daemon to be ready");
+        await until("the daemon to be ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_TIMEOUT_MS });
 
         const stopping = daemon.stop();
         await hookEntered.promise;
@@ -252,7 +240,7 @@ describe("runDaemon shutdown", () => {
             },
         };
         const daemon = fixture.start({ components: [slow, capture.component] });
-        await until(() => daemon.phase() === "ready", "the daemon to be ready");
+        await until("the daemon to be ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_TIMEOUT_MS });
         const { host } = capture.context();
 
         const first = daemon.stop();
@@ -276,9 +264,9 @@ describe("runDaemon shutdown", () => {
         const first = fixture.start({
             components: [{ name: "wait", extensions: [createWaitExtension(firstRuns)] }, capture.component],
         });
-        await until(() => first.phase() === "ready", "the first daemon to be ready");
+        await until("the first daemon to be ready", () => first.phase() === "ready", { timeoutMs: WAIT_TIMEOUT_MS });
         const conversationId = await startToolCall(first, capture.context(), fixture.modelId);
-        await until(() => firstRuns.count === 1, "the tool call to start");
+        await until("the tool call to start", () => firstRuns.count === 1, { timeoutMs: WAIT_TIMEOUT_MS });
 
         assert.equal(await first.stop(), 0);
 
@@ -287,14 +275,16 @@ describe("runDaemon shutdown", () => {
         const second = fixture.start({
             components: [{ name: "wait", extensions: [createWaitExtension(secondRuns)] }, secondCapture.component],
         });
-        await until(() => second.phase() === "ready", "the second daemon to be ready");
+        await until("the second daemon to be ready", () => second.phase() === "ready", { timeoutMs: WAIT_TIMEOUT_MS });
         const { host } = secondCapture.context();
         const resultText = async (): Promise<string | undefined> => {
             const { entries } = await host.readEntries(conversationId, { limit: 50 });
             const result = entries.find((entry) => entry.kind === "pi.tool-result");
             return result === undefined ? undefined : JSON.stringify(result.data);
         };
-        await until(async () => (await resultText()) !== undefined, "the interrupted result");
+        await until("the interrupted result", async () => (await resultText()) !== undefined, {
+            timeoutMs: WAIT_TIMEOUT_MS,
+        });
 
         const text = await resultText();
         assert.match(text ?? "", /interrupted/);
@@ -319,7 +309,7 @@ describe("runDaemon shutdown", () => {
             timings: { stopBoundMs: SHORT_STOP_BOUND_MS },
             startStopBound: bound.startStopBound,
         });
-        await until(() => daemon.phase() === "ready", "the daemon to be ready");
+        await until("the daemon to be ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_TIMEOUT_MS });
         noteExit(daemon, events);
 
         const exitStatus = await daemon.stop();
@@ -357,7 +347,7 @@ describe("runDaemon storage failure", () => {
             },
             startStopBound: observedStopBound(events).startStopBound,
         });
-        await until(() => daemon.phase() === "ready", "the daemon to be ready");
+        await until("the daemon to be ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_TIMEOUT_MS });
         const { host } = capture.context();
         noteExit(daemon, events);
 
@@ -398,7 +388,7 @@ describe("runDaemon storage failure during a requested stop", () => {
             components: [slow, capture.component],
             openStorage: async (database) => failingOnDemand(await SqliteStorage.open(database), storageSwitch),
         });
-        await until(() => daemon.phase() === "ready", "the daemon to be ready");
+        await until("the daemon to be ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_TIMEOUT_MS });
         const { host } = capture.context();
 
         storageSwitch.isFailing = true;
@@ -437,7 +427,7 @@ describe("runDaemon host closed rejection", () => {
                 swapClosed,
             ],
         });
-        await until(() => daemon.phase() === "ready", "the daemon to be ready");
+        await until("the daemon to be ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_TIMEOUT_MS });
 
         rejection.reject(new Error("harness session broke"));
 

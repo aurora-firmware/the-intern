@@ -7,6 +7,7 @@ import { type DaemonProcess, type FakeScript, startDaemon } from "../support/dae
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { holdNextRead, trackOperations } from "../support/hold_read.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 import { startWebProxy } from "../support/web_proxy.ts";
 
 const sent = (submissionId: string, text: string): SentMessage => ({ submissionId, text });
@@ -65,14 +66,6 @@ async function startDesk(script: FakeScript): Promise<{ daemon: DaemonProcess; p
 
 const waitFor = (page: Page, condition: string, argument?: unknown) =>
     page.waitForFunction(condition, argument, { timeout: WAIT_MS, polling: POLL_MS });
-
-async function until(describeWait: string, check: () => Promise<boolean>): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await check())) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${describeWait}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
-}
 
 const answers = (page: Page) => page.locator("main .activity-assistant").allTextContents();
 
@@ -143,7 +136,10 @@ describe("the Front desk page in chrome", () => {
 
         await sendMessage(page, "create job paint the fence");
 
-        await until("the job to be made", async () => (await jobsOf(daemon)).length > 0);
+        await until("the job to be made", async () => (await jobsOf(daemon)).length > 0, {
+            timeoutMs: WAIT_MS,
+            pollMs: POLL_MS,
+        });
         await waitForAnswer(page, "echo: create job paint the fence");
         const [job] = await jobsOf(daemon);
         t.assert.match(job?.number ?? "", /^W-\d+$/);
@@ -201,7 +197,10 @@ describe("the Front desk page in chrome", () => {
         proxy.forceFeedEnd("lagging");
 
         await waitForAnswer(page, "echo: missed");
-        await until("the desk to be read again", async () => deskReads() > before);
+        await until("the desk to be read again", async () => deskReads() > before, {
+            timeoutMs: WAIT_MS,
+            pollMs: POLL_MS,
+        });
     });
 
     it("keeps showing the desk when an older read is refused after a newer one succeeded", {

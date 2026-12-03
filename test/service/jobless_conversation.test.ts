@@ -22,9 +22,9 @@ import { deferCleanup } from "../support/cleanup.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
 const quietLogger = createLogger({ stream: { write: () => true } });
 const webCaller: Caller = { actor: { kind: "team_member", wayIn: "web interface" } };
 
@@ -40,14 +40,6 @@ type Rig = {
     hold(): { release(): void };
     boot(): Promise<Booted>;
 };
-
-async function waitFor(check: () => Promise<boolean> | boolean, what: string): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await check())) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
-}
 
 const abortion = (signal: AbortSignal | undefined): Promise<void> =>
     new Promise((resolve) => signal?.addEventListener("abort", () => resolve(), { once: true }));
@@ -120,7 +112,7 @@ async function createRig(): Promise<Rig> {
                     return runtime.models;
                 },
             });
-            await waitFor(() => daemon.phase() === "ready", "the daemon to become ready");
+            await until("the daemon to become ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_MS });
             return {
                 daemon,
                 ctx: captured as ServiceContext,
@@ -178,16 +170,17 @@ describe("a conversation with no job", () => {
         const hold = rig.hold();
         await send(booted.ctx, jobless, "hello");
         await send(booted.ctx, job.leadConversation, "more");
-        await waitFor(
-            async () => (await isBusy(booted.ctx, jobless)) && (await isBusy(booted.ctx, job.leadConversation)),
+        await until(
             "both to be busy",
+            async () => (await isBusy(booted.ctx, jobless)) && (await isBusy(booted.ctx, job.leadConversation)),
+            { timeoutMs: WAIT_MS },
         );
 
         const aborted = await abortJobConversations(booted.ctx.host, job.id);
 
         assert.ok(aborted.includes(job.leadConversation));
         assert.ok(!aborted.includes(jobless));
-        await waitFor(() => isIdle(booted.ctx, job.leadConversation), "the job's lead to stop");
+        await until("the job's lead to stop", () => isIdle(booted.ctx, job.leadConversation), { timeoutMs: WAIT_MS });
         assert.equal(await isBusy(booted.ctx, jobless), true);
         assert.equal((await readConversationMeta(booted.ctx.host, jobless))?.aborted, false);
         hold.release();
@@ -198,15 +191,16 @@ describe("a conversation with no job", () => {
         const jobless = await seatJobless(booted, "front-desk");
 
         await send(booted.ctx, jobless, "hello");
-        await waitFor(() => isIdle(booted.ctx, jobless), "the turn to end");
+        await until("the turn to end", () => isIdle(booted.ctx, jobless), { timeoutMs: WAIT_MS });
         // The rule checks the ends of turns one at a time, in order. A job with no definition of done whose lead's turn
         // ends after this one is blocked by the rule only once the rule has checked this turn.
         const probe = (await booted.daemon.catalogue.invoke("jobs.create", { text: "do it" }, webCaller)) as {
             id: string;
         };
-        await waitFor(
-            async () => (await booted.ctx.jobStore.getJob(probe.id)).status === "blocked",
+        await until(
             "the rule to block the probe job",
+            async () => (await booted.ctx.jobStore.getJob(probe.id)).status === "blocked",
+            { timeoutMs: WAIT_MS },
         );
 
         const { entries } = await booted.ctx.host.readEntries(jobless, { limit: 1000 });

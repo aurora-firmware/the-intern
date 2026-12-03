@@ -8,7 +8,6 @@
 import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
 import { registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import type { RunningDaemon } from "../../src/daemon/daemon.ts";
 import type { Caller } from "../../src/service/operations.ts";
@@ -17,11 +16,12 @@ import { deferCleanup } from "./cleanup.ts";
 import { type FakeMailServer, startFakeMailServer } from "./fake_mail_server.ts";
 import { FAKE_OAUTH_CLIENT_SECRET, type FakeOAuthProvider, startFakeOAuthProvider } from "./fake_oauth_provider.ts";
 import { createHermeticEnv, type HermeticEnv } from "./hermetic_env.ts";
-import { scriptedModel, startDaemon, until, writeConfig } from "./mail_secrets_daemon.ts";
+import { scriptedModel, startDaemon, writeConfig } from "./mail_secrets_daemon.ts";
 import { createTestClock, type TestClock } from "./schedule_rig.ts";
+import { scaled } from "./time_scale.ts";
+import { until } from "./wait.ts";
 
-export { until };
-
+const WAIT_MS = scaled(30_000);
 const POLL_MS = 20;
 const CLOCK_START = Date.parse("2026-03-02T09:00:00.000Z");
 const RETRY_STEP_MS = 31 * 60 * 1000;
@@ -164,6 +164,7 @@ export async function startWorld(): Promise<World> {
             const token = await until(
                 "the access token to be stored",
                 async () => (await storedSecret(name)).accessToken,
+                { timeoutMs: WAIT_MS },
             );
             oauthServer.acceptToken(OAUTH_ADDRESS, token);
         },
@@ -194,9 +195,9 @@ export async function createAccounts(world: World): Promise<void> {
         `${FAKE_OAUTH_CLIENT_SECRET}\n`,
     );
     assert.equal(google.status, 0, google.stderr);
-    await until("the password account to be ready", async () =>
-        (await world.statusOf("intern")) === "ready" ? true : undefined,
-    );
+    await until("the password account to be ready", async () => (await world.statusOf("intern")) === "ready", {
+        timeoutMs: WAIT_MS,
+    });
 }
 
 /** `bob mail signin` with the provider answering the loopback address; the login check retries on the test clock. */
@@ -213,16 +214,21 @@ export async function signInGoogle(world: World): Promise<void> {
         isDone = true;
     });
     let moment = world.clock.now().getTime();
-    while (!isDone) {
-        if ((await world.storedSecret("gmail")).accessToken !== undefined) {
-            await world.acceptStoredToken("gmail");
-            if ((await world.statusOf("gmail")) === "failing") {
-                moment += RETRY_STEP_MS;
-                world.clock.set(new Date(moment));
+    await until(
+        "the sign-in to finish",
+        async () => {
+            if (isDone) return true;
+            if ((await world.storedSecret("gmail")).accessToken !== undefined) {
+                await world.acceptStoredToken("gmail");
+                if ((await world.statusOf("gmail")) === "failing") {
+                    moment += RETRY_STEP_MS;
+                    world.clock.set(new Date(moment));
+                }
             }
-        }
-        await sleep(POLL_MS);
-    }
+            return false;
+        },
+        { timeoutMs: WAIT_MS, pollMs: POLL_MS },
+    );
     const status = await exited;
     world.outputs.push({ status, stdout: child.stdout(), stderr: child.stderr() });
     assert.equal(status, 0, child.stderr());
@@ -230,8 +236,12 @@ export async function signInGoogle(world: World): Promise<void> {
 
 /** The first job whose request text holds the key and whose status is the given one. */
 export function jobWith(world: World, key: string, status: string): Promise<JobView> {
-    return until(`the job "${key}" to be ${status}`, async () => {
-        const { jobs } = (await world.invoke("jobs.list", {})) as { jobs: JobView[] };
-        return jobs.find((job) => job.request.text.includes(key) && job.status === status);
-    });
+    return until(
+        `the job "${key}" to be ${status}`,
+        async () => {
+            const { jobs } = (await world.invoke("jobs.list", {})) as { jobs: JobView[] };
+            return jobs.find((job) => job.request.text.includes(key) && job.status === status);
+        },
+        { timeoutMs: WAIT_MS },
+    );
 }

@@ -7,7 +7,9 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { deskSteeringTools } from "../../src/desk/desk_steering_tools.ts";
 import { readConversationMeta } from "../../src/host/seating.ts";
-import { call, invokeAndWait, setDefinitionOfDone, start, waitFor } from "../support/turn_end_fixture.ts";
+import { scaled } from "../support/time_scale.ts";
+import { call, invokeAndWait, setDefinitionOfDone, start } from "../support/turn_end_fixture.ts";
+import { until } from "../support/wait.ts";
 
 const REASON = "which build is failing?";
 const ANSWER = "the nightly build on ci-2";
@@ -18,8 +20,12 @@ type Started = Awaited<ReturnType<typeof start>>;
 async function startBlocked() {
     const started = await start({ "block me": [call("block_job", { reason: REASON })] }, { turnEndRule: false });
     const job = await started.createJob("block me");
-    await waitFor(async () => (await started.status(job.id)) === "blocked", "the job to be Blocked");
-    await waitFor(async () => (await listingOf(started, job.leadConversation)).status === "parked", "the lead to park");
+    await until("the job to be Blocked", async () => (await started.status(job.id)) === "blocked", {
+        timeoutMs: scaled(20_000),
+    });
+    await until("the lead to park", async () => (await listingOf(started, job.leadConversation)).status === "parked", {
+        timeoutMs: scaled(20_000),
+    });
     return { started, job };
 }
 
@@ -78,8 +84,12 @@ describe("an abort that names the lead of a Blocked job", () => {
             busyMode: "followUp",
         });
 
-        await waitFor(async () => (await started.status(job.id)) === "in_progress", "the job to resume");
-        await waitFor(() => started.isIdle(job.leadConversation), "the lead to finish its run");
+        await until("the job to resume", async () => (await started.status(job.id)) === "in_progress", {
+            timeoutMs: scaled(20_000),
+        });
+        await until("the lead to finish its run", () => started.isIdle(job.leadConversation), {
+            timeoutMs: scaled(20_000),
+        });
         assert.notEqual((await listingOf(started, job.leadConversation)).status, "parked");
         const users = started.userMessages["block me"] ?? [];
         assert.ok(
@@ -96,9 +106,10 @@ describe("an abort that clears the park", () => {
             "held worker": [{ hold: new Promise(() => undefined) }],
         });
         const job = await started.createJob("invoking lead");
-        await waitFor(
-            async () => (await listingOf(started, job.leadConversation)).status === "parked",
+        await until(
             "the lead to park for reports",
+            async () => (await listingOf(started, job.leadConversation)).status === "parked",
+            { timeoutMs: scaled(20_000) },
         );
 
         await started.invoke("conversations.abort", { conversationId: job.leadConversation });

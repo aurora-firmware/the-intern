@@ -22,10 +22,10 @@ import { startFakeMailServer } from "../support/fake_mail_server.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const TEST_TIMEOUT_MS = scaled(60_000);
 const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
 const OWNED = "bob@example.test";
 const PASSWORD = "pw";
 const ANA = "ana@example.com";
@@ -38,16 +38,6 @@ type Step = { calls: { name: string; arguments: Record<string, unknown> }[] } | 
 type JobView = { id: string; status: string };
 
 const calls = (...named: { name: string; arguments: Record<string, unknown> }[]): Step => ({ calls: named });
-
-async function until<T>(what: string, attempt: () => Promise<T | undefined> | T | undefined): Promise<T> {
-    const deadline = Date.now() + WAIT_MS;
-    for (;;) {
-        const found = await attempt();
-        if (found !== undefined) return found;
-        assert.ok(Date.now() < deadline, `timed out waiting for ${what}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
-}
 
 const textOf = (content: unknown): string =>
     typeof content === "string"
@@ -131,7 +121,9 @@ async function start(scriptsFor: (root: string) => Record<string, Step[]>) {
             return runtime.models;
         },
     });
-    await until("intake to watch the inbox", () => (log.join("").includes("mail intake watching") ? true : undefined));
+    await until("intake to watch the inbox", () => (log.join("").includes("mail intake watching") ? true : undefined), {
+        timeoutMs: WAIT_MS,
+    });
     const invoke = (op: string, input: unknown) => daemon.catalogue.invoke(op, input, webCaller);
     return { env, server, ctx: captured as ServiceContext, invoke };
 }
@@ -142,10 +134,14 @@ const rawMail = (subject: string): string =>
     `From: ${ANA}\r\nTo: ${OWNED}\r\nSubject: ${subject}\r\nMessage-ID: <${subject.replaceAll(" ", "-")}@example.test>\r\n\r\nplease look\r\n`;
 
 const jobOf = async (world: World, status: string): Promise<JobView> =>
-    until(`a ${status} job`, async () => {
-        const { jobs } = (await world.invoke("jobs.list", {})) as { jobs: JobView[] };
-        return jobs.find((job) => job.status === status);
-    });
+    until(
+        `a ${status} job`,
+        async () => {
+            const { jobs } = (await world.invoke("jobs.list", {})) as { jobs: JobView[] };
+            return jobs.find((job) => job.status === status);
+        },
+        { timeoutMs: WAIT_MS },
+    );
 
 describe("the result reply with the answer's files", { timeout: TEST_TIMEOUT_MS }, () => {
     it("sends one email in the thread with the answer and the kept copy of the file, though the file is gone (AC-015.1, AC-015.2)", async () => {
@@ -173,15 +169,21 @@ describe("the result reply with the answer's files", { timeout: TEST_TIMEOUT_MS 
         const job = await jobOf(world, "in_progress");
         world.server.pause();
         release();
-        await until("the job to be Done", async () => {
-            const shown = (await world.invoke("jobs.get", { job: job.id })) as JobView;
-            return shown.status === "done" ? shown : undefined;
-        });
+        await until(
+            "the job to be Done",
+            async () => {
+                const shown = (await world.invoke("jobs.get", { job: job.id })) as JobView;
+                return shown.status === "done" ? shown : undefined;
+            },
+            { timeoutMs: WAIT_MS },
+        );
         await rm(reportPath(world.env.root));
         world.server.resume();
 
-        const [mail] = await until("the reply to be received", () =>
-            world.server.received().length > 0 ? world.server.received() : undefined,
+        const [mail] = await until(
+            "the reply to be received",
+            () => (world.server.received().length > 0 ? world.server.received() : undefined),
+            { timeoutMs: WAIT_MS },
         );
         assert.ok(mail !== undefined);
         await new Promise((resolve) => setTimeout(resolve, scaled(300)));

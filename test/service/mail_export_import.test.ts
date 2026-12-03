@@ -16,10 +16,10 @@ import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { type MailRig, startMailRig } from "../support/mail_rig.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const TEST_TIMEOUT_MS = scaled(90_000);
 const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
 const ADDRESS = "bob@example.test";
 const SENDER = "ann@example.test";
 const PASSWORD = "s3cret";
@@ -33,16 +33,6 @@ type JobDetail = {
     leadConversation?: string;
     email?: { message: { path: string; attachments: Attachment[] } | null };
 };
-
-async function until<T>(what: string, attempt: () => Promise<T | undefined> | T | undefined): Promise<T> {
-    const deadline = Date.now() + WAIT_MS;
-    for (;;) {
-        const found = await attempt();
-        if (found !== undefined) return found;
-        assert.ok(Date.now() < deadline, `timed out waiting for ${what}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
-}
 
 async function newEnv(): Promise<HermeticEnv> {
     const env = await createHermeticEnv();
@@ -58,8 +48,10 @@ async function stopDaemon(daemon: DaemonProcess): Promise<void> {
 async function startSource(): Promise<MailRig> {
     const rig = await startMailRig({ accounts: [{ name: "work", address: ADDRESS, password: PASSWORD }] });
     await rig.waitForStatus("work", "ready");
-    await until("intake to watch the inbox", () =>
-        rig.process().stderr().includes("mail intake watching") ? true : undefined,
+    await until(
+        "intake to watch the inbox",
+        () => (rig.process().stderr().includes("mail intake watching") ? true : undefined),
+        { timeoutMs: WAIT_MS },
     );
     const secrets = join(rig.env.stateDir, "secrets", "mail");
     await mkdir(secrets, { recursive: true, mode: OWNER_ONLY_DIR_MODE });

@@ -7,6 +7,7 @@ import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import { TEST_CA_FILE } from "../support/fake_mail_server.ts";
 import { type MailRig, startMailRig } from "../support/mail_rig.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(30_000);
 const POLL_MS = 100;
@@ -44,18 +45,14 @@ const listAccounts = async (daemon: DaemonProcess) =>
     ((await daemon.invoke("mail.accounts.list", {})) as Listed).accounts;
 
 async function waitForReady(daemon: DaemonProcess): Promise<void> {
-    await until("the account to be ready", async () => {
-        const account = (await listAccounts(daemon)).find((candidate) => candidate.name === GOOD.name);
-        return account?.status === "ready";
-    });
-}
-
-async function until(describeWait: string, check: () => Promise<boolean>): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await check())) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${describeWait}`);
-        await sleep(POLL_MS);
-    }
+    await until(
+        "the account to be ready",
+        async () => {
+            const account = (await listAccounts(daemon)).find((candidate) => candidate.name === GOOD.name);
+            return account?.status === "ready";
+        },
+        { timeoutMs: WAIT_MS, pollMs: POLL_MS },
+    );
 }
 
 const waitForText = (page: Page, selector: string, expected: string) =>
@@ -78,10 +75,14 @@ describe("the Mail page in chrome", () => {
         const { daemon, port } = await startServer();
         await daemon.invoke("mail.notices.set", { to: NOTICE_TO, from: GOOD.name });
         await waitForReady(daemon);
-        await until("the broken account to fail", async () => {
-            const broken = (await listAccounts(daemon)).find((account) => account.name === BROKEN.name);
-            return broken?.lastError !== undefined;
-        });
+        await until(
+            "the broken account to fail",
+            async () => {
+                const broken = (await listAccounts(daemon)).find((account) => account.name === BROKEN.name);
+                return broken?.lastError !== undefined;
+            },
+            { timeoutMs: WAIT_MS, pollMs: POLL_MS },
+        );
         const browser = await launchBrowser(t, "chrome");
         if (browser === undefined) return;
         const page = await browser.newPage();
@@ -118,10 +119,14 @@ describe("the Mail page in chrome", () => {
 
         await daemon.invoke("mail.accounts.change", { name: GOOD.name, password: "not-the-password" });
         let now = "ready";
-        await until("the account to leave ready", async () => {
-            now = (await listAccounts(daemon)).find((account) => account.name === GOOD.name)?.status ?? now;
-            return now !== "ready";
-        });
+        await until(
+            "the account to leave ready",
+            async () => {
+                now = (await listAccounts(daemon)).find((account) => account.name === GOOD.name)?.status ?? now;
+                return now !== "ready";
+            },
+            { timeoutMs: WAIT_MS, pollMs: POLL_MS },
+        );
 
         await waitForText(page, `${card(GOOD.name)} .mail-status`, now);
         assert.equal(await isMarked(page), true);

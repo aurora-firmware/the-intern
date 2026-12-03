@@ -16,6 +16,7 @@ import { deferCleanup } from "../support/cleanup.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(20_000);
 const POLL_MS = 10;
@@ -153,14 +154,6 @@ async function start(options: StartOptions) {
 
 const diveArguments = { agents: [invokedAgent("dive deeper")], mode: "steerable" } as const;
 
-async function waitFor(condition: () => Promise<boolean> | boolean, what: string): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await condition())) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
-}
-
 const conversationIds = async (ctx: ServiceContext) => (await ctx.host.listConversations()).map((info) => info.id);
 
 describe("the invoke tool", () => {
@@ -173,7 +166,7 @@ describe("the invoke tool", () => {
         const { conversationId, jobId } = await started.createJob("lead work");
 
         // Both invoked agents' requests are in flight at once, each held on a worker thread of its own.
-        await waitFor(() => started.arrivals() === 2, "both invoked agents to start");
+        await until("both invoked agents to start", () => started.arrivals() === 2, { timeoutMs: WAIT_MS });
         assert.ok((await started.status()).workerThreads.inUse >= 2, "each invoked agent holds a worker thread");
         assert.equal((await conversationIds(started.ctx)).length, 3);
         const invokedIds = (await conversationIds(started.ctx)).filter((id) => id !== conversationId);
@@ -184,7 +177,9 @@ describe("the invoke tool", () => {
             assert.equal(meta?.depth, 1);
         }
         started.release();
-        await waitFor(async () => (await started.status()).workerThreads.inUse === 0, "every run to finish");
+        await until("every run to finish", async () => (await started.status()).workerThreads.inUse === 0, {
+            timeoutMs: WAIT_MS,
+        });
     });
 
     it("returns the invoked conversation ids and continues the invoking run when steerable", async () => {
@@ -193,7 +188,9 @@ describe("the invoke tool", () => {
         });
 
         const { conversationId } = await started.createJob("lead work");
-        await waitFor(() => started.leadRequests.length >= 2, "the lead's request after the tool result");
+        await until("the lead's request after the tool result", () => started.leadRequests.length >= 2, {
+            timeoutMs: WAIT_MS,
+        });
 
         const invokedIds = (await conversationIds(started.ctx)).filter((id) => id !== conversationId);
         assert.equal(invokedIds.length, 2);
@@ -213,14 +210,16 @@ describe("the invoke tool", () => {
 
         // With one worker thread, the invoked agent can only run once the parked lead has freed it. It is held, so its
         // report has not yet continued the lead.
-        await waitFor(() => started.arrivals() === 1, "the invoked agent to start");
+        await until("the invoked agent to start", () => started.arrivals() === 1, { timeoutMs: WAIT_MS });
         assert.deepEqual((await readConversationMeta(started.ctx.host, conversationId))?.parked, {
             waitingFor: "reports",
             continueOn: "each",
         });
         assert.equal(started.leadRequests.length, 1, "the parked run asked for no further model turn");
         started.release();
-        await waitFor(async () => (await started.status()).workerThreads.inUse === 0, "every run to finish");
+        await until("every run to finish", async () => (await started.status()).workerThreads.inUse === 0, {
+            timeoutMs: WAIT_MS,
+        });
     });
 
     it("refuses an invocation past the depth cap with an error naming the cap and continues the run", async () => {
@@ -228,10 +227,14 @@ describe("the invoke tool", () => {
 
         await started.createJob("lead work");
 
-        await waitFor(() => started.toolResults.some((text) => text.includes("cap")), "the cap error");
+        await until("the cap error", () => started.toolResults.some((text) => text.includes("cap")), {
+            timeoutMs: WAIT_MS,
+        });
         const refusal = started.toolResults.find((text) => text.includes("cap")) as string;
         assert.ok(refusal.includes(String(INVOCATION_DEPTH_CAP)), refusal);
-        await waitFor(async () => (await started.status()).workerThreads.inUse === 0, "every run to finish");
+        await until("every run to finish", async () => (await started.status()).workerThreads.inUse === 0, {
+            timeoutMs: WAIT_MS,
+        });
         assert.equal((await conversationIds(started.ctx)).length, INVOCATION_DEPTH_CAP + 1);
     });
 
@@ -242,7 +245,7 @@ describe("the invoke tool", () => {
 
         const { conversationId } = await started.createJob("lead work");
 
-        await waitFor(() => started.leadRequests.length >= 2, "the lead to continue");
+        await until("the lead to continue", () => started.leadRequests.length >= 2, { timeoutMs: WAIT_MS });
         assert.match(started.toolResults.join("\n"), /nobody/);
         assert.match(started.toolResults.join("\n"), /The roles are: .*\bbob\b.*\bgp\b/);
         assert.deepEqual(await conversationIds(started.ctx), [conversationId]);
@@ -258,7 +261,7 @@ describe("the invoke tool", () => {
 
         const { conversationId } = await started.createJob("lead work");
 
-        await waitFor(() => started.leadRequests.length >= 2, "the lead to continue");
+        await until("the lead to continue", () => started.leadRequests.length >= 2, { timeoutMs: WAIT_MS });
         assert.equal(started.toolResults.filter((text) => /only tool call/.test(text)).length, 2);
         assert.deepEqual(await conversationIds(started.ctx), [conversationId]);
         assert.equal((await readConversationMeta(started.ctx.host, conversationId))?.parked, null);
@@ -273,7 +276,7 @@ describe("the invoke tool", () => {
 
             const { conversationId } = await started.createJob("lead work");
 
-            await waitFor(() => started.leadRequests.length >= 2, "the lead to continue");
+            await until("the lead to continue", () => started.leadRequests.length >= 2, { timeoutMs: WAIT_MS });
             assert.equal(started.toolResults.filter((text) => /only tool call/.test(text)).length, 1);
             assert.deepEqual(await conversationIds(started.ctx), [conversationId]);
             assert.equal((await readConversationMeta(started.ctx.host, conversationId))?.parked, null);

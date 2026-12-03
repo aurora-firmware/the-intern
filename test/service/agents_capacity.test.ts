@@ -22,6 +22,7 @@ import { deferCleanup } from "../support/cleanup.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(20_000);
 const POLL_MS = 10;
@@ -127,14 +128,6 @@ async function start(script: Script) {
     };
 }
 
-async function waitFor(condition: () => Promise<boolean> | boolean, what: string): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await condition())) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
-}
-
 function gate() {
     let release = (): void => {};
     const opened = new Promise<void>((resolve) => {
@@ -166,7 +159,9 @@ describe("agent runs against the worker-thread cap", () => {
 
         const leadId = await started.createLead("lead work");
 
-        await waitFor(() => started.callsOf("lead work").length === 2, "the parked lead to continue");
+        await until("the parked lead to continue", () => started.callsOf("lead work").length === 2, {
+            timeoutMs: WAIT_MS,
+        });
         assert.deepEqual(started.order(), ["lead work", "invoked work", "lead work"]);
         assert.ok(
             usersOf((started.callsOf("lead work")[1] as ModelCall).messages).includes("the invoked report"),
@@ -182,15 +177,20 @@ describe("agent runs against the worker-thread cap", () => {
             return undefined;
         });
         const firstId = await started.createLead("first work");
-        await waitFor(() => started.callsOf("first work").length === 1, "the first run to hold the worker thread");
+        await until("the first run to hold the worker thread", () => started.callsOf("first work").length === 1, {
+            timeoutMs: WAIT_MS,
+        });
         const secondId = await started.createLead("second work");
-        await waitFor(
-            async () => (await started.workerThreads()).waiting.some((waiter) => waiter.conversationId === secondId),
+        await until(
             "the second run to enter the queue before the third is created",
+            async () => (await started.workerThreads()).waiting.some((waiter) => waiter.conversationId === secondId),
+            { timeoutMs: WAIT_MS },
         );
         const thirdId = await started.createLead("third work");
 
-        await waitFor(async () => (await started.workerThreads()).waiting.length === 2, "two runs to wait");
+        await until("two runs to wait", async () => (await started.workerThreads()).waiting.length === 2, {
+            timeoutMs: WAIT_MS,
+        });
         assert.deepEqual((await started.workerThreads()).waiting, [
             { conversationId: secondId, position: 1 },
             { conversationId: thirdId, position: 2 },
@@ -202,9 +202,11 @@ describe("agent runs against the worker-thread cap", () => {
 
         holder.release();
 
-        await waitFor(() => started.order().length === 3, "both waiting runs to start");
+        await until("both waiting runs to start", () => started.order().length === 3, { timeoutMs: WAIT_MS });
         assert.deepEqual(started.order(), ["first work", "second work", "third work"]);
-        await waitFor(async () => (await started.workerThreads()).inUse === 0, "every run to finish");
+        await until("every run to finish", async () => (await started.workerThreads()).inUse === 0, {
+            timeoutMs: WAIT_MS,
+        });
     });
 });
 
@@ -218,21 +220,24 @@ describe("a job's lead conversation parked for an answer", () => {
             return undefined;
         });
         const leadId = await started.createLead("lead work");
-        await waitFor(
-            async () => started.callsOf("lead work").length === 1 && (await started.workerThreads()).inUse === 0,
+        await until(
             "the lead run to end",
+            async () => started.callsOf("lead work").length === 1 && (await started.workerThreads()).inUse === 0,
+            { timeoutMs: WAIT_MS },
         );
 
         await parkConversation(started.ctx.host, leadId, parkedForAnswer);
 
         assert.equal((await started.workerThreads()).inUse, 0, "the parked lead holds no worker thread");
         const otherId = await started.createLead("other work");
-        await waitFor(() => started.callsOf("other work").length === 1, "the other run to start");
+        await until("the other run to start", () => started.callsOf("other work").length === 1, { timeoutMs: WAIT_MS });
         assert.equal((await started.workerThreads()).inUse, 1);
         assert.equal(await started.statusOf(otherId), "running");
         assert.equal(await started.statusOf(leadId), "parked");
         holder.release();
-        await waitFor(async () => (await started.workerThreads()).inUse === 0, "the other run to finish");
+        await until("the other run to finish", async () => (await started.workerThreads()).inUse === 0, {
+            timeoutMs: WAIT_MS,
+        });
     });
 
     it("continues once a worker thread is free when the answer arrives through continueParked", async () => {
@@ -242,27 +247,33 @@ describe("a job's lead conversation parked for an answer", () => {
             return undefined;
         });
         const leadId = await started.createLead("lead work");
-        await waitFor(
-            async () => started.callsOf("lead work").length === 1 && (await started.workerThreads()).inUse === 0,
+        await until(
             "the lead run to end",
+            async () => started.callsOf("lead work").length === 1 && (await started.workerThreads()).inUse === 0,
+            { timeoutMs: WAIT_MS },
         );
         await parkConversation(started.ctx.host, leadId, parkedForAnswer);
         await started.createLead("other work");
-        await waitFor(() => started.callsOf("other work").length === 1, "the other run to hold the worker thread");
+        await until("the other run to hold the worker thread", () => started.callsOf("other work").length === 1, {
+            timeoutMs: WAIT_MS,
+        });
 
         await continueParked(started.ctx.host, leadId, { content: "the answer", requestId: "answer-1" });
 
         assert.equal((await readConversationMeta(started.ctx.host, leadId))?.parked, null);
-        await waitFor(
-            async () => (await started.statusOf(leadId)) === WAITING_STATUS,
+        await until(
             "the lead to wait for the thread",
+            async () => (await started.statusOf(leadId)) === WAITING_STATUS,
+            { timeoutMs: WAIT_MS },
         );
         assert.equal(started.callsOf("lead work").length, 1, "the lead did not run while the thread was in use");
 
         holder.release();
 
-        await waitFor(() => started.callsOf("lead work").length === 2, "the lead to continue");
+        await until("the lead to continue", () => started.callsOf("lead work").length === 2, { timeoutMs: WAIT_MS });
         assert.ok(usersOf((started.callsOf("lead work")[1] as ModelCall).messages).includes("the answer"));
-        await waitFor(async () => (await started.workerThreads()).inUse === 0, "every run to finish");
+        await until("every run to finish", async () => (await started.workerThreads()).inUse === 0, {
+            timeoutMs: WAIT_MS,
+        });
     });
 });

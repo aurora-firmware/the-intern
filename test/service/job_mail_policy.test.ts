@@ -24,6 +24,7 @@ import { deferCleanup } from "../support/cleanup.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(20_000);
 const POLL_MS = 10;
@@ -37,14 +38,6 @@ type Started = {
     deps: JobActionDeps;
     create(): Promise<CreatedJob>;
 };
-
-async function waitFor(check: () => Promise<boolean>, what: string): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await check())) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
-}
 
 async function start(): Promise<Started> {
     const env = await createHermeticEnv();
@@ -98,7 +91,7 @@ async function start(): Promise<Started> {
         deps: { ctx, options: jobs.options },
         async create() {
             const job = (await daemon.catalogue.invoke("jobs.create", { text: "do it" }, webCaller)) as CreatedJob;
-            await waitFor(() => isIdle(ctx, job.leadConversation), "the lead's first run to end");
+            await until("the lead's first run to end", () => isIdle(ctx, job.leadConversation), { timeoutMs: WAIT_MS });
             await ctx.jobStore.updateFields(job.id, { definitionOfDone: "it is done" }, author);
             return job;
         },
@@ -188,7 +181,9 @@ describe("the mail policy asked by block and complete", () => {
         assert.equal(row?.kind, "question");
         assert.deepEqual(row?.recipients, ["ann@example.test"]);
         assert.equal(row?.mailText, "Which schema?");
-        await waitFor(async () => stub.committed.length === 1 && stub.committed[0]?.sawRow === true, "committed()");
+        await until("committed()", async () => stub.committed.length === 1 && stub.committed[0]?.sawRow === true, {
+            timeoutMs: WAIT_MS,
+        });
     });
 
     it("inserts the owed row of a completion and calls committed after the commit", async () => {
@@ -205,7 +200,9 @@ describe("the mail policy asked by block and complete", () => {
         assert.deepEqual(stub.asked, ["complete:All done"]);
         const stored = await started.ctx.jobStore.readMail((tx) => tx.outboxByKey(key));
         assert.equal(stored?.kind, "result");
-        await waitFor(async () => stub.committed.length === 1 && stub.committed[0]?.sawRow === true, "committed()");
+        await until("committed()", async () => stub.committed.length === 1 && stub.committed[0]?.sawRow === true, {
+            timeoutMs: WAIT_MS,
+        });
     });
 
     it("throws MailTextRequiredError and writes nothing when the policy requires mail text", async () => {

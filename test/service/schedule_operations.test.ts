@@ -8,6 +8,7 @@ import { ServiceError } from "../../src/service/operations.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { type ScheduleRig, startScheduleRig } from "../support/schedule_rig.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const TEST_TIMEOUT_MS = scaled(60_000);
 const FAILED_EXIT = 1;
@@ -463,7 +464,7 @@ describe("the holds on roles and workspaces an entry names", () => {
 
 describe("schedule run history", () => {
     it("retains skipped fires through export and import", { timeout: TEST_TIMEOUT_MS }, async () => {
-        const { startExportDaemon, waitFor } = await import("../support/export_daemon.ts");
+        const { startExportDaemon } = await import("../support/export_daemon.ts");
         const { runDaemon } = await import("../../src/daemon/daemon.ts");
         const { jobExportOperation } = await import("../../src/service/job_export_operation.ts");
         const { createLocalSocketComponent } = await import("../../src/listeners/local_socket.ts");
@@ -574,7 +575,9 @@ describe("schedule run history", () => {
                 operations: [...operations, jobExportOperation],
             });
             restarted = sourceRestarted;
-            await waitFor(() => sourceRestarted.phase() === "ready", "the source daemon to restart");
+            await until("the source daemon to restart", () => sourceRestarted.phase() === "ready", {
+                timeoutMs: scaled(20_000),
+            });
             assert.deepEqual(
                 fields(
                     await sourceRestarted.catalogue.invoke(

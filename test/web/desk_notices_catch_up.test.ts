@@ -32,6 +32,7 @@ import { trackOperations } from "../support/hold_read.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { waitForJobStatus } from "../support/job_status.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 import { startWebProxy, type WebProxy } from "../support/web_proxy.ts";
 
 const WAIT_MS = scaled(30_000);
@@ -173,19 +174,13 @@ const noticeOf = (page: Page, text: string) => page.getByRole("listitem").filter
 const callsTo = (proxy: WebProxy, operation: string) =>
     proxy.requests().filter((request) => request.url.endsWith(`/operations/${operation}`)).length;
 
-async function until(wanted: string, isTrue: () => boolean): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!isTrue()) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${wanted}`);
-        await sleep(POLL_MS);
-    }
-}
-
 /** Ends the feed with `lagging` and waits until the page has read the jobs again, which is how it catches up. */
 async function endFeedAndWaitForReads(proxy: WebProxy, calls: { settled(): Promise<void> }) {
     const before = callsTo(proxy, "jobs.list");
     proxy.forceFeedEnd("lagging");
-    await until("the page's read of the jobs after the new snapshot", () => callsTo(proxy, "jobs.list") > before);
+    await until("the page's read of the jobs after the new snapshot", () => callsTo(proxy, "jobs.list") > before, {
+        timeoutMs: WAIT_MS,
+    });
     await calls.settled();
 }
 

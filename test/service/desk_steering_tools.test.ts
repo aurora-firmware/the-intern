@@ -26,9 +26,9 @@ import { deferCleanup } from "../support/cleanup.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
 const TEST_TIMEOUT_MS = scaled(60_000);
 const SCRIPT_INPUT = "script";
 const HANG_PROMPT = "hang until aborted";
@@ -42,16 +42,6 @@ type Call = { name: string; arguments: Record<string, unknown>; id?: string };
 type Seen = { text: string; isError: boolean };
 type ModelContext = Parameters<FauxResponseFactory>[0];
 type CreatedJob = { id: string; number: string; leadConversation: string };
-
-const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-
-async function until(condition: () => Promise<boolean> | boolean, what: string): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await condition())) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-        await sleep(POLL_MS);
-    }
-}
 
 const textOf = (content: unknown): string =>
     typeof content === "string"
@@ -150,7 +140,7 @@ async function start() {
             return runtime.models;
         },
     });
-    await until(() => daemon.phase() === "ready", "the daemon to be ready");
+    await until("the daemon to be ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_MS });
     const ctx = captured as ServiceContext;
     const invoke = (name: string, input: unknown, caller: Caller = commandLine) =>
         daemon.catalogue.invoke(name, input, caller);
@@ -170,7 +160,7 @@ async function start() {
     const isIdle = async (id: string) => (await ctx.host.conversationInfo(id))?.busy === false;
     async function createJob(): Promise<CreatedJob> {
         const job = (await invoke("jobs.create", { text: "do it" }, email)) as CreatedJob;
-        await until(() => isIdle(job.leadConversation), "the lead's first run to end");
+        await until("the lead's first run to end", () => isIdle(job.leadConversation), { timeoutMs: WAIT_MS });
         return job;
     }
     return {
@@ -227,8 +217,9 @@ describe("the front-desk state and steering tools", { timeout: TEST_TIMEOUT_MS }
 
         assert.equal(results[0]?.isError, false);
         await until(
-            async () => (await fixture.ctx.jobStore.getJob(job.id)).status === "in_progress",
             "the job to resume",
+            async () => (await fixture.ctx.jobStore.getJob(job.id)).status === "in_progress",
+            { timeoutMs: WAIT_MS },
         );
         const requestId = `steer:${fixture.deskId}:call-answer`;
         assert.ok(await submissionIdFor(fixture.ctx.host, job.leadConversation, requestId), "the input is placed");
@@ -253,14 +244,14 @@ describe("the front-desk state and steering tools", { timeout: TEST_TIMEOUT_MS }
             actor: { kind: "agent", conversationId: job.leadConversation, role: lead.role },
         });
         assert.ok(child);
-        await until(async () => !(await fixture.isIdle(child)), "the invoked agent to run");
+        await until("the invoked agent to run", async () => !(await fixture.isIdle(child)), { timeoutMs: WAIT_MS });
 
         const results = await fixture.run([
             { name: "stop_conversation", arguments: { conversationId: job.leadConversation } },
         ]);
 
         assert.equal(results[0]?.isError, false);
-        await until(() => fixture.isIdle(child), "the invoked agent to stop");
+        await until("the invoked agent to stop", () => fixture.isIdle(child), { timeoutMs: WAIT_MS });
         const meta = await readConversationMeta(fixture.ctx.host, job.leadConversation);
         assert.deepEqual(meta?.awaiting, []);
         assert.equal((await fixture.ctx.host.conversationInfo(fixture.deskId))?.busy, false);

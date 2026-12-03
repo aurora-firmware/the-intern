@@ -24,9 +24,9 @@ import { deferCleanup } from "../support/cleanup.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
 const TEST_TIMEOUT_MS = scaled(60_000);
 const SCRIPT_INPUT = "script";
 const NAME = "backups-check";
@@ -48,16 +48,6 @@ type Seen = { text: string; isError: boolean };
 type ModelContext = Parameters<FauxResponseFactory>[0];
 type Entry = { name: string; cron: string; request: string };
 type Job = { id: string; number: string; request: { origin: Record<string, unknown> }; leadConversation: string };
-
-const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-
-async function until(condition: () => Promise<boolean> | boolean, what: string): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await condition())) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-        await sleep(POLL_MS);
-    }
-}
 
 const textOf = (content: unknown): string =>
     typeof content === "string"
@@ -153,7 +143,7 @@ async function start() {
             return runtime.models;
         },
     });
-    await until(() => daemon.phase() === "ready", "the daemon to be ready");
+    await until("the daemon to be ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_MS });
     const ctx = captured as ServiceContext;
     const invoke = (name: string, input: unknown, caller: Caller = commandLine) =>
         daemon.catalogue.invoke(name, input, caller);
@@ -170,7 +160,7 @@ async function start() {
         if (begin === "agent") {
             const actor = { kind: "agent" as const, conversationId: "9999", role: "gp" };
             await steerConversation(ctx.host, deskId, { content: SCRIPT_INPUT, mode: "followUp", actor, requestId });
-            await until(() => isIdle(deskId), "the front desk's run to end");
+            await until("the front desk's run to end", () => isIdle(deskId), { timeoutMs: WAIT_MS });
             return seen;
         }
         const input = { conversationId: deskId, content: SCRIPT_INPUT, requestId };
@@ -245,7 +235,7 @@ describe("the front desk's schedule tools", { timeout: TEST_TIMEOUT_MS }, () => 
         await fixture.invoke("jobs.create", { text: "do it" }, email);
 
         await fixture.run([]);
-        await until(async () => fixture.leadOffered().length > 0, "the lead's first run");
+        await until("the lead's first run", async () => fixture.leadOffered().length > 0, { timeoutMs: WAIT_MS });
 
         const deskSchedule = fixture.deskOffered().filter((name) => SCHEDULE_TOOLS.includes(name));
         assert.deepEqual(deskSchedule.sort(), [...SCHEDULE_TOOLS].sort());

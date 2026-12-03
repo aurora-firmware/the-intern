@@ -6,7 +6,6 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import { setTimeout as sleep } from "node:timers/promises";
 import {
     type FauxProviderRegistration,
     type FauxResponseFactory,
@@ -31,9 +30,9 @@ import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts"
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { createTestClock } from "../support/schedule_rig.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(30_000);
-const POLL_MS = 20;
 const TEST_TIMEOUT_MS = scaled(120_000);
 const ADDRESS = "bob@example.test";
 const SENDER = "ann@example.test";
@@ -46,16 +45,6 @@ const NOTE = { filename: "note.txt", contentType: "text/plain", content: Buffer.
 
 type Job = { id: string; number: string };
 type World = { daemon: RunningDaemon; server: FakeMailServer; port: number; markRequest(): void };
-
-async function until<T>(what: string, attempt: () => Promise<T | undefined> | T | undefined): Promise<T> {
-    const deadline = Date.now() + WAIT_MS;
-    for (;;) {
-        const found = await attempt();
-        if (found !== undefined) return found;
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-        await sleep(POLL_MS);
-    }
-}
 
 const textOf = (content: unknown): string =>
     typeof content === "string"
@@ -143,8 +132,10 @@ async function startWorld(): Promise<World> {
             return runtime.models;
         },
     });
-    await until("intake to watch the inbox", () => (log.join("").includes("mail intake watching") ? true : undefined));
-    const port = await until("the network listener", () => network.address()?.port);
+    await until("intake to watch the inbox", () => (log.join("").includes("mail intake watching") ? true : undefined), {
+        timeoutMs: WAIT_MS,
+    });
+    const port = await until("the network listener", () => network.address()?.port, { timeoutMs: WAIT_MS });
     return { daemon, server, port, markRequest: gate.resolve };
 }
 
@@ -153,12 +144,16 @@ const asTeamMember = { actor: { kind: "team_member", wayIn: "command line" } } a
 async function deliver(world: World, subject: string, attachments: (typeof REPORT)[] = []): Promise<Job> {
     const sent = await composeMessage({ from: SENDER, to: [ADDRESS], subject, text: "please look", attachments });
     world.server.deliver(ADDRESS, sent.raw);
-    return until("the job of the email", async () => {
-        const { jobs } = (await world.daemon.catalogue.invoke("jobs.list", {}, asTeamMember)) as {
-            jobs: (Job & { request: { text: string } })[];
-        };
-        return jobs.find((job) => job.request.text.includes(`Subject: ${subject}`));
-    });
+    return until(
+        "the job of the email",
+        async () => {
+            const { jobs } = (await world.daemon.catalogue.invoke("jobs.list", {}, asTeamMember)) as {
+                jobs: (Job & { request: { text: string } })[];
+            };
+            return jobs.find((job) => job.request.text.includes(`Subject: ${subject}`));
+        },
+        { timeoutMs: WAIT_MS },
+    );
 }
 
 async function openJob(page: Page, port: number, number: string): Promise<void> {

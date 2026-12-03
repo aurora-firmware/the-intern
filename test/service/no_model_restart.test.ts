@@ -27,9 +27,9 @@ import { type DaemonProcess, type StartDaemonOptions, startDaemon } from "../sup
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(30_000);
-const POLL_MS = 20;
 const DESK_TEXT = "desk question";
 const JOB_TEXT = "alpha job";
 // The kinds of an entry that holds a team member's input: a lead's first input and a steered one.
@@ -37,14 +37,6 @@ const INPUT_KINDS = ["pi.user", "intern.steer"];
 
 type Entry = { kind: string; data: unknown };
 type Request = { firstUserText: string };
-
-async function until(condition: () => boolean | Promise<boolean>, what: string): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await condition())) {
-        if (Date.now() > deadline) assert.fail(`timed out waiting for ${what}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
-}
 
 const setDefaultModel = (env: HermeticEnv, isNamed: boolean) =>
     writeFile(
@@ -104,7 +96,7 @@ async function startWaiting() {
     const job = (await first.invoke("jobs.create", { text: JOB_TEXT })) as JobView & { leadConversation: string };
     const waiting = [desk, job.leadConversation];
     for (const id of waiting) {
-        await until(async () => (await countOf(first, id, NOTICE_KIND)) === 1, "the notice");
+        await until("the notice", async () => (await countOf(first, id, NOTICE_KIND)) === 1, { timeoutMs: WAIT_MS });
     }
     return { env, first, waiting };
 }
@@ -150,7 +142,9 @@ describe("conversations that wait for a model when the daemon restarts", () => {
         await second.ready;
 
         for (const id of waiting) {
-            await until(async () => (await countOf(second, id, "pi.assistant")) === 1, "the answer");
+            await until("the answer", async () => (await countOf(second, id, "pi.assistant")) === 1, {
+                timeoutMs: WAIT_MS,
+            });
             assert.equal((await kindsOf(second, id)).filter((kind) => INPUT_KINDS.includes(kind)).length, 1);
             assert.equal(await countOf(second, id, NOTICE_KIND), 1);
         }
@@ -214,7 +208,7 @@ async function runInProcess(env: HermeticEnv, options: { isFactRefused: boolean 
             return options.isFactRefused ? refusingTheFact(storage) : storage;
         },
     });
-    await until(() => daemon.phase() === "ready", "the daemon to be ready");
+    await until("the daemon to be ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_MS });
     return { daemon, agents, host: (captured as ServiceContext).host };
 }
 

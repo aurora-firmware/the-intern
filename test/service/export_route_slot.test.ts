@@ -10,7 +10,9 @@ import { createExportRoute, EXPORT_FREE_SPACE_MARGIN_BYTES } from "../../src/lis
 import { createNetworkListenerComponent } from "../../src/listeners/network_listener.ts";
 import { type Caller, ServiceError } from "../../src/service/operations.ts";
 import { deferCleanup } from "../support/cleanup.ts";
-import { type ExportDaemon, startExportDaemon, waitFor, webCaller } from "../support/export_daemon.ts";
+import { type ExportDaemon, startExportDaemon, webCaller } from "../support/export_daemon.ts";
+import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const NOTE_BYTES = 1_000_000;
 const NOTE_COUNT = 24;
@@ -73,7 +75,9 @@ describe("the export route's single slot", () => {
         const finished = await readAll(first);
         assert.equal(finished.response.statusCode, 200, "the running download went on");
         assert.equal(finished.body.length, Number(finished.response.headers["content-length"]));
-        await waitFor(async () => (await copies(daemon.env.stateDir)).length === 0, "the copy to be removed");
+        await until("the copy to be removed", async () => (await copies(daemon.env.stateDir)).length === 0, {
+            timeoutMs: scaled(20_000),
+        });
 
         const third = await readAll(await startDownload(daemon.target));
         assert.equal(third.response.statusCode, 200);
@@ -121,7 +125,9 @@ describe("the export route when jobs.export answers busy", () => {
         const refused = await readAll(await startDownload(target));
         assert.equal(refused.response.statusCode, HTTP_CONFLICT);
         assert.equal(errorOf(refused).code, "busy");
-        await waitFor(async () => (await copies(daemon.env.stateDir)).length === 0, "the copy to be removed");
+        await until("the copy to be removed", async () => (await copies(daemon.env.stateDir)).length === 0, {
+            timeoutMs: scaled(20_000),
+        });
 
         refuse = false;
         const next = await readAll(await startDownload(target));

@@ -28,10 +28,10 @@ import { type FakeMailServer, startFakeMailServer } from "../support/fake_mail_s
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const TEST_TIMEOUT_MS = scaled(60_000);
 const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
 const SCRIPT_INPUT = "script";
 const WORK = { name: "work", address: "bob@example.test" };
 const WATCH = { name: "watch", address: "inbox@example.test" };
@@ -58,16 +58,6 @@ function toolsOf(messages: Message[]): string[] {
         for (const tool of message.toolsRemoved ?? []) inEffect.delete(tool.name);
     }
     return [...inEffect.keys()];
-}
-
-const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-
-async function until(what: string, condition: () => Promise<boolean> | boolean): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await condition())) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-        await sleep(POLL_MS);
-    }
 }
 
 type SmtpProxy = { port: number; setUp(isUp: boolean): void; stop(): Promise<void> };
@@ -217,7 +207,7 @@ async function start(options: { allow?: string[]; notice?: boolean } = {}) {
             return runtime.models;
         },
     });
-    await until("the daemon to be ready", () => daemon.phase() === "ready");
+    await until("the daemon to be ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_MS });
     const ctx = captured as ServiceContext;
     const invoke = (name: string, input: unknown) => daemon.catalogue.invoke(name, input, cliCaller);
     const statusOf = async (name: string) =>
@@ -225,7 +215,7 @@ async function start(options: { allow?: string[]; notice?: boolean } = {}) {
             (account) => account.name === name,
         )?.status;
     for (const name of [WORK.name, WATCH.name])
-        await until(`${name} to be ready`, async () => (await statusOf(name)) === "ready");
+        await until(`${name} to be ready`, async () => (await statusOf(name)) === "ready", { timeoutMs: WAIT_MS });
     const job = (await invoke("jobs.create", { text: "probe" })) as { id: string };
     let turn = 0;
     const seatedKeys = new Set<string>();
@@ -319,7 +309,7 @@ describe("the send tool", { timeout: TEST_TIMEOUT_MS }, () => {
 
         assert.equal(held?.isError, true);
         assert.match(held?.text ?? "", /bo@other\.org/);
-        await until("the notice to be sent", () => started.workServer.received().length >= 1);
+        await until("the notice to be sent", () => started.workServer.received().length >= 1, { timeoutMs: WAIT_MS });
         const [notice] = started.workServer.received();
         assert.deepEqual(notice?.envelope.to, [NOTICE_TO]);
         const [entry] = (await mailHistory(started)).map((item) => item.new);
@@ -366,8 +356,10 @@ describe("the send tool", { timeout: TEST_TIMEOUT_MS }, () => {
             inReplyTo: parsed.messageId as string,
         });
         started.workServer.deliver(WORK.address, raw);
-        await until("the reply to reach the job", async () =>
-            (await mailHistory(started)).some((item) => (item.new as { mail: string }).mail === "received"),
+        await until(
+            "the reply to reach the job",
+            async () => (await mailHistory(started)).some((item) => (item.new as { mail: string }).mail === "received"),
+            { timeoutMs: WAIT_MS },
         );
     });
 
@@ -398,8 +390,10 @@ describe("the send tool", { timeout: TEST_TIMEOUT_MS }, () => {
         started.proxy.setUp(true);
         await started.mail.control.restartAccount(WORK.name);
 
-        await until("the email to be sent", () => started.workServer.received().length === 1);
-        await until("the copy in Sent", () => started.workServer.mailbox(WORK.address, "Sent").length === 1);
+        await until("the email to be sent", () => started.workServer.received().length === 1, { timeoutMs: WAIT_MS });
+        await until("the copy in Sent", () => started.workServer.mailbox(WORK.address, "Sent").length === 1, {
+            timeoutMs: WAIT_MS,
+        });
         const [entry] = await mailHistory(started);
         assert.deepEqual(entry?.author, { kind: "agent", conversationId, role: "sorter" });
     });

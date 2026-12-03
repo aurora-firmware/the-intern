@@ -26,6 +26,7 @@ import { deferCleanup } from "../support/cleanup.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(20_000);
 const POLL_MS = 10;
@@ -141,14 +142,6 @@ async function start(script: Script) {
     };
 }
 
-async function waitFor(condition: () => Promise<boolean> | boolean, what: string): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await condition())) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
-}
-
 function gate() {
     let release = (): void => {};
     const opened = new Promise<void>((resolve) => {
@@ -236,12 +229,18 @@ describe("the steer tool and steering a conversation", () => {
             return undefined;
         });
         ids.target = await started.createLead("target work");
-        await waitFor(() => started.callsOf("target work").length === 1, "the target's first request");
+        await until("the target's first request", () => started.callsOf("target work").length === 1, {
+            timeoutMs: WAIT_MS,
+        });
 
         const steererId = await started.createLead("steerer work", "gp");
-        await waitFor(() => started.callsOf("steerer work").length === 2, "the steerer to get the tool result");
+        await until("the steerer to get the tool result", () => started.callsOf("steerer work").length === 2, {
+            timeoutMs: WAIT_MS,
+        });
         targetGate.release();
-        await waitFor(() => started.callsOf("target work").length >= 2, "the target's request after the tool round");
+        await until("the target's request after the tool round", () => started.callsOf("target work").length >= 2, {
+            timeoutMs: WAIT_MS,
+        });
 
         const afterRound = started.callsOf("target work")[1] as ModelCall;
         assert.ok(
@@ -271,13 +270,19 @@ describe("the steer tool and steering a conversation", () => {
             return undefined;
         });
         ids.target = await started.createLead("target work");
-        await waitFor(() => started.callsOf("target work").length === 1, "the target's first request");
+        await until("the target's first request", () => started.callsOf("target work").length === 1, {
+            timeoutMs: WAIT_MS,
+        });
         await started.createLead("steerer work", "gp");
-        await waitFor(() => started.callsOf("steerer work").length === 2, "the steerer to get the tool result");
+        await until("the steerer to get the tool result", () => started.callsOf("steerer work").length === 2, {
+            timeoutMs: WAIT_MS,
+        });
 
         targetGate.release();
 
-        await waitFor(() => started.callsOf("target work").length >= 3, "the target's request after the run");
+        await until("the target's request after the run", () => started.callsOf("target work").length >= 3, {
+            timeoutMs: WAIT_MS,
+        });
         const [, afterRound, afterRun] = started.callsOf("target work") as ModelCall[];
         assert.ok(!usersOf((afterRound as ModelCall).messages).includes("afterwards"));
         assert.ok(usersOf((afterRun as ModelCall).messages).includes("afterwards"));
@@ -288,7 +293,9 @@ describe("the steer tool and steering a conversation", () => {
 
         const steererId = await started.createLead("steerer work", "gp");
 
-        await waitFor(() => started.callsOf("steerer work").length === 1, "the steerer's request");
+        await until("the steerer's request", () => started.callsOf("steerer work").length === 1, {
+            timeoutMs: WAIT_MS,
+        });
         const meta = await readConversationMeta(started.ctx.host, steererId);
         assert.deepEqual(meta?.seat.tools.filter((tool) => ["handoff", "invoke", "steer"].includes(tool)).sort(), [
             "handoff",
@@ -306,7 +313,9 @@ describe("the steer tool and steering a conversation", () => {
 
         await started.createLead("steerer work", "gp");
 
-        await waitFor(() => started.callsOf("steerer work").length === 2, "the steerer to continue");
+        await until("the steerer to continue", () => started.callsOf("steerer work").length === 2, {
+            timeoutMs: WAIT_MS,
+        });
         const result = (started.callsOf("steerer work")[1] as ModelCall).results[0];
         assert.ok(result?.role === "toolResult" && result.isError, "the tool result is an error");
         assert.match(textOf(result), new RegExp(UNKNOWN_ID));
@@ -315,14 +324,17 @@ describe("the steer tool and steering a conversation", () => {
     it("records the team member and their way in when steering an idle conversation", async () => {
         const started = await start(() => undefined);
         const targetId = await started.createLead("target work");
-        await waitFor(
-            async () => started.callsOf("target work").length === 1 && !(await isBusy(started.ctx, targetId)),
+        await until(
             "the run to end",
+            async () => started.callsOf("target work").length === 1 && !(await isBusy(started.ctx, targetId)),
+            { timeoutMs: WAIT_MS },
         );
 
         await started.submit(targetId, "one more thing", "more-1");
 
-        await waitFor(() => started.callsOf("target work").length === 2, "the run for the new input");
+        await until("the run for the new input", () => started.callsOf("target work").length === 2, {
+            timeoutMs: WAIT_MS,
+        });
         assert.ok(usersOf((started.callsOf("target work")[1] as ModelCall).messages).includes("one more thing"));
         assert.deepEqual(await steerEntriesOf(started.ctx, targetId), [{ actor: CLI_ACTOR, mode: "followUp" }]);
         await assertPlacedAsSteerEntry(started.ctx, targetId, "one more thing");
@@ -355,10 +367,13 @@ describe("the steer tool and steering a conversation", () => {
                 return extra(call);
             });
             ids.lead = await started.createLead("lead work");
-            await waitFor(() => started.callsOf("job A").length === 1, "the invoked agent to start");
-            await waitFor(
-                async () => (await readConversationMeta(started.ctx.host, ids.lead as string))?.parked !== null,
+            await until("the invoked agent to start", () => started.callsOf("job A").length === 1, {
+                timeoutMs: WAIT_MS,
+            });
+            await until(
                 "the lead to park",
+                async () => (await readConversationMeta(started.ctx.host, ids.lead as string))?.parked !== null,
+                { timeoutMs: WAIT_MS },
             );
             return { started, leadId: ids.lead, release: invokedGate.release };
         }
@@ -368,7 +383,9 @@ describe("the steer tool and steering a conversation", () => {
 
             await started.submit(leadId, "from the team member", "member-1", "steer");
             await started.createLead("steerer work", "gp");
-            await waitFor(() => started.callsOf("steerer work").length === 2, "the steerer to get the tool result");
+            await until("the steerer to get the tool result", () => started.callsOf("steerer work").length === 2, {
+                timeoutMs: WAIT_MS,
+            });
 
             assert.equal(started.callsOf("lead work").length, 1, "no run started for the held messages");
             const held = (await readConversationMeta(started.ctx.host, leadId))?.held ?? [];
@@ -385,9 +402,10 @@ describe("the steer tool and steering a conversation", () => {
 
             release();
 
-            await waitFor(
-                () => started.callsOf("lead work").some((call) => usersOf(call.messages).includes("report of job A")),
+            await until(
                 "the lead to continue with the report",
+                () => started.callsOf("lead work").some((call) => usersOf(call.messages).includes("report of job A")),
+                { timeoutMs: WAIT_MS },
             );
             const users = usersOf((started.callsOf("lead work").at(-1) as ModelCall).messages);
             for (const expected of ["from the team member", "from the agent", "report of job A"]) {
@@ -400,7 +418,9 @@ describe("the steer tool and steering a conversation", () => {
             const { started, leadId, release } = await startParkedLead();
             await started.submit(leadId, "from the team member", "member-1", "steer");
             await started.createLead("steerer work", "gp");
-            await waitFor(() => started.callsOf("steerer work").length === 2, "the steerer to get the tool result");
+            await until("the steerer to get the tool result", () => started.callsOf("steerer work").length === 2, {
+                timeoutMs: WAIT_MS,
+            });
             assert.deepEqual(
                 (await rawSteerDataOf(started.ctx, leadId)).map((data) => data.content),
                 [undefined, undefined],
@@ -409,9 +429,10 @@ describe("the steer tool and steering a conversation", () => {
 
             release();
 
-            await waitFor(
-                () => started.callsOf("lead work").some((call) => usersOf(call.messages).includes("report of job A")),
+            await until(
                 "the lead to continue with the report",
+                () => started.callsOf("lead work").some((call) => usersOf(call.messages).includes("report of job A")),
+                { timeoutMs: WAIT_MS },
             );
             const delivered = (await rawSteerDataOf(started.ctx, leadId)).filter((data) => data.content !== undefined);
             assert.deepEqual(
@@ -460,9 +481,10 @@ describe("the steer tool and steering a conversation", () => {
 
             release();
 
-            await waitFor(
-                () => started.callsOf("lead work").some((call) => usersOf(call.messages).includes("report of job A")),
+            await until(
                 "the lead to continue with the report",
+                () => started.callsOf("lead work").some((call) => usersOf(call.messages).includes("report of job A")),
+                { timeoutMs: WAIT_MS },
             );
             const users = usersOf((started.callsOf("lead work").at(-1) as ModelCall).messages);
             for (const expected of ["rejectable", "report of job A"]) {
@@ -476,15 +498,18 @@ describe("the steer tool and steering a conversation", () => {
         async function startAnswerParked() {
             const started = await start(() => undefined);
             const leadId = await started.createLead("lead work");
-            await waitFor(async () => !(await isBusy(started.ctx, leadId)), "the lead to go idle");
+            await until("the lead to go idle", async () => !(await isBusy(started.ctx, leadId)), {
+                timeoutMs: WAIT_MS,
+            });
             await parkConversation(started.ctx.host, leadId, { waitingFor: "answer", continueOn: "each" });
             return { started, leadId };
         }
 
         const continuedWith = async (started: Awaited<ReturnType<typeof start>>, text: string) =>
-            waitFor(
-                () => started.callsOf("lead work").some((call) => usersOf(call.messages).includes(text)),
+            until(
                 `the lead to continue with "${text}"`,
+                () => started.callsOf("lead work").some((call) => usersOf(call.messages).includes(text)),
+                { timeoutMs: WAIT_MS },
             );
 
         it("continues with a team member's submit as an intern.steer entry and returns a submission id", async () => {
@@ -539,7 +564,7 @@ describe("the steer tool and steering a conversation", () => {
             await started.submit(leadId, "only once", "answer-3", "steer");
 
             await continuedWith(started, "only once");
-            await waitFor(async () => !(await isBusy(started.ctx, leadId)), "the lead to finish");
+            await until("the lead to finish", async () => !(await isBusy(started.ctx, leadId)), { timeoutMs: WAIT_MS });
             const carriers = (await transcriptOf(started.ctx, leadId)).filter((entry) => entry.text === "only once");
             assert.equal(carriers.length, 1);
             assert.equal((await steerEntriesOf(started.ctx, leadId)).length, 1);

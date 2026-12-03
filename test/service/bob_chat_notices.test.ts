@@ -21,9 +21,9 @@ import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { hasScript, type PtySession, runInPty } from "../support/pty.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
 const TEST_TIMEOUT_MS = scaled(90_000);
 const SKIP_REASON = "util-linux `script` is missing";
 const BLOCK_TEXT = "need the staging key";
@@ -34,14 +34,6 @@ const WAITING_PREFIX = "wait ";
 const COMMAND_LINE: Caller = { actor: { kind: "team_member", wayIn: "command line" } };
 
 type JobView = { id: string; number: string; status: string };
-
-async function waitFor(what: string, isDone: () => Promise<boolean> | boolean): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await isDone())) {
-        assert.ok(Date.now() < deadline, `timed out waiting for ${what}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
-}
 
 const toolResults = (transcript: FakeTranscript) => transcript.filter((turn) => turn.role === "toolResult").length;
 
@@ -111,7 +103,7 @@ async function startDaemon() {
             return runtime.models;
         },
     });
-    await waitFor("the daemon to become ready", () => daemon.phase() === "ready");
+    await until("the daemon to become ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_MS });
     const invoke = (name: string, input: unknown, caller: Caller = COMMAND_LINE) =>
         daemon.catalogue.invoke(name, input, caller);
     const deskId = ((await invoke("desk.get", {})) as { conversationId: string }).conversationId;
@@ -147,8 +139,10 @@ async function deskSays(started: Started, text: string): Promise<void> {
         requestId: `request-${text}`,
         busyMode: "followUp",
     });
-    await waitFor(`the front desk to answer ${text}`, async () =>
-        JSON.stringify(await entriesOf(started)).includes(`desk reply ${text}`),
+    await until(
+        `the front desk to answer ${text}`,
+        async () => JSON.stringify(await entriesOf(started)).includes(`desk reply ${text}`),
+        { timeoutMs: WAIT_MS },
     );
 }
 
@@ -197,7 +191,9 @@ describe("bob chat on a terminal, notices of the front desk's jobs", { skip: !ha
         await new Promise((resolve) => setTimeout(resolve, scaled(300)));
 
         const direct = (await started.invoke("jobs.create", { text: DIRECT_TEXT })) as JobView;
-        await waitFor("the direct job to be Done", async () => (await jobOf(started, direct.id)).status === "done");
+        await until("the direct job to be Done", async () => (await jobOf(started, direct.id)).status === "done", {
+            timeoutMs: WAIT_MS,
+        });
         const deskJob = await createDeskJob(started, BLOCK_TEXT);
         await session.waitFor("output", `${deskJob.number} blocked: ${BLOCK_TEXT}`);
 
@@ -212,19 +208,25 @@ describe("bob chat on a terminal, notices of the front desk's jobs", { skip: !ha
     }, async () => {
         const started = await startDaemon();
         const answered = await createDeskJob(started, DIRECT_TEXT);
-        await waitFor("the job to be Done", async () => (await jobOf(started, answered.id)).status === "done");
+        await until("the job to be Done", async () => (await jobOf(started, answered.id)).status === "done", {
+            timeoutMs: WAIT_MS,
+        });
         await deskSays(started, "two");
         const cancelled = await createDeskJob(started, `${WAITING_PREFIX}cancel`);
         const plain = await createDeskJob(started, `${WAITING_PREFIX}plain`);
         for (const job of [cancelled, plain]) {
-            await waitFor("the job to be In progress", async () => (await jobOf(started, job.id)).status !== "to_do");
+            await until("the job to be In progress", async () => (await jobOf(started, job.id)).status !== "to_do", {
+                timeoutMs: WAIT_MS,
+            });
         }
         await started.invoke("jobs.cancel", { job: cancelled.id, justification: "Not needed" });
         await started.invoke("jobs.update", { job: plain.id, definitionOfDone: "Chosen" });
         await started.invoke("jobs.complete", { job: plain.id, justification: "Chosen" });
         await deskSays(started, "three");
         const blocked = await createDeskJob(started, BLOCK_TEXT);
-        await waitFor("the job to be Blocked", async () => (await jobOf(started, blocked.id)).status === "blocked");
+        await until("the job to be Blocked", async () => (await jobOf(started, blocked.id)).status === "blocked", {
+            timeoutMs: WAIT_MS,
+        });
 
         const session = chat(started);
         await session.waitFor("output", `${blocked.number} blocked: ${BLOCK_TEXT}`);

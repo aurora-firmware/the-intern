@@ -5,6 +5,7 @@ import { launchBrowser, pageUrl } from "../support/browser.ts";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(30_000);
 const POLL_MS = 100;
@@ -12,14 +13,6 @@ const TEST_TIMEOUT_MS = scaled(120_000);
 
 type Job = { id: string; number: string };
 type Detail = { leadConversation?: string };
-
-async function until(describeWait: string, check: () => Promise<boolean>): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await check())) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${describeWait}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
-}
 
 const statusOf = async (daemon: DaemonProcess, conversationId: string) =>
     ((await daemon.invoke("conversations.get", { conversationId })) as { status: string }).status;
@@ -49,12 +42,16 @@ async function startWaitingLead() {
     await daemon.ready;
     const held = (await daemon.invoke("jobs.create", { text: "holds the thread" })) as Job;
     const heldLead = await leadOf(daemon, held);
-    await until("the first lead to hold the worker thread", async () => (await threadsInUse(daemon)) === 1);
+    await until("the first lead to hold the worker thread", async () => (await threadsInUse(daemon)) === 1, {
+        timeoutMs: WAIT_MS,
+        pollMs: POLL_MS,
+    });
     const job = (await daemon.invoke("jobs.create", { text: "waits for a thread" })) as Job;
     const lead = await leadOf(daemon, job);
     await until(
         "the second lead to wait",
         async () => (await statusOf(daemon, lead)) === "waiting for a worker thread",
+        { timeoutMs: WAIT_MS, pollMs: POLL_MS },
     );
     return { daemon, port: await daemon.networkPort(), heldLead, job, lead };
 }

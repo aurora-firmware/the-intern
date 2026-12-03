@@ -5,22 +5,14 @@ import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { waitForJobStatus } from "../support/job_status.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
 const INVOKED_COUNT = 3;
 
 type JobView = { id: string; status: string; leadConversation?: string };
 type Tree = { id: string; role: string | null; status: string; invoked: Tree[] };
 type Fixture = { env: HermeticEnv; daemon: DaemonProcess; leadId: string };
-
-async function until(isWanted: () => Promise<boolean>, what: string): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await isWanted())) {
-        assert.ok(Date.now() < deadline, `timed out waiting for ${what}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
-}
 
 function countInvoked(tree: Tree): number {
     return tree.invoked.reduce((sum, child) => sum + 1 + countInvoked(child), 0);
@@ -43,13 +35,17 @@ async function nestedFixture(): Promise<Fixture> {
         async () => ((await daemon.invoke("jobs.get", { job: created.id })) as JobView).status,
         "in_progress",
     );
-    await until(async () => {
-        const job = (await daemon.invoke("jobs.get", { job: created.id })) as JobView;
-        leadId = job.leadConversation ?? "";
-        if (leadId === "") return false;
-        const tree = await invocationsOf(daemon, leadId);
-        return countInvoked(tree) === INVOKED_COUNT && isSettled(tree);
-    }, "the lead and its three invoked conversations to be idle");
+    await until(
+        "the lead and its three invoked conversations to be idle",
+        async () => {
+            const job = (await daemon.invoke("jobs.get", { job: created.id })) as JobView;
+            leadId = job.leadConversation ?? "";
+            if (leadId === "") return false;
+            const tree = await invocationsOf(daemon, leadId);
+            return countInvoked(tree) === INVOKED_COUNT && isSettled(tree);
+        },
+        { timeoutMs: WAIT_MS },
+    );
     return { env, daemon, leadId };
 }
 

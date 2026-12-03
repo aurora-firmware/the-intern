@@ -26,9 +26,9 @@ import { deferCleanup } from "../support/cleanup.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
 // Only for the one wait that no event can replace; see its comment.
 const SETTLE_MS = 300;
 const HELD_TEXT = "the answer that reached the parked lead";
@@ -75,14 +75,6 @@ type Rig = {
     hold(): { release(): void };
     boot(options?: BootOptions): Promise<Booted>;
 };
-
-async function waitFor(check: () => Promise<boolean> | boolean, what: string): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await check())) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
-}
 
 const textOf = (message: Message): string => {
     const { content } = message;
@@ -205,9 +197,11 @@ async function createRig(options: { isCompactingAtSecondTurn?: boolean } = {}): 
             if (bootOptions.isReadyAwaited === false) {
                 // The caller waits for the phase it wants.
             } else if (bootOptions.isStartupExpectedToFail) {
-                await waitFor(() => daemon.phase() !== "starting", "the daemon to finish starting");
+                await until("the daemon to finish starting", () => daemon.phase() !== "starting", {
+                    timeoutMs: WAIT_MS,
+                });
             } else {
-                await waitFor(() => daemon.phase() === "ready", "the daemon to become ready");
+                await until("the daemon to become ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_MS });
             }
             return {
                 daemon,
@@ -303,13 +297,13 @@ describe("rule 1: a job with no lead conversation", () => {
 
         const leads = await leadsOf(second.ctx, job.id);
         assert.equal(leads.length, 1);
-        await waitFor(() => rig.modelInputs.length === 1, "the lead's first run");
+        await until("the lead's first run", () => rig.modelInputs.length === 1, { timeoutMs: WAIT_MS });
         assert.equal((await second.ctx.jobStore.getJob(job.id)).status, "in_progress");
         const repairs = await repairsOf(second.ctx, job.id);
         assert.deepEqual(rulesOf(repairs), [1]);
         assert.deepEqual(repairs[0]?.author, daemonAuthor);
         assert.equal(repairs[0]?.old, null);
-        await waitFor(() => isIdle(second.ctx, leads[0] as string), "the lead to be idle");
+        await until("the lead to be idle", () => isIdle(second.ctx, leads[0] as string), { timeoutMs: WAIT_MS });
         const historyLength = (await historyOf(second.ctx, job.id)).length;
         await second.stop();
 
@@ -364,14 +358,16 @@ describe("rule 1: a lead start cut short before its first input", () => {
         const second = await rig.boot();
 
         assert.deepEqual(await leadsOf(second.ctx, job.id), [createdLead]);
-        await waitFor(() => rig.modelInputs.length === 1, "the lead's first run");
+        await until("the lead's first run", () => rig.modelInputs.length === 1, { timeoutMs: WAIT_MS });
         assert.equal(rig.modelInputs[0]?.length, 1);
         assert.match(rig.modelInputs[0]?.[0] ?? "", /^W-1\n\ndo it\n/);
-        await waitFor(async () => (await second.ctx.jobStore.getJob(job.id)).status === "in_progress", "In progress");
+        await until("In progress", async () => (await second.ctx.jobStore.getJob(job.id)).status === "in_progress", {
+            timeoutMs: WAIT_MS,
+        });
         const repairs = await repairsOf(second.ctx, job.id);
         assert.deepEqual(rulesOf(repairs), [1]);
         assert.deepEqual(repairs[0]?.author, daemonAuthor);
-        await waitFor(() => isIdle(second.ctx, createdLead), "the lead to be idle");
+        await until("the lead to be idle", () => isIdle(second.ctx, createdLead), { timeoutMs: WAIT_MS });
         const historyLength = (await historyOf(second.ctx, job.id)).length;
         await second.stop();
 
@@ -414,9 +410,9 @@ describe("rule 1: a lead start cut short before its first input", () => {
         const rig = await createRig();
         const first = await rig.boot();
         const started = await first.createJob();
-        await waitFor(() => isIdle(first.ctx, started.leadConversation), "the lead to be idle");
+        await until("the lead to be idle", () => isIdle(first.ctx, started.leadConversation), { timeoutMs: WAIT_MS });
         const done = await first.createJob();
-        await waitFor(() => isIdle(first.ctx, done.leadConversation), "the lead to be idle");
+        await until("the lead to be idle", () => isIdle(first.ctx, done.leadConversation), { timeoutMs: WAIT_MS });
         await cancelJob(first.deps, done.id, "no longer needed", teamMember);
         await first.stop();
         const second = await rig.boot({ turnEndRule: false });
@@ -445,7 +441,9 @@ describe("rule 1: the cancel after a refused start of a lead that exists", () =>
         const first = await rig.boot();
         const heldCall = rig.hold();
         await first.createJob();
-        await waitFor(() => rig.modelInputs.length === 1, "the other job's run to be in its model call");
+        await until("the other job's run to be in its model call", () => rig.modelInputs.length === 1, {
+            timeoutMs: WAIT_MS,
+        });
         const { job } = await first.ctx.jobStore.insertJob({
             letter: "W",
             requestText: "do it",
@@ -486,7 +484,9 @@ describe("rule 1: the first input of a lead that exists", () => {
         const first = await rig.boot();
         const heldCall = rig.hold();
         await first.createJob();
-        await waitFor(() => rig.modelInputs.length === 1, "the other job's run to be in its model call");
+        await until("the other job's run to be in its model call", () => rig.modelInputs.length === 1, {
+            timeoutMs: WAIT_MS,
+        });
         const { job } = await first.ctx.jobStore.insertJob({
             letter: "W",
             requestText: "do it",
@@ -516,7 +516,9 @@ describe("rule 1: the first input of a lead that exists", () => {
             "no run sends a request while the repair runs",
         );
         assert.equal(await hasSubmissionWithRequestId(second.ctx.host, leadId, `lead:${job.id}`), true);
-        await waitFor(async () => (await second.ctx.jobStore.getJob(job.id)).status === "in_progress", "In progress");
+        await until("In progress", async () => (await second.ctx.jobStore.getJob(job.id)).status === "in_progress", {
+            timeoutMs: WAIT_MS,
+        });
         const leadInputs = rig.modelInputs.filter((inputs) => /^W-2\n\ndo it\n/.test(inputs[0] ?? ""));
         assert.equal(leadInputs.length, 1, "the lead of the repaired job runs once, on its first input");
         assert.deepEqual(rulesOf(await repairsOf(second.ctx, job.id)), [1]);
@@ -569,10 +571,10 @@ describe("rule 1: the first input of a lead that exists, when the delivery after
         const third = await rig.boot();
 
         assert.equal(await hasSubmissionWithRequestId(third.ctx.host, leadId, `lead:${job.id}`), true);
-        await waitFor(() => rig.modelInputs.length === 1, "the lead's first run");
+        await until("the lead's first run", () => rig.modelInputs.length === 1, { timeoutMs: WAIT_MS });
         assert.match(rig.modelInputs[0]?.[0] ?? "", /^W-1\n\ndo it\n/);
         assert.deepEqual(rulesOf(await repairsOf(third.ctx, job.id)), [1, 1]);
-        await waitFor(() => isIdle(third.ctx, leadId), "the lead to be idle");
+        await until("the lead to be idle", () => isIdle(third.ctx, leadId), { timeoutMs: WAIT_MS });
         assert.equal(rig.modelInputs.length, 1, "the first input is held once");
     });
 });
@@ -633,13 +635,14 @@ describe("rule 1: a job past To do with no lead conversation", () => {
         const [leadId] = await leadsOf(second.ctx, job.id);
         assert.ok(leadId);
         assert.equal(await hasSubmissionWithRequestId(second.ctx.host, leadId, `lead:${job.id}`), true);
-        await waitFor(() => rig.modelInputs.length === 1, "the lead's first run");
-        await waitFor(() => isIdle(second.ctx, leadId), "the lead to be idle");
+        await until("the lead's first run", () => rig.modelInputs.length === 1, { timeoutMs: WAIT_MS });
+        await until("the lead to be idle", () => isIdle(second.ctx, leadId), { timeoutMs: WAIT_MS });
         // The first input resumes the job and unparks the lead; the lead's turn ends without a definition of done, so
         // the turn-end rule blocks the job again and parks the lead for an answer.
-        await waitFor(
-            async () => (await second.ctx.jobStore.getJob(job.id)).status === "blocked",
+        await until(
             "the turn-end rule to block the job",
+            async () => (await second.ctx.jobStore.getJob(job.id)).status === "blocked",
+            { timeoutMs: WAIT_MS },
         );
         assert.equal((await readConversationMeta(second.ctx.host, leadId))?.parked?.waitingFor, "answer");
         assert.deepEqual(rulesOf(await repairsOf(second.ctx, job.id)), [1, 2]);
@@ -670,7 +673,7 @@ describe("rules 3 and 2: a Blocked job", () => {
         const rig = await createRig();
         const first = await rig.boot();
         const job = await first.createJob();
-        await waitFor(() => isIdle(first.ctx, job.leadConversation), "the lead to be idle");
+        await until("the lead to be idle", () => isIdle(first.ctx, job.leadConversation), { timeoutMs: WAIT_MS });
         // The crash between the block and the park: the lead is parked for reports, and an answer is held.
         await parkConversation(first.ctx.host, job.leadConversation, { waitingFor: "reports", continueOn: "all" });
         await first.ctx.jobStore.applyAction(job.id, "block", { blockedReason: REASON }, daemonAuthor);
@@ -691,7 +694,9 @@ describe("rules 3 and 2: a Blocked job", () => {
         const meta = await readConversationMeta(second.ctx.host, job.leadConversation);
         assert.equal(meta?.parked, null);
         assert.deepEqual(meta?.held, []);
-        await waitFor(() => rig.modelInputs.some((users) => users.includes(HELD_TEXT)), "the lead to take the message");
+        await until("the lead to take the message", () => rig.modelInputs.some((users) => users.includes(HELD_TEXT)), {
+            timeoutMs: WAIT_MS,
+        });
         assert.deepEqual(rulesOf(await repairsOf(second.ctx, job.id)), [3]);
     });
 });
@@ -701,7 +706,7 @@ describe("rule 2: a Blocked job whose lead is not parked", () => {
         const rig = await createRig();
         const first = await rig.boot({ afterWrite: crashAt("job-blocked") });
         const job = await first.createJob();
-        await waitFor(() => isIdle(first.ctx, job.leadConversation), "the lead to be idle");
+        await until("the lead to be idle", () => isIdle(first.ctx, job.leadConversation), { timeoutMs: WAIT_MS });
         await assert.rejects(blockJob(first.deps, job.id, REASON, teamMember), /crash at job-blocked/);
         assert.equal((await readConversationMeta(first.ctx.host, job.leadConversation))?.parked, null);
         await first.stop();
@@ -718,7 +723,7 @@ describe("rule 2: a Blocked job whose lead is not parked", () => {
         const rig = await createRig();
         const first = await rig.boot();
         const job = await first.createJob();
-        await waitFor(() => isIdle(first.ctx, job.leadConversation), "the lead to be idle");
+        await until("the lead to be idle", () => isIdle(first.ctx, job.leadConversation), { timeoutMs: WAIT_MS });
         await parkConversation(first.ctx.host, job.leadConversation, { waitingFor: "reports", continueOn: "all" });
         await steerConversation(first.ctx.host, job.leadConversation, {
             content: HELD_TEXT,
@@ -745,7 +750,9 @@ describe("rule 3: input the lead has not taken", () => {
         const first = await rig.boot({ afterWrite: crashAt("lead-input") });
         const heldCall = rig.hold();
         const job = await first.createJob();
-        await waitFor(() => rig.modelInputs.length === 1, "the lead's run to be in its model call");
+        await until("the lead's run to be in its model call", () => rig.modelInputs.length === 1, {
+            timeoutMs: WAIT_MS,
+        });
         // The lead blocks the job from inside its run, and an answer queues for that run.
         await blockJob(first.deps, job.id, REASON, teamMember);
         await assert.rejects(
@@ -768,7 +775,9 @@ describe("rule 3: input the lead has not taken", () => {
         assert.equal((await readConversationMeta(second.ctx.host, job.leadConversation))?.parked, null);
         assert.deepEqual(rulesOf(await repairsOf(second.ctx, job.id)), [3]);
         heldCall.release();
-        await waitFor(() => rig.modelInputs.some((users) => users.includes(HELD_TEXT)), "the lead to take the answer");
+        await until("the lead to take the answer", () => rig.modelInputs.some((users) => users.includes(HELD_TEXT)), {
+            timeoutMs: WAIT_MS,
+        });
     });
 
     it("unparks the lead when the input queued before the park and the crash came before the resume", async () => {
@@ -793,7 +802,9 @@ describe("rule 3: input the lead has not taken", () => {
         const heldCall = rig.hold();
         const job = await first.createJob();
         leadId = job.leadConversation;
-        await waitFor(() => rig.modelInputs.length === 1, "the lead's run to be in its model call");
+        await until("the lead's run to be in its model call", () => rig.modelInputs.length === 1, {
+            timeoutMs: WAIT_MS,
+        });
         // The block finds the queued answer and goes on to the resume, where the crash cuts it short.
         await assert.rejects(blockJob(first.deps, job.id, REASON, teamMember), /crash at lead-input/);
         assert.equal((await first.ctx.jobStore.getJob(job.id)).status, "blocked");
@@ -807,14 +818,16 @@ describe("rule 3: input the lead has not taken", () => {
         assert.equal((await readConversationMeta(second.ctx.host, job.leadConversation))?.parked, null);
         assert.deepEqual(rulesOf(await repairsOf(second.ctx, job.id)), [3]);
         heldCall.release();
-        await waitFor(() => rig.modelInputs.some((users) => users.includes(HELD_TEXT)), "the lead to take the answer");
+        await until("the lead to take the answer", () => rig.modelInputs.some((users) => users.includes(HELD_TEXT)), {
+            timeoutMs: WAIT_MS,
+        });
     });
 
     it("leaves the job Blocked and the lead parked when the lead's inbox holds only a queued write", async () => {
         const rig = await createRig();
         const first = await rig.boot();
         const job = await first.createJob();
-        await waitFor(() => isIdle(first.ctx, job.leadConversation), "the lead to be idle");
+        await until("the lead to be idle", () => isIdle(first.ctx, job.leadConversation), { timeoutMs: WAIT_MS });
         await blockJob(first.deps, job.id, REASON, teamMember);
         await queueResetBeforeClosedMark(first.ctx, job.leadConversation);
         assert.deepEqual(
@@ -837,7 +850,7 @@ describe("rule 3: a held message of a parked lead", () => {
         const rig = await createRig();
         const first = await rig.boot();
         const job = await first.createJob();
-        await waitFor(() => isIdle(first.ctx, job.leadConversation), "the lead to be idle");
+        await until("the lead to be idle", () => isIdle(first.ctx, job.leadConversation), { timeoutMs: WAIT_MS });
         await parkConversation(first.ctx.host, job.leadConversation, { waitingFor: "reports", continueOn: "all" });
         await first.ctx.jobStore.applyAction(job.id, "block", { blockedReason: REASON }, daemonAuthor);
         await steerConversation(first.ctx.host, job.leadConversation, {
@@ -848,7 +861,9 @@ describe("rule 3: a held message of a parked lead", () => {
         });
         const heldCall = rig.hold();
         await first.createJob();
-        await waitFor(() => rig.modelInputs.length === 2, "the other job's run to be in its model call");
+        await until("the other job's run to be in its model call", () => rig.modelInputs.length === 2, {
+            timeoutMs: WAIT_MS,
+        });
         await first.stop();
         const requestsBeforeRestart = rig.modelInputs.length;
         const { observer, atEndOfRepair } = repairObserver(rig);
@@ -864,7 +879,9 @@ describe("rule 3: a held message of a parked lead", () => {
         const meta = await readConversationMeta(second.ctx.host, job.leadConversation);
         assert.equal(meta?.parked, null);
         assert.deepEqual(meta?.held, []);
-        await waitFor(() => rig.modelInputs.some((users) => users.includes(HELD_TEXT)), "the lead to take the message");
+        await until("the lead to take the message", () => rig.modelInputs.some((users) => users.includes(HELD_TEXT)), {
+            timeoutMs: WAIT_MS,
+        });
         assert.equal(rig.modelInputs.filter((users) => users.includes(HELD_TEXT)).length, 1);
         assert.deepEqual(rulesOf(await repairsOf(second.ctx, job.id)), [3]);
         heldCall.release();
@@ -875,7 +892,7 @@ describe("rule 3: the delivery of held messages is owed past the repair", () => 
     async function bootWithHeldMessage(rig: Rig, isParked: boolean) {
         const first = await rig.boot();
         const job = await first.createJob();
-        await waitFor(() => isIdle(first.ctx, job.leadConversation), "the lead to be idle");
+        await until("the lead to be idle", () => isIdle(first.ctx, job.leadConversation), { timeoutMs: WAIT_MS });
         await parkConversation(first.ctx.host, job.leadConversation, { waitingFor: "reports", continueOn: "all" });
         await first.ctx.jobStore.applyAction(job.id, "block", { blockedReason: REASON }, daemonAuthor);
         await steerConversation(first.ctx.host, job.leadConversation, {
@@ -918,7 +935,9 @@ describe("rule 3: the delivery of held messages is owed past the repair", () => 
 
         assert.deepEqual(rulesOf(await repairsOf(second.ctx, job.id)), [3]);
         assert.equal((await readConversationMeta(second.ctx.host, job.leadConversation))?.parked, null);
-        await waitFor(() => rig.modelInputs.some((users) => users.includes(HELD_TEXT)), "the lead to take the message");
+        await until("the lead to take the message", () => rig.modelInputs.some((users) => users.includes(HELD_TEXT)), {
+            timeoutMs: WAIT_MS,
+        });
     });
 
     it("applies the rule again at the next start when the start stops after the repair", async () => {
@@ -938,7 +957,9 @@ describe("rule 3: the delivery of held messages is owed past the repair", () => 
 
         assert.equal((await second.ctx.jobStore.getJob(job.id)).status, "in_progress");
         assert.deepEqual(rulesOf(await repairsOf(second.ctx, job.id)), [3, 3]);
-        await waitFor(() => rig.modelInputs.some((users) => users.includes(HELD_TEXT)), "the lead to take the message");
+        await until("the lead to take the message", () => rig.modelInputs.some((users) => users.includes(HELD_TEXT)), {
+            timeoutMs: WAIT_MS,
+        });
         assert.equal(rig.modelInputs.filter((users) => users.includes(HELD_TEXT)).length, 1);
     });
 });
@@ -948,7 +969,7 @@ describe("rule 3: a block the lead makes while the held messages are delivered",
         const rig = await createRig();
         const daemon = await rig.boot();
         const job = await daemon.createJob();
-        await waitFor(() => isIdle(daemon.ctx, job.leadConversation), "the lead to be idle");
+        await until("the lead to be idle", () => isIdle(daemon.ctx, job.leadConversation), { timeoutMs: WAIT_MS });
         await parkConversation(daemon.ctx.host, job.leadConversation, { waitingFor: "reports", continueOn: "all" });
         await daemon.ctx.jobStore.applyAction(job.id, "block", { blockedReason: REASON }, daemonAuthor);
         await steerConversation(daemon.ctx.host, job.leadConversation, {
@@ -992,7 +1013,7 @@ describe("rule 3: input the lead took since the job blocked", () => {
         const rig = await createRig();
         const first = await rig.boot({ afterWrite: crashAt("lead-input") });
         const job = await first.createJob();
-        await waitFor(() => isIdle(first.ctx, job.leadConversation), "the lead to be idle");
+        await until("the lead to be idle", () => isIdle(first.ctx, job.leadConversation), { timeoutMs: WAIT_MS });
         await blockJob(first.deps, job.id, REASON, teamMember);
         // The answer reaches the idle lead and is taken; the crash comes before the job's resume is written.
         await assert.rejects(
@@ -1007,7 +1028,7 @@ describe("rule 3: input the lead took since the job blocked", () => {
         assert.equal((await first.ctx.jobStore.getJob(job.id)).status, "blocked");
         assert.equal(await hasQueuedInput(first.ctx.host, job.leadConversation), false);
         assert.equal((await readConversationMeta(first.ctx.host, job.leadConversation))?.held.length, 0);
-        await waitFor(() => isIdle(first.ctx, job.leadConversation), "the lead to be idle again");
+        await until("the lead to be idle again", () => isIdle(first.ctx, job.leadConversation), { timeoutMs: WAIT_MS });
         await first.stop();
 
         const second = await rig.boot();
@@ -1025,7 +1046,7 @@ describe("rule 4: a Done job with a conversation that isn't closed", () => {
         const rig = await createRig();
         const first = await rig.boot({ afterWrite: crashAt("job-cancelled") });
         const job = await first.createJob();
-        await waitFor(() => isIdle(first.ctx, job.leadConversation), "the lead to be idle");
+        await until("the lead to be idle", () => isIdle(first.ctx, job.leadConversation), { timeoutMs: WAIT_MS });
         await blockJob(first.deps, job.id, REASON, teamMember);
         await assert.rejects(cancelJob(first.deps, job.id, "no longer needed", teamMember), /crash at job-cancelled/);
         assert.notEqual((await readConversationMeta(first.ctx.host, job.leadConversation))?.parked, null);
@@ -1049,7 +1070,7 @@ describe("rule 4: a Done job with a conversation that isn't closed", () => {
         const rig = await createRig();
         const first = await rig.boot({ afterWrite: crashAt("job-completed") });
         const job = await first.createJob();
-        await waitFor(() => isIdle(first.ctx, job.leadConversation), "the lead to be idle");
+        await until("the lead to be idle", () => isIdle(first.ctx, job.leadConversation), { timeoutMs: WAIT_MS });
         await first.ctx.jobStore.updateFields(job.id, { definitionOfDone: "the work is stopped" }, teamMember);
         await assert.rejects(completeJob(first.deps, job.id, "done", teamMember), /crash at job-completed/);
         await first.stop();
@@ -1069,7 +1090,9 @@ describe("rule 4: a closed conversation of a Done job with a run or queued input
         const first = await rig.boot({ afterWrite: crashAt("conversations-closed") });
         const heldCall = rig.hold();
         const job = await first.createJob();
-        await waitFor(() => rig.modelInputs.length === 1, "the lead's run to be in its model call");
+        await until("the lead's run to be in its model call", () => rig.modelInputs.length === 1, {
+            timeoutMs: WAIT_MS,
+        });
         await assert.rejects(cancelJob(first.deps, job.id, "no longer needed", teamMember), /crash at conversations/);
         assert.equal((await readConversationMeta(first.ctx.host, job.leadConversation))?.closed, true);
         await first.stop();
@@ -1088,7 +1111,9 @@ describe("rule 4: a closed conversation of a Done job with a run or queued input
         const first = await rig.boot({ afterWrite: crashAt("conversations-closed") });
         const heldCall = rig.hold();
         const job = await first.createJob();
-        await waitFor(() => rig.modelInputs.length === 1, "the lead's run to be in its model call");
+        await until("the lead's run to be in its model call", () => rig.modelInputs.length === 1, {
+            timeoutMs: WAIT_MS,
+        });
         await steerConversation(first.ctx.host, job.leadConversation, {
             content: HELD_TEXT,
             mode: "followUp",
@@ -1113,7 +1138,7 @@ describe("rule 4: a closed conversation of a Done job with a run or queued input
         const rig = await createRig();
         const first = await rig.boot({ afterWrite: crashAt("conversations-closed") });
         const job = await first.createJob();
-        await waitFor(() => isIdle(first.ctx, job.leadConversation), "the lead to be idle");
+        await until("the lead to be idle", () => isIdle(first.ctx, job.leadConversation), { timeoutMs: WAIT_MS });
         await assert.rejects(cancelJob(first.deps, job.id, "no longer needed", teamMember), /crash at conversations/);
         // No public path leaves input queued on an idle conversation, so the test places one in its inbox.
         await internalHarness(first.ctx.host).commit(async (tx) => {
@@ -1140,14 +1165,16 @@ describe("rule 4: a closed idle conversation of a Done job with a running compac
         const rig = await createRig({ isCompactingAtSecondTurn: true });
         const first = await rig.boot({ afterWrite: crashAt("conversations-closed") });
         const job = await first.createJob();
-        await waitFor(() => isIdle(first.ctx, job.leadConversation), "the lead to be idle");
+        await until("the lead to be idle", () => isIdle(first.ctx, job.leadConversation), { timeoutMs: WAIT_MS });
         await steerConversation(first.ctx.host, job.leadConversation, {
             content: HELD_TEXT,
             mode: "followUp",
             actor: teamMember,
             requestId: "second-turn",
         });
-        await waitFor(() => rig.modelInputs.length === 2 && rig.summaryRequests() === 1, "the compaction to run");
+        await until("the compaction to run", () => rig.modelInputs.length === 2 && rig.summaryRequests() === 1, {
+            timeoutMs: WAIT_MS,
+        });
         await assert.rejects(cancelJob(first.deps, job.id, "no longer needed", teamMember), /crash at conversations/);
         assert.equal((await readConversationMeta(first.ctx.host, job.leadConversation))?.closed, true);
         await first.stop();
@@ -1168,7 +1195,7 @@ describe("rules 3 and 4: jobs with nothing to repair", () => {
         const rig = await createRig();
         const first = await rig.boot();
         const job = await first.createJob();
-        await waitFor(() => isIdle(first.ctx, job.leadConversation), "the lead to be idle");
+        await until("the lead to be idle", () => isIdle(first.ctx, job.leadConversation), { timeoutMs: WAIT_MS });
         await parkConversation(first.ctx.host, job.leadConversation, { waitingFor: "reports", continueOn: "all" });
         await steerConversation(first.ctx.host, job.leadConversation, {
             content: HELD_TEXT,
@@ -1188,7 +1215,7 @@ describe("rules 3 and 4: jobs with nothing to repair", () => {
         const rig = await createRig();
         const first = await rig.boot();
         const job = await first.createJob();
-        await waitFor(() => isIdle(first.ctx, job.leadConversation), "the lead to be idle");
+        await until("the lead to be idle", () => isIdle(first.ctx, job.leadConversation), { timeoutMs: WAIT_MS });
         await cancelJob(first.deps, job.id, "no longer needed", teamMember);
         assert.equal((await readConversationMeta(first.ctx.host, job.leadConversation))?.closed, true);
         assert.equal(await hasQueuedInput(first.ctx.host, job.leadConversation), false);
@@ -1205,16 +1232,18 @@ describe("rule 4: a Done job whose compaction was aborted when the job ended", (
         const rig = await createRig({ isCompactingAtSecondTurn: true });
         const first = await rig.boot();
         const job = await first.createJob();
-        await waitFor(() => isIdle(first.ctx, job.leadConversation), "the lead to be idle");
+        await until("the lead to be idle", () => isIdle(first.ctx, job.leadConversation), { timeoutMs: WAIT_MS });
         await steerConversation(first.ctx.host, job.leadConversation, {
             content: HELD_TEXT,
             mode: "followUp",
             actor: teamMember,
             requestId: "second-turn",
         });
-        await waitFor(() => rig.modelInputs.length === 2 && rig.summaryRequests() === 1, "the compaction to run");
+        await until("the compaction to run", () => rig.modelInputs.length === 2 && rig.summaryRequests() === 1, {
+            timeoutMs: WAIT_MS,
+        });
         await cancelJob(first.deps, job.id, "no longer needed", teamMember);
-        await waitFor(() => isIdle(first.ctx, job.leadConversation), "the compaction to stop");
+        await until("the compaction to stop", () => isIdle(first.ctx, job.leadConversation), { timeoutMs: WAIT_MS });
         assert.equal(await hasQueuedInput(first.ctx.host, job.leadConversation), false);
         await first.stop();
 
@@ -1231,7 +1260,7 @@ describe("the cost of the repair", () => {
         const booted = await rig.boot({ turnEndRule: true });
         for (let count = 0; count < 5; count += 1) {
             const job = await booted.createJob();
-            await waitFor(() => isIdle(booted.ctx, job.leadConversation), "the lead to be idle");
+            await until("the lead to be idle", () => isIdle(booted.ctx, job.leadConversation), { timeoutMs: WAIT_MS });
             await cancelJob(booted.deps, job.id, "no longer needed", teamMember);
         }
         const { host } = booted.ctx;
@@ -1270,7 +1299,7 @@ describe("rule 4: a closed conversation of a Done job with a queued write", () =
         const rig = await createRig();
         const first = await rig.boot();
         const job = await first.createJob();
-        await waitFor(() => isIdle(first.ctx, job.leadConversation), "the lead to be idle");
+        await until("the lead to be idle", () => isIdle(first.ctx, job.leadConversation), { timeoutMs: WAIT_MS });
         await cancelJob(first.deps, job.id, "no longer needed", teamMember);
         await queueResetBeforeClosedMark(first.ctx, job.leadConversation);
         const modes = (await inboxOf(first.ctx, job.leadConversation)).map((item) => item.mode);
@@ -1293,7 +1322,9 @@ describe("rule 4: an unclosed conversation of a Done job with queued items", () 
         const first = await rig.boot({ afterWrite: crashAt("job-cancelled") });
         const heldCall = rig.hold();
         const job = await first.createJob();
-        await waitFor(() => rig.modelInputs.length === 1, "the lead's run to be in its model call");
+        await until("the lead's run to be in its model call", () => rig.modelInputs.length === 1, {
+            timeoutMs: WAIT_MS,
+        });
         await first.daemon.catalogue.invoke("conversations.reset", { conversationId: job.leadConversation }, webCaller);
         assert.deepEqual(
             (await inboxOf(first.ctx, job.leadConversation)).map((item) => item.mode),
@@ -1320,7 +1351,9 @@ describe("rule 4: unclosed conversations that run or await a report", () => {
         const first = await rig.boot({ afterWrite: crashAt("job-cancelled") });
         const heldCall = rig.hold();
         const job = await first.createJob();
-        await waitFor(() => rig.modelInputs.length === 1, "the lead's run to be in its model call");
+        await until("the lead's run to be in its model call", () => rig.modelInputs.length === 1, {
+            timeoutMs: WAIT_MS,
+        });
         await assert.rejects(cancelJob(first.deps, job.id, "no longer needed", teamMember), /crash at job-cancelled/);
         await first.stop();
 
@@ -1337,7 +1370,7 @@ describe("rule 4: unclosed conversations that run or await a report", () => {
         const rig = await createRig();
         const first = await rig.boot({ afterWrite: crashAt("job-cancelled") });
         const job = await first.createJob();
-        await waitFor(() => isIdle(first.ctx, job.leadConversation), "the lead to be idle");
+        await until("the lead to be idle", () => isIdle(first.ctx, job.leadConversation), { timeoutMs: WAIT_MS });
         await assert.rejects(cancelJob(first.deps, job.id, "no longer needed", teamMember), /crash at job-cancelled/);
         await internalHarness(first.ctx.host).commit(async (tx) => {
             const meta = await tx.doc(conversationMetaDoc, Number(job.leadConversation) as never);
@@ -1372,7 +1405,9 @@ describe("the turn-end check at startup", () => {
     async function createJobWithDefinitionOfDone(rig: Rig, booted: Booted) {
         const heldCall = rig.hold();
         const job = await booted.createJob();
-        await waitFor(() => rig.modelInputs.length === 1, "the lead's run to be in its model call");
+        await until("the lead's run to be in its model call", () => rig.modelInputs.length === 1, {
+            timeoutMs: WAIT_MS,
+        });
         await booted.ctx.jobStore.updateFields(job.id, { definitionOfDone: "the report is filed" }, teamMember);
         heldCall.release();
         return job;
@@ -1385,14 +1420,16 @@ describe("the turn-end check at startup", () => {
         const rig = await createRig();
         const { booted: first, calls } = await bootCrashingAtTurnEnd(rig, 1);
         const job = await createJobWithDefinitionOfDone(rig, first);
-        await waitFor(() => calls.count === 1, "the turn-end hook");
-        await waitFor(() => isIdle(first.ctx, job.leadConversation), "the lead to be idle");
+        await until("the turn-end hook", () => calls.count === 1, { timeoutMs: WAIT_MS });
+        await until("the lead to be idle", () => isIdle(first.ctx, job.leadConversation), { timeoutMs: WAIT_MS });
         await first.stop();
 
         const second = await rig.boot({ turnEndRule: true });
 
         assert.equal(await isReminderSubmitted(second, job), true);
-        await waitFor(() => rig.modelInputs.some((users) => users.includes(REMINDER_TEXT)), "the reminder to arrive");
+        await until("the reminder to arrive", () => rig.modelInputs.some((users) => users.includes(REMINDER_TEXT)), {
+            timeoutMs: WAIT_MS,
+        });
         assert.deepEqual(await repairsOf(second.ctx, job.id), []);
     });
 
@@ -1400,11 +1437,13 @@ describe("the turn-end check at startup", () => {
         const rig = await createRig();
         const { booted: first, calls } = await bootCrashingAtTurnEnd(rig, 1);
         const job = await createJobWithDefinitionOfDone(rig, first);
-        await waitFor(() => calls.count === 1, "the turn-end hook");
-        await waitFor(() => isIdle(first.ctx, job.leadConversation), "the lead to be idle");
+        await until("the turn-end hook", () => calls.count === 1, { timeoutMs: WAIT_MS });
+        await until("the lead to be idle", () => isIdle(first.ctx, job.leadConversation), { timeoutMs: WAIT_MS });
         const heldCall = rig.hold();
         await first.createJob();
-        await waitFor(() => rig.modelInputs.length === 2, "the other job's run to be in its model call");
+        await until("the other job's run to be in its model call", () => rig.modelInputs.length === 2, {
+            timeoutMs: WAIT_MS,
+        });
         await first.stop();
         const requestsBeforeRestart = rig.modelInputs.length;
         const { observer, atEndOfRepair } = repairObserver(rig);
@@ -1417,7 +1456,9 @@ describe("the turn-end check at startup", () => {
             "no run sends a request while the repair runs",
         );
         assert.equal(await isReminderSubmitted(second, job), true);
-        await waitFor(() => rig.modelInputs.some((users) => users.includes(REMINDER_TEXT)), "the reminder to arrive");
+        await until("the reminder to arrive", () => rig.modelInputs.some((users) => users.includes(REMINDER_TEXT)), {
+            timeoutMs: WAIT_MS,
+        });
         assert.equal(rig.modelInputs.filter((users) => users.includes(REMINDER_TEXT)).length, 1);
         heldCall.release();
     });
@@ -1426,8 +1467,8 @@ describe("the turn-end check at startup", () => {
         const rig = await createRig();
         const { booted: first, calls } = await bootCrashingAtTurnEnd(rig, 2);
         const job = await createJobWithDefinitionOfDone(rig, first);
-        await waitFor(() => calls.count === 2, "the second turn-end hook");
-        await waitFor(() => isIdle(first.ctx, job.leadConversation), "the lead to be idle");
+        await until("the second turn-end hook", () => calls.count === 2, { timeoutMs: WAIT_MS });
+        await until("the lead to be idle", () => isIdle(first.ctx, job.leadConversation), { timeoutMs: WAIT_MS });
         await first.stop();
 
         const second = await rig.boot({ turnEndRule: true });
@@ -1447,8 +1488,8 @@ describe("the turn-end check at startup", () => {
         const rig = await createRig();
         const { booted: first, calls } = await bootCrashingAtTurnEnd(rig, 1);
         const job = await first.createJob();
-        await waitFor(() => calls.count === 1, "the turn-end hook");
-        await waitFor(() => isIdle(first.ctx, job.leadConversation), "the lead to be idle");
+        await until("the turn-end hook", () => calls.count === 1, { timeoutMs: WAIT_MS });
+        await until("the lead to be idle", () => isIdle(first.ctx, job.leadConversation), { timeoutMs: WAIT_MS });
         await first.stop();
 
         const second = await rig.boot({ turnEndRule: true });
@@ -1461,8 +1502,8 @@ describe("the turn-end check at startup", () => {
         const rig = await createRig();
         const { booted: first, calls } = await bootCrashingAtTurnEnd(rig, 1);
         const job = await createJobWithDefinitionOfDone(rig, first);
-        await waitFor(() => calls.count === 1, "the turn-end hook");
-        await waitFor(() => isIdle(first.ctx, job.leadConversation), "the lead to be idle");
+        await until("the turn-end hook", () => calls.count === 1, { timeoutMs: WAIT_MS });
+        await until("the lead to be idle", () => isIdle(first.ctx, job.leadConversation), { timeoutMs: WAIT_MS });
         await first.stop();
 
         const second = await rig.boot({ turnEndRule: false });
@@ -1475,7 +1516,9 @@ describe("the turn-end check at startup", () => {
         const { booted: first } = await bootCrashingAtTurnEnd(rig, 1);
         const heldCall = rig.hold();
         const job = await first.createJob();
-        await waitFor(() => rig.modelInputs.length === 1, "the lead's run to be in its model call");
+        await until("the lead's run to be in its model call", () => rig.modelInputs.length === 1, {
+            timeoutMs: WAIT_MS,
+        });
         await first.ctx.jobStore.updateFields(job.id, { definitionOfDone: "the report is filed" }, teamMember);
         await first.stop();
 
@@ -1545,7 +1588,7 @@ describe("rule 4: queued input of a closed conversation of a Done job", () => {
         const rig = await createRig();
         const first = await rig.boot();
         const job = await first.createJob();
-        await waitFor(() => isIdle(first.ctx, job.leadConversation), "the lead to be idle");
+        await until("the lead to be idle", () => isIdle(first.ctx, job.leadConversation), { timeoutMs: WAIT_MS });
         await cancelJob(first.deps, job.id, "no longer needed", teamMember);
         const id = Number(job.leadConversation) as never;
         const queued = await internalHarness(first.ctx.host).commit(async (tx) => {
@@ -1577,7 +1620,7 @@ describe("rule 4: background work of a closed conversation of a Done job", () =>
         const rig = await createRig();
         const first = await rig.boot({ components: [taskComponent] });
         const job = await first.createJob();
-        await waitFor(() => isIdle(first.ctx, job.leadConversation), "the lead to be idle");
+        await until("the lead to be idle", () => isIdle(first.ctx, job.leadConversation), { timeoutMs: WAIT_MS });
         await cancelJob(first.deps, job.id, "no longer needed", teamMember);
         await createTaskOn(first.ctx, job.leadConversation, backgroundTask, true);
         await createTaskOn(first.ctx, job.leadConversation, slowAbortTask, false);
@@ -1600,14 +1643,16 @@ describe("rule 4: background work of a closed conversation of a Done job", () =>
         const rig = await createRig({ isCompactingAtSecondTurn: true });
         const first = await rig.boot({ afterWrite: crashAt("conversations-closed") });
         const job = await first.createJob();
-        await waitFor(() => isIdle(first.ctx, job.leadConversation), "the lead to be idle");
+        await until("the lead to be idle", () => isIdle(first.ctx, job.leadConversation), { timeoutMs: WAIT_MS });
         await steerConversation(first.ctx.host, job.leadConversation, {
             content: HELD_TEXT,
             mode: "followUp",
             actor: teamMember,
             requestId: "second-turn",
         });
-        await waitFor(() => rig.modelInputs.length === 2 && rig.summaryRequests() === 1, "the compaction to run");
+        await until("the compaction to run", () => rig.modelInputs.length === 2 && rig.summaryRequests() === 1, {
+            timeoutMs: WAIT_MS,
+        });
         await assert.rejects(cancelJob(first.deps, job.id, "no longer needed", teamMember), /crash at conversations/);
         assert.deepEqual(
             (await liveTasksOf(first.ctx)).filter((task) => task.background).map((task) => task.kind),
@@ -1629,7 +1674,7 @@ describe("rule 4: the wait after the host resumes", () => {
         const rig = await createRig();
         const first = await rig.boot({ components: [taskComponent] });
         const job = await first.createJob();
-        await waitFor(() => isIdle(first.ctx, job.leadConversation), "the lead to be idle");
+        await until("the lead to be idle", () => isIdle(first.ctx, job.leadConversation), { timeoutMs: WAIT_MS });
         await cancelJob(first.deps, job.id, "no longer needed", teamMember);
         await createTaskOn(first.ctx, job.leadConversation, slowAbortTask, false);
         await first.stop();
@@ -1637,11 +1682,11 @@ describe("rule 4: the wait after the host resumes", () => {
 
         const second = await rig.boot({ components: [taskComponent], isReadyAwaited: false });
 
-        await waitFor(() => heldAborts.entered, "the abort of the marked task to begin");
+        await until("the abort of the marked task to begin", () => heldAborts.entered, { timeoutMs: WAIT_MS });
         // Not an event: the startup shows no step between the start of the abort and the opening of the listeners.
         await new Promise((resolve) => setTimeout(resolve, SETTLE_MS));
         assert.equal(second.daemon.phase(), "starting", "listeners do not open while the abort is running");
         heldAborts.release.resolve();
-        await waitFor(() => second.daemon.phase() === "ready", "the daemon to become ready");
+        await until("the daemon to become ready", () => second.daemon.phase() === "ready", { timeoutMs: WAIT_MS });
     });
 });

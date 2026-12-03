@@ -5,14 +5,13 @@
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { setTimeout as sleep } from "node:timers/promises";
 import { type FakeMailServer, startFakeMailServer } from "../support/fake_mail_server.ts";
 import { type MailRig, startMailRig } from "../support/mail_rig.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const TEST_TIMEOUT_MS = scaled(60_000);
 const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
 const CHECK_INTERVAL_MS = 60_000;
 const CLOCK_START = Date.parse("2026-03-02T09:00:00.000Z");
 const ADDRESS = "bob@example.test";
@@ -23,16 +22,6 @@ const OTHER_IMAP_HOST = "127.1";
 
 type Job = { id: string; request: { text: string } };
 
-async function until<T>(what: string, attempt: () => Promise<T | undefined> | T | undefined): Promise<T> {
-    const deadline = Date.now() + WAIT_MS;
-    for (;;) {
-        const found = await attempt();
-        if (found !== undefined) return found;
-        assert.ok(Date.now() < deadline, `timed out waiting for ${what}`);
-        await sleep(POLL_MS);
-    }
-}
-
 const rawMail = (subject: string, headers: string[] = [], to = ADDRESS): string =>
     `From: ${SENDER}\r\nTo: ${to}\r\nSubject: ${subject}\r\n${headers.map((header) => `${header}\r\n`).join("")}\r\nbody\r\n`;
 const withId = (subject: string, headers: string[] = [], to = ADDRESS): string =>
@@ -42,8 +31,10 @@ const subjectOf = (job: Job): string | undefined => /Subject: (.*)/.exec(job.req
 const jobsOf = async (rig: MailRig): Promise<Job[]> =>
     ((await rig.process().invoke("jobs.list", {})) as { jobs: Job[] }).jobs;
 const watching = (rig: MailRig, count = 1) =>
-    until("intake to watch the inbox", () =>
-        rig.process().stderr().split("mail intake watching").length > count ? true : undefined,
+    until(
+        "intake to watch the inbox",
+        () => (rig.process().stderr().split("mail intake watching").length > count ? true : undefined),
+        { timeoutMs: WAIT_MS },
     );
 const forSubject = (subject: string) => (job: object) => subjectOf(job as Job) === subject;
 
@@ -78,12 +69,16 @@ function createAccount(rig: MailRig, server: FakeMailServer, kind: "owned" | "mo
 }
 
 async function lastErrorOf(rig: MailRig, name: string): Promise<string> {
-    return until("the account's last error", async () => {
-        const status = (await rig.process().invoke("daemon.status", {})) as {
-            mailAccounts: { name: string; lastError?: { message: string } }[];
-        };
-        return status.mailAccounts.find((account) => account.name === name)?.lastError?.message;
-    });
+    return until(
+        "the account's last error",
+        async () => {
+            const status = (await rig.process().invoke("daemon.status", {})) as {
+                mailAccounts: { name: string; lastError?: { message: string } }[];
+            };
+            return status.mailAccounts.find((account) => account.name === name)?.lastError?.message;
+        },
+        { timeoutMs: WAIT_MS },
+    );
 }
 
 describe("intake's timeliness and starting points", () => {
@@ -134,10 +129,14 @@ describe("intake's timeliness and starting points", () => {
         monitored.deliver(ADDRESS, withId("Re: question", ["In-Reply-To: <question@example.test>"]));
         owned.deliver(ADDRESS, withId("marker"));
         const marker = await rig.waitForJob(forSubject("marker"));
-        await until("the marker job to block", async () => {
-            const job = (await rig.process().invoke("jobs.get", { job: marker.id })) as { status: string };
-            return job.status === "blocked" ? true : undefined;
-        });
+        await until(
+            "the marker job to block",
+            async () => {
+                const job = (await rig.process().invoke("jobs.get", { job: marker.id })) as { status: string };
+                return job.status === "blocked" ? true : undefined;
+            },
+            { timeoutMs: WAIT_MS },
+        );
         assert.deepEqual((await jobsOf(rig)).map(subjectOf), ["marker"]);
         const status = (await rig.process().invoke("daemon.status", {})) as {
             mailAccounts: { name: string; status: string; lastError?: unknown }[];

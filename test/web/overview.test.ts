@@ -8,6 +8,7 @@ import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { trackOperations } from "../support/hold_read.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(30_000);
 const POLL_MS = 100;
@@ -24,14 +25,6 @@ const TIME = /\d{1,2}:\d{2}/;
 type Job = { id: string; number: string };
 type Counts = Record<string, number>;
 
-async function until(describeWait: string, check: () => Promise<boolean>): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await check())) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${describeWait}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
-}
-
 const statusOf = async (daemon: DaemonProcess, job: Job): Promise<string> =>
     ((await daemon.invoke("jobs.get", { job: job.id })) as { status: string }).status;
 
@@ -47,10 +40,14 @@ const waitForCounts = (page: Page, counts: Counts) => {
         `Blocked: ${counts.blocked}`,
         `Done: ${counts.done}`,
     ];
-    return until(`the counts ${wanted.join(", ")}`, async () => {
-        const shown = await countsList(page).getByRole("listitem").allTextContents();
-        return shown.join("|") === wanted.join("|");
-    });
+    return until(
+        `the counts ${wanted.join(", ")}`,
+        async () => {
+            const shown = await countsList(page).getByRole("listitem").allTextContents();
+            return shown.join("|") === wanted.join("|");
+        },
+        { timeoutMs: WAIT_MS, pollMs: POLL_MS },
+    );
 };
 
 const changeKinds = async (page: Page): Promise<string[]> =>
@@ -99,7 +96,10 @@ describe("the overview on the Board in chrome", () => {
             await daemon.invoke("jobs.cancel", { job: finished.id, justification: "not needed" });
         }
         const first = (await daemon.invoke("jobs.create", { text: "which colour" })) as Job;
-        await until("the first job to be blocked", async () => (await statusOf(daemon, first)) === "blocked");
+        await until("the first job to be blocked", async () => (await statusOf(daemon, first)) === "blocked", {
+            timeoutMs: WAIT_MS,
+            pollMs: POLL_MS,
+        });
         const browser = await launchBrowser(t, "chrome");
         if (browser === undefined) return;
         const page = await browser.newPage();
@@ -117,7 +117,10 @@ describe("the overview on the Board in chrome", () => {
         daemon.releaseRuns();
         await waitForCounts(page, { to_do: 0, in_progress: 0, blocked: 0, done: FINISHED_JOBS + 2 });
 
-        await until("the five newest changes", async () => (await changeKinds(page)).length === FIRST_CHANGES_SHOWN);
+        await until("the five newest changes", async () => (await changeKinds(page)).length === FIRST_CHANGES_SHOWN, {
+            timeoutMs: WAIT_MS,
+            pollMs: POLL_MS,
+        });
         t.assert.deepEqual(await changeKinds(page), ["Completed", "Cancelled", "Created", "Answered", "Blocked"]);
         const newest = changesRegion(page).getByRole("listitem").first();
         t.assert.match((await newest.textContent()) ?? "", new RegExp(`${first.number}( |$)`));
@@ -125,7 +128,10 @@ describe("the overview on the Board in chrome", () => {
         t.assert.doesNotMatch((await page.locator("main").textContent()) ?? "", ISO_8601);
 
         await changesRegion(page).getByRole("button", { name: "More changes" }).click();
-        await until("older changes", async () => (await changeKinds(page)).length > FIRST_CHANGES_SHOWN);
+        await until("older changes", async () => (await changeKinds(page)).length > FIRST_CHANGES_SHOWN, {
+            timeoutMs: WAIT_MS,
+            pollMs: POLL_MS,
+        });
         t.assert.equal((await changeKinds(page))[FIRST_CHANGES_SHOWN], "Created");
         t.assert.equal(await page.evaluate(() => "notReloaded" in globalThis), true);
 
@@ -155,7 +161,10 @@ describe("the overview on the Board in chrome", () => {
 
         await daemon.invoke("schedules.create", { name: "early", cron: "0 2 * * *", request: "Early." });
 
-        await until("the new entry first", async () => (await names())[0] === "early");
+        await until("the new entry first", async () => (await names())[0] === "early", {
+            timeoutMs: WAIT_MS,
+            pollMs: POLL_MS,
+        });
         t.assert.deepEqual(await names(), ["early", "middle", "late"]);
         t.assert.equal(await page.evaluate(() => "notReloaded" in globalThis), true);
 

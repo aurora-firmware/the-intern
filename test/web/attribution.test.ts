@@ -4,6 +4,7 @@ import { launchBrowser, pageUrl } from "../support/browser.ts";
 import { type DaemonProcess, type FakeScript, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(30_000);
 const TEST_TIMEOUT_MS = scaled(120_000);
@@ -70,16 +71,6 @@ describe("attribution of a job created from a browser on a loopback address in c
 
 const POLL_MS = 100;
 
-async function until<T>(describeWait: string, read: () => Promise<T | undefined>): Promise<T> {
-    const deadline = Date.now() + WAIT_MS;
-    for (;;) {
-        const value = await read();
-        if (value !== undefined) return value;
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${describeWait}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
-}
-
 const jobsOf = async (daemon: DaemonProcess): Promise<Job[]> =>
     ((await daemon.invoke("jobs.list", {})) as { jobs: Job[] }).jobs;
 const getJob = async (daemon: DaemonProcess, job: string): Promise<Job> =>
@@ -96,10 +87,14 @@ async function createFollowUp(daemon: DaemonProcess): Promise<{ original: Job; f
         requestId: "follow-up-1",
         busyMode: "followUp",
     });
-    const followUp = await until("the follow-up job", async () => {
-        const other = (await jobsOf(daemon)).find((job) => job.id !== original.id);
-        return other === undefined ? undefined : await getJob(daemon, other.id);
-    });
+    const followUp = await until(
+        "the follow-up job",
+        async () => {
+            const other = (await jobsOf(daemon)).find((job) => job.id !== original.id);
+            return other === undefined ? undefined : await getJob(daemon, other.id);
+        },
+        { timeoutMs: WAIT_MS, pollMs: POLL_MS },
+    );
     return { original, followUp };
 }
 
@@ -115,7 +110,10 @@ describe("the origin of a job the front desk or a lead created, shown in chrome"
         await page.waitForSelector(DESK_BOX, { timeout: WAIT_MS });
         await page.fill(DESK_BOX, "create job paint the fence");
         await page.click(DESK_SEND);
-        const job = await until("the front desk's job", async () => (await jobsOf(daemon))[0]);
+        const job = await until("the front desk's job", async () => (await jobsOf(daemon))[0], {
+            timeoutMs: WAIT_MS,
+            pollMs: POLL_MS,
+        });
         t.assert.equal(typeof (await getJob(daemon, job.id)).request.origin.frontDesk, "string");
 
         await page.goto(pageUrl(port, `/ui/#/jobs/${job.number}`));

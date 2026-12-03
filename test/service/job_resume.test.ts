@@ -20,9 +20,9 @@ import { deferCleanup } from "../support/cleanup.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
 const ANSWER = "the nightly build on ci-2";
 const BLOCKED_REASON = "which build is failing?";
 const quietLogger = createLogger({ stream: { write: () => true } });
@@ -40,14 +40,6 @@ type Started = {
     create(): Promise<CreatedJob>;
     submit(conversationId: string, requestId: string): Promise<unknown>;
 };
-
-async function waitFor(check: () => Promise<boolean> | boolean, what: string): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await check())) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
-}
 
 const textOf = (message: Message): string => {
     const { content } = message;
@@ -111,7 +103,7 @@ async function start(options: StartOptions = {}): Promise<Started> {
             return runtime.models;
         },
     });
-    await waitFor(() => daemon.phase() === "ready", "the daemon to become ready");
+    await until("the daemon to become ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_MS });
     const ctx = captured as ServiceContext;
     return {
         ctx,
@@ -120,7 +112,7 @@ async function start(options: StartOptions = {}): Promise<Started> {
         depsWith: (afterWrite) => ({ ctx, options: { ...jobs.options, afterWrite } }),
         async create() {
             const job = (await daemon.catalogue.invoke("jobs.create", { text: "do it" }, webCaller)) as CreatedJob;
-            await waitFor(() => isIdle(ctx, job.leadConversation), "the lead's first run to end");
+            await until("the lead's first run to end", () => isIdle(ctx, job.leadConversation), { timeoutMs: WAIT_MS });
             return job;
         },
         submit: (conversationId, requestId) =>
@@ -159,7 +151,7 @@ describe("input to a Blocked job's lead", () => {
         const stored = await started.ctx.jobStore.getJob(job.id);
         assert.equal(stored.status, "in_progress");
         assert.equal(stored.blockedReason, undefined);
-        await waitFor(() => hasReceived(started, ANSWER), "the lead to receive the answer");
+        await until("the lead to receive the answer", () => hasReceived(started, ANSWER), { timeoutMs: WAIT_MS });
         assert.equal((await readConversationMeta(started.ctx.host, job.leadConversation))?.parked, null);
         const changes = (await historyOf(started, job.id)).filter((entry) => entry.field === "blockedReason");
         assert.deepEqual(
@@ -202,8 +194,8 @@ describe("input to a Blocked job's lead", () => {
 
         assert.equal((await started.ctx.jobStore.getJob(job.id)).status, "in_progress");
         assert.equal((await readConversationMeta(started.ctx.host, job.leadConversation))?.parked, null);
-        await waitFor(() => hasReceived(started, ANSWER), "the lead to receive the answer");
-        await waitFor(() => isIdle(started.ctx, job.leadConversation), "the lead's run to end");
+        await until("the lead to receive the answer", () => hasReceived(started, ANSWER), { timeoutMs: WAIT_MS });
+        await until("the lead's run to end", () => isIdle(started.ctx, job.leadConversation), { timeoutMs: WAIT_MS });
     });
 
     it("leaves the lead unparked when the input is read as Blocked before the park and resumes after it", async () => {
@@ -238,7 +230,7 @@ describe("input to a Blocked job's lead", () => {
 
         assert.equal((await started.ctx.jobStore.getJob(job.id)).status, "in_progress");
         assert.equal((await readConversationMeta(started.ctx.host, job.leadConversation))?.parked, null);
-        await waitFor(() => hasReceived(started, ANSWER), "the lead to receive the answer");
+        await until("the lead to receive the answer", () => hasReceived(started, ANSWER), { timeoutMs: WAIT_MS });
     });
 
     it("resumes the job when an agent steers its lead", async () => {
@@ -253,7 +245,7 @@ describe("input to a Blocked job's lead", () => {
         });
 
         assert.equal((await started.ctx.jobStore.getJob(job.id)).status, "in_progress");
-        await waitFor(() => hasReceived(started, ANSWER), "the lead to receive the steer");
+        await until("the lead to receive the steer", () => hasReceived(started, ANSWER), { timeoutMs: WAIT_MS });
     });
 
     it("leaves the status of a job that is not Blocked unchanged", async () => {
@@ -263,7 +255,7 @@ describe("input to a Blocked job's lead", () => {
         const before = (await historyOf(started, job.id)).length;
 
         await started.submit(job.leadConversation, "answer-1");
-        await waitFor(() => hasReceived(started, ANSWER), "the lead to receive the input");
+        await until("the lead to receive the input", () => hasReceived(started, ANSWER), { timeoutMs: WAIT_MS });
 
         assert.equal((await started.ctx.jobStore.getJob(job.id)).status, "in_progress");
         assert.equal((await historyOf(started, job.id)).length, before);
@@ -285,7 +277,9 @@ describe("input to a Blocked job's lead", () => {
             requestId: "more-1",
             busyMode: "followUp",
         });
-        await waitFor(() => hasReceived(started, "more"), "the conversation to receive the input");
+        await until("the conversation to receive the input", () => hasReceived(started, "more"), {
+            timeoutMs: WAIT_MS,
+        });
 
         assert.equal((await started.ctx.jobStore.getJob(job.id)).status, "blocked");
     });
@@ -306,7 +300,9 @@ describe("input to a Blocked job's lead", () => {
             requestId: "orphan-1",
             busyMode: "followUp",
         });
-        await waitFor(() => hasReceived(started, "orphan input"), "the orphan lead to receive the input");
+        await until("the orphan lead to receive the input", () => hasReceived(started, "orphan input"), {
+            timeoutMs: WAIT_MS,
+        });
 
         assert.equal((await started.ctx.jobStore.getJob(job.id)).status, "blocked");
         assert.equal((await started.ctx.jobStore.listJobs({})).jobs.length, 1);
@@ -316,7 +312,9 @@ describe("input to a Blocked job's lead", () => {
         const started = await start();
         const request = { text: "do it", idempotencyKey: "create-once" };
         const job = (await started.ctx.catalogue.invoke("jobs.create", request, webCaller)) as CreatedJob;
-        await waitFor(() => isIdle(started.ctx, job.leadConversation), "the lead's first run to end");
+        await until("the lead's first run to end", () => isIdle(started.ctx, job.leadConversation), {
+            timeoutMs: WAIT_MS,
+        });
         await startJob(started.deps, job.id);
         await blockJob(started.deps, job.id, BLOCKED_REASON, author);
 
@@ -333,8 +331,8 @@ describe("input to a Blocked job's lead", () => {
         const job = await started.create();
         await startJob(started.deps, job.id);
         await started.submit(job.leadConversation, "answer-1");
-        await waitFor(() => hasReceived(started, ANSWER), "the lead to receive the input");
-        await waitFor(() => isIdle(started.ctx, job.leadConversation), "the lead's run to end");
+        await until("the lead to receive the input", () => hasReceived(started, ANSWER), { timeoutMs: WAIT_MS });
+        await until("the lead's run to end", () => isIdle(started.ctx, job.leadConversation), { timeoutMs: WAIT_MS });
         await blockJob(started.deps, job.id, BLOCKED_REASON, author);
 
         await started.submit(job.leadConversation, "answer-1");
@@ -352,7 +350,9 @@ describe("input to a Blocked job's lead", () => {
             requestId: `${RESUME_REQUEST_PREFIX}${job.id}:1`,
             busyMode: "followUp",
         });
-        await waitFor(() => hasReceived(started, "resumed by a team member"), "the lead to receive the input");
+        await until("the lead to receive the input", () => hasReceived(started, "resumed by a team member"), {
+            timeoutMs: WAIT_MS,
+        });
 
         assert.equal((await started.ctx.jobStore.getJob(job.id)).status, "blocked");
     });
@@ -365,7 +365,7 @@ describe("input to a Blocked job's lead", () => {
             });
             const started = await start({ blockOnFirstCallAfter: firstCallGate });
             const job = (await started.ctx.catalogue.invoke("jobs.create", { text: "do it" }, webCaller)) as CreatedJob;
-            await waitFor(() => started.modelInputs.length === 1, "the lead's first model call");
+            await until("the lead's first model call", () => started.modelInputs.length === 1, { timeoutMs: WAIT_MS });
             await started.ctx.catalogue.invoke(
                 "conversations.submit",
                 { conversationId: job.leadConversation, content: ANSWER, requestId: "queued-1", busyMode },
@@ -373,8 +373,12 @@ describe("input to a Blocked job's lead", () => {
             );
 
             releaseFirstCall();
-            await waitFor(() => hasReceived(started, ANSWER), "the lead to receive the queued input");
-            await waitFor(() => isIdle(started.ctx, job.leadConversation), "the lead's runs to end");
+            await until("the lead to receive the queued input", () => hasReceived(started, ANSWER), {
+                timeoutMs: WAIT_MS,
+            });
+            await until("the lead's runs to end", () => isIdle(started.ctx, job.leadConversation), {
+                timeoutMs: WAIT_MS,
+            });
 
             assert.equal((await started.ctx.jobStore.getJob(job.id)).status, "in_progress");
             assert.equal((await readConversationMeta(started.ctx.host, job.leadConversation))?.parked, null);

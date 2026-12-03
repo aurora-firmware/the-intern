@@ -8,7 +8,9 @@ import { createLogger } from "../../src/daemon/logger.ts";
 import { createExportRoute } from "../../src/listeners/export_route.ts";
 import { type Caller, ServiceError } from "../../src/service/operations.ts";
 import { deferCleanup } from "../support/cleanup.ts";
-import { type ExportDaemon, startExportDaemon, waitFor, webCaller } from "../support/export_daemon.ts";
+import { type ExportDaemon, startExportDaemon, webCaller } from "../support/export_daemon.ts";
+import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const NOTE_BYTES = 1_000_000;
 const NOTE_COUNT = 24;
@@ -78,7 +80,9 @@ describe("the export route's temporary copy", () => {
 
         response.destroy();
 
-        await waitFor(async () => (await downloads(daemon.env.stateDir)).length === 0, "the copy to be removed");
+        await until("the copy to be removed", async () => (await downloads(daemon.env.stateDir)).length === 0, {
+            timeoutMs: scaled(20_000),
+        });
         const info = await daemon.ctx().host.conversationInfo(job.leadConversation);
         assert.equal(info?.busy, true, "the run goes on");
     });
@@ -89,7 +93,9 @@ describe("the export route's temporary copy", () => {
 
         await drain(response);
 
-        await waitFor(async () => (await downloads(daemon.env.stateDir)).length === 0, "the copy to be removed");
+        await until("the copy to be removed", async () => (await downloads(daemon.env.stateDir)).length === 0, {
+            timeoutMs: scaled(20_000),
+        });
     });
 });
 
@@ -137,7 +143,9 @@ describe("the export route when the copy cannot be made", () => {
         assert.equal(response.statusCode, 500);
         assert.equal(response.headers["content-type"], "application/json; charset=utf-8");
         assert.equal(JSON.parse(Buffer.concat(chunks).toString()).error.code, "internal");
-        await waitFor(async () => (await downloads(stateDir)).length === 0, "the copy to be removed");
+        await until("the copy to be removed", async () => (await downloads(stateDir)).length === 0, {
+            timeoutMs: scaled(20_000),
+        });
     });
 });
 
@@ -157,15 +165,18 @@ describe("the export route when the client leaves before the copy exists", () =>
         const call = request({ ...target, method: "GET", path: "/export" });
         call.once("error", () => {});
         call.end();
-        await waitFor(() => call.socket !== undefined && call.socket !== null, "the request to be sent");
+        await until("the request to be sent", () => call.socket !== undefined && call.socket !== null, {
+            timeoutMs: scaled(20_000),
+        });
 
         call.destroy();
         await closed;
         statusGate.resolve();
 
-        await waitFor(
-            async () => (await readdir(join(stateDir, "exports")).catch(() => ["none"])).length === 0,
+        await until(
             "the folder to be made and removed",
+            async () => (await readdir(join(stateDir, "exports")).catch(() => ["none"])).length === 0,
+            { timeoutMs: scaled(20_000) },
         );
     });
 });

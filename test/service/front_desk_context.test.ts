@@ -20,9 +20,9 @@ import { deferCleanup } from "../support/cleanup.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
 const TEST_TIMEOUT_MS = scaled(60_000);
 const SMALL_CONTEXT_WINDOW = 2_000;
 const quietLogger = createLogger({ stream: { write: () => true } });
@@ -31,16 +31,6 @@ const commandLine: Caller = { actor: { kind: "team_member", wayIn: "command line
 type ModelContext = Parameters<FauxResponseFactory>[0];
 type ModelCall = { lastUser: string; userTexts: string[] };
 type FixtureOptions = { contextWindow?: number; workerThreadCount?: number; compaction?: object };
-
-const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-
-async function until(condition: () => Promise<boolean> | boolean, what: string): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await condition())) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-        await sleep(POLL_MS);
-    }
-}
 
 const textOf = (content: unknown): string =>
     typeof content === "string"
@@ -119,7 +109,7 @@ async function start(options: FixtureOptions = {}) {
             return runtime.models;
         },
     });
-    await until(() => daemon.phase() === "ready", "the daemon to be ready");
+    await until("the daemon to be ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_MS });
     const invoke = (name: string, input: unknown, caller: Caller = commandLine) =>
         daemon.catalogue.invoke(name, input, caller);
     const getDesk = () => invoke("desk.get", {}) as Promise<{ conversationId: string; seat: unknown }>;
@@ -193,8 +183,9 @@ describe("the front desk's context", { timeout: TEST_TIMEOUT_MS }, () => {
 
         for (const turn of ["one", "two", "three", "four"]) await fixture.talkToDesk(`${turn} ${filler}`);
         await until(
-            async () => (await fixture.entriesOf(fixture.deskId)).some((entry) => entry.kind === "pi.compaction"),
             "a compaction entry",
+            async () => (await fixture.entriesOf(fixture.deskId)).some((entry) => entry.kind === "pi.compaction"),
+            { timeoutMs: WAIT_MS },
         );
         await fixture.talkToDesk("after the compaction");
 
@@ -247,16 +238,21 @@ describe("the front desk on one worker thread", { timeout: TEST_TIMEOUT_MS }, ()
         const releaseFirstLead = fixture.hold("first job");
 
         await fixture.invoke("jobs.create", { text: "first job" });
-        await until(() => fixture.calls.some((call) => call.lastUser.includes("first job")), "the first lead to run");
+        await until("the first lead to run", () => fixture.calls.some((call) => call.lastUser.includes("first job")), {
+            timeoutMs: WAIT_MS,
+        });
         assert.equal((await fixture.workerThreads()).inUse, 1);
         await fixture.submitToDesk("desk question");
         await until(
-            async () => (await fixture.workerThreads()).waiting.some((run) => run.conversationId === fixture.deskId),
             "the front desk run to wait",
+            async () => (await fixture.workerThreads()).waiting.some((run) => run.conversationId === fixture.deskId),
+            { timeoutMs: WAIT_MS },
         );
         await fixture.invoke("jobs.create", { text: "second job" });
 
-        await until(async () => (await fixture.workerThreads()).waiting.length === 2, "two runs to wait");
+        await until("two runs to wait", async () => (await fixture.workerThreads()).waiting.length === 2, {
+            timeoutMs: WAIT_MS,
+        });
         const waiting = (await fixture.workerThreads()).waiting;
         assert.equal(waiting[0]?.conversationId, fixture.deskId);
         assert.deepEqual(
@@ -266,7 +262,11 @@ describe("the front desk on one worker thread", { timeout: TEST_TIMEOUT_MS }, ()
         assert.ok(!fixture.calls.some((call) => call.lastUser === "desk question"));
 
         releaseFirstLead();
-        await until(() => fixture.calls.some((call) => call.lastUser.includes("second job")), "the second lead to run");
+        await until(
+            "the second lead to run",
+            () => fixture.calls.some((call) => call.lastUser.includes("second job")),
+            { timeoutMs: WAIT_MS },
+        );
         const order = fixture.calls.map((call) => call.lastUser);
         const deskIndex = order.indexOf("desk question");
         assert.ok(deskIndex > -1, "the front desk ran");

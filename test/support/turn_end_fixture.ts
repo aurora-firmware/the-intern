@@ -14,6 +14,7 @@ import { deferCleanup } from "./cleanup.ts";
 import { createHermeticEnv } from "./hermetic_env.ts";
 import { runTestDaemon } from "./in_process_daemon.ts";
 import { scaled } from "./time_scale.ts";
+import { until } from "./wait.ts";
 import { withoutTime } from "./without_time.ts";
 
 export const WAIT_MS = scaled(20_000);
@@ -44,14 +45,6 @@ export function deferred() {
         release = resolve;
     });
     return { promise, release };
-}
-
-export async function waitFor(check: () => Promise<boolean> | boolean, what: string): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await check())) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
 }
 
 /** Settles when the signal aborts, so a held model call ends with the run's abort. */
@@ -152,7 +145,7 @@ export async function start(scripts: Record<string, Step[]>, options: StartOptio
             return runtime.models;
         },
     });
-    await waitFor(() => daemon.phase() === "ready", "the daemon to become ready");
+    await until("the daemon to become ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_MS });
     const ctx = captured as ServiceContext;
     const createJob = async (text: string): Promise<CreatedJob> =>
         (await daemon.catalogue.invoke("jobs.create", { text }, webCaller)) as CreatedJob;
@@ -184,7 +177,7 @@ export async function start(scripts: Record<string, Step[]>, options: StartOptio
          */
         async barrier() {
             const marker = await createJob("marker job");
-            await waitFor(() => turnEndsOf(marker.id) === 1, "the marker job's turn to end");
+            await until("the marker job's turn to end", () => turnEndsOf(marker.id) === 1, { timeoutMs: WAIT_MS });
         },
     };
 }

@@ -28,9 +28,9 @@ import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts"
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { createTestOperations, type StorageSwitch } from "../support/test_operations.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_TIMEOUT_MS = scaled(20_000);
-const POLL_INTERVAL_MS = 10;
 const HOLD_DELAY_MS = scaled(60_000);
 const SETTLE_WAIT_MS = scaled(20_000);
 const TEST_TIMEOUT_MS = scaled(120_000);
@@ -88,18 +88,6 @@ type CreatedJob = { id: string; number: string; leadConversation: string };
 const AUTHOR: JobAuthor = { kind: "team_member", wayIn: "command line" };
 const BLOCKED_REASON = "which build is failing?";
 const DONE_WHEN = "the build is green";
-
-function sleep(ms: number): Promise<void> {
-    return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-async function until(condition: () => boolean | Promise<boolean>, what: string): Promise<void> {
-    const deadline = Date.now() + WAIT_TIMEOUT_MS;
-    while (!(await condition())) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-        await sleep(POLL_INTERVAL_MS);
-    }
-}
 
 function lastUserText(transcript: FakeTranscript): string {
     return transcript.findLast((turn) => turn.role === "user")?.text ?? "";
@@ -233,7 +221,7 @@ async function startFixture(options: FixtureOptions = {}): Promise<Fixture> {
         },
         openStorage: async (database) => failingOnDemand(await SqliteStorage.open(database), storageSwitch),
     });
-    await until(() => daemon.phase() === "ready", "the daemon to be ready");
+    await until("the daemon to be ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_TIMEOUT_MS });
     assert.ok(captured, "the probe component has started");
     const ctx = captured;
     const socketPath = localSocketPath(env.runtimeDir);
@@ -270,7 +258,9 @@ async function startFixture(options: FixtureOptions = {}): Promise<Fixture> {
 
     async function createJob(): Promise<CreatedJob> {
         const job = (await invoke("jobs.create", { text: "hello" })) as CreatedJob;
-        await until(async () => (await statusOf(job.leadConversation)) === "idle", "the job's lead to be idle");
+        await until("the job's lead to be idle", async () => (await statusOf(job.leadConversation)) === "idle", {
+            timeoutMs: WAIT_TIMEOUT_MS,
+        });
         return job;
     }
 
@@ -291,13 +281,17 @@ async function startFixture(options: FixtureOptions = {}): Promise<Fixture> {
             state: string;
         };
         assert.equal(waited.state, "done", `the settle input of ${jobId} is done`);
-        await until(async () => (await statusOf(conversationId)) === "idle", `${jobId} to be idle`);
+        await until(`${jobId} to be idle`, async () => (await statusOf(conversationId)) === "idle", {
+            timeoutMs: WAIT_TIMEOUT_MS,
+        });
         return conversationId;
     }
 
     async function runningConversation(jobId: string): Promise<string> {
         const { leadConversation: conversationId } = (await invoke("jobs.create", { text: HOLD_WORD })) as CreatedJob;
-        await until(async () => (await statusOf(conversationId)) === "running", `${jobId} to be running`);
+        await until(`${jobId} to be running`, async () => (await statusOf(conversationId)) === "running", {
+            timeoutMs: WAIT_TIMEOUT_MS,
+        });
         return conversationId;
     }
 
@@ -543,9 +537,10 @@ async function seedConversation(fixture: Fixture): Promise<Seed> {
     const { submissionId } = (await fixture.invoke("conversations.submit", submitted)) as { submissionId: string };
     await fixture.invoke("submissions.wait", { submissionId, timeoutMs: SETTLE_WAIT_MS });
     await until(
+        "the seed conversation to be idle",
         async () =>
             ((await fixture.invoke("conversations.get", { conversationId })) as { status: string }).status === "idle",
-        "the seed conversation to be idle",
+        { timeoutMs: WAIT_TIMEOUT_MS },
     );
     return { conversationId, submissionId, jobNumber: job.number };
 }
@@ -617,13 +612,14 @@ describe("catalogue through both listeners", () => {
         const seed = await seedConversation(fixture);
         const run = (await fixture.invoke("schedules.run", { name: SEEDED_SCHEDULE })) as CreatedJob;
         await until(
+            "the scheduled run's lead to be idle",
             async () =>
                 (
                     (await fixture.invoke("conversations.get", { conversationId: run.leadConversation })) as {
                         status: string;
                     }
                 ).status === "idle",
-            "the scheduled run's lead to be idle",
+            { timeoutMs: WAIT_TIMEOUT_MS },
         );
         const called = fixture.daemon.catalogue
             .list()

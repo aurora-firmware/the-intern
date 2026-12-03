@@ -8,14 +8,13 @@ import assert from "node:assert/strict";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import { setTimeout as sleep } from "node:timers/promises";
 import type { FakeReply, FakeTranscript } from "../support/fake_model.ts";
 import { type SkillsRig, startSkillsRig } from "../support/skills_rig.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 import { withoutTime } from "../support/without_time.ts";
 
 const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
 const CODE_REVIEW = "code-review";
 const TEAM_MEMBER = { kind: "team_member", wayIn: "command line" };
 
@@ -43,24 +42,22 @@ async function start(): Promise<Started> {
     return { rig, toolResults, skillFolder };
 }
 
-async function until(condition: () => Promise<boolean> | boolean, what: string): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await condition())) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-        await sleep(POLL_MS);
-    }
-}
-
 async function startJob(rig: SkillsRig, role: string, text: string): Promise<{ id: string; lead: string }> {
     const job = (await rig.invoke("jobs.create", { text, role })) as { id: string; leadConversation: string };
-    await until(async () => (await rig.systemPrompts(job.leadConversation)).length > 0, `the first request of ${text}`);
+    await until(
+        `the first request of ${text}`,
+        async () => (await rig.systemPrompts(job.leadConversation)).length > 0,
+        { timeoutMs: WAIT_MS },
+    );
     return { id: job.id, lead: job.leadConversation };
 }
 
 async function say(rig: SkillsRig, conversationId: string, content: string): Promise<string> {
     const before = (await rig.systemPrompts(conversationId)).length;
     await rig.invoke("conversations.submit", { conversationId, content, requestId: `request-${content}` });
-    await until(async () => (await rig.systemPrompts(conversationId)).length > before, `the request for ${content}`);
+    await until(`the request for ${content}`, async () => (await rig.systemPrompts(conversationId)).length > before, {
+        timeoutMs: WAIT_MS,
+    });
     return (await rig.systemPrompts(conversationId)).at(-1) as string;
 }
 
@@ -90,7 +87,7 @@ describe("skills.enable for one running agent", () => {
         assert.match(await say(rig, first.lead, "after"), /<name>code-review<\/name>/);
         assert.doesNotMatch(await say(rig, second.lead, "after"), /<name>code-review<\/name>/);
         await say(rig, first.lead, "use it");
-        await until(() => toolResults.length > 0, "the skill tool result");
+        await until("the skill tool result", () => toolResults.length > 0, { timeoutMs: WAIT_MS });
         assert.match(toolResults[0] as string, /Body of code-review/);
     });
 
@@ -246,7 +243,9 @@ describe("an agent enabling a skill for itself through bob", () => {
 
         const { lead } = await startJob(rig, "gp", ENABLE_IT);
 
-        await until(async () => (await rig.systemPrompts(lead)).length >= 2, "the request after the bash call");
+        await until("the request after the bash call", async () => (await rig.systemPrompts(lead)).length >= 2, {
+            timeoutMs: WAIT_MS,
+        });
         const prompts = await rig.systemPrompts(lead);
         assert.ok(!listedIn(prompts[0] as string).includes("lint"));
         assert.ok(listedIn(prompts.at(-1) as string).includes("lint"));
@@ -255,7 +254,9 @@ describe("an agent enabling a skill for itself through bob", () => {
     it("records the enable with a team member at the command line as actor", async () => {
         const rig = await startWithLintOnSearchPath();
         const { lead } = await startJob(rig, "gp", ENABLE_IT);
-        await until(async () => (await rig.systemPrompts(lead)).length >= 2, "the request after the bash call");
+        await until("the request after the bash call", async () => (await rig.systemPrompts(lead)).length >= 2, {
+            timeoutMs: WAIT_MS,
+        });
 
         const { entries } = (await rig.invoke("conversations.entries", {
             conversationId: lead,

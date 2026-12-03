@@ -5,6 +5,7 @@ import { launchBrowser, pageUrl } from "../support/browser.ts";
 import { type DaemonProcess, type FakeScript, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 import { startWebProxy } from "../support/web_proxy.ts";
 
 const WAIT_MS = scaled(30_000);
@@ -39,14 +40,6 @@ async function startRig(script: FakeScript, options: { delayMs?: number; turnEnd
 const waitFor = (page: Page, condition: string, argument?: unknown) =>
     page.waitForFunction(condition, argument, { timeout: WAIT_MS, polling: POLL_MS });
 
-async function until(describeWait: string, check: () => Promise<boolean>): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await check())) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${describeWait}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
-}
-
 const statusOf = async (daemon: DaemonProcess, conversationId: string) =>
     ((await daemon.invoke("conversations.get", { conversationId })) as Listing).status;
 
@@ -54,7 +47,10 @@ const entriesOf = async (daemon: DaemonProcess, conversationId: string) =>
     ((await daemon.invoke("conversations.entries", { conversationId, limit: 500 })) as { entries: Entry[] }).entries;
 
 const waitForStatus = (daemon: DaemonProcess, conversationId: string, status: string) =>
-    until(`${conversationId} to be ${status}`, async () => (await statusOf(daemon, conversationId)) === status);
+    until(`${conversationId} to be ${status}`, async () => (await statusOf(daemon, conversationId)) === status, {
+        timeoutMs: WAIT_MS,
+        pollMs: POLL_MS,
+    });
 
 const jobField = (page: Page, name: string) => page.locator(`main .job-field[data-field="${name}"] .job-value`);
 
@@ -157,8 +153,10 @@ describe("stopping and redirecting a conversation from the Job page in chrome", 
         await page.fill("main .answer textarea", "carry on");
         await page.click("main .answer button");
         await waitForField(page, "status", "In progress");
-        await until("the answer in the lead's entries", async () =>
-            JSON.stringify(await entriesOf(rig.daemon, rig.lead)).includes("carry on"),
+        await until(
+            "the answer in the lead's entries",
+            async () => JSON.stringify(await entriesOf(rig.daemon, rig.lead)).includes("carry on"),
+            { timeoutMs: WAIT_MS, pollMs: POLL_MS },
         );
         rig.daemon.releaseRuns();
     });
@@ -229,8 +227,10 @@ describe("stopping and redirecting a conversation from the Job page in chrome", 
         await lead.locator(".activity-steer").first().waitFor({ timeout: WAIT_MS });
         t.assert.match((await lead.textContent()) ?? "", /held until it continues/);
         t.assert.equal(await statusOf(rig.daemon, rig.lead), "parked");
-        await until("the words delivered", async () =>
-            (await entriesOf(rig.daemon, rig.lead)).some((entry) => entry.data.content === WORDS),
+        await until(
+            "the words delivered",
+            async () => (await entriesOf(rig.daemon, rig.lead)).some((entry) => entry.data.content === WORDS),
+            { timeoutMs: WAIT_MS, pollMs: POLL_MS },
         );
         await waitFor(
             page,
@@ -267,12 +267,19 @@ describe("stopping and redirecting a conversation from the Job page in chrome", 
         const rig = await startRig("invoke-parked", { delayMs: 500, turnEndRule: false });
         const browser = await launchBrowser(t, "chrome");
         if (browser === undefined) return;
-        await until("the lead to finish", async () => {
-            const tree = (await rig.daemon.invoke("conversations.invocations", { conversationId: rig.lead })) as Tree;
-            return (
-                [tree, ...tree.invoked].length === 3 && [tree, ...tree.invoked].every((node) => node.status === "idle")
-            );
-        });
+        await until(
+            "the lead to finish",
+            async () => {
+                const tree = (await rig.daemon.invoke("conversations.invocations", {
+                    conversationId: rig.lead,
+                })) as Tree;
+                return (
+                    [tree, ...tree.invoked].length === 3 &&
+                    [tree, ...tree.invoked].every((node) => node.status === "idle")
+                );
+            },
+            { timeoutMs: WAIT_MS, pollMs: POLL_MS },
+        );
         const tree = (await rig.daemon.invoke("conversations.invocations", { conversationId: rig.lead })) as Tree;
         const page = await browser.newPage();
         const statusesRead = waitForStatusReads(
@@ -292,10 +299,14 @@ describe("stopping and redirecting a conversation from the Job page in chrome", 
         const rig = await startRig("block-with-reason");
         const browser = await launchBrowser(t, "chrome");
         if (browser === undefined) return;
-        await until("the job to be blocked", async () => {
-            const detail = (await rig.daemon.invoke("jobs.get", { job: rig.job.id })) as { status: string };
-            return detail.status === "blocked";
-        });
+        await until(
+            "the job to be blocked",
+            async () => {
+                const detail = (await rig.daemon.invoke("jobs.get", { job: rig.job.id })) as { status: string };
+                return detail.status === "blocked";
+            },
+            { timeoutMs: WAIT_MS, pollMs: POLL_MS },
+        );
         t.assert.equal(await statusOf(rig.daemon, rig.lead), "parked");
         const page = await browser.newPage();
         const statusesRead = waitForStatusReads(page, [rig.lead]);

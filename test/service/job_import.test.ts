@@ -24,9 +24,9 @@ import { deferCleanup } from "../support/cleanup.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
 const OWNER_ONLY = 0o600;
 const DATABASE_NAME = "the-intern.sqlite";
 const SCRIPT_INPUT = "script";
@@ -42,14 +42,6 @@ type Instance = {
     completeWithFile(file: { name: string; content: string }, answer: string): Promise<string>;
     stop(): Promise<void>;
 };
-
-async function waitFor(check: () => Promise<boolean> | boolean, what: string): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await check())) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
-}
 
 async function newEnv(): Promise<HermeticEnv> {
     const env = await createHermeticEnv();
@@ -110,7 +102,7 @@ async function startInstance(env: HermeticEnv): Promise<Instance> {
             return runtime.models;
         },
     });
-    await waitFor(() => daemon.phase() === "ready", "the daemon to become ready");
+    await until("the daemon to become ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_MS });
     return {
         env,
         daemon,
@@ -165,12 +157,16 @@ async function exportedFile(): Promise<{ file: string; jobs: Job[]; leadEntries:
     await source.invoke("jobs.worklog.add", { job: first.id, text: "a note" });
     await source.invoke("jobs.relate", { job: first.number, other: second.number });
     for (const job of [first, second]) {
-        await waitFor(async () => {
-            const info = await source.invoke<{ status: string }>("conversations.get", {
-                conversationId: job.leadConversation,
-            });
-            return info.status === "idle";
-        }, "the lead to be idle");
+        await until(
+            "the lead to be idle",
+            async () => {
+                const info = await source.invoke<{ status: string }>("conversations.get", {
+                    conversationId: job.leadConversation,
+                });
+                return info.status === "idle";
+            },
+            { timeoutMs: WAIT_MS },
+        );
     }
     const file = join(source.env.root, "export.sqlite");
     const leadEntries = await entryCount(source, first.leadConversation);

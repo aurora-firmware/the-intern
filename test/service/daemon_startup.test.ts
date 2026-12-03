@@ -26,10 +26,10 @@ import { createFakeModel } from "../support/fake_model.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const TEAM_MEMBER = { actor: { kind: "team_member" } } as const;
 const WAIT_TIMEOUT_MS = scaled(10_000);
-const POLL_INTERVAL_MS = 10;
 const RUN_DELAY_MS = 400;
 
 type FakeModel = ReturnType<typeof createFakeModel>;
@@ -95,14 +95,6 @@ async function createFixture(delayMs = 0): Promise<Fixture> {
     };
 }
 
-async function until(condition: () => boolean | Promise<boolean>, what: string): Promise<void> {
-    const deadline = Date.now() + WAIT_TIMEOUT_MS;
-    while (!(await condition())) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
-    }
-}
-
 async function status(daemon: RunningDaemon): Promise<DaemonStatus> {
     return (await daemon.catalogue.invoke("daemon.status", {}, TEAM_MEMBER)) as DaemonStatus;
 }
@@ -143,7 +135,7 @@ describe("runDaemon startup", () => {
         };
         daemon = fixture.start({ components: [component] });
 
-        await until(() => daemon.phase() === "ready", "the daemon to be ready");
+        await until("the daemon to be ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_TIMEOUT_MS });
 
         assert.deepEqual(calls, ["checkModels", "ensureWorkspaces", "start"]);
         assert.deepEqual(phasesSeen, ["starting", "starting"]);
@@ -169,7 +161,7 @@ describe("runDaemon startup", () => {
         };
         daemon = fixture.start({ components: [component] });
 
-        await until(() => daemon.phase() === "ready", "the daemon to be ready");
+        await until("the daemon to be ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_TIMEOUT_MS });
 
         assert.ok(rejections.length > 10, "every other operation was probed");
         for (const error of rejections) {
@@ -182,7 +174,7 @@ describe("runDaemon startup", () => {
         const fixture = await createFixture();
         const daemon = fixture.start();
 
-        await until(() => daemon.phase() === "ready", "the daemon to be ready");
+        await until("the daemon to be ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_TIMEOUT_MS });
 
         const versions = runningVersions();
         const ready = linesMatching(fixture.lines, "INFO ready");
@@ -204,7 +196,7 @@ describe("runDaemon startup", () => {
             },
         };
         const daemon = fixture.start({ components: [component], workerThreadCount: 1 });
-        await until(() => daemon.phase() === "ready", "the daemon to be ready");
+        await until("the daemon to be ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_TIMEOUT_MS });
 
         for (const requestId of ["first", "second"]) {
             const conversationId = await context?.host.createConversation({ agent: { model: fixture.modelId } });
@@ -215,7 +207,9 @@ describe("runDaemon startup", () => {
             );
         }
 
-        await until(async () => (await status(daemon)).workerThreads.waiting.length === 1, "one run to wait");
+        await until("one run to wait", async () => (await status(daemon)).workerThreads.waiting.length === 1, {
+            timeoutMs: WAIT_TIMEOUT_MS,
+        });
         assert.equal((await status(daemon)).workerThreads.inUse, 1);
     });
 
@@ -233,7 +227,7 @@ describe("runDaemon startup", () => {
         await seeding.close();
 
         const daemon = fixture.start();
-        await until(() => daemon.phase() === "ready", "the daemon to be ready");
+        await until("the daemon to be ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_TIMEOUT_MS });
 
         const changes = linesMatching(fixture.lines, "INFO versions changed");
         assert.equal(changes.length, 1);
@@ -245,7 +239,7 @@ describe("runDaemon startup", () => {
         const fixture = await createFixture();
         const daemon = fixture.start();
 
-        await until(() => daemon.phase() === "ready", "the daemon to be ready");
+        await until("the daemon to be ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_TIMEOUT_MS });
 
         assert.equal(linesMatching(fixture.lines, "versions changed").length, 0);
     });
@@ -272,7 +266,7 @@ describe("runDaemon prepareFiles", () => {
             },
         };
         const daemon = fixture.start({ sections: [flagSection], components: [component] });
-        await until(() => daemon.phase() === "ready", "the daemon to be ready");
+        await until("the daemon to be ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_TIMEOUT_MS });
 
         assert.equal(seen, "prepared");
     });
@@ -292,7 +286,7 @@ describe("runDaemon prepareFiles", () => {
             },
         };
         const daemon = fixture.start({ sections: [flagSection], components: [component] });
-        await until(() => daemon.phase() === "ready", "the daemon to be ready");
+        await until("the daemon to be ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_TIMEOUT_MS });
 
         assert.deepEqual(received, [fixture.env.stateDir, "default"]);
         assert.equal(seen, "default");
@@ -301,7 +295,7 @@ describe("runDaemon prepareFiles", () => {
     it("runs no prepareFiles while another daemon owns the state directory", async () => {
         const fixture = await createFixture();
         const first = fixture.start();
-        await until(() => first.phase() === "ready", "the first daemon to be ready");
+        await until("the first daemon to be ready", () => first.phase() === "ready", { timeoutMs: WAIT_TIMEOUT_MS });
         fixture.lines.length = 0;
         let isPrepared = false;
         const component: DaemonComponent = {
@@ -427,7 +421,7 @@ describe("runDaemon startup failures", () => {
     it("names step 3 and the owner when a live daemon owns the state directory", async () => {
         const fixture = await createFixture();
         const first = fixture.start();
-        await until(() => first.phase() === "ready", "the first daemon to be ready");
+        await until("the first daemon to be ready", () => first.phase() === "ready", { timeoutMs: WAIT_TIMEOUT_MS });
         fixture.lines.length = 0;
 
         const second = fixture.start();
@@ -577,7 +571,7 @@ describe("runDaemon startup failures", () => {
         };
         const daemon = fixture.start({ components: [component] });
 
-        await until(() => daemon.phase() === "ready", "the daemon to become ready");
+        await until("the daemon to become ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_TIMEOUT_MS });
 
         assert.deepEqual(seen, ["repair: admission restored true", "repair: phase starting", "resume", "start"]);
         const stepLines = linesMatching(fixture.lines, "startup step").map((line) => /step=(\d)/.exec(line)?.[1]);
@@ -666,7 +660,7 @@ describe("runDaemon job store", () => {
                 },
             ],
         });
-        await until(() => daemon.phase() === "ready", "the daemon to be ready");
+        await until("the daemon to be ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_TIMEOUT_MS });
 
         assert.deepEqual((await context?.jobStore.listJobs({}))?.jobs, []);
         await daemon.stop();
@@ -720,7 +714,7 @@ describe("runDaemon job store", () => {
                 },
             ],
         });
-        await until(() => daemon.phase() === "ready", "the daemon to be ready");
+        await until("the daemon to be ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_TIMEOUT_MS });
 
         const conversations = await context?.host.listConversations();
         assert.ok(conversations?.some((conversation) => conversation.id === conversationId));

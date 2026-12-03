@@ -9,6 +9,7 @@ import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import { TEST_CA_FILE } from "../support/fake_mail_server.ts";
 import { type MailRig, startMailRig } from "../support/mail_rig.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(30_000);
 const POLL_MS = 100;
@@ -52,14 +53,6 @@ async function startServer(
 
 const listAccounts = async (daemon: DaemonProcess) =>
     ((await daemon.invoke("mail.accounts.list", {})) as Listed).accounts;
-
-async function until(describeWait: string, check: () => Promise<boolean>): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await check())) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${describeWait}`);
-        await sleep(POLL_MS);
-    }
-}
 
 const waitForText = (page: Page, selector: string, expected: string) =>
     page.waitForFunction(
@@ -164,16 +157,20 @@ describe("the Mail page actions in chrome", () => {
         rig.oauth.enterCode(code);
         let clock = Date.parse(CLOCK_START) + DEVICE_POLL_STEP_MS;
         await daemon.invoke("test.mail.clock.set", { time: new Date(clock).toISOString() });
-        await until("the account to be ready on the page", async () => {
-            const token = await storedAccessToken(rig, OWNED.name);
-            if (token === undefined) return false;
-            rig.server.acceptToken(OWNED.address, token);
-            const status = await textOf(page, `${card(OWNED.name)} .mail-status`);
-            if (status === "ready") return true;
-            clock += CLOCK_STEP_MS;
-            await daemon.invoke("test.mail.clock.set", { time: new Date(clock).toISOString() });
-            return false;
-        });
+        await until(
+            "the account to be ready on the page",
+            async () => {
+                const token = await storedAccessToken(rig, OWNED.name);
+                if (token === undefined) return false;
+                rig.server.acceptToken(OWNED.address, token);
+                const status = await textOf(page, `${card(OWNED.name)} .mail-status`);
+                if (status === "ready") return true;
+                clock += CLOCK_STEP_MS;
+                await daemon.invoke("test.mail.clock.set", { time: new Date(clock).toISOString() });
+                return false;
+            },
+            { timeoutMs: WAIT_MS, pollMs: POLL_MS },
+        );
         t.assert.equal(await isMarked(page), true);
     });
 

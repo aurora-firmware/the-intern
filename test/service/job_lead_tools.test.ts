@@ -17,9 +17,9 @@ import { deferCleanup } from "../support/cleanup.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
 const emailCaller: Caller = { actor: { kind: "team_member", wayIn: "email" } };
 const webCaller: Caller = { actor: { kind: "team_member", wayIn: "web interface" } };
 
@@ -50,22 +50,18 @@ function deferred() {
     return { promise, release };
 }
 
-async function waitFor(check: () => Promise<boolean> | boolean, what: string): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await check())) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
-}
-
 const SETTLED_STATES: ReadonlySet<string> = new Set(["done", "unanswered"]);
 
 /** Waits until a submission is done or unanswered: a state it never leaves, and the last thing a run of it does. */
 async function untilSettled(started: { invoke(name: string, input: unknown): Promise<unknown> }, submissionId: string) {
-    await waitFor(async () => {
-        const { state } = (await started.invoke("submissions.get", { submissionId })) as { state: string };
-        return SETTLED_STATES.has(state);
-    }, `submission ${submissionId} to settle`);
+    await until(
+        `submission ${submissionId} to settle`,
+        async () => {
+            const { state } = (await started.invoke("submissions.get", { submissionId })) as { state: string };
+            return SETTLED_STATES.has(state);
+        },
+        { timeoutMs: WAIT_MS },
+    );
 }
 
 /**
@@ -162,7 +158,7 @@ async function start(
             return runtime.models;
         },
     });
-    await waitFor(() => daemon.phase() === "ready", "the daemon to become ready");
+    await until("the daemon to become ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_MS });
     const ctx = captured as ServiceContext;
     return {
         ctx,
@@ -214,13 +210,17 @@ describe("complete_job", () => {
             1,
         );
         await started.createJob("hold the thread");
-        await waitFor(() => isHolding, "the first lead to hold the worker thread");
+        await until("the first lead to hold the worker thread", () => isHolding, { timeoutMs: WAIT_MS });
         const job = await started.createJob("renew the certificate");
-        await waitFor(() => started.ctx.admission.state().waiting.length === 1, "the second lead to wait");
+        await until("the second lead to wait", () => started.ctx.admission.state().waiting.length === 1, {
+            timeoutMs: WAIT_MS,
+        });
         assert.equal(await started.status(job.id), "to_do");
 
         holder.release();
-        await waitFor(async () => (await started.status(job.id)) === "done", "the job to be Done");
+        await until("the job to be Done", async () => (await started.status(job.id)) === "done", {
+            timeoutMs: WAIT_MS,
+        });
 
         const stored = await started.ctx.jobStore.getJob(job.id);
         assert.deepEqual(stored.resolution, { kind: "completed", justification: "renewed, valid until 2027" });
@@ -232,7 +232,7 @@ describe("complete_job", () => {
                 ["in_progress", "done"],
             ],
         );
-        await waitFor(() => started.isIdle(job.leadConversation), "the lead's run to end");
+        await until("the lead's run to end", () => started.isIdle(job.leadConversation), { timeoutMs: WAIT_MS });
         assert.equal(started.replies["renew the certificate"], 2);
     });
 });
@@ -258,7 +258,7 @@ describe("complete_job as the only call of its turn", () => {
                         { name: "complete_job", arguments: { answer: "The work is done.", justification: "stopped" } },
                     ],
                     before: async () => {
-                        await waitFor(() => leadId !== undefined, "the lead's id");
+                        await until("the lead's id", () => leadId !== undefined, { timeoutMs: WAIT_MS });
                         followUp = await submitInput(started_().ctx.host, leadId as string, {
                             content: "late question",
                             requestId: "late-1",
@@ -279,9 +279,11 @@ describe("complete_job as the only call of its turn", () => {
         startedRef = started;
         const job = await started.createJob("lead with worker");
         leadId = job.leadConversation;
-        await waitFor(() => isWorkerRunning, "the invoked agent to run");
-        await waitFor(async () => (await started.status(job.id)) === "done", "the job to be Done");
-        await waitFor(() => started.isIdle(job.leadConversation), "the lead's run to end");
+        await until("the invoked agent to run", () => isWorkerRunning, { timeoutMs: WAIT_MS });
+        await until("the job to be Done", async () => (await started.status(job.id)) === "done", {
+            timeoutMs: WAIT_MS,
+        });
+        await until("the lead's run to end", () => started.isIdle(job.leadConversation), { timeoutMs: WAIT_MS });
         // A late question the lead wrongly took would settle only after a run of its own, with a model request.
         await untilSettled(started, (followUp as { submissionId: string }).submissionId);
 
@@ -340,16 +342,20 @@ describe("complete_job sharing its turn with another call", () => {
         startedRef = started;
         const job = await started.createJob("share the turn");
         leadJobId = job.id;
-        await waitFor(() => started.replies["share the turn"] === 3, "the lead to see the shared turn's results");
+        await until("the lead to see the shared turn's results", () => started.replies["share the turn"] === 3, {
+            timeoutMs: WAIT_MS,
+        });
 
         const [, completeResult, worklogResult] = started.results["share the turn"] ?? [];
         assert.equal(completeResult?.isError, true);
         assert.match(completeResult?.text ?? "", /only tool call/);
         assert.equal(worklogResult?.isError, false);
-        await waitFor(() => statusBeforeAloneCall !== undefined, "the lead's alone call");
+        await until("the lead's alone call", () => statusBeforeAloneCall !== undefined, { timeoutMs: WAIT_MS });
         assert.equal(statusBeforeAloneCall, "in_progress");
 
-        await waitFor(async () => (await started.status(job.id)) === "done", "the job to be Done");
+        await until("the job to be Done", async () => (await started.status(job.id)) === "done", {
+            timeoutMs: WAIT_MS,
+        });
         assert.deepEqual((await started.ctx.jobStore.getJob(job.id)).resolution, {
             kind: "completed",
             justification: "alone now",
@@ -369,7 +375,9 @@ describe("complete_job sharing its turn with another call", () => {
             ],
         });
         const job = await started.createJob("complete twice");
-        await waitFor(() => started.replies["complete twice"] === 3, "the lead to see the results");
+        await until("the lead to see the results", () => started.replies["complete twice"] === 3, {
+            timeoutMs: WAIT_MS,
+        });
 
         const [, first, second] = started.results["complete twice"] ?? [];
         for (const result of [first, second]) {
@@ -396,12 +404,15 @@ describe("a step after the lead's closed mark landed that fails", () => {
                 },
             );
             const job = await started.createJob("failing hook");
-            await waitFor(async () => (await started.status(job.id)) === "done", "the job to be Done");
-            await waitFor(() => started.isIdle(job.leadConversation), "the lead's run to end");
+            await until("the job to be Done", async () => (await started.status(job.id)) === "done", {
+                timeoutMs: WAIT_MS,
+            });
+            await until("the lead's run to end", () => started.isIdle(job.leadConversation), { timeoutMs: WAIT_MS });
             // The lead takes no input after its run, so a further model request could only have come within it.
-            await waitFor(
-                () => started.logLines.some((line) => line.includes(`hook failed at ${point}`)),
+            await until(
                 "the failure to be logged",
+                () => started.logLines.some((line) => line.includes(`hook failed at ${point}`)),
+                { timeoutMs: WAIT_MS },
             );
 
             const lines = await linesOf(started, job.leadConversation);
@@ -437,17 +448,20 @@ describe("a step that fails after the lead's closed mark landed, with an invoked
             },
         );
         const job = await started.createJob("lead with worker");
-        await waitFor(() => isWorkerRunning, "the invoked agent to run");
-        await waitFor(async () => (await started.status(job.id)) === "done", "the job to be Done");
-        await waitFor(() => started.isIdle(job.leadConversation), "the lead's run to end");
+        await until("the invoked agent to run", () => isWorkerRunning, { timeoutMs: WAIT_MS });
+        await until("the job to be Done", async () => (await started.status(job.id)) === "done", {
+            timeoutMs: WAIT_MS,
+        });
+        await until("the lead's run to end", () => started.isIdle(job.leadConversation), { timeoutMs: WAIT_MS });
         const invoked = (await started.ctx.host.listConversations())
             .map(({ id }) => id)
             .find((id) => id !== job.leadConversation) as string;
         // The invoked agent's model call is held until the test ends, so only an abort ends its run.
-        await waitFor(() => started.isIdle(invoked), "the invoked agent to be aborted");
-        await waitFor(
-            () => started.logLines.some((line) => line.includes("the step after the marks failed")),
+        await until("the invoked agent to be aborted", () => started.isIdle(invoked), { timeoutMs: WAIT_MS });
+        await until(
             "the failure to be logged",
+            () => started.logLines.some((line) => line.includes("the step after the marks failed")),
+            { timeoutMs: WAIT_MS },
         );
 
         const lines = await linesOf(started, job.leadConversation);
@@ -472,7 +486,7 @@ describe("a closed-mark commit that fails after the complete write", () => {
                         { name: "complete_job", arguments: { answer: "The work is done.", justification: "stopped" } },
                     ],
                     before: async () => {
-                        await waitFor(() => leadId !== undefined, "the lead's id");
+                        await until("the lead's id", () => leadId !== undefined, { timeoutMs: WAIT_MS });
                         followUp = await submitInput(started_().ctx.host, leadId as string, {
                             content: "late question",
                             requestId: "late-1",
@@ -497,19 +511,22 @@ describe("a closed-mark commit that fails after the complete write", () => {
         const job = await started.createJob("lead with worker");
         const lead = job.leadConversation;
         leadId = lead;
-        await waitFor(() => isWorkerRunning, "the invoked agent to run");
-        await waitFor(async () => (await started.status(job.id)) === "done", "the job to be Done");
-        await waitFor(() => started.isIdle(lead), "the lead's run to end");
+        await until("the invoked agent to run", () => isWorkerRunning, { timeoutMs: WAIT_MS });
+        await until("the job to be Done", async () => (await started.status(job.id)) === "done", {
+            timeoutMs: WAIT_MS,
+        });
+        await until("the lead's run to end", () => started.isIdle(lead), { timeoutMs: WAIT_MS });
         // A late question the lead wrongly took would settle only after a run of its own, with a model request.
         await untilSettled(started, (followUp as { submissionId: string }).submissionId);
 
         const conversationIds = (await started.ctx.host.listConversations()).map(({ id }) => id);
         const invoked = conversationIds.find((id) => id !== lead) as string;
         // The invoked agent's model call is held until the test ends, so only an abort ends its run.
-        await waitFor(() => started.isIdle(invoked), "the invoked agent to be aborted");
-        await waitFor(
-            () => started.logLines.some((line) => line.includes("the closed-mark commit failed")),
+        await until("the invoked agent to be aborted", () => started.isIdle(invoked), { timeoutMs: WAIT_MS });
+        await until(
             "the failure to be logged",
+            () => started.logLines.some((line) => line.includes("the closed-mark commit failed")),
+            { timeoutMs: WAIT_MS },
         );
         const lines = await linesOf(started, lead);
         assert.equal(lines.at(-1), "tool complete_job failed", lines.join("\n"));
@@ -540,7 +557,9 @@ describe("a closed-mark commit that fails after the complete write", () => {
         await started.daemon.stop();
         const restarted = await start({}, undefined, undefined, started.env);
         startedRef = restarted;
-        await waitFor(async () => (await statusOf(restarted, job.id, lead)) === "closed", "rule 4 to close the lead");
+        await until("rule 4 to close the lead", async () => (await statusOf(restarted, job.id, lead)) === "closed", {
+            timeoutMs: WAIT_MS,
+        });
         assert.equal(await statusOf(restarted, job.id, invoked), "closed");
         gate.release();
     });
@@ -568,8 +587,12 @@ describe("block_job", () => {
         const job = await started.createJob("third email", emailCaller);
         assert.equal(job.number, "E-3");
         const other = await started.createJob("other job");
-        await waitFor(async () => (await started.status(job.id)) === "blocked", "the third job to be Blocked");
-        await waitFor(() => started.isIdle(other.leadConversation), "the other job's lead to run");
+        await until("the third job to be Blocked", async () => (await started.status(job.id)) === "blocked", {
+            timeoutMs: WAIT_MS,
+        });
+        await until("the other job's lead to run", () => started.isIdle(other.leadConversation), {
+            timeoutMs: WAIT_MS,
+        });
 
         const stored = await started.ctx.jobStore.getJob(job.id);
         assert.equal(stored.status, "blocked");
@@ -592,7 +615,7 @@ describe("block_job", () => {
             ],
         });
         const job = await started.createJob("busy lead");
-        await waitFor(() => started.replies["busy lead"] === 2, "the lead to see the result");
+        await until("the lead to see the result", () => started.replies["busy lead"] === 2, { timeoutMs: WAIT_MS });
 
         const [blockResult] = started.results["busy lead"] ?? [];
         assert.equal(blockResult?.isError, true);
@@ -610,7 +633,9 @@ describe("block_job", () => {
                 "crowded lead": [{ calls: [{ name: "block_job", arguments: { reason: "waiting" } }, ...unavailable] }],
             });
             const job = await started.createJob("crowded lead");
-            await waitFor(() => started.replies["crowded lead"] === 2, "the lead to see the result");
+            await until("the lead to see the result", () => started.replies["crowded lead"] === 2, {
+                timeoutMs: WAIT_MS,
+            });
 
             const blockResult = (started.results["crowded lead"] ?? []).find((result) =>
                 /only tool call/.test(result.text),
@@ -627,7 +652,7 @@ describe("empty fields", () => {
             "no definition": [call("complete_job", { answer: "The work is done.", justification: "done" })],
         });
         const job = await started.createJob("no definition");
-        await waitFor(() => started.replies["no definition"] === 2, "the lead to see the result");
+        await until("the lead to see the result", () => started.replies["no definition"] === 2, { timeoutMs: WAIT_MS });
 
         const [result] = started.results["no definition"] ?? [];
         assert.equal(result?.isError, true);
@@ -644,7 +669,9 @@ describe("empty fields", () => {
             ],
         });
         const job = await started.createJob("empty justification");
-        await waitFor(() => started.replies["empty justification"] === 3, "the lead to see the result");
+        await until("the lead to see the result", () => started.replies["empty justification"] === 3, {
+            timeoutMs: WAIT_MS,
+        });
 
         const result = started.results["empty justification"]?.[1];
         assert.equal(result?.isError, true);
@@ -655,7 +682,7 @@ describe("empty fields", () => {
     it("returns an error result naming the reason when a block has none", async () => {
         const started = await start({ "no reason": [call("block_job", { reason: "" })] });
         const job = await started.createJob("no reason");
-        await waitFor(() => started.replies["no reason"] === 2, "the lead to see the result");
+        await until("the lead to see the result", () => started.replies["no reason"] === 2, { timeoutMs: WAIT_MS });
 
         const [result] = started.results["no reason"] ?? [];
         assert.equal(result?.isError, true);
@@ -680,8 +707,10 @@ describe("a lead that blocks while an invoked agent runs", () => {
             ],
         });
         const job = await started.createJob("lead with worker");
-        await waitFor(() => isRunning, "the invoked agent to run");
-        await waitFor(() => started.replies["lead with worker"] === 3, "the lead to see the result of its block");
+        await until("the invoked agent to run", () => isRunning, { timeoutMs: WAIT_MS });
+        await until("the lead to see the result of its block", () => started.replies["lead with worker"] === 3, {
+            timeoutMs: WAIT_MS,
+        });
 
         const results = started.results["lead with worker"] ?? [];
         const invoked = /Invoked conversations: ([^.\s]+)\./.exec(results[0]?.text ?? "")?.[1];
@@ -703,7 +732,9 @@ describe("a specialist that calls the lead's tools", () => {
             ],
         });
         const job = await started.createJob("lead of specialist");
-        await waitFor(() => started.replies["specialist task"] === 3, "the specialist to finish its script");
+        await until("the specialist to finish its script", () => started.replies["specialist task"] === 3, {
+            timeoutMs: WAIT_MS,
+        });
 
         const results = started.results["specialist task"] ?? [];
         assert.deepEqual(

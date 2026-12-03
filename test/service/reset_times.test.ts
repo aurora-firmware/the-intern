@@ -15,6 +15,7 @@ import { deferCleanup } from "../support/cleanup.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(20_000);
 const POLL_MS = 10;
@@ -132,14 +133,6 @@ async function start(): Promise<Started> {
     };
 }
 
-async function waitFor(condition: () => Promise<boolean> | boolean, what: string): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await condition())) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
-}
-
 const isIdleWithAnswer = (started: Started, conversationId: string) => async () =>
     (await started.ctx.host.readContext(conversationId)).some((entry) => entry.kind === "pi.assistant");
 
@@ -153,7 +146,9 @@ async function resetEntryWrittenBy(
     const before = Date.now();
     await act();
     const after = Date.now();
-    await waitFor(async () => (await started.resets(conversationId)).length > known, "the reset entry");
+    await until("the reset entry", async () => (await started.resets(conversationId)).length > known, {
+        timeoutMs: WAIT_MS,
+    });
     const entry = (await started.resets(conversationId)).at(-1) as HostEntry;
     return { entry, before, after };
 }
@@ -167,7 +162,7 @@ describe("the time of a plain reset", () => {
     it("shows when conversations.reset without a note wrote it, and starts a new context", async () => {
         const started = await start();
         const conversationId = await started.createLead("earlier input");
-        await waitFor(isIdleWithAnswer(started, conversationId), "the first answer");
+        await until("the first answer", isIdleWithAnswer(started, conversationId), { timeoutMs: WAIT_MS });
 
         const { entry, before, after } = await resetEntryWrittenBy(started, conversationId, () =>
             started.invoke("conversations.reset", { conversationId }),
@@ -180,7 +175,7 @@ describe("the time of a plain reset", () => {
     it("shows when a seat change reset without a note wrote it on an idle conversation", async () => {
         const started = await start();
         const conversationId = await started.createLead("earlier input");
-        await waitFor(isIdleWithAnswer(started, conversationId), "the first answer");
+        await until("the first answer", isIdleWithAnswer(started, conversationId), { timeoutMs: WAIT_MS });
 
         const { entry, before, after } = await resetEntryWrittenBy(started, conversationId, () =>
             started.invoke("conversations.seat", { conversationId, role: "gp", reset: {} }),
@@ -207,7 +202,9 @@ describe("the time of a plain reset", () => {
         const started = await start();
         const before = Date.now();
         const conversationId = await started.createLead("clean handoff");
-        await waitFor(async () => (await started.resets(conversationId)).length === 1, "the handoff's reset");
+        await until("the handoff's reset", async () => (await started.resets(conversationId)).length === 1, {
+            timeoutMs: WAIT_MS,
+        });
         const after = Date.now();
 
         const [entry] = await started.resets(conversationId);
@@ -226,7 +223,7 @@ describe("the time of a reset with a handoff message", () => {
     it("is the message's time for conversations.reset with a note", async () => {
         const started = await start();
         const conversationId = await started.createLead("earlier input");
-        await waitFor(isIdleWithAnswer(started, conversationId), "the first answer");
+        await until("the first answer", isIdleWithAnswer(started, conversationId), { timeoutMs: WAIT_MS });
 
         await started.invoke("conversations.reset", { conversationId, note: "fresh start" });
 
@@ -237,7 +234,7 @@ describe("the time of a reset with a handoff message", () => {
     it("is the message's time for a seat change reset with a note", async () => {
         const started = await start();
         const conversationId = await started.createLead("earlier input");
-        await waitFor(isIdleWithAnswer(started, conversationId), "the first answer");
+        await until("the first answer", isIdleWithAnswer(started, conversationId), { timeoutMs: WAIT_MS });
 
         await started.invoke("conversations.seat", { conversationId, role: "gp", reset: { note: "fresh start" } });
 

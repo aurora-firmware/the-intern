@@ -6,6 +6,7 @@ import { createSeatedConversation } from "../../src/host/seating.ts";
 import { reminderRequestId } from "../../src/jobs/job_model.ts";
 import { checkTurnEnd, REMINDER_TEXT } from "../../src/jobs/turn_end_rule.ts";
 import { leadConversationOf } from "../../src/service/job_operations.ts";
+import { scaled } from "../support/time_scale.ts";
 import {
     DAEMON,
     deferred,
@@ -14,15 +15,17 @@ import {
     settle,
     start,
     TEAM_TEXT,
-    waitFor,
 } from "../support/turn_end_fixture.ts";
+import { until } from "../support/wait.ts";
 
 describe("the turn-end rule", () => {
     it("blocks a job with no definition of done when its lead stops, with the daemon as author (AC-1)", async () => {
         const started = await start({ "no definition": [] });
         const job = await started.createJob("no definition of done here");
 
-        await waitFor(async () => (await started.status(job.id)) === "blocked", "the job to block");
+        await until("the job to block", async () => (await started.status(job.id)) === "blocked", {
+            timeoutMs: scaled(20_000),
+        });
 
         const stored = await started.ctx.jobStore.getJob(job.id);
         assert.equal(stored.blockedReason, "no definition of done");
@@ -42,7 +45,9 @@ describe("the turn-end rule", () => {
         const started = await start({ "with definition": [setDefinitionOfDone] });
         const job = await started.createJob("with definition of done");
 
-        await waitFor(async () => (await started.status(job.id)) === "blocked", "the job to block");
+        await until("the job to block", async () => (await started.status(job.id)) === "blocked", {
+            timeoutMs: scaled(20_000),
+        });
 
         const steers = await started.steersOf(job.leadConversation);
         assert.deepEqual(steers, [{ actor: DAEMON, mode: "followUp", content: REMINDER_TEXT }]);
@@ -64,7 +69,7 @@ describe("the turn-end rule", () => {
             "slow worker": [{ hold: gate.promise }],
         });
         const job = await started.createJob("parked lead");
-        await waitFor(() => started.turnEndsOf(job.id) === 1, "the lead's turn to end");
+        await until("the lead's turn to end", () => started.turnEndsOf(job.id) === 1, { timeoutMs: scaled(20_000) });
         await started.barrier();
 
         assert.equal(await started.status(job.id), "in_progress");
@@ -79,7 +84,7 @@ describe("the turn-end rule", () => {
             "slow helper": [{ hold: gate.promise }],
         });
         const job = await started.createJob("steerable lead");
-        await waitFor(() => started.turnEndsOf(job.id) === 1, "the lead's turn to end");
+        await until("the lead's turn to end", () => started.turnEndsOf(job.id) === 1, { timeoutMs: scaled(20_000) });
         await started.barrier();
 
         assert.equal(await started.status(job.id), "in_progress");
@@ -90,10 +95,14 @@ describe("the turn-end rule", () => {
     it("gives the next stop a new reminder after the job blocked and resumed (AC-4)", async () => {
         const started = await start({ "with definition": [setDefinitionOfDone] });
         const job = await started.createJob("with definition of done");
-        await waitFor(async () => (await started.status(job.id)) === "blocked", "the job to block");
+        await until("the job to block", async () => (await started.status(job.id)) === "blocked", {
+            timeoutMs: scaled(20_000),
+        });
 
         await started.invoke("jobs.resume", { job: job.id });
-        await waitFor(async () => (await started.steersOf(job.leadConversation)).length === 3, "a new reminder");
+        await until("a new reminder", async () => (await started.steersOf(job.leadConversation)).length === 3, {
+            timeoutMs: scaled(20_000),
+        });
 
         const contents = (await started.steersOf(job.leadConversation)).map((steer) => steer.content);
         assert.equal(contents.filter((content) => content === REMINDER_TEXT).length, 2);
@@ -104,13 +113,17 @@ describe("the turn-end rule", () => {
                 true,
             );
         }
-        await waitFor(async () => (await started.status(job.id)) === "blocked", "the job to block again");
+        await until("the job to block again", async () => (await started.status(job.id)) === "blocked", {
+            timeoutMs: scaled(20_000),
+        });
     });
 
     it("applies no rule when the Jobs component is created with turnEndRule false (AC-5)", async () => {
         const started = await start({ "no definition": [] }, { turnEndRule: false });
         const job = await started.createJob("no definition of done here");
-        await waitFor(async () => started.isIdle(job.leadConversation), "the lead to stop");
+        await until("the lead to stop", async () => started.isIdle(job.leadConversation), {
+            timeoutMs: scaled(20_000),
+        });
 
         await settle();
 
@@ -130,7 +143,7 @@ describe("the turn-end rule", () => {
             actor: { kind: "team_member", wayIn: "test" },
         });
         await submitInput(ctx.host, conversationId, { content: "go", requestId: "r1", busyMode: "followUp" });
-        await waitFor(() => started.isIdle(conversationId), "the run to end");
+        await until("the run to end", () => started.isIdle(conversationId), { timeoutMs: scaled(20_000) });
 
         await started.barrier();
 
@@ -151,7 +164,9 @@ describe("the turn-end rule beside other actors", () => {
             }
         };
         const job = await started.createJob("with definition of done");
-        await waitFor(async () => (await started.status(job.id)) === "done", "the job to be Done");
+        await until("the job to be Done", async () => (await started.status(job.id)) === "done", {
+            timeoutMs: scaled(20_000),
+        });
 
         await started.barrier();
 
@@ -176,7 +191,9 @@ describe("the turn-end rule beside other actors", () => {
             });
         };
         const job = await started.createJob("with definition of done");
-        await waitFor(async () => (await started.status(job.id)) === "blocked", "the job to block");
+        await until("the job to block", async () => (await started.status(job.id)) === "blocked", {
+            timeoutMs: scaled(20_000),
+        });
 
         assert.deepEqual(started.userMessages["with definition"]?.slice(1), [TEAM_TEXT, REMINDER_TEXT]);
     });
@@ -199,7 +216,7 @@ describe("the turn-end rule beside other actors", () => {
             { turnEndRule: false },
         );
         const job = await started.createJob("busy lead");
-        await waitFor(() => isHolding, "the lead to hold its run");
+        await until("the lead to hold its run", () => isHolding, { timeoutMs: scaled(20_000) });
 
         await checkTurnEnd(started.jobDeps, job.id);
 
@@ -226,7 +243,7 @@ describe("the turn-end rule beside other actors", () => {
             { turnEndRule: false },
         );
         const job = await started.createJob("queued lead");
-        await waitFor(() => isHolding, "the lead to hold its run");
+        await until("the lead to hold its run", () => isHolding, { timeoutMs: scaled(20_000) });
         // The lead really has a run, so pi-durable keeps the input queued; the stub below reports the lead as not
         // running, which leaves the queued input as the only reason for the rule to wait.
         await submitInput(started.ctx.host, job.leadConversation, {
@@ -267,11 +284,13 @@ describe("the turn-end rule beside other actors", () => {
         });
         const job = await started.createJob("aborted lead");
         const leadId = job.leadConversation;
-        await waitFor(() => isHolding, "the lead to hold its run");
+        await until("the lead to hold its run", () => isHolding, { timeoutMs: scaled(20_000) });
         await started.invoke("conversations.reset", { conversationId: leadId });
         await started.invoke("conversations.abort", { conversationId: leadId });
 
-        await waitFor(async () => (await started.status(job.id)) === "blocked", "the job to block");
+        await until("the job to block", async () => (await started.status(job.id)) === "blocked", {
+            timeoutMs: scaled(20_000),
+        });
 
         const reminderId = reminderRequestId(job.id, 0);
         assert.equal((await started.ctx.jobStore.getJob(job.id)).blockedReason, "stopped by a team member");
@@ -293,18 +312,20 @@ describe("the turn-end rule beside other actors", () => {
             ],
         });
         const job = await started.createJob("aborted bare lead");
-        await waitFor(() => isHolding, "the lead to hold its run");
+        await until("the lead to hold its run", () => isHolding, { timeoutMs: scaled(20_000) });
         await started.invoke("conversations.reset", { conversationId: job.leadConversation });
         await started.invoke("conversations.abort", { conversationId: job.leadConversation });
 
-        await waitFor(async () => (await started.status(job.id)) === "blocked", "the job to block");
+        await until("the job to block", async () => (await started.status(job.id)) === "blocked", {
+            timeoutMs: scaled(20_000),
+        });
         assert.equal((await started.ctx.jobStore.getJob(job.id)).blockedReason, "stopped by a team member");
     });
 
     it("does nothing for an idle lead that is parked", async () => {
         const started = await start({ "with definition": [setDefinitionOfDone] }, { turnEndRule: false });
         const job = await started.createJob("with definition of done");
-        await waitFor(() => started.isIdle(job.leadConversation), "the lead to stop");
+        await until("the lead to stop", () => started.isIdle(job.leadConversation), { timeoutMs: scaled(20_000) });
         await parkConversation(started.ctx.host, job.leadConversation, { waitingFor: "reports", continueOn: "each" });
 
         await checkTurnEnd(started.jobDeps, job.id);
@@ -316,11 +337,15 @@ describe("the turn-end rule beside other actors", () => {
     it("sends the reminder and then blocks when the check is called directly for an idle lead", async () => {
         const started = await start({ "with definition": [setDefinitionOfDone] }, { turnEndRule: false });
         const job = await started.createJob("with definition of done");
-        await waitFor(() => started.isIdle(job.leadConversation), "the lead to stop");
+        await until("the lead to stop", () => started.isIdle(job.leadConversation), { timeoutMs: scaled(20_000) });
 
         await checkTurnEnd(started.jobDeps, job.id);
-        await waitFor(async () => (await started.steersOf(job.leadConversation)).length === 1, "the reminder");
-        await waitFor(() => started.isIdle(job.leadConversation), "the lead to stop again");
+        await until("the reminder", async () => (await started.steersOf(job.leadConversation)).length === 1, {
+            timeoutMs: scaled(20_000),
+        });
+        await until("the lead to stop again", () => started.isIdle(job.leadConversation), {
+            timeoutMs: scaled(20_000),
+        });
         await checkTurnEnd(started.jobDeps, job.id);
 
         assert.equal(await started.status(job.id), "blocked");
@@ -337,11 +362,15 @@ describe("the turn-end rule beside other actors", () => {
             throw new Error("the hook failed");
         };
         await started.createJob("with definition of done");
-        await waitFor(() => lines.some((line) => line.includes("the hook failed")), "the failure to be logged");
+        await until("the failure to be logged", () => lines.some((line) => line.includes("the hook failed")), {
+            timeoutMs: scaled(20_000),
+        });
 
         const next = await started.createJob("no definition of done here");
 
-        await waitFor(async () => (await started.status(next.id)) === "blocked", "the next job to block");
+        await until("the next job to block", async () => (await started.status(next.id)) === "blocked", {
+            timeoutMs: scaled(20_000),
+        });
         assert.ok(lines.some((line) => line.includes(" ERROR ")));
     });
 });

@@ -22,10 +22,10 @@ import { startFakeMailServer } from "../support/fake_mail_server.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const TEST_TIMEOUT_MS = scaled(60_000);
 const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
 const OWNED = "bob@example.test";
 const PASSWORD = "pw";
 const ANA = "ana@example.com";
@@ -41,16 +41,6 @@ type JobView = { id: string; status: string; leadConversation: string };
 const block = (arguments_: Record<string, unknown>): Step => ({
     calls: [{ name: "block_job", arguments: arguments_ }],
 });
-
-async function until<T>(what: string, attempt: () => Promise<T | undefined> | T | undefined): Promise<T> {
-    const deadline = Date.now() + WAIT_MS;
-    for (;;) {
-        const found = await attempt();
-        if (found !== undefined) return found;
-        assert.ok(Date.now() < deadline, `timed out waiting for ${what}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
-}
 
 const textOf = (content: unknown): string =>
     typeof content === "string"
@@ -143,7 +133,9 @@ async function start(scripts: Record<string, Step[]>, options: { notice?: string
             return runtime.models;
         },
     });
-    await until("intake to watch the inbox", () => (log.join("").includes("mail intake watching") ? true : undefined));
+    await until("intake to watch the inbox", () => (log.join("").includes("mail intake watching") ? true : undefined), {
+        timeoutMs: WAIT_MS,
+    });
     const ctx = captured as ServiceContext;
     const invoke = (op: string, input: unknown, as: Caller = webCaller) => daemon.catalogue.invoke(op, input, as);
     const jobList = async () => ((await invoke("jobs.list", {})) as { jobs: JobView[] }).jobs;
@@ -174,16 +166,21 @@ const rawMail = (from: string, to: string, subject: string, text: string, header
     `${headers.map((header) => `${header}\r\n`).join("")}\r\n${text}\r\n`;
 
 const untilBlockedTimes = (world: World, jobId: string, count: number) =>
-    until(`${count} block(s) of the job`, async () =>
-        (await world.statusEntries(jobId)).filter((entry) => entry.new === "blocked").length >= count
-            ? true
-            : undefined,
+    until(
+        `${count} block(s) of the job`,
+        async () =>
+            (await world.statusEntries(jobId)).filter((entry) => entry.new === "blocked").length >= count
+                ? true
+                : undefined,
+        { timeoutMs: WAIT_MS },
     );
 
 /** The email the daemon sent first, parsed, once the server holds it. */
 async function sentQuestion(world: World) {
-    const [mail] = await until("the question to be sent", () =>
-        world.server.received().length > 0 ? world.server.received() : undefined,
+    const [mail] = await until(
+        "the question to be sent",
+        () => (world.server.received().length > 0 ? world.server.received() : undefined),
+        { timeoutMs: WAIT_MS },
     );
     return { envelope: mail?.envelope, parsed: await parseMessage(mail?.raw as Buffer) };
 }
@@ -202,18 +199,25 @@ const reply = (world: World, question: Sent, from: string, text: string, extra: 
 
 // Read from the history: a lead that answers at once is blocked again by the turn-end rule, so the status is not held.
 const untilResumed = (world: World, jobId: string) =>
-    until("the job to resume", async () =>
-        (await world.statusEntries(jobId)).some((entry) => entry.old === "blocked" && entry.new === "in_progress")
-            ? true
-            : undefined,
+    until(
+        "the job to resume",
+        async () =>
+            (await world.statusEntries(jobId)).some((entry) => entry.old === "blocked" && entry.new === "in_progress")
+                ? true
+                : undefined,
+        { timeoutMs: WAIT_MS },
     );
 
 const emailJob = async (world: World, subject: string) => {
     world.server.deliver(OWNED, rawMail(ANA, OWNED, subject, "please look"));
-    const [job] = await until("the email's job", async () => {
-        const jobs = await world.jobList();
-        return jobs.length > 0 ? jobs : undefined;
-    });
+    const [job] = await until(
+        "the email's job",
+        async () => {
+            const jobs = await world.jobList();
+            return jobs.length > 0 ? jobs : undefined;
+        },
+        { timeoutMs: WAIT_MS },
+    );
     return job as JobView;
 };
 
@@ -233,18 +237,26 @@ describe("questions by email", () => {
         await untilResumed(world, created.id);
         reply(world, question, ANA, "and the staging db too");
 
-        await until("the second reply to be recorded", async () => {
-            const { entries } = await world.ctx.jobStore.listHistory(created.id, { limit: 100 });
-            const received = entries.filter(
-                (e) => e.field === "mail" && (e.new as { mail: string }).mail === "received",
-            );
-            return received.length === 3 ? true : undefined;
-        });
+        await until(
+            "the second reply to be recorded",
+            async () => {
+                const { entries } = await world.ctx.jobStore.listHistory(created.id, { limit: 100 });
+                const received = entries.filter(
+                    (e) => e.field === "mail" && (e.new as { mail: string }).mail === "received",
+                );
+                return received.length === 3 ? true : undefined;
+            },
+            { timeoutMs: WAIT_MS },
+        );
         release();
-        const steers = await until("both replies as input", async () => {
-            const found = await world.steers(created.id);
-            return found.length === 2 ? found : undefined;
-        });
+        const steers = await until(
+            "both replies as input",
+            async () => {
+                const found = await world.steers(created.id);
+                return found.length === 2 ? found : undefined;
+            },
+            { timeoutMs: WAIT_MS },
+        );
         assert.deepEqual(
             steers.map((steer) => steer.data.actor),
             [
@@ -313,7 +325,7 @@ describe("questions by email", () => {
         const world = await start({ "E4 question": [block({ reason: "needs a server" })] }, { turnEndRule: false });
         const created = await emailJob(world, "E4 question");
 
-        await until("the refusal", () => (world.toolResults.length > 0 ? true : undefined));
+        await until("the refusal", () => (world.toolResults.length > 0 ? true : undefined), { timeoutMs: WAIT_MS });
         const [result] = world.toolResults;
         assert.equal(result?.isError, true);
         assert.match(result?.text ?? "", /mail text/i);

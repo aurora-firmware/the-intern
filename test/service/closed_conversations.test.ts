@@ -32,9 +32,9 @@ import { deferCleanup } from "../support/cleanup.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
 const quietLogger = createLogger({ stream: { write: () => true } });
 const webCaller: Caller = { actor: { kind: "team_member", wayIn: "web interface" } };
 const teamMember: SeatActor = { kind: "team_member", wayIn: "web interface" };
@@ -43,14 +43,6 @@ const author: JobAuthor = { kind: "team_member", wayIn: "web interface" };
 type CreatedJob = { id: string; number: string; leadConversation: string };
 type Entries = { entries: { id: string; kind: string }[]; next?: string };
 type Started = Awaited<ReturnType<typeof start>>;
-
-async function waitFor(check: () => Promise<boolean> | boolean, what: string): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await check())) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
-}
 
 function fakeModelComponents(fake: FauxProviderRegistration) {
     const answer = () => {
@@ -102,7 +94,7 @@ async function start() {
         operations: [...agents.operations, ...jobs.operations],
         prepareModels,
     });
-    await waitFor(() => daemon.phase() === "ready", "the daemon to become ready");
+    await until("the daemon to become ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_MS });
     const ctx = captured as ServiceContext;
     const deps: JobActionDeps = { ctx, options: jobs.options };
     const seat: Seat = jobs.options.agents.runtime().catalog.seatFor(DEFAULT_LEAD_ROLE);
@@ -117,10 +109,14 @@ async function isBusy(ctx: ServiceContext, id: string): Promise<boolean> {
 // A job with a definition of done, started, whose lead's runs have ended.
 async function startedJob(started: Started): Promise<CreatedJob> {
     const job = await started.invoke<Promise<CreatedJob>>("jobs.create", { text: "do it" });
-    await waitFor(async () => !(await isBusy(started.ctx, job.leadConversation)), "the lead's first run to end");
+    await until("the lead's first run to end", async () => !(await isBusy(started.ctx, job.leadConversation)), {
+        timeoutMs: WAIT_MS,
+    });
     await started.ctx.jobStore.updateFields(job.id, { definitionOfDone: "it is done" }, author);
     await startJob(started.deps, job.id);
-    await waitFor(async () => !(await isBusy(started.ctx, job.leadConversation)), "the lead's runs to end");
+    await until("the lead's runs to end", async () => !(await isBusy(started.ctx, job.leadConversation)), {
+        timeoutMs: WAIT_MS,
+    });
     return job;
 }
 
@@ -141,7 +137,7 @@ async function invokeRunning(started: Started, invokingId: string, isParking: bo
         ...(isParking && { parked: { waitingFor: "reports", continueOn: "each" } }),
     });
     assert.ok(id !== undefined, "an agent was invoked");
-    await waitFor(() => isBusy(started.ctx, id), "the invoked run");
+    await until("the invoked run", () => isBusy(started.ctx, id), { timeoutMs: WAIT_MS });
     return id;
 }
 
@@ -191,7 +187,8 @@ describe("a closed conversation", () => {
         await started.invoke("jobs.cancel", { job: cancelled.number, justification: "not needed" });
         await started.invoke("jobs.complete", { job: completed.number, justification: "checked by hand" });
 
-        for (const id of ids) await waitFor(async () => !(await isBusy(started.ctx, id)), "the abort");
+        for (const id of ids)
+            await until("the abort", async () => !(await isBusy(started.ctx, id)), { timeoutMs: WAIT_MS });
         const after = await listingsById(started);
         for (const id of ids) {
             const listing = after.get(id);
@@ -264,12 +261,16 @@ describe("a closed conversation", () => {
                 conversationId: job.leadConversation,
             });
             seen.tree = tree.invoked[0]?.status;
-            await waitFor(() => {
-                const subscription = started.ctx.instanceFeed.subscribe();
-                seen.snapshot = subscription.snapshot.conversations.find((c) => c.id === invoked)?.status;
-                subscription.close();
-                return seen.snapshot === "closed";
-            }, "the feed snapshot to show the conversation closed");
+            await until(
+                "the feed snapshot to show the conversation closed",
+                () => {
+                    const subscription = started.ctx.instanceFeed.subscribe();
+                    seen.snapshot = subscription.snapshot.conversations.find((c) => c.id === invoked)?.status;
+                    subscription.close();
+                    return seen.snapshot === "closed";
+                },
+                { timeoutMs: WAIT_MS },
+            );
         });
 
         assert.deepEqual(seen, {
@@ -307,7 +308,7 @@ describe("the closed mark of a conversation that holds queued items", () => {
 
         await abortJobConversations(started.ctx.host, job.id);
 
-        await waitFor(async () => !(await isBusy(started.ctx, invoked)), "the abort");
+        await until("the abort", async () => !(await isBusy(started.ctx, invoked)), { timeoutMs: WAIT_MS });
         assert.deepEqual(await queuedItemsOf(started, invoked), []);
         for (const item of queued) {
             assert.deepEqual(await submissionState(started.ctx.host, String(item.id)), {
@@ -328,7 +329,7 @@ describe("the closed mark of a conversation that holds queued items", () => {
 
         await abortJobConversations(started.ctx.host, job.id);
 
-        await waitFor(async () => !(await isBusy(started.ctx, invoked)), "the abort");
+        await until("the abort", async () => !(await isBusy(started.ctx, invoked)), { timeoutMs: WAIT_MS });
         assert.deepEqual((await readConversationMeta(started.ctx.host, invoked))?.held, []);
         assert.equal(await submissionIdFor(started.ctx.host, invoked, "held-note"), undefined);
         assert.deepEqual(await queuedItemsOf(started, invoked), []);

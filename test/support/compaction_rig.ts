@@ -21,13 +21,13 @@ import { deferCleanup } from "./cleanup.ts";
 import { createHermeticEnv, type HermeticEnv } from "./hermetic_env.ts";
 import { runTestDaemon } from "./in_process_daemon.ts";
 import { scaled } from "./time_scale.ts";
+import { until } from "./wait.ts";
 
 /** A lead step that holds the lead's model request, so its run stays busy, until the request is aborted. */
 export const HOLD_STEP = "hold";
 /** An invoked agent's job prompt that holds its model request, so its run stays busy, until the request is aborted. */
 export const HELD_AGENT_PROMPT = "hold this agent's request";
 export const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
 // The model's window is 128000 tokens and a background compaction starts 32768 tokens below the blocking threshold.
 // This reserve puts that start 100 tokens into the context and the blocking threshold far above it, so the
 // compaction starts at the lead's second turn and does not block it.
@@ -38,14 +38,6 @@ const textOf = (content: unknown): string =>
     typeof content === "string"
         ? content
         : (content as { type: string; text?: string }[]).map((block) => block.text ?? "").join("");
-
-export async function waitFor(check: () => Promise<boolean> | boolean, what: string): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await check())) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
-}
 
 export type Rig = Awaited<ReturnType<typeof start>>;
 
@@ -178,7 +170,7 @@ export async function start(leadSteps: LeadStep[], restartedEnv?: HermeticEnv) {
     });
     // Released before the daemon stops, so no held request outlives the test.
     deferCleanup(() => releaseSummary());
-    await waitFor(() => daemon.phase() === "ready", "the daemon to become ready");
+    await until("the daemon to become ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_MS });
     const ctx = captured as ServiceContext;
     return {
         ctx,

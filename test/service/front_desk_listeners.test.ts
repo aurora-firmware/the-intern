@@ -25,9 +25,9 @@ import { createFakeModel } from "../support/fake_model.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_TIMEOUT_MS = scaled(20_000);
-const POLL_INTERVAL_MS = 10;
 const TEST_TIMEOUT_MS = scaled(60_000);
 const LOOPBACK = "127.0.0.1";
 const IN_PROCESS: Caller = { actor: { kind: "team_member" } };
@@ -41,18 +41,6 @@ type Entry = { kind: string; data: unknown };
 type DeskView = { conversationId: string; seat: unknown };
 type Listing = { id: string; isFrontDesk: boolean };
 type Messages = { content: string; actor: unknown }[];
-
-function sleep(ms: number): Promise<void> {
-    return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-async function until(condition: () => Promise<boolean>, what: string): Promise<void> {
-    const deadline = Date.now() + WAIT_TIMEOUT_MS;
-    while (!(await condition())) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-        await sleep(POLL_INTERVAL_MS);
-    }
-}
 
 type HttpTarget = { socketPath: string } | { host: string; port: number };
 
@@ -121,7 +109,7 @@ async function startFixture(): Promise<Fixture> {
             return runtime.models;
         },
     });
-    await until(async () => daemon.phase() === "ready", "the daemon to be ready");
+    await until("the daemon to be ready", async () => daemon.phase() === "ready", { timeoutMs: WAIT_TIMEOUT_MS });
     const socketPath = localSocketPath(env.runtimeDir);
 
     async function call(listener: Listener, name: string, input: unknown): Promise<unknown> {
@@ -139,7 +127,7 @@ async function startFixture(): Promise<Fixture> {
         const isIdle = async () =>
             ((await call("in-process", "conversations.get", { conversationId })) as { status: string }).status ===
             "idle";
-        await until(isIdle, `conversation ${conversationId} to be idle`);
+        await until(`conversation ${conversationId} to be idle`, isIdle, { timeoutMs: WAIT_TIMEOUT_MS });
     }
 
     async function submitAndSettle(listener: Listener, conversationId: string, content: string) {
