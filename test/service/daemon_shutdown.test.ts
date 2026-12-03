@@ -263,6 +263,7 @@ describe("runDaemon shutdown", () => {
         const first = daemon.stop();
         await hookEntered.promise;
         const second = daemon.stop();
+        // Not an event: nothing marks that the second stop has done all it does while the hook holds the shutdown.
         await sleep(100);
 
         assert.equal(isSettled, false, "exited settled before the first shutdown finished");
@@ -409,6 +410,7 @@ describe("runDaemon storage failure during a requested stop", () => {
         await host.createConversation({ agent: { model: fixture.modelId } }).catch(() => undefined);
         await hookEntered.promise;
         const stopping = daemon.stop();
+        // Not an event: nothing marks that the stop has done all it does while the hook holds the failure's shutdown.
         await sleep(100);
         hookRelease.resolve();
 

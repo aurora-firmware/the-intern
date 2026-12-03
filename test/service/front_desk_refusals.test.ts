@@ -234,9 +234,9 @@ describe("the front desk is not a job conversation", { timeout: TEST_TIMEOUT_MS 
         assert.equal(waited.state, "done");
         await until(() => fixture.isIdle(fixture.deskId), "the front desk to be idle");
 
-        // The rule acts on the desk's id as it would on a job, and finds nothing to remind.
+        // The rule acts on the desk's id as it would on a job, and finds nothing to remind. checkTurnEnd resolves once
+        // a reminder it sends is submitted, so the request ids below show one at once.
         await checkTurnEnd({ ctx: fixture.ctx, options: fixture.options }, fixture.deskId, fixture.deskId);
-        await sleep(200);
 
         assert.equal(JSON.stringify(await fixture.deskEntries()).includes(REMINDER_TEXT), false);
         for (const n of [0, 1]) {

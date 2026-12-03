@@ -297,9 +297,9 @@ describe("network listener", () => {
         const daemon = fixture.start([listener]);
         await until(() => daemon.phase() === "ready", "the daemon to be ready");
         const target = addressIn(listener);
+        // The front writes a feed's headers once it has subscribed, so the stream is live once they arrive.
         const stream = await open(target, "GET", "/feed?scope=instance");
         const streamBody = readAll(stream);
-        await sleep(200);
 
         const exitStatus = await daemon.stop();
 

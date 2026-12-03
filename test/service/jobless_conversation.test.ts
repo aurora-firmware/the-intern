@@ -23,7 +23,6 @@ import { scaled } from "../support/time_scale.ts";
 
 const WAIT_MS = scaled(20_000);
 const POLL_MS = 10;
-const SETTLE_MS = 300;
 const quietLogger = createLogger({ stream: { write: () => true } });
 const webCaller: Caller = { actor: { kind: "team_member", wayIn: "web interface" } };
 
@@ -53,8 +52,6 @@ async function waitFor(check: () => Promise<boolean> | boolean, what: string): P
         await new Promise((resolve) => setTimeout(resolve, POLL_MS));
     }
 }
-
-const settle = () => new Promise((resolve) => setTimeout(resolve, SETTLE_MS));
 
 const abortion = (signal: AbortSignal | undefined): Promise<void> =>
     new Promise((resolve) => signal?.addEventListener("abort", () => resolve(), { once: true }));
@@ -208,13 +205,21 @@ describe("a conversation with no job", () => {
 
         await send(booted.ctx, jobless, "hello");
         await waitFor(() => isIdle(booted.ctx, jobless), "the turn to end");
-        await settle();
+        // The rule checks the ends of turns one at a time, in order. A job with no definition of done whose lead's turn
+        // ends after this one is blocked by the rule only once the rule has checked this turn.
+        const probe = (await booted.daemon.catalogue.invoke("jobs.create", { text: "do it" }, webCaller)) as {
+            id: string;
+        };
+        await waitFor(
+            async () => (await booted.ctx.jobStore.getJob(probe.id)).status === "blocked",
+            "the rule to block the probe job",
+        );
 
         const { entries } = await booted.ctx.host.readEntries(jobless, { limit: 1000 });
         assert.equal(entries.filter((entry) => entry.kind === STEER_RECORD_KIND).length, 0);
         assert.equal(JSON.stringify(entries).includes(REMINDER_TEXT), false);
         const jobs = await booted.ctx.jobStore.listJobs({ limit: 100 });
-        for (const { id } of jobs.jobs) {
+        for (const { id } of jobs.jobs.filter((job) => job.id !== probe.id)) {
             const history = await booted.ctx.jobStore.listHistory(id, { limit: 100 });
             assert.equal(history.entries.filter((entry) => entry.field === "reminder").length, 0);
         }

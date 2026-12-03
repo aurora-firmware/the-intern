@@ -51,13 +51,12 @@ and `test:service` at most 10 (`--test-concurrency=10`): on a busy machine, more
 its waits. `test/install` holds the installation cycle (S-010 REQ-017), which `npm run test:install` runs only inside
 its systemd container, so `npm test` leaves it out. `test/perf` times the pages against S-006's speed budgets, which
 `npm run test:perf` runs before a release on a machine doing no other work; `npm test` leaves it out too. Each wait
-and timeout a test writes goes through `scaled()` in `test/support/time_scale.ts`. The environment
-variable `TEST_TIME_SCALE` (1 to 10) multiplies them; without it, the factor is twice the one-minute load average per
-core, between 2 and 4. Each of the three scripts sends two reporters to two places: the `dot` reporter to the terminal,
-which then shows one character per test and a "Failed tests:" block with each failure's error and stack, and the `spec`
-reporter to `.tmp/test-logs/<folder>.log`, which holds every test and its console output. A script creates
-`.tmp/test-logs` first, so a fresh checkout works. `test:verbose` runs the three folders with the `spec` reporter on the
-terminal. The CI workflow uploads `.tmp/test-logs/` as an artifact when the test step fails.
+and timeout a test writes goes through `scaled()` in `test/support/time_scale.ts`. The environment variable
+`TEST_TIME_SCALE` (1 to 10) multiplies them; without it, the factor is 4. Each of the three scripts sends two reporters
+to two places: the `dot` reporter to the terminal, which then shows one character per test and a "Failed tests:" block
+with each failure's error and stack, and the `spec` reporter to `.tmp/test-logs/<folder>.log`, which holds every test
+and its console output. A script creates `.tmp/test-logs` first, so a fresh checkout works. `test:verbose` runs the
+three folders with the `spec` reporter on the terminal. The CI workflow uploads `.tmp/test-logs/` as an artifact when the test step fails.
 
 **Which tool drives the browser in `test/web`?** `playwright-core` 1.65.0, a dev dependency, driven from `node:test`. It
 covers all of S-006 REQ-021's browsers: Chrome, and Edge where it is installed, through their real builds

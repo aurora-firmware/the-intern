@@ -13,7 +13,7 @@ import { createProvider } from "@earendil-works/pi-ai/models";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
 import { type DaemonComponent, type RunningDaemon, runDaemon, type ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
-import { hasSubmissionWithRequestId } from "../../src/host/conversation_control.ts";
+import { hasQueuedUserInput, hasSubmissionWithRequestId } from "../../src/host/conversation_control.ts";
 import { readConversationMeta } from "../../src/host/seating.ts";
 import { cancelJob } from "../../src/jobs/job_actions.ts";
 import type { JobAuthor } from "../../src/jobs/job_model.ts";
@@ -164,8 +164,6 @@ async function waitForInputs(started: Started, conversationId: string, count: nu
     }
 }
 
-const SETTLE_MS = 300;
-
 describe("a lead start for a job cancelled before its lead conversation is created", () => {
     it("creates no conversation, and jobs.create returns the job Done with resolution cancelled", async () => {
         const started = await start("job-created");
@@ -241,7 +239,16 @@ describe("a lead start that isn't interrupted", () => {
             true,
         );
         await waitForInputs(started, job.leadConversation, 1);
-        await new Promise((resolve) => setTimeout(resolve, SETTLE_MS));
+        // A second input would be queued or taken by a run, so an idle lead with an empty inbox has seen all of them.
+        const lead = job.leadConversation;
+        const deadline = Date.now() + WAIT_MS;
+        while (
+            (await started.ctx.host.conversationInfo(lead))?.busy !== false ||
+            (await hasQueuedUserInput(started.ctx.host, lead))
+        ) {
+            assert.ok(Date.now() < deadline, "timed out waiting for the lead to be idle with nothing queued");
+            await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+        }
         const inputs = await started.userInputs(job.leadConversation);
         assert.equal(inputs.length, 1);
         assert.match(inputs[0] ?? "", /plan the release/);
