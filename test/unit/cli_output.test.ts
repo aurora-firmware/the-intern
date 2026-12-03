@@ -1,61 +1,19 @@
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
-import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PassThrough } from "node:stream";
 import { describe, it } from "node:test";
 import { type CommandInput, type CommandIo, EXIT_CODES } from "../../src/cli/command_line.ts";
 import { resolveRuntimeDir, socketPathFor, UNREACHABLE_MESSAGE, withClient } from "../../src/cli/connection.ts";
 import { paint, writeError, writeJson, writeLine } from "../../src/cli/output.ts";
 import { deferCleanup } from "../support/cleanup.ts";
+import { memoryIo, startFakeDaemonSocket } from "../support/fake_daemon_socket.ts";
 
 const ESC = String.fromCharCode(27);
 const BEL = String.fromCharCode(7);
 
-type MemoryIo = { io: CommandIo; stdout: () => string; stderr: () => string };
-
-function memoryIo(overrides: Partial<CommandIo> = {}): MemoryIo {
-    const out = new PassThrough();
-    const err = new PassThrough();
-    let outText = "";
-    let errText = "";
-    out.on("data", (chunk) => {
-        outText += chunk;
-    });
-    err.on("data", (chunk) => {
-        errText += chunk;
-    });
-    const io: CommandIo = {
-        stdout: out,
-        stderr: err,
-        stdin: new PassThrough(),
-        env: {},
-        cwd: "/work",
-        homeDir: "/home/member",
-        isStdoutTerminal: false,
-        isStdinTerminal: false,
-        ...overrides,
-    };
-    return { io, stdout: () => outText, stderr: () => errText };
-}
-
 function inputOf(io: CommandIo, runtimeDir?: string): CommandInput {
     return { positionals: [], options: {}, json: false, io, ...(runtimeDir !== undefined && { runtimeDir }) };
-}
-
-async function runtimeDirWithServer(answer: unknown): Promise<string> {
-    const dir = await mkdtemp(join(tmpdir(), "bob-cli-"));
-    const server: Server = createServer((_request, response) => {
-        response.setHeader("content-type", "application/json");
-        response.end(JSON.stringify(answer));
-    });
-    await new Promise<void>((resolve) => server.listen(join(dir, "bob.sock"), resolve));
-    deferCleanup(async () => {
-        server.close();
-        await rm(dir, { recursive: true, force: true });
-    });
-    return dir;
 }
 
 describe("resolveRuntimeDir", () => {
@@ -106,19 +64,23 @@ describe("withClient", () => {
     });
 
     it("returns_1_and_writes_the_code_and_message_when_the_service_refuses", async () => {
-        const dir = await runtimeDirWithServer({ error: { code: "not_found", message: "No such job." } });
+        const fake = await startFakeDaemonSocket();
+        fake.refuse("jobs.show", "not_found", "No such job.");
         const memory = memoryIo();
-        const status = await withClient(inputOf(memory.io, dir), (client) => client.invoke("jobs.show").then(() => 0));
+        const status = await withClient(inputOf(memory.io, fake.runtimeDir), (client) =>
+            client.invoke("jobs.show").then(() => 0),
+        );
         assert.equal(status, EXIT_CODES.refused);
         assert.equal(memory.stderr(), "not_found: No such job.\n");
         assert.equal(memory.stdout(), "");
     });
 
     it("returns_the_action_status_when_the_service_answers", async () => {
-        const dir = await runtimeDirWithServer({ result: { ok: true } });
+        const fake = await startFakeDaemonSocket();
+        fake.answer("status", { ok: true });
         const memory = memoryIo();
         let answer: unknown;
-        const status = await withClient(inputOf(memory.io, dir), async (client) => {
+        const status = await withClient(inputOf(memory.io, fake.runtimeDir), async (client) => {
             answer = await client.invoke("status");
             return 0;
         });
