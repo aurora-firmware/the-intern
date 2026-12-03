@@ -22,7 +22,7 @@ import { deferCleanup } from "../support/cleanup.ts";
 import { createFakeModel, type FakeReply } from "../support/fake_model.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
-import { pause, until } from "../support/wait.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(20_000);
 const BUSY_DELAY_MS = 400;
@@ -54,12 +54,13 @@ function modelsFor(fake: ReturnType<typeof createFakeModel>): Models {
 }
 
 // A tool that ignores the abort and ends only when the test opens its gate, so an abort has a run to wait for.
-function stubbornExtension(release: Promise<void>, started: () => void) {
+function stubbornExtension(release: Promise<void>, started: () => void, signalled: () => void) {
     const tool = defineTool({
         name: "stubborn",
         description: "Ends only when released",
         parameters: Type.Object({}),
-        execute: async () => {
+        execute: async (_input, _api, toolContext) => {
+            toolContext.abortSignal.addEventListener("abort", signalled);
             started();
             await release;
             return { output: [{ type: "text", text: "released" }] };
@@ -68,7 +69,13 @@ function stubbornExtension(release: Promise<void>, started: () => void) {
     return defineExtension({ name: "stubborn", tools: [tool] });
 }
 
-type FixtureOptions = { reply?: FakeReply; delayMs?: number; release?: Promise<void>; onToolStarted?: () => void };
+type FixtureOptions = {
+    reply?: FakeReply;
+    delayMs?: number;
+    release?: Promise<void>;
+    onToolStarted?: () => void;
+    onToolAbortSignalled?: () => void;
+};
 
 async function openFixture(options: FixtureOptions = {}) {
     const env = await createHermeticEnv();
@@ -78,7 +85,13 @@ async function openFixture(options: FixtureOptions = {}) {
         databaseFile: join(env.root, "state.sqlite"),
         models: modelsFor(fake),
         harnessSettings: {},
-        extensions: [stubbornExtension(options.release ?? Promise.resolve(), options.onToolStarted ?? (() => {}))],
+        extensions: [
+            stubbornExtension(
+                options.release ?? Promise.resolve(),
+                options.onToolStarted ?? (() => {}),
+                options.onToolAbortSignalled ?? (() => {}),
+            ),
+        ],
         defaultCwd: process.cwd(),
         logger,
     });
@@ -191,10 +204,12 @@ describe("conversations.abort waiting for the aborted run", () => {
     it("lets a job abort of the same job commit its closed marks", async () => {
         const release = gate();
         const toolStarted = gate();
+        const abortSignalled = gate();
         const { host, lead, call } = await openFixture({
             reply: { toolCall: { name: "stubborn", arguments: {} } },
             release: release.opened,
             onToolStarted: toolStarted.open,
+            onToolAbortSignalled: abortSignalled.open,
         });
         const id = await lead("job-1");
         await submitInput(host, id, { content: "go", requestId: "r1", busyMode: "followUp" });
@@ -203,10 +218,8 @@ describe("conversations.abort waiting for the aborted run", () => {
         const aborting = (call("conversations.abort", { conversationId: id }) as Promise<unknown>).then(() => {
             isAborted = true;
         });
-        await pause(
-            BUSY_DELAY_MS,
-            "the abort waits for the run, and nothing marks that it has had time to finish too early",
-        );
+        // The run is told to stop: the abort has reached its wait, which ends only when the test opens the gate.
+        await abortSignalled.opened;
         assert.equal(isAborted, false, "the abort still waits for the run");
         let isClosedWhileWaiting = false;
 
