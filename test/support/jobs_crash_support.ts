@@ -26,21 +26,8 @@ export type Listing = { id: string; jobId: string | null; isLead: boolean; statu
 export type JobView = { id: string; status: string; blockedReason?: string; leadConversation?: string };
 export type HistoryEntry = { field: string; old: unknown; new: unknown; author: unknown };
 
-const envs: HermeticEnv[] = [];
-const daemons: DaemonProcess[] = [];
-
-/** Kills every daemon a test started and removes its instance: call it from `afterEach`. */
-export async function disposeCrashTest(): Promise<void> {
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
-    for (const env of envs.splice(0)) await env.dispose();
-}
-
 export async function hermetic(): Promise<HermeticEnv> {
     const env = await createHermeticEnv();
-    envs.push(env);
     await writeFile(
         join(env.piAgentDir, "settings.json"),
         JSON.stringify({ defaultProvider: FAKE_PROVIDER, defaultModel: FAKE_MODEL }),
@@ -61,7 +48,6 @@ export function start(
         turnEndRule,
         ...(jobCrashAt !== undefined && { jobCrashAt }),
     });
-    daemons.push(daemon);
     return daemon;
 }
 

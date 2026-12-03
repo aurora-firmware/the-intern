@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
-import { type ChildProcess, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
-import { type RunningDaemon, runDaemon } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
+import { deferCleanup } from "../support/cleanup.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { guardProcess } from "../support/process_guard.ts";
 import { scaled } from "../support/time_scale.ts";
 
@@ -15,22 +16,11 @@ const WAIT_TIMEOUT_MS = scaled(20_000);
 const OWNER_ONLY_MODE = 0o700;
 const quietLogger = createLogger({ stream: { write: () => true } });
 
-const envs: HermeticEnv[] = [];
-const children: ChildProcess[] = [];
-const daemons: RunningDaemon[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) await daemon.stop();
-    for (const child of children.splice(0)) child.kill("SIGKILL");
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
 const DEFAULT_MODEL_SETTINGS = JSON.stringify({ defaultProvider: "openai", defaultModel: "gpt-4o-mini" });
 
 /** `hasDefaultModel` writes a pi agent default, which the front desk needs to be seated at startup step 6. */
 async function hermetic(configToml?: (env: HermeticEnv) => string, hasDefaultModel = false): Promise<HermeticEnv> {
     const env = await createHermeticEnv();
-    envs.push(env);
     if (hasDefaultModel) await writeFile(join(env.piAgentDir, "settings.json"), DEFAULT_MODEL_SETTINGS);
     if (configToml) await writeFile(join(env.configDir, "config.toml"), configToml(env));
     return env;
@@ -63,7 +53,7 @@ function serve(env: HermeticEnv): Serving {
     ];
     const child = spawn(process.execPath, args, { env: env.env, stdio: ["ignore", "ignore", "pipe"] });
     guardProcess(child, env.root);
-    children.push(child);
+    deferCleanup(() => child.kill("SIGKILL"));
     let stderr = "";
     child.stderr.on("data", (chunk) => {
         stderr += chunk;
@@ -83,7 +73,7 @@ function serve(env: HermeticEnv): Serving {
 
 async function startReady(env: HermeticEnv) {
     const agents = await createAgentsComponent({ logger: quietLogger });
-    const daemon = runDaemon({
+    const daemon = runTestDaemon({
         flags: flagsOf(env),
         env: env.env,
         homeDir: env.root,
@@ -92,7 +82,6 @@ async function startReady(env: HermeticEnv) {
         components: [agents.component],
         operations: agents.operations,
     });
-    daemons.push(daemon);
     const deadline = Date.now() + WAIT_TIMEOUT_MS;
     while (daemon.phase() !== "ready") {
         if (Date.now() > deadline) throw new Error("the daemon did not become ready");

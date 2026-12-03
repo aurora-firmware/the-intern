@@ -4,7 +4,7 @@
  * same instance. `desk.get` names the front desk; steering it is a `conversations.submit` as a team member's.
  */
 import assert from "node:assert/strict";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { type DaemonProcess, type FakeScript, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { waitForJobStatus } from "../support/job_status.ts";
@@ -23,20 +23,8 @@ type Entry = { kind: string; data: unknown };
 type Listing = { id: string; isFrontDesk: boolean; status: string };
 type JobView = { id: string; status: string; leadConversation?: string };
 
-const envs: HermeticEnv[] = [];
-const daemons: DaemonProcess[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
 async function hermetic(): Promise<HermeticEnv> {
     const env = await createHermeticEnv();
-    envs.push(env);
     return env;
 }
 
@@ -50,7 +38,6 @@ function start(
     } = {},
 ): DaemonProcess {
     const daemon = startDaemon({ hermetic: env, script, delayMs: SLOW_DELAY_MS, turnEndRule: false, ...options });
-    daemons.push(daemon);
     return daemon;
 }
 

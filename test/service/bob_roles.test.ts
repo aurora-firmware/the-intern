@@ -3,9 +3,10 @@ import { spawn } from "node:child_process";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer, type RequestListener, request } from "node:http";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { localSocketPath } from "../../src/daemon/state_layout.ts";
 import { runBob } from "../support/bob_process.ts";
+import { deferCleanup } from "../support/cleanup.ts";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 
@@ -15,24 +16,9 @@ const BOB_ENTRY = join(import.meta.dirname, "..", "..", "src", "cli", "bob.ts");
 type Fixture = { env: HermeticEnv; daemon: DaemonProcess };
 type RoleView = { name: string; instructions: string; tools: string[]; workspace?: string; model?: string };
 
-const envs: HermeticEnv[] = [];
-const daemons: DaemonProcess[] = [];
-const closers: (() => Promise<void>)[] = [];
-
-afterEach(async () => {
-    for (const close of closers.splice(0)) await close();
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
 async function readyDaemon(): Promise<Fixture> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const daemon = startDaemon({ hermetic: env, script: "echo", turnEndRule: false });
-    daemons.push(daemon);
     await daemon.ready;
     return { env, daemon };
 }
@@ -67,7 +53,7 @@ async function proxyFor(
         req.on("end", () => forwarded.end(Buffer.concat(body)));
     });
     await new Promise<void>((resolve) => server.listen(localSocketPath(runtimeDir), resolve));
-    closers.push(() => new Promise((resolve) => server.close(() => resolve())));
+    deferCleanup(() => new Promise<void>((resolve) => server.close(() => resolve())));
     return runtimeDir;
 }
 
@@ -76,7 +62,7 @@ async function stubDaemon(fixture: Fixture, onRequest: RequestListener): Promise
     const runtimeDir = await ownerOnlyFolder(fixture, "stub-runtime");
     const server = createServer(onRequest);
     await new Promise<void>((resolve) => server.listen(localSocketPath(runtimeDir), resolve));
-    closers.push(() => new Promise((resolve) => server.close(() => resolve())));
+    deferCleanup(() => new Promise<void>((resolve) => server.close(() => resolve())));
     return localSocketPath(runtimeDir);
 }
 

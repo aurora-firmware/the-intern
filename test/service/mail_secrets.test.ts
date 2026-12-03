@@ -10,7 +10,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join, sep } from "node:path";
-import { after, before, describe, it } from "node:test";
+import { before, describe, it } from "node:test";
 import type { BobResult } from "../support/bob_process.ts";
 import {
     ACCESS_TOKEN_SECONDS,
@@ -121,8 +121,8 @@ async function gather(world: World, numbers: string[], refreshes: number): Promi
     };
 }
 
-async function runScenario(cleanups: (() => Promise<unknown>)[]): Promise<Scenario> {
-    const world = await startWorld(cleanups);
+async function runScenario(): Promise<Scenario> {
+    const world = await startWorld();
     await createAccounts(world);
     await signInGoogle(world);
     const { numbers } = await takeInAndSend(world);
@@ -132,18 +132,14 @@ async function runScenario(cleanups: (() => Promise<unknown>)[]): Promise<Scenar
 
 describe("no secret leaves the secrets store (AC-020.1)", () => {
     let scenario: Scenario;
-    const cleanups: (() => Promise<unknown>)[] = [];
 
+    // Made in `before`, the scenario's daemon, servers and directories last until the file ends.
     before(
         async () => {
-            scenario = await runScenario(cleanups);
+            scenario = await runScenario();
         },
         { timeout: TEST_TIMEOUT_MS },
     );
-
-    after(async () => {
-        for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
-    });
 
     it("took in, sent, refreshed and exported with every issued token to search for", () => {
         // The sign-in issued one pair of tokens, and each refresh another.

@@ -22,6 +22,7 @@ import {
     type SqliteDatabase,
     type Storage,
 } from "../../src/host/harness_host.ts";
+import { deferCleanup } from "../support/cleanup.ts";
 import { createFakeModel, type FakeReply, type FakeTranscript } from "../support/fake_model.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 
@@ -31,18 +32,13 @@ const OWNER_ONLY_FILE_MODE = 0o600;
 type FakeModel = ReturnType<typeof createFakeModel>;
 
 const fakes: FakeModel[] = [];
-const envs: HermeticEnv[] = [];
-const hosts: HarnessHost[] = [];
 
 afterEach(async () => {
-    for (const host of hosts.splice(0)) await host.close();
     for (const fake of fakes.splice(0)) fake.unregister();
-    for (const env of envs.splice(0)) await env.dispose();
 });
 
 async function makeEnv(): Promise<HermeticEnv> {
     const env = await createHermeticEnv();
-    envs.push(env);
     return env;
 }
 
@@ -103,7 +99,7 @@ async function openHost(options: OpenOptions): Promise<HarnessHost> {
         ...(options.openStorage ? { openStorage: options.openStorage } : {}),
         ...(options.beforeStorageOpen ? { beforeStorageOpen: options.beforeStorageOpen } : {}),
     });
-    hosts.push(host);
+    deferCleanup(() => host.close());
     return host;
 }
 

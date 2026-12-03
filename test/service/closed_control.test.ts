@@ -5,7 +5,7 @@
  */
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { type Models, Type } from "@earendil-works/pi-ai";
 import { getApiProvider } from "@earendil-works/pi-ai/compat";
 import { createModels, createProvider } from "@earendil-works/pi-ai/models";
@@ -18,8 +18,9 @@ import { createSeatedConversation, readConversationMeta, type SeatActor } from "
 import type { Seat } from "../../src/roles/role_model.ts";
 import { conversationControlOperations } from "../../src/service/conversation_control_operations.ts";
 import { type Caller, createCatalogue, ServiceError } from "../../src/service/operations.ts";
+import { deferCleanup } from "../support/cleanup.ts";
 import { createFakeModel, type FakeReply } from "../support/fake_model.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
 
 const WAIT_MS = scaled(20_000);
@@ -28,16 +29,6 @@ const BUSY_DELAY_MS = 400;
 const caller: Caller = { actor: { kind: "team_member" } };
 const actor: SeatActor = { kind: "agent", conversationId: "1", role: "lead" };
 const BUSY_MODES = ["followUp", "steer", "reject"];
-
-const envs: HermeticEnv[] = [];
-const hosts: HarnessHost[] = [];
-const fakes: { unregister(): void }[] = [];
-
-afterEach(async () => {
-    for (const host of hosts.splice(0)) await host.close();
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const env of envs.splice(0)) await env.dispose();
-});
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -91,9 +82,7 @@ type FixtureOptions = { reply?: FakeReply; delayMs?: number; release?: Promise<v
 
 async function openFixture(options: FixtureOptions = {}) {
     const env = await createHermeticEnv();
-    envs.push(env);
     const fake = createFakeModel(() => options.reply ?? "ok", { delayMs: () => options.delayMs ?? 0 });
-    fakes.push(fake);
     const logger = createLogger({ stream: { write: () => true } });
     const host = await openHarnessHost({
         databaseFile: join(env.root, "state.sqlite"),
@@ -103,7 +92,7 @@ async function openFixture(options: FixtureOptions = {}) {
         defaultCwd: process.cwd(),
         logger,
     });
-    hosts.push(host);
+    deferCleanup(() => host.close());
     const seat: Seat = {
         role: "developer",
         model: `${fake.getModel().provider}/${fake.getModel().id}`,

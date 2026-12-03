@@ -3,19 +3,21 @@ import { access, writeFile } from "node:fs/promises";
 import { type IncomingMessage, request } from "node:http";
 import { basename, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { afterEach, describe, it } from "node:test";
-import { type FauxProviderRegistration, fauxAssistantMessage } from "@earendil-works/pi-ai";
+import { describe, it } from "node:test";
+import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { getApiProvider, registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
-import { type DaemonComponent, type RunningDaemon, runDaemon, type ServiceContext } from "../../src/daemon/daemon.ts";
+import type { DaemonComponent, RunningDaemon, ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
 import { createLocalSocketComponent } from "../../src/listeners/local_socket.ts";
 import { createNetworkListenerComponent } from "../../src/listeners/network_listener.ts";
 import { networkSection } from "../../src/listeners/network_section.ts";
 import { localSocketPath } from "../../src/listeners/socket_path.ts";
+import { deferCleanup } from "../support/cleanup.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { waitForJobStatus } from "../support/job_status.ts";
 import { scaled } from "../support/time_scale.ts";
 
@@ -24,16 +26,6 @@ const POLL_MS = 10;
 const LOOPBACK = "127.0.0.1";
 const NETWORK_CONFIG = `[network]\naddress = "${LOOPBACK}"\nport = 8080\n`;
 const webCaller = { actor: { kind: "team_member" as const, wayIn: "web interface" as const } };
-
-const envs: HermeticEnv[] = [];
-const daemons: RunningDaemon[] = [];
-const fakes: FauxProviderRegistration[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) await daemon.stop();
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const env of envs.splice(0)) await env.dispose();
-});
 
 type Target = { socketPath: string } | { host: string; port: number };
 type Answer = { status: number; headers: IncomingMessage["headers"]; body: Buffer };
@@ -113,10 +105,9 @@ type Fixture = {
 /** A daemon with jobs on a fake model, both listeners, and `extra` components started after them. */
 async function startDaemon(extra: DaemonComponent[] = [], hold?: Promise<void>): Promise<Fixture> {
     const env = await createHermeticEnv();
-    envs.push(env);
     await writeFile(join(env.configDir, "config.toml"), NETWORK_CONFIG);
     const fake = registerFauxProvider({ models: [{ id: "model-one", reasoning: true }] });
-    fakes.push(fake);
+    deferCleanup(() => fake.unregister());
     const answer = async () => {
         fake.appendResponses([answer]);
         await hold;
@@ -140,7 +131,7 @@ async function startDaemon(extra: DaemonComponent[] = [], hold?: Promise<void>):
             captured = ctx;
         },
     };
-    const daemon = runDaemon({
+    const daemon = runTestDaemon({
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,
@@ -162,7 +153,6 @@ async function startDaemon(extra: DaemonComponent[] = [], hold?: Promise<void>):
             return runtime.models;
         },
     });
-    daemons.push(daemon);
     const address = (): { host: string; port: number } => {
         const bound = listener.address();
         assert.ok(bound, "the network listener is running");

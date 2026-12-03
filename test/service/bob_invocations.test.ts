@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { runBob } from "../support/bob_process.ts";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
@@ -13,17 +13,6 @@ const INVOKED_COUNT = 3;
 type JobView = { id: string; status: string; leadConversation?: string };
 type Tree = { id: string; role: string | null; status: string; invoked: Tree[] };
 type Fixture = { env: HermeticEnv; daemon: DaemonProcess; leadId: string };
-
-const envs: HermeticEnv[] = [];
-const daemons: DaemonProcess[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
-    for (const env of envs.splice(0)) await env.dispose();
-});
 
 async function until(isWanted: () => Promise<boolean>, what: string): Promise<void> {
     const deadline = Date.now() + WAIT_MS;
@@ -46,9 +35,7 @@ const invocationsOf = (daemon: DaemonProcess, conversationId: string) =>
 
 async function nestedFixture(): Promise<Fixture> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const daemon = startDaemon({ hermetic: env, script: "invoke-nested", turnEndRule: false });
-    daemons.push(daemon);
     await daemon.ready;
     const created = (await daemon.invoke("jobs.create", { text: "Pick the database" })) as JobView;
     let leadId = "";

@@ -10,9 +10,9 @@ import { afterEach, describe, it, mock } from "node:test";
 import { MAX_SUBMISSION_WAIT_MS } from "../../src/daemon/constants.ts";
 import { FEED_MAX_PENDING } from "../../src/feed/observation_feed.ts";
 import { LISTENER_TIMEOUT_MS } from "../../src/listeners/listener_server.ts";
+import { deferCleanup } from "../support/cleanup.ts";
 import type { FakeTranscript } from "../support/fake_model.ts";
 import {
-    disposeFixtures,
     type Entry,
     eventuallyEqual,
     type FeedEvent,
@@ -59,12 +59,8 @@ const HOLD_DELAY_MS = scaled(120_000);
 const TAG_HEADER = "x-test-request";
 const REQUEST_START_CHANNEL = "http.server.request.start";
 
-const recorders: { stop(): void }[] = [];
-
 afterEach(async () => {
     mock.restoreAll();
-    for (const recorder of recorders.splice(0)) recorder.stop();
-    await disposeFixtures();
 });
 
 /** Holds the answer to `HOLD_INPUT` back for `HOLD_DELAY_MS`; any other input is answered at once. */
@@ -327,7 +323,7 @@ function recordServers(): { serverOf(tag: string): Server; stop(): void } {
         },
         stop: () => unsubscribe(REQUEST_START_CHANNEL, onRequest),
     };
-    recorders.push(recorder);
+    deferCleanup(() => recorder.stop());
     return recorder;
 }
 

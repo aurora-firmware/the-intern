@@ -9,6 +9,7 @@ import { createAdmissionGate } from "../../src/admission/admission_extension.ts"
 import { createLogger } from "../../src/daemon/logger.ts";
 import { abortConversation, submitInput, waitForSubmission } from "../../src/host/conversation_control.ts";
 import { type HarnessHost, openHarnessHost } from "../../src/host/harness_host.ts";
+import { deferCleanup } from "../support/cleanup.ts";
 import { createFakeModel } from "../support/fake_model.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
@@ -21,16 +22,10 @@ const SETTLE_TIMEOUT_MS = scaled(20_000);
 
 type FakeModel = ReturnType<typeof createFakeModel>;
 
-const envs: HermeticEnv[] = [];
 const hosts: HarnessHost[] = [];
-const fakes: FakeModel[] = [];
-const admissions: Admission[] = [];
 
 afterEach(async () => {
-    for (const admission of admissions.splice(0)) admission.stop();
     for (const host of hosts.splice(0)) await host.close();
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const env of envs.splice(0)) await env.dispose();
 });
 
 function modelsFor(fake: FakeModel): Models {
@@ -83,7 +78,6 @@ async function openFixture(options: OpenOptions): Promise<Fixture> {
             },
         },
     );
-    fakes.push(fake);
     const logger = createLogger({ stream: { write: () => true } });
     const gate = createAdmissionGate();
     const host = await openHarnessHost({
@@ -96,7 +90,7 @@ async function openFixture(options: OpenOptions): Promise<Fixture> {
     });
     hosts.push(host);
     const admission = createAdmission({ host, capacity: options.capacity, logger, gate });
-    admissions.push(admission);
+    deferCleanup(() => admission.stop());
     const modelId = `${fake.getModel().provider}/${fake.getModel().id}`;
     let requestCount = 0;
     return {
@@ -119,7 +113,6 @@ async function openFixture(options: OpenOptions): Promise<Fixture> {
 
 async function newEnv(): Promise<HermeticEnv> {
     const env = await createHermeticEnv();
-    envs.push(env);
     return env;
 }
 

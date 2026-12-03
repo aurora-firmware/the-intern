@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { type BobResult, runBob } from "../support/bob_process.ts";
 import { type MailRig, startMailRig } from "../support/mail_rig.ts";
 
@@ -16,15 +16,8 @@ const PASSWORD = "s3cret-pw";
 const ADDRESS = "intern@example.test";
 const NOTICE_TO = "ann@example.net";
 
-const rigs: MailRig[] = [];
-
-afterEach(async () => {
-    for (const rig of rigs.splice(0)) await rig.stop();
-});
-
 async function readyRig(): Promise<MailRig> {
     const rig = await startMailRig({ accounts: [{ name: "intern", address: ADDRESS, password: PASSWORD }] });
-    rigs.push(rig);
     await rig.waitForStatus("intern", "ready");
     return rig;
 }

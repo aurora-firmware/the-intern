@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import type { Models } from "@earendil-works/pi-ai";
 import { getApiProvider } from "@earendil-works/pi-ai/compat";
 import { createModels, createProvider } from "@earendil-works/pi-ai/models";
 import { createLogger } from "../../src/daemon/logger.ts";
-import { type HarnessHost, internalHarness, openHarnessHost } from "../../src/host/harness_host.ts";
+import { internalHarness, openHarnessHost } from "../../src/host/harness_host.ts";
 import { abortJobConversations, createInvokedConversations } from "../../src/host/invocation.ts";
 import {
     ConversationClosedError,
@@ -21,20 +21,11 @@ import {
 import { createSeatedConversation, readConversationMeta, type SeatActor } from "../../src/host/seating.ts";
 import type { JobStatus } from "../../src/jobs/job_model.ts";
 import type { Seat } from "../../src/roles/role_model.ts";
+import { deferCleanup } from "../support/cleanup.ts";
 import { createFakeModel } from "../support/fake_model.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
 
 type FakeModel = ReturnType<typeof createFakeModel>;
-
-const envs: HermeticEnv[] = [];
-const hosts: HarnessHost[] = [];
-const fakes: FakeModel[] = [];
-
-afterEach(async () => {
-    for (const host of hosts.splice(0)) await host.close();
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const env of envs.splice(0)) await env.dispose();
-});
 
 function modelsFor(fake: FakeModel): Models {
     const implementation = getApiProvider(fake.api);
@@ -56,9 +47,7 @@ const afterMicrotasks = () => new Promise((resolve) => setImmediate(resolve));
 
 async function openFixture() {
     const env = await createHermeticEnv();
-    envs.push(env);
     const fake = createFakeModel(() => "ok");
-    fakes.push(fake);
     const host = await openHarnessHost({
         databaseFile: join(env.root, "state.sqlite"),
         models: modelsFor(fake),
@@ -67,7 +56,7 @@ async function openFixture() {
         defaultCwd: process.cwd(),
         logger: createLogger({ stream: { write: () => true } }),
     });
-    hosts.push(host);
+    deferCleanup(() => host.close());
     const seat: Seat = {
         role: "developer",
         model: `${fake.getModel().provider}/${fake.getModel().id}`,

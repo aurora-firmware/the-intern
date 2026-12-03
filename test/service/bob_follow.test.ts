@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { type BobChild, runBob, spawnBob } from "../support/bob_process.ts";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
@@ -10,38 +10,19 @@ const EXIT_OK = 0;
 
 type JobView = { id: string; number: string; status: string; leadConversation: string };
 
-const envs: HermeticEnv[] = [];
-const daemons: DaemonProcess[] = [];
-const children: BobChild[] = [];
-
-afterEach(async () => {
-    for (const child of children.splice(0)) {
-        child.signal("SIGKILL");
-        await child.exited;
-    }
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
 async function newEnv(): Promise<HermeticEnv> {
     const env = await createHermeticEnv();
-    envs.push(env);
     return env;
 }
 
 async function readyDaemon(env: HermeticEnv): Promise<DaemonProcess> {
     const daemon = startDaemon({ hermetic: env, turnEndRule: false });
-    daemons.push(daemon);
     await daemon.ready;
     return daemon;
 }
 
 function follow(env: HermeticEnv, ...flags: string[]): BobChild {
     const child = spawnBob(["follow", ...flags], { runtimeDir: env.runtimeDir, env: env.env });
-    children.push(child);
     return child;
 }
 

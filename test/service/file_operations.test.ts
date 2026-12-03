@@ -19,28 +19,20 @@ import {
     writeFile,
 } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
-import { type RunningDaemon, runDaemon } from "../../src/daemon/daemon.ts";
+import { describe, it } from "node:test";
 import { createLogger } from "../../src/daemon/logger.ts";
 import type { Caller } from "../../src/service/operations.ts";
 import type { FileChange } from "../../src/skills/file_store.ts";
 import { DEFAULT_SHIPPED_ROOT } from "../../src/skills/internal_folder.ts";
 import { createSkillsComponent } from "../../src/skills/skills_component.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
 
 const WAIT_TIMEOUT_MS = scaled(10_000);
 const POLL_INTERVAL_MS = 10;
 const ONE_MIB = 1024 * 1024;
 const TEAM_MEMBER: Caller = { actor: { kind: "team_member", wayIn: "command line" } };
-
-const envs: HermeticEnv[] = [];
-const daemons: RunningDaemon[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) await daemon.stop();
-    for (const env of envs.splice(0)) await env.dispose();
-});
 
 type Fixture = {
     env: HermeticEnv;
@@ -52,7 +44,6 @@ type Fixture = {
 
 async function createFixture(): Promise<Fixture> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const shippedRoot = join(env.root, "shipped");
     await cp(DEFAULT_SHIPPED_ROOT, shippedRoot, { recursive: true });
     const workspace = join(env.root, "workspace");
@@ -68,7 +59,7 @@ async function createFixture(): Promise<Fixture> {
                 workspaces: { list: () => [{ path: workspace, kind: "registered" }] },
             }) as never,
     );
-    const daemon = runDaemon({
+    const daemon = runTestDaemon({
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,
@@ -83,7 +74,6 @@ async function createFixture(): Promise<Fixture> {
         ],
         operations: skills.operations,
     });
-    daemons.push(daemon);
     const deadline = Date.now() + WAIT_TIMEOUT_MS;
     while (daemon.phase() !== "ready") {
         if (Date.now() > deadline) throw new Error("timed out waiting for the daemon to be ready");

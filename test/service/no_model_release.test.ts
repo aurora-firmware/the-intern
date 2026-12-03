@@ -8,17 +8,12 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { NOTICE_KIND } from "../../src/host/model_wait.ts";
 import type { JobView } from "../../src/service/job_operations.ts";
 import { ServiceError } from "../../src/service/operations.ts";
-import {
-    type DaemonProcess,
-    SHORT_READ_PERIOD_MS,
-    type StartDaemonOptions,
-    startDaemon,
-} from "../support/daemon_process.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { SHORT_READ_PERIOD_MS, type StartDaemonOptions, startDaemon } from "../support/daemon_process.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { JOB_STATUS_DEADLINE_MS, waitForJobStatus } from "../support/job_status.ts";
 import { scaled } from "../support/time_scale.ts";
 
@@ -28,17 +23,6 @@ const FAKE_MODEL = "faux/faux-1";
 const DESK_TEXT = "desk question";
 const JOB_A_TEXT = "alpha job";
 const JOB_B_TEXT = "beta job";
-
-const envs: HermeticEnv[] = [];
-const daemons: DaemonProcess[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) {
-        daemon.signal("SIGTERM");
-        await daemon.exited;
-    }
-    for (const env of envs.splice(0)) await env.dispose();
-});
 
 type Entry = { kind: string; data: unknown };
 type SeatData = {
@@ -60,7 +44,6 @@ async function until(condition: () => boolean | Promise<boolean>, what: string):
 // The folder names no default model: the daemon starts with the front desk and every lead having none.
 async function startWithNoDefault(options: Partial<StartDaemonOptions> = {}) {
     const env = await createHermeticEnv();
-    envs.push(env);
     await writeFile(join(env.piAgentDir, "settings.json"), "{}");
     const daemon = startDaemon({
         hermetic: env,
@@ -69,7 +52,6 @@ async function startWithNoDefault(options: Partial<StartDaemonOptions> = {}) {
         timings: { piAgentReadPeriodMs: SHORT_READ_PERIOD_MS },
         ...options,
     });
-    daemons.push(daemon);
     await daemon.ready;
     const entriesOf = async (conversationId: string): Promise<Entry[]> =>
         ((await daemon.invoke("conversations.entries", { conversationId, limit: 100 })) as { entries: Entry[] })

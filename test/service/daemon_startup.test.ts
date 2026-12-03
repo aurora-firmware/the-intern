@@ -11,13 +11,7 @@ import { createClient } from "../../src/client/client.ts";
 import { nodeTransport } from "../../src/client/node_transport.ts";
 import { defineConfigSection } from "../../src/config/config_file.ts";
 import { WORKER_THREAD_COUNT } from "../../src/daemon/constants.ts";
-import {
-    type DaemonComponent,
-    type DaemonOptions,
-    type RunningDaemon,
-    runDaemon,
-    type ServiceContext,
-} from "../../src/daemon/daemon.ts";
+import type { DaemonComponent, DaemonOptions, RunningDaemon, ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { STARTUP_REPORT_FILE } from "../../src/daemon/startup_report.ts";
 import { openHarnessHost, openHostDatabase, type Storage } from "../../src/host/harness_host.ts";
@@ -30,6 +24,7 @@ import { createSkillsComponent } from "../../src/skills/skills_component.ts";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import { createFakeModel } from "../support/fake_model.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
 
 const TEAM_MEMBER = { actor: { kind: "team_member" } } as const;
@@ -41,15 +36,8 @@ type FakeModel = ReturnType<typeof createFakeModel>;
 
 const fakes: FakeModel[] = [];
 const envs: HermeticEnv[] = [];
-const daemons: RunningDaemon[] = [];
-const childDaemons: DaemonProcess[] = [];
 
 afterEach(async () => {
-    for (const child of childDaemons.splice(0)) {
-        child.signal("SIGTERM");
-        await child.exited;
-    }
-    for (const daemon of daemons.splice(0)) await daemon.stop();
     for (const fake of fakes.splice(0)) fake.unregister();
     for (const env of envs.splice(0)) await env.dispose();
 });
@@ -89,7 +77,7 @@ async function createFixture(delayMs = 0): Promise<Fixture> {
         lines,
         modelId,
         start(overrides = {}) {
-            const daemon = runDaemon({
+            const daemon = runTestDaemon({
                 flags: {
                     configDir: env.configDir,
                     stateDir: env.stateDir,
@@ -102,7 +90,6 @@ async function createFixture(delayMs = 0): Promise<Fixture> {
                 prepareModels: () => modelsFor(fake),
                 ...overrides,
             });
-            daemons.push(daemon);
             return daemon;
         },
     };
@@ -756,7 +743,6 @@ describe("runDaemon with no default model", () => {
         envs.push(env);
         await prepare(env);
         const child = startDaemon({ hermetic: env, realModels: true, networkListener: true });
-        childDaemons.push(child);
         await child.ready;
         return child;
     }
@@ -785,7 +771,6 @@ describe("runDaemon with no default model", () => {
         envs.push(env);
         await writeFile(join(env.configDir, "config.toml"), '[roles.gp]\nmodel = "nowhere/missing"\n');
         const child = startDaemon({ hermetic: env, realModels: true });
-        childDaemons.push(child);
 
         const { code } = await child.exited;
 

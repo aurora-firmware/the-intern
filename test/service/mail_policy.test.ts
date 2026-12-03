@@ -6,12 +6,12 @@
 import assert from "node:assert/strict";
 import { access, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
-import { type FauxProviderRegistration, fauxAssistantMessage } from "@earendil-works/pi-ai";
+import { describe, it } from "node:test";
+import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { getApiProvider, registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
-import { type DaemonComponent, type RunningDaemon, runDaemon, type ServiceContext } from "../../src/daemon/daemon.ts";
+import type { DaemonComponent, ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import type { JobAuthor } from "../../src/jobs/job_model.ts";
 import type { Job } from "../../src/jobs/job_store.ts";
@@ -21,7 +21,9 @@ import type { MailAccount, MailNotice } from "../../src/mail/mail_model.ts";
 import type { NewOutboxRow } from "../../src/mail/mail_store.ts";
 import { createMailPolicy } from "../../src/mail/outbox.ts";
 import { writeSavedCopy } from "../../src/mail/saved_copy.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { deferCleanup } from "../support/cleanup.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
+import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
 
 const WAIT_MS = scaled(20_000);
@@ -53,16 +55,6 @@ const account = (extra: Partial<MailAccount> = {}): MailAccount => ({
 const NOTICE: MailNotice = { to: "team@example.test", from: "notices" };
 const NOTICE_ACCOUNT = account({ name: "notices", address: "intern@example.test" });
 
-const envs: HermeticEnv[] = [];
-const daemons: RunningDaemon[] = [];
-const fakes: FauxProviderRegistration[] = [];
-
-afterEach(async () => {
-    for (const running of daemons.splice(0)) await running.stop();
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
 type Started = {
     ctx: ServiceContext;
     policy: (accounts: MailAccount[], notice: MailNotice | undefined) => ReturnType<typeof createMailPolicy>;
@@ -75,10 +67,9 @@ type Started = {
 
 async function start(): Promise<Started> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const fake = registerFauxProvider({ models: [{ id: "model-one", reasoning: true }] });
     fake.setResponses([async () => fauxAssistantMessage("done")]);
-    fakes.push(fake);
+    deferCleanup(() => fake.unregister());
     const provider = fake.getModel().provider;
     await writeFile(
         join(env.piAgentDir, "settings.json"),
@@ -93,7 +84,7 @@ async function start(): Promise<Started> {
             captured = ctx;
         },
     };
-    const running = runDaemon({
+    const running = runTestDaemon({
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,
@@ -115,7 +106,6 @@ async function start(): Promise<Started> {
             return runtime.models;
         },
     });
-    daemons.push(running);
     const deadline = Date.now() + WAIT_MS;
     while (running.phase() !== "ready") {
         if (Date.now() > deadline) throw new Error("the daemon did not become ready");

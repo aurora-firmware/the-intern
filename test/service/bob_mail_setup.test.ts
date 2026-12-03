@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { type BobChild, type BobResult, runBob, spawnBob } from "../support/bob_process.ts";
 import { type MailRig, startMailRig } from "../support/mail_rig.ts";
 import { hasScript, runInPty } from "../support/pty.ts";
@@ -21,15 +21,8 @@ const CLOCK_STEP_MS = 2 * 60 * 60 * 1000;
 const DEVICE_POLL_STEP_MS = 10_000;
 const POLL_MS = 20;
 
-const rigs: MailRig[] = [];
-
-afterEach(async () => {
-    for (const rig of rigs.splice(0)) await rig.stop();
-});
-
 async function emptyRig(): Promise<MailRig> {
     const rig = await startMailRig({ accounts: [] });
-    rigs.push(rig);
     rig.server.addAccount({ address: ADDRESS, login: ADDRESS, password: PASSWORD });
     return rig;
 }

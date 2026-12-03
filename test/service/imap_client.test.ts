@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import tls from "node:tls";
 import { type ImapConnection, ImapFailure, type ImapOptions, openImap } from "../../src/mail/imap_client.ts";
+import { deferCleanup } from "../support/cleanup.ts";
 import {
     type FakeMailSecurity,
     type FakeMailServer,
@@ -22,21 +23,18 @@ const PASSWORD_CREDENTIAL = { user: ACCOUNT.login, password: ACCOUNT.password };
 const TOKEN_CREDENTIAL = { user: ACCOUNT.login, accessToken: TOKEN };
 
 describe("imap client", () => {
-    const cleanups: (() => Promise<void> | void)[] = [];
     const systemRoots = tls.getCACertificates("default");
 
     beforeEach(() => tls.setDefaultCACertificates([...systemRoots, readFileSync(TEST_CA_FILE, "utf8")]));
 
     afterEach(async () => {
         tls.setDefaultCACertificates(systemRoots);
-        for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
     });
 
     async function start(security: FakeMailSecurity = "none"): Promise<FakeMailServer> {
         const server = await startFakeMailServer({ security });
         server.addAccount(ACCOUNT);
         server.acceptToken(ACCOUNT.login, TOKEN);
-        cleanups.push(() => server.stop());
         return server;
     }
 
@@ -57,7 +55,7 @@ describe("imap client", () => {
         extra: Partial<ImapOptions> = {},
     ): Promise<ImapConnection> {
         const connection = await openImap(optionsFor(server, security, extra));
-        cleanups.push(() => connection.logout());
+        deferCleanup(() => connection.logout());
         return connection;
     }
 
@@ -139,7 +137,7 @@ describe("imap client", () => {
         it("fails with kind unreachable when the server does not answer within the connection timeout", async () => {
             const server = await start();
             server.pause();
-            cleanups.push(() => server.resume());
+            deferCleanup(() => server.resume());
 
             const failure = await failureOf(
                 openImap(optionsFor(server, "none", { timeoutMs: SHORT_CONNECTION_TIMEOUT_MS })),

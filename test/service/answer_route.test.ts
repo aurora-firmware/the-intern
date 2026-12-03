@@ -7,18 +7,17 @@ import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { type IncomingMessage, request } from "node:http";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
-import { type FauxProviderRegistration, fauxAssistantMessage } from "@earendil-works/pi-ai";
+import { describe, it } from "node:test";
+import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { getApiProvider, registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
-import {
-    type DaemonComponent,
-    type DaemonOptions,
-    type RunningDaemon,
-    runDaemon,
-    type ServiceContext,
-    type StopBoundTimer,
+import type {
+    DaemonComponent,
+    DaemonOptions,
+    RunningDaemon,
+    ServiceContext,
+    StopBoundTimer,
 } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
@@ -26,7 +25,9 @@ import { createLocalSocketComponent } from "../../src/listeners/local_socket.ts"
 import { createNetworkListenerComponent } from "../../src/listeners/network_listener.ts";
 import { networkSection } from "../../src/listeners/network_section.ts";
 import { localSocketPath } from "../../src/listeners/socket_path.ts";
+import { deferCleanup } from "../support/cleanup.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
 
 const WAIT_MS = scaled(20_000);
@@ -37,16 +38,6 @@ const KEPT_PATH = "/work/report.pdf";
 const BIG_CHUNK_BYTES = 1024 * 1024;
 const BIG_CHUNK_COUNT = 48;
 const daemonAuthor = { kind: "daemon" } as const;
-
-const envs: HermeticEnv[] = [];
-const daemons: RunningDaemon[] = [];
-const fakes: FauxProviderRegistration[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) await daemon.stop();
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const env of envs.splice(0)) await env.dispose();
-});
 
 type Target = { socketPath: string } | { host: string; port: number };
 type Answer = { status: number; headers: IncomingMessage["headers"]; body: Buffer };
@@ -88,10 +79,9 @@ type ExtraOptions = Pick<DaemonOptions, "startStopBound">;
 
 async function startDaemon(extra: DaemonComponent[] = [], options: ExtraOptions = {}): Promise<Fixture> {
     const env = await createHermeticEnv();
-    envs.push(env);
     await writeFile(join(env.configDir, "config.toml"), NETWORK_CONFIG);
     const fake = registerFauxProvider({ models: [{ id: "model-one", reasoning: true }] });
-    fakes.push(fake);
+    deferCleanup(() => fake.unregister());
     const answer = async () => {
         fake.appendResponses([answer]);
         return fauxAssistantMessage("done");
@@ -114,7 +104,7 @@ async function startDaemon(extra: DaemonComponent[] = [], options: ExtraOptions 
             captured = ctx;
         },
     };
-    const daemon = runDaemon({
+    const daemon = runTestDaemon({
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,
@@ -137,7 +127,6 @@ async function startDaemon(extra: DaemonComponent[] = [], options: ExtraOptions 
             return runtime.models;
         },
     });
-    daemons.push(daemon);
     return {
         env,
         lines,

@@ -145,10 +145,8 @@ describe("Signing in with a device code or a loopback answer", () => {
         layer = layerFor(fake.endpoints);
     });
 
-    afterEach(async () => {
+    afterEach(() => {
         clock.advance(TEN_MINUTES_MS);
-        await fake.stop();
-        await hermetic.dispose();
     });
 
     describe("with Microsoft", () => {

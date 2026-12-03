@@ -4,7 +4,7 @@
  * UIDVALIDITY, a monitored account and an email without a `Message-ID`.
  */
 import assert from "node:assert/strict";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { type FakeMailServer, startFakeMailServer } from "../support/fake_mail_server.ts";
 import { type MailRig, startMailRig } from "../support/mail_rig.ts";
@@ -22,14 +22,6 @@ const PASSWORD = "s3cret";
 const OTHER_IMAP_HOST = "127.1";
 
 type Job = { id: string; request: { text: string } };
-
-const rigs: MailRig[] = [];
-const servers: FakeMailServer[] = [];
-
-afterEach(async () => {
-    for (const rig of rigs.splice(0)) await rig.stop();
-    for (const server of servers.splice(0)) await server.stop();
-});
 
 async function until<T>(what: string, attempt: () => Promise<T | undefined> | T | undefined): Promise<T> {
     const deadline = Date.now() + WAIT_MS;
@@ -57,14 +49,12 @@ const forSubject = (subject: string) => (job: object) => subjectOf(job as Job) =
 
 async function startServer(options: Parameters<typeof startFakeMailServer>[0] = {}): Promise<FakeMailServer> {
     const server = await startFakeMailServer(options);
-    servers.push(server);
     server.addAccount({ address: ADDRESS, login: ADDRESS, password: PASSWORD });
     return server;
 }
 
 async function startRig(accounts: Parameters<typeof startMailRig>[0]["accounts"]): Promise<MailRig> {
     const rig = await startMailRig({ accounts });
-    rigs.push(rig);
     return rig;
 }
 

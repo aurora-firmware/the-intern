@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { runBob } from "../support/bob_process.ts";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
@@ -21,22 +21,9 @@ type JobView = {
     request: { origin: { kind: string; wayIn?: string } };
 };
 
-const envs: HermeticEnv[] = [];
-const daemons: DaemonProcess[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
 async function readyDaemon(): Promise<{ env: HermeticEnv; daemon: DaemonProcess }> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const daemon = startDaemon({ hermetic: env, turnEndRule: false });
-    daemons.push(daemon);
     await daemon.ready;
     return { env, daemon };
 }
@@ -85,7 +72,6 @@ describe("bob jobs usage", () => {
 
     it("prints the jobs usage on standard error and exits 2 for an unknown flag, with no daemon to call", async () => {
         const env = await createHermeticEnv();
-        envs.push(env);
 
         const result = await runBob(["jobs", "list", "--bogus"], { runtimeDir: env.runtimeDir, env: env.env });
 
@@ -96,7 +82,6 @@ describe("bob jobs usage", () => {
 
     it("prints the jobs usage on standard error and exits 2 for bob jobs show with no job", async () => {
         const env = await createHermeticEnv();
-        envs.push(env);
 
         const result = await runBob(["jobs", "show"], { runtimeDir: env.runtimeDir, env: env.env });
 

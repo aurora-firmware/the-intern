@@ -4,7 +4,7 @@
  * after `ready` see the state the repair left, since startup repairs jobs before the daemon is ready.
  */
 import assert from "node:assert/strict";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { REMINDER_TEXT } from "../../src/jobs/turn_end_rule.ts";
 import type { DaemonProcess } from "../support/daemon_process.ts";
 import type { HermeticEnv } from "../support/hermetic_env.ts";
@@ -15,7 +15,6 @@ import {
     createJob,
     createStartedJob,
     DAEMON_AUTHOR,
-    disposeCrashTest,
     type Entry,
     entriesOf,
     hermetic,
@@ -37,8 +36,6 @@ import {
 const REASON = "which build is failing?";
 const ANSWER = "the answer that reached the lead";
 const RULE_4 = { rule: 4, did: "Closed and aborted the conversations of the Done job" };
-
-afterEach(disposeCrashTest);
 
 /** The rules of the job's `repair` history entries, each of which the daemon must have authored. */
 async function repairsOf(daemon: DaemonProcess, job: string): Promise<number[]> {

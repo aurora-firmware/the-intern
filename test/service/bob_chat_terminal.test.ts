@@ -1,14 +1,15 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { createClient } from "../../src/client/client.ts";
 import { nodeTransport } from "../../src/client/node_transport.ts";
 import { localSocketPath } from "../../src/daemon/state_layout.ts";
 import { NOTICE_KIND } from "../../src/host/model_wait.ts";
 import type { DaemonStatus } from "../../src/service/status_operation.ts";
-import { type FakeModelServer, MODEL_ID, startFakeModelServer } from "../install/fake_model_server.ts";
+import { MODEL_ID, startFakeModelServer } from "../install/fake_model_server.ts";
 import { runBob } from "../support/bob_process.ts";
+import { deferCleanup } from "../support/cleanup.ts";
 import { type DaemonProcess, type FakeScript, SHORT_READ_PERIOD_MS, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { hasScript, type PtySession, runInPty } from "../support/pty.ts";
@@ -32,36 +33,15 @@ const SKIP_REASON = "util-linux `script` is missing";
 type Fixture = { env: HermeticEnv; daemon: DaemonProcess };
 type Entry = { kind: string; data: unknown };
 
-const envs: HermeticEnv[] = [];
-const daemons: DaemonProcess[] = [];
-const sessions: PtySession[] = [];
-const servers: FakeModelServer[] = [];
-
-afterEach(async () => {
-    for (const session of sessions.splice(0)) {
-        session.kill();
-        await session.exited;
-    }
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
-    for (const server of servers.splice(0)) await server.close();
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
 async function readyDaemon(script: FakeScript): Promise<Fixture> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const daemon = startDaemon({ hermetic: env, script, turnEndRule: false });
-    daemons.push(daemon);
     await daemon.ready;
     return { env, daemon };
 }
 
 function chat(fixture: Fixture, args: string[] = []): PtySession {
     const session = runInPty(["chat", ...args], { runtimeDir: fixture.env.runtimeDir });
-    sessions.push(session);
     return session;
 }
 
@@ -392,7 +372,6 @@ describe("bob chat with standard output redirected", { skip }, () => {
         const fixture = await readyDaemon("echo");
         await earlierMessages(fixture, "earlier question");
         const session = runInPty(["chat"], { runtimeDir: fixture.env.runtimeDir, redirectStdout: true });
-        sessions.push(session);
 
         session.write(`${FIRST}\r`);
         await session.waitFor("stdout", `echo: ${FIRST}`);
@@ -437,9 +416,8 @@ const echoLastLine = (transcript: readonly { role: string; text: string }[]) =>
  */
 async function noModelDaemon(): Promise<Fixture> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const server = await startFakeModelServer(echoLastLine);
-    servers.push(server);
+    deferCleanup(() => server.close());
     const models = {
         providers: {
             loopback: {
@@ -459,7 +437,6 @@ async function noModelDaemon(): Promise<Fixture> {
         turnEndRule: false,
         timings: { piAgentReadPeriodMs: SHORT_READ_PERIOD_MS },
     });
-    daemons.push(daemon);
     await daemon.ready;
     return { env, daemon };
 }

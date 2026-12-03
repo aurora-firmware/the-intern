@@ -8,22 +8,24 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
-import { type FauxProviderRegistration, fauxAssistantMessage } from "@earendil-works/pi-ai";
+import { describe, it } from "node:test";
+import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { getApiProvider, registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import type { StorageWrite } from "@earendil-works/pi-durable";
 import { SqliteStorage } from "@earendil-works/pi-durable/storage/sqlite";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
-import { type DaemonComponent, type RunningDaemon, runDaemon, type ServiceContext } from "../../src/daemon/daemon.ts";
+import type { DaemonComponent, ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { submitInput, waitForSubmission } from "../../src/host/conversation_control.ts";
 import type { Storage } from "../../src/host/harness_host.ts";
 import { NOTICE_KIND } from "../../src/host/model_wait.ts";
 import { createSeatedConversation, readConversationMeta } from "../../src/host/seating.ts";
 import type { JobView } from "../../src/service/job_operations.ts";
+import { deferCleanup } from "../support/cleanup.ts";
 import { type DaemonProcess, type StartDaemonOptions, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
 
 const WAIT_MS = scaled(30_000);
@@ -32,21 +34,6 @@ const DESK_TEXT = "desk question";
 const JOB_TEXT = "alpha job";
 // The kinds of an entry that holds a team member's input: a lead's first input and a steered one.
 const INPUT_KINDS = ["pi.user", "intern.steer"];
-
-const envs: HermeticEnv[] = [];
-const daemons: DaemonProcess[] = [];
-const inProcess: RunningDaemon[] = [];
-const fakes: FauxProviderRegistration[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) {
-        daemon.signal("SIGTERM");
-        await daemon.exited;
-    }
-    for (const daemon of inProcess.splice(0)) await daemon.stop();
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const env of envs.splice(0)) await env.dispose();
-});
 
 type Entry = { kind: string; data: unknown };
 type Request = { firstUserText: string };
@@ -67,7 +54,6 @@ const setDefaultModel = (env: HermeticEnv, isNamed: boolean) =>
 
 function begin(env: HermeticEnv, options: Partial<StartDaemonOptions> = {}) {
     const daemon = startDaemon({ hermetic: env, workerThreads: 1, turnEndRule: false, ...options });
-    daemons.push(daemon);
     return daemon;
 }
 
@@ -110,7 +96,6 @@ async function submitUnanswered(daemon: DaemonProcess, conversationId: string, c
 // The front desk and a job's lead, each with an input and a notice, in a daemon whose folder names no default model.
 async function startWaiting() {
     const env = await createHermeticEnv();
-    envs.push(env);
     await setDefaultModel(env, false);
     const first = begin(env);
     await first.ready;
@@ -193,7 +178,7 @@ function refusingTheFact(storage: Storage): Storage {
 
 async function runInProcess(env: HermeticEnv, options: { isFactRefused: boolean }) {
     const fake = registerFauxProvider({ models: [{ id: "model-one" }] });
-    fakes.push(fake);
+    deferCleanup(() => fake.unregister());
     fake.setResponses([() => fauxAssistantMessage("ok")]);
     const agents = await createAgentsComponent({ logger: quietLogger });
     let captured: ServiceContext | undefined;
@@ -203,7 +188,7 @@ async function runInProcess(env: HermeticEnv, options: { isFactRefused: boolean 
             captured = ctx;
         },
     };
-    const daemon = runDaemon({
+    const daemon = runTestDaemon({
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,
@@ -229,7 +214,6 @@ async function runInProcess(env: HermeticEnv, options: { isFactRefused: boolean 
             return options.isFactRefused ? refusingTheFact(storage) : storage;
         },
     });
-    inProcess.push(daemon);
     await until(() => daemon.phase() === "ready", "the daemon to be ready");
     return { daemon, agents, host: (captured as ServiceContext).host };
 }
@@ -239,7 +223,6 @@ const quietLogger = createLogger({ stream: { write: () => true } });
 describe("a crash between the no_model commit and the commit of the fact", () => {
     it("sets the fact and writes one notice at the next start", async () => {
         const env = await createHermeticEnv();
-        envs.push(env);
         await setDefaultModel(env, false);
 
         const crashing = await runInProcess(env, { isFactRefused: true });
@@ -258,7 +241,6 @@ describe("a crash between the no_model commit and the commit of the fact", () =>
         assert.equal((await waitForSubmission(crashing.host, submissionId, WAIT_MS)).reason, "no_model");
         assert.equal((await readConversationMeta(crashing.host, conversationId))?.waitingForModel, undefined);
         await crashing.daemon.stop();
-        inProcess.splice(0);
 
         const restarted = await runInProcess(env, { isFactRefused: false });
 

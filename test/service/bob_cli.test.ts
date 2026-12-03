@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { runBob } from "../support/bob_process.ts";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
@@ -184,22 +184,9 @@ type Fixture = { env: HermeticEnv; daemon: DaemonProcess };
 type ScheduleAnswer = { schedule: { name: string; cron: string; request: string; role?: string } };
 type RunItem = { kind: "run" | "skip"; job?: { number: string; request: { origin: Record<string, unknown> } } };
 
-const envs: HermeticEnv[] = [];
-const daemons: DaemonProcess[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
 async function readyDaemon(): Promise<Fixture> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const daemon = startDaemon({ hermetic: env, script: "echo", turnEndRule: false });
-    daemons.push(daemon);
     await daemon.ready;
     return { env, daemon };
 }

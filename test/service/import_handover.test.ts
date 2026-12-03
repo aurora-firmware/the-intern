@@ -2,31 +2,23 @@ import assert from "node:assert/strict";
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { afterEach, describe, it } from "node:test";
-import { acquireOwnership, type OwnershipHandle, readOwnerLock } from "../../src/daemon/ownership.ts";
+import { describe, it } from "node:test";
+import { acquireOwnership, readOwnerLock } from "../../src/daemon/ownership.ts";
 import { runBob } from "../support/bob_process.ts";
+import { deferCleanup } from "../support/cleanup.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 
 const TOKEN_VARIABLE = "BOB_OWNER_LOCK_TOKEN";
-
-const envs: HermeticEnv[] = [];
-const handles: OwnershipHandle[] = [];
-
-afterEach(async () => {
-    for (const handle of handles.splice(0)) await handle.release();
-    for (const env of envs.splice(0)) await env.dispose();
-});
 
 type Held = { env: HermeticEnv; file: string; token: string };
 
 /** A state directory whose owner lock this test process holds, and an exported database file to import. */
 async function heldInstance(): Promise<Held> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const file = join(env.root, "backup.db");
     new DatabaseSync(file).close();
     const handle = await acquireOwnership(env.stateDir);
-    handles.push(handle);
+    deferCleanup(() => handle.release());
     const lock = await readOwnerLock(env.stateDir);
     assert.ok(lock, "the test process holds the owner lock");
     return { env, file, token: lock.token };

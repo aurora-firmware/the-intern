@@ -4,7 +4,7 @@
  */
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import type { ServiceContext } from "../../src/daemon/daemon.ts";
 import { openHostDatabase } from "../../src/host/harness_host.ts";
 import { createJobStore, type JobStore, migrateJobStore } from "../../src/jobs/job_store.ts";
@@ -12,17 +12,8 @@ import type { MailAccount } from "../../src/mail/mail_model.ts";
 import { mailAccountSection } from "../../src/mail/mail_section.ts";
 import { createToolConnections, MailToolRefusal } from "../../src/mail/tool_connection.ts";
 import { type MailOperationsDeps, mailOperations } from "../../src/service/mail_operations.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
-
-type Db = Awaited<ReturnType<typeof openHostDatabase>>;
-
-const envs: HermeticEnv[] = [];
-const databases: Db[] = [];
-
-afterEach(async () => {
-    for (const db of databases.splice(0)) await db.close();
-    for (const env of envs.splice(0)) await env.dispose();
-});
+import { deferCleanup } from "../support/cleanup.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
 
 const account = (name: string): MailAccount =>
     ({
@@ -52,9 +43,8 @@ const owedRow = (job: string, key: string, name = "work") => ({
 
 async function start() {
     const env = await createHermeticEnv();
-    envs.push(env);
     const db = await openHostDatabase(join(env.dataDir, "bob.sqlite"));
-    databases.push(db);
+    deferCleanup(() => db.close());
     await migrateJobStore(db);
     const store: JobStore = createJobStore(db);
     let accounts = [account("work"), account("other")];

@@ -2,26 +2,18 @@ import assert from "node:assert/strict";
 import { cp, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { DEFAULT_SHIPPED_ROOT } from "../../src/skills/internal_folder.ts";
+import { deferCleanup } from "../support/cleanup.ts";
 import { type SkillsRig, startSkillsRig } from "../support/skills_rig.ts";
 import { scaled } from "../support/time_scale.ts";
 
 const WAIT_MS = scaled(20_000);
 const POLL_MS = 10;
 
-const rigs: SkillsRig[] = [];
-const roots: string[] = [];
-
-afterEach(async () => {
-    for (const rig of rigs.splice(0)) await rig.stop();
-    for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true });
-});
-
 async function start(options?: Parameters<typeof startSkillsRig>[0]): Promise<SkillsRig> {
     const rig = await startSkillsRig(options);
-    rigs.push(rig);
     return rig;
 }
 
@@ -81,7 +73,7 @@ describe("the skills rig", () => {
 
     it("reads the shipped text from the shipped root it is given", async () => {
         const root = await mkdtemp(join(tmpdir(), "bob-shipped-"));
-        roots.push(root);
+        deferCleanup(() => rm(root, { recursive: true, force: true }));
         await cp(DEFAULT_SHIPPED_ROOT, root, { recursive: true });
         await writeFile(join(root, "instructions", "roles", "gp.md"), "SHIPPED-ROOT-MARKER\n");
         const rig = await start({ shippedRoot: root });

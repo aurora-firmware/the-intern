@@ -4,13 +4,14 @@
  * delta in the feed's sequence, and the status operation lists the accounts.
  */
 import assert from "node:assert/strict";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { type AccountClock, type AccountStatusHub, createAccountStatusHub } from "../../src/accounts/account_status.ts";
-import { type RunningDaemon, runDaemon, type ServiceContext } from "../../src/daemon/daemon.ts";
+import type { RunningDaemon, ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import type { InstanceDelta } from "../../src/feed/instance_feed.ts";
 import type { Caller } from "../../src/service/operations.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
+import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
 
 const WAIT_TIMEOUT_MS = scaled(10_000);
@@ -18,14 +19,6 @@ const POLL_INTERVAL_MS = 10;
 const TEAM_MEMBER: Caller = { actor: { kind: "team_member", wayIn: "command line" } };
 const NOW = new Date("2026-11-19T10:00:00.000Z");
 const START = { checkIntervalSeconds: 60, needsSignIn: false, retry: () => {} };
-
-const envs: HermeticEnv[] = [];
-const daemons: RunningDaemon[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) await daemon.stop();
-    for (const env of envs.splice(0)) await env.dispose();
-});
 
 const fixedClock: AccountClock = { now: () => NOW, wait: () => new Promise(() => {}) };
 
@@ -37,9 +30,8 @@ type Fixture = {
 
 async function startDaemon(accountStatus: AccountStatusHub | undefined): Promise<Fixture> {
     const env = await createHermeticEnv();
-    envs.push(env);
     let captured: ServiceContext | undefined;
-    const daemon = runDaemon({
+    const daemon = runTestDaemon({
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,
@@ -54,7 +46,6 @@ async function startDaemon(accountStatus: AccountStatusHub | undefined): Promise
         ],
         ...(accountStatus && { accountStatus }),
     });
-    daemons.push(daemon);
     const deadline = Date.now() + WAIT_TIMEOUT_MS;
     while (daemon.phase() !== "ready" || !captured) {
         if (Date.now() > deadline) throw new Error("timed out waiting for the daemon to be ready");

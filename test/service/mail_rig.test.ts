@@ -3,7 +3,7 @@
  * endpoints, and a rig that starts and stops the daemon with the fake mail server and the fake OAuth provider.
  */
 import assert from "node:assert/strict";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { type MailRig, startMailRig } from "../support/mail_rig.ts";
 import { scaled } from "../support/time_scale.ts";
 
@@ -15,15 +15,8 @@ const PASSWORD = "s3cret";
 const START_TIME = "2026-03-02T09:00:00.000Z";
 const AFTER_RETRY_PAUSE = "2026-03-02T11:00:00.000Z";
 
-const rigs: MailRig[] = [];
-
-afterEach(async () => {
-    for (const rig of rigs.splice(0)) await rig.stop();
-});
-
 async function start(options: Parameters<typeof startMailRig>[0]): Promise<MailRig> {
     const rig = await startMailRig(options);
-    rigs.push(rig);
     return rig;
 }
 

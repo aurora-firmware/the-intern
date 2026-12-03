@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { type DaemonProcess, type FakeScript, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
@@ -24,21 +24,9 @@ type Status = {
     workerThreads: { inUse: number; waiting: { conversationId: string; position: number }[] };
 };
 
-const envs: HermeticEnv[] = [];
-const daemons: DaemonProcess[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
 // New seats resolve their model from the pi agent folder's default, which here is the fake model.
 async function hermetic(): Promise<HermeticEnv> {
     const env = await createHermeticEnv();
-    envs.push(env);
     await writeFile(
         join(env.piAgentDir, "settings.json"),
         JSON.stringify({ defaultProvider: FAKE_PROVIDER, defaultModel: FAKE_MODEL }),
@@ -52,7 +40,6 @@ function start(
     options: { workerThreads?: number; delayMs?: number } = {},
 ): DaemonProcess {
     const daemon = startDaemon({ hermetic: env, script, delayMs: SLOW_DELAY_MS, turnEndRule: false, ...options });
-    daemons.push(daemon);
     return daemon;
 }
 

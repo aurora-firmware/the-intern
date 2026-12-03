@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, it } from "node:test";
+import { it } from "node:test";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
@@ -16,20 +16,8 @@ const TEST_TIMEOUT_MS = scaled(90_000);
 const HISTORY_LIMIT = 200;
 const BLOCK_TEXT = "block me";
 
-const envs: HermeticEnv[] = [];
-const daemons: DaemonProcess[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
 function start(env: HermeticEnv): DaemonProcess {
     const daemon = startDaemon({ hermetic: env, script: "block-with-reason" });
-    daemons.push(daemon);
     return daemon;
 }
 
@@ -49,7 +37,6 @@ it("writes no repair history entry at the next start after an abort named the Bl
     timeout: TEST_TIMEOUT_MS,
 }, async () => {
     const env = await createHermeticEnv();
-    envs.push(env);
     await writeFile(
         join(env.piAgentDir, "settings.json"),
         JSON.stringify({ defaultProvider: "faux", defaultModel: "faux-1" }),

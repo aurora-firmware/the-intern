@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Models } from "@earendil-works/pi-ai";
 import { getApiProvider } from "@earendil-works/pi-ai/compat";
@@ -36,8 +36,9 @@ import {
     conversationStatus,
 } from "../../src/service/conversation_read_operations.ts";
 import { type Caller, createCatalogue, ServiceError } from "../../src/service/operations.ts";
+import { deferCleanup } from "../support/cleanup.ts";
 import { createFakeModel } from "../support/fake_model.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
 import { withoutTime } from "../support/without_time.ts";
 
@@ -71,18 +72,6 @@ type Fixture = {
     settle(submissionId: string): Promise<void>;
 };
 
-const envs: HermeticEnv[] = [];
-const hosts: HarnessHost[] = [];
-const fakes: FakeModel[] = [];
-const admissions: Admission[] = [];
-
-afterEach(async () => {
-    for (const admission of admissions.splice(0)) admission.stop();
-    for (const host of hosts.splice(0)) await host.close();
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
 function modelsFor(fake: FakeModel): Models {
     const implementation = getApiProvider(fake.api);
     assert.ok(implementation, "the fake model's api is registered");
@@ -102,9 +91,7 @@ type FixtureOptions = { capacity?: number; delayMs?: number };
 
 async function openFixture(options: FixtureOptions = {}): Promise<Fixture> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const fake = createFakeModel(() => "ok", { delayMs: () => options.delayMs ?? 0 });
-    fakes.push(fake);
     const logger = createLogger({ stream: { write: () => true } });
     const gate = createAdmissionGate();
     const host = await openHarnessHost({
@@ -115,9 +102,9 @@ async function openFixture(options: FixtureOptions = {}): Promise<Fixture> {
         defaultCwd: process.cwd(),
         logger,
     });
-    hosts.push(host);
+    deferCleanup(() => host.close());
     const admission = createAdmission({ host, capacity: options.capacity ?? 1, logger, gate });
-    admissions.push(admission);
+    deferCleanup(() => admission.stop());
     await admission.restore();
     host.resume();
     const catalogue = createCatalogue(conversationReadOperations, {

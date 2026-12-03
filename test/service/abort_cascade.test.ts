@@ -21,7 +21,7 @@ import type { Seat } from "../../src/roles/role_model.ts";
 import { conversationControlOperations } from "../../src/service/conversation_control_operations.ts";
 import { createCatalogue } from "../../src/service/operations.ts";
 import { createFakeModel } from "../support/fake_model.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
 
 const POLL_ATTEMPTS = 400;
 const POLL_PAUSE_MS = 25;
@@ -29,16 +29,12 @@ const ctx = BACKGROUND_CONTEXT;
 
 type FakeModel = ReturnType<typeof createFakeModel>;
 
-const envs: HermeticEnv[] = [];
 const hosts: HarnessHost[] = [];
-const fakes: FakeModel[] = [];
 const deliveries: { stop(): void }[] = [];
 
 afterEach(async () => {
     for (const delivery of deliveries.splice(0)) delivery.stop();
     for (const host of hosts.splice(0)) await host.close();
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const env of envs.splice(0)) await env.dispose();
 });
 
 function modelsFor(fake: FakeModel): Models {
@@ -92,14 +88,12 @@ type Fixture = {
 // A prompt starting "idle" is answered at once; every other prompt calls the wait tool and keeps its conversation busy.
 async function openFixture(): Promise<Fixture> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const fake = createFakeModel((transcript) => {
         const hasToolResult = transcript.some((message) => message.role === "toolResult");
         const last = transcript.filter((message) => message.role === "user").at(-1)?.text ?? "";
         if (last.startsWith("idle") || hasToolResult) return "ok";
         return { toolCall: { name: "wait", arguments: {} } };
     });
-    fakes.push(fake);
     const openHost = async () => {
         const opened = await openHarnessHost({
             databaseFile: join(env.root, "state.sqlite"),

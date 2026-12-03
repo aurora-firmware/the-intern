@@ -1,7 +1,7 @@
 /**
  * What the listener feed tests share (S-003 REQ-006, REQ-011): a real daemon behind both listeners, a client that
- * reads Server-Sent Events from `GET /feed` event by event, and the helpers that read and wait on them. A test file
- * calls `disposeFixtures` after each test.
+ * reads Server-Sent Events from `GET /feed` event by event, and the helpers that read and wait on them. What a fixture
+ * opens is undone when the test that opened it ends.
  */
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
@@ -12,8 +12,6 @@ import { isDeepStrictEqual } from "node:util";
 import { getApiProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
-import { STOP_BOUND_MS } from "../../src/daemon/constants.ts";
-import { type RunningDaemon, runDaemon } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
 import { createLocalSocketComponent } from "../../src/listeners/local_socket.ts";
@@ -21,8 +19,10 @@ import { createNetworkListenerComponent } from "../../src/listeners/network_list
 import { networkSection } from "../../src/listeners/network_section.ts";
 import { localSocketPath } from "../../src/listeners/socket_path.ts";
 import type { Caller, Catalogue } from "../../src/service/operations.ts";
+import { deferCleanup } from "./cleanup.ts";
 import { createFakeModel, type FakeModelOptions, type FakeReply, type FakeTranscript } from "./fake_model.ts";
-import { createHermeticEnv, type HermeticEnv } from "./hermetic_env.ts";
+import { createHermeticEnv } from "./hermetic_env.ts";
+import { runTestDaemon } from "./in_process_daemon.ts";
 import { waitForJobStatus } from "./job_status.ts";
 import { scaled } from "./time_scale.ts";
 
@@ -58,11 +58,6 @@ export type View = { entries: Entry[]; busy: boolean };
 export type FeedEvent = { name: string; id?: number; data: unknown };
 export type AnswerBody = { result?: unknown; error?: { code: string; message?: string } };
 export type Answer = { status: number; body: AnswerBody };
-
-const envs: HermeticEnv[] = [];
-const daemons: RunningDaemon[] = [];
-const fakes: { unregister(): void }[] = [];
-const streams: FeedStream[] = [];
 
 export function sleep(ms: number): Promise<void> {
     return new Promise((resolve) => setTimeout(resolve, ms));
@@ -246,9 +241,7 @@ export async function startFixture(
     piSettings: Record<string, unknown> = {},
 ): Promise<Fixture> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const fake = createFakeModel(reply, modelOptions);
-    fakes.push(fake);
     const provider = fake.getModel().provider;
     await writeFile(
         join(env.piAgentDir, "settings.json"),
@@ -258,7 +251,7 @@ export async function startFixture(
     const agents = await createAgentsComponent({ logger: quietLogger });
     const jobs = await createJobsComponent({ agents, logger: quietLogger, turnEndRule: false });
     const network = createNetworkListenerComponent({ freePort: true });
-    const daemon = runDaemon({
+    const daemon = runTestDaemon({
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,
@@ -280,7 +273,6 @@ export async function startFixture(
             return runtime.models;
         },
     });
-    daemons.push(daemon);
     await until(async () => daemon.phase() === "ready", "the daemon to be ready");
     const socketPath = localSocketPath(env.runtimeDir);
 
@@ -295,7 +287,7 @@ export async function startFixture(
 
     async function openFeed(listener: Listener, query: string, headers: OutgoingHttpHeaders = {}) {
         const stream = await openFeedAt(targetOf(listener), query, headers);
-        streams.push(stream);
+        deferCleanup(() => stream.close());
         return stream;
     }
 
@@ -509,12 +501,4 @@ export async function eventuallyEqual(read: () => unknown, expected: unknown, wh
         actual = await read();
     }
     assert.deepEqual(actual, expected, what);
-}
-
-/** Closes the open streams, stops the daemons and releases the fake models and environments the fixtures made. */
-export async function disposeFixtures(): Promise<void> {
-    for (const stream of streams.splice(0)) stream.close();
-    for (const daemon of daemons.splice(0)) await Promise.race([daemon.stop(), sleep(STOP_BOUND_MS)]);
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const env of envs.splice(0)) await env.dispose();
 }

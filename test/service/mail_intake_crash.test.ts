@@ -4,7 +4,7 @@
  * is paused, and each email still ends as exactly one triage job, or as one input to the open job's lead.
  */
 import assert from "node:assert/strict";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { MailWritePoint } from "../../src/mail/mail_component.ts";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
@@ -26,17 +26,6 @@ const PASSWORD = "s3cret";
 type Job = { id: string; leadConversation?: string; status: string; request: { text: string } };
 type Entry = { kind: string; data: { content?: string } };
 
-const rigs: MailRig[] = [];
-const daemons: DaemonProcess[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
-    for (const rig of rigs.splice(0)) await rig.stop();
-});
-
 async function until<T>(what: string, attempt: () => Promise<T | undefined>): Promise<T> {
     const deadline = Date.now() + WAIT_MS;
     for (;;) {
@@ -56,7 +45,6 @@ const subjectOf = (job: Job): string | undefined => /Subject: (.*)/.exec(job.req
 /** A rig whose own daemon is replaced by the tests' children, which take the crash switch the rig cannot pass. */
 async function startRig(): Promise<MailRig> {
     const rig = await startMailRig({ accounts: [{ name: "work", address: ADDRESS, password: PASSWORD }] });
-    rigs.push(rig);
     await rig.waitForStatus("work", "ready");
     rig.process().kill9();
     await rig.process().exited;
@@ -71,7 +59,6 @@ async function launch(rig: MailRig, mailCrashAt?: MailWritePoint): Promise<Daemo
         oauthEndpoints: rig.oauth.endpoints,
         ...(mailCrashAt !== undefined && { mailCrashAt }),
     });
-    daemons.push(daemon);
     await daemon.ready;
     return daemon;
 }

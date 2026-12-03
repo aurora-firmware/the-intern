@@ -16,11 +16,6 @@ type Answer = { status: number; body: Record<string, string | number> };
 
 let provider: FakeOAuthProvider | undefined;
 
-afterEach(async () => {
-    await provider?.stop();
-    provider = undefined;
-});
-
 async function start(accessTokenSeconds = 3600): Promise<FakeOAuthProvider> {
     provider = await startFakeOAuthProvider({ accessTokenSeconds });
     return provider;

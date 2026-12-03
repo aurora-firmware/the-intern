@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
 
 const POLL_INTERVAL_MS = 20;
@@ -14,17 +14,6 @@ const ENTRIES_LIMIT = 200;
 const INSIDE_COMPACTION_MS = 800;
 
 type Entry = { kind: string };
-
-const envs: HermeticEnv[] = [];
-const daemons: DaemonProcess[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
-    for (const env of envs.splice(0)) await env.dispose();
-});
 
 async function untilTrue(isWanted: () => Promise<boolean>, description: string): Promise<void> {
     const deadline = Date.now() + WAIT_BOUND_MS;
@@ -37,13 +26,11 @@ async function untilTrue(isWanted: () => Promise<boolean>, description: string):
 
 async function startFailingSummaryDaemon(): Promise<DaemonProcess> {
     const env = await createHermeticEnv();
-    envs.push(env);
     await writeFile(
         join(env.piAgentDir, "settings.json"),
         JSON.stringify({ defaultProvider: "faux", defaultModel: "faux-1" }),
     );
     const daemon = startDaemon({ hermetic: env, script: "long-output-failing-summary" });
-    daemons.push(daemon);
     await daemon.ready;
     return daemon;
 }

@@ -1,11 +1,9 @@
 import assert from "node:assert/strict";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { hasQueuedInput } from "../../src/host/conversation_control.ts";
 import { readConversationMeta } from "../../src/host/seating.ts";
 import { cancelJob } from "../../src/jobs/job_actions.ts";
-import { assertNoSummaryPlaced, disposeRigs, start, waitFor } from "../support/compaction_rig.ts";
-
-afterEach(disposeRigs);
+import { assertNoSummaryPlaced, start, waitFor } from "../support/compaction_rig.ts";
 
 describe("a compaction running when the job becomes Done", () => {
     it("is aborted when the lead completes the job, which still records the tool's success and ends the run", async () => {

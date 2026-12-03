@@ -13,6 +13,7 @@ import { registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import type { RunningDaemon } from "../../src/daemon/daemon.ts";
 import type { Caller } from "../../src/service/operations.ts";
 import { type BobResult, runBob, spawnBob } from "./bob_process.ts";
+import { deferCleanup } from "./cleanup.ts";
 import { type FakeMailServer, startFakeMailServer } from "./fake_mail_server.ts";
 import { FAKE_OAUTH_CLIENT_SECRET, type FakeOAuthProvider, startFakeOAuthProvider } from "./fake_oauth_provider.ts";
 import { createHermeticEnv, type HermeticEnv } from "./hermetic_env.ts";
@@ -99,23 +100,20 @@ function recordIssuedTokens(world: Pick<World, "secrets" | "issuedTokens">, endp
     };
 }
 
-async function startMailServer(address: string, password: string, stops: (() => Promise<unknown>)[]) {
+async function startMailServer(address: string, password: string) {
     const server = await startFakeMailServer();
-    stops.push(() => server.stop());
     server.addAccount({ address, login: address, password });
     return server;
 }
 
-/** Starts everything; each part's stop is pushed on `cleanups`, to run last first. */
-export async function startWorld(cleanups: (() => Promise<unknown>)[]): Promise<World> {
+/** Starts everything; each part is undone when the test, or the file when started outside a test, ends. */
+export async function startWorld(): Promise<World> {
     const env = await createHermeticEnv();
-    cleanups.push(() => env.dispose());
-    const passwordServer = await startMailServer(PASSWORD_ADDRESS, PASSWORD, cleanups);
-    const oauthServer = await startMailServer(OAUTH_ADDRESS, "unused", cleanups);
+    const passwordServer = await startMailServer(PASSWORD_ADDRESS, PASSWORD);
+    const oauthServer = await startMailServer(OAUTH_ADDRESS, "unused");
     const oauth = await startFakeOAuthProvider({ accessTokenSeconds: ACCESS_TOKEN_SECONDS });
-    cleanups.push(() => oauth.stop());
     const fake = registerFauxProvider({ models: [{ id: "model-one", reasoning: true }] });
-    cleanups.push(async () => fake.unregister());
+    deferCleanup(() => fake.unregister());
     const modelRequests: string[] = [];
     fake.setResponses([scriptedModel(fake, modelRequests)]);
     await writeConfig(env, fake);
@@ -126,11 +124,10 @@ export async function startWorld(cleanups: (() => Promise<unknown>)[]): Promise<
     const issuedTokens = new Set<string>();
     const partial = { secrets, issuedTokens };
     const undoFetch = recordIssuedTokens(partial, [oauth.endpoints.googleToken, oauth.endpoints.microsoftBase]);
-    cleanups.push(async () => undoFetch());
+    deferCleanup(undoFetch);
     const clock = createTestClock(new Date(CLOCK_START));
     const log: string[] = [];
     const daemon = await startDaemon({ env, fake, log, clock, oauth });
-    cleanups.push(() => daemon.stop());
     const outputs: BobResult[] = [];
     const invoke = (name: string, input: unknown) => daemon.catalogue.invoke(name, input, cliCaller);
     const storedSecret = async (name: string): Promise<Stored> => {

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { hasSubmissionWithRequestId } from "../../src/host/conversation_control.ts";
 import { abortWithAwaited } from "../../src/host/invocation.ts";
 import { readConversationMeta } from "../../src/host/seating.ts";
@@ -9,7 +9,6 @@ import {
     call,
     DAEMON,
     deferred,
-    disposeAll,
     type Step,
     setDefinitionOfDone,
     start,
@@ -18,8 +17,6 @@ import {
 } from "../support/turn_end_fixture.ts";
 
 const STOPPED_REASON = "stopped by a team member";
-
-afterEach(disposeAll);
 
 type Started = Awaited<ReturnType<typeof start>>;
 

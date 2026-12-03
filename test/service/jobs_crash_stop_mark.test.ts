@@ -3,12 +3,11 @@
  * abort (ADR-001 decision 4): the abort stays undone, the lead's run resumes at the next start, and the turn-end rule
  * blocks the job as stopped when the job's runs have ended.
  */
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import {
     assertBlockedAsStopped,
     conversationsOf,
     createStartedJob,
-    disposeCrashTest,
     hermetic,
     jobOf,
     start,
@@ -17,8 +16,6 @@ import {
     untilStatus,
     untilTrue,
 } from "../support/jobs_crash_support.ts";
-
-afterEach(disposeCrashTest);
 
 describe("kill -9 between a lead's stop mark and its abort", () => {
     it("blocks the job as stopped when the resumed run of a running lead ends, with no reminder", {

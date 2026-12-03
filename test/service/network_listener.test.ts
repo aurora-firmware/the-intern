@@ -10,7 +10,7 @@ import { getApiProvider } from "@earendil-works/pi-ai/compat";
 import { createModels, createProvider } from "@earendil-works/pi-ai/models";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
 import { STOP_BOUND_MS } from "../../src/daemon/constants.ts";
-import { type DaemonComponent, type RunningDaemon, runDaemon } from "../../src/daemon/daemon.ts";
+import type { DaemonComponent, RunningDaemon } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { createLocalSocketComponent } from "../../src/listeners/local_socket.ts";
 import { createNetworkListenerComponent } from "../../src/listeners/network_listener.ts";
@@ -19,6 +19,7 @@ import { localSocketPath } from "../../src/listeners/socket_path.ts";
 import { type AnyOperation, defineOperation } from "../../src/service/operations.ts";
 import { createFakeModel } from "../support/fake_model.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
 
 const WAIT_TIMEOUT_MS = scaled(10_000);
@@ -32,16 +33,9 @@ const caller = { actor: { kind: "team_member" as const } };
 type FakeModel = ReturnType<typeof createFakeModel>;
 type Answer = { status: number; body: string };
 
-const fakes: FakeModel[] = [];
-const envs: HermeticEnv[] = [];
-const daemons: RunningDaemon[] = [];
-
 afterEach(async () => {
     mock.restoreAll();
     syncBuiltinESMExports();
-    for (const daemon of daemons.splice(0)) await Promise.race([daemon.stop(), sleep(STOP_BOUND_MS)]);
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const env of envs.splice(0)) await env.dispose();
 });
 
 function sleep(ms: number): Promise<void> {
@@ -79,9 +73,7 @@ type Fixture = {
 
 async function createFixture(): Promise<Fixture> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const fake = createFakeModel(() => "ok", { delayMs: () => RUN_DELAY_MS });
-    fakes.push(fake);
     const lines: string[] = [];
     const logger = createLogger({ verbose: true, stream: { write: (chunk) => lines.push(String(chunk)) } });
     return {
@@ -90,7 +82,7 @@ async function createFixture(): Promise<Fixture> {
         modelId: `${fake.getModel().provider}/${fake.getModel().id}`,
         configure: (text) => writeFile(join(env.configDir, "config.toml"), text),
         start(components, agents, extra = []) {
-            const daemon = runDaemon({
+            const daemon = runTestDaemon({
                 flags: {
                     configDir: env.configDir,
                     stateDir: env.stateDir,
@@ -105,7 +97,6 @@ async function createFixture(): Promise<Fixture> {
                 prepareModels: () => modelsFor(fake),
                 components,
             });
-            daemons.push(daemon);
             return daemon;
         },
     };

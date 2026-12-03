@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
     type FauxProviderRegistration,
@@ -33,21 +33,13 @@ import {
     type SeatActor,
 } from "../../src/host/seating.ts";
 import type { Seat } from "../../src/roles/role_model.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { deferCleanup } from "../support/cleanup.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
 
 const SUMMARY_TEXT = "SUMMARY-OF-THE-EARLIER-WORK";
 const EARLIER_INPUT = "the earlier input";
 const WAIT_MS = scaled(10_000);
-const fakes: FauxProviderRegistration[] = [];
-const envs: HermeticEnv[] = [];
-const hosts: HarnessHost[] = [];
-
-afterEach(async () => {
-    for (const host of hosts.splice(0)) await host.close();
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const env of envs.splice(0)) await env.dispose();
-});
 
 function modelsFor(fake: FauxProviderRegistration): Models {
     const implementation = getApiProvider(fake.api);
@@ -80,9 +72,8 @@ type Fixture = {
 
 async function createFixture(): Promise<Fixture> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const fake = registerFauxProvider({ models: [{ id: "model-one" }] });
-    fakes.push(fake);
+    deferCleanup(() => fake.unregister());
     const requests: Message[][] = [];
     const answer: FauxResponseFactory = async (context) => {
         fake.appendResponses([answer]);
@@ -101,7 +92,7 @@ async function createFixture(): Promise<Fixture> {
         defaultCwd: process.cwd(),
         logger: createLogger({ stream: { write: () => true } }),
     });
-    hosts.push(host);
+    deferCleanup(() => host.close());
     const seat: Seat = {
         role: "developer",
         model: `${fake.getModel().provider}/model-one`,

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { type BobChild, spawnBob } from "../support/bob_process.ts";
 import { type DaemonProcess, type FakeScript, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
@@ -19,30 +19,8 @@ const WAIT_MS = scaled(20_000);
 const POLL_MS = 10;
 const SKIP_REASON = "util-linux `script` is missing";
 
-const envs: HermeticEnv[] = [];
-const daemons: DaemonProcess[] = [];
-const children: BobChild[] = [];
-const sessions: PtySession[] = [];
-
-afterEach(async () => {
-    for (const session of sessions.splice(0)) {
-        session.kill();
-        await session.exited;
-    }
-    for (const child of children.splice(0)) {
-        child.signal("SIGKILL");
-        await child.exited;
-    }
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
 async function readyDaemon(env: HermeticEnv, script: FakeScript = "gated"): Promise<DaemonProcess> {
     const daemon = startDaemon({ hermetic: env, script, turnEndRule: false });
-    daemons.push(daemon);
     await daemon.ready;
     return daemon;
 }
@@ -79,12 +57,9 @@ type Scenario = { env: HermeticEnv; chat: PtySession; follow: BobChild; restarte
 /** Runs a chat with a line waiting and a follow, kills the daemon, and starts it again on the same directories. */
 async function restartWhileWaiting(): Promise<Scenario> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const first = await readyDaemon(env);
     const chat = runInPty(["chat"], { runtimeDir: env.runtimeDir });
-    sessions.push(chat);
     const follow = spawnBob(["follow"], { runtimeDir: env.runtimeDir, env: env.env });
-    children.push(follow);
     await chat.waitFor("output", PROMPT);
 
     chat.write(`${LINE}\r`);
@@ -131,10 +106,8 @@ async function exitedWithin(child: BobChild, what: string): Promise<number | nul
 describe("piped bob chat across a daemon restart", () => {
     it("prints a notice, waits for the daemon and prints the answer once, with the line admitted once", async () => {
         const env = await createHermeticEnv();
-        envs.push(env);
         const first = await readyDaemon(env);
         const chat = spawnBob(["chat"], { runtimeDir: env.runtimeDir, env: env.env });
-        children.push(chat);
         chat.write(`${LINE}\n`);
         await until(async () => (await entriesText(first)).includes(LINE), "the line to reach the front desk");
 
@@ -158,10 +131,8 @@ const SECOND_DURING_OUTAGE = "and now?";
 /** An open chat whose daemon was killed: the notice is on standard error and the line `LINE` was admitted before. */
 async function chatInOutage(): Promise<{ env: HermeticEnv; chat: PtySession; first: DaemonProcess }> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const first = await readyDaemon(env);
     const chat = runInPty(["chat"], { runtimeDir: env.runtimeDir });
-    sessions.push(chat);
     await chat.waitFor("output", PROMPT);
     chat.write(`${LINE}\r`);
     await until(async () => (await entriesText(first)).includes(LINE), "the line to reach the front desk");
@@ -260,10 +231,8 @@ describe("bob chat waiting for an answer after Ctrl-D", {
         lines: readonly string[] = [LINE],
     ): Promise<{ chat: PtySession; daemon: DaemonProcess }> {
         const env = await createHermeticEnv();
-        envs.push(env);
         const daemon = await readyDaemon(env);
         const chat = runInPty(["chat"], { runtimeDir: env.runtimeDir });
-        sessions.push(chat);
         await chat.waitFor("output", PROMPT);
         for (const line of lines) {
             chat.write(`${line}\r`);
@@ -308,11 +277,9 @@ describe("bob chat dropping several lines on Ctrl-C during the Ctrl-D wait", {
 }, () => {
     it("names every line it dropped, the last one too, before it exits 0", async () => {
         const env = await createHermeticEnv();
-        envs.push(env);
         const daemon = await readyDaemon(env);
         const lines = ["first line", "second line", "third line", "fourth line"];
         const chat = runInPty(["chat"], { runtimeDir: env.runtimeDir });
-        sessions.push(chat);
         await chat.waitFor("output", PROMPT);
         chat.write(`${lines[0]}\r`);
         await until(async () => (await entriesText(daemon)).includes(lines[0] as string), "the first line to run");
@@ -341,10 +308,8 @@ describe("bob chat restarted in the middle of an answer", {
     // the whole answer that follows; the screen shows each of the two once.
     it("shows the interrupted part and the whole answer, each once, when the daemon starts the response again", async () => {
         const env = await createHermeticEnv();
-        envs.push(env);
         const first = await readyDaemon(env, "streaming-gated");
         const chat = runInPty(["chat"], { runtimeDir: env.runtimeDir });
-        sessions.push(chat);
         await chat.waitFor("output", PROMPT);
         chat.write(`${LONG_LINE}\r`);
         await chat.waitFor("output", "echo: tell");
@@ -439,10 +404,8 @@ const ANY_OUTAGE_NOTICE = /The Intern (isn't reachable|is starting or stopping);
 describe("bob follow across a daemon that stops and starts again", () => {
     it("prints a notice when the daemon is stopped with SIGTERM, waits, and goes on after it starts again", async () => {
         const env = await createHermeticEnv();
-        envs.push(env);
         const stopping = await readyDaemon(env, "bash-sleep");
         const follow = spawnBob(["follow"], { runtimeDir: env.runtimeDir, env: env.env });
-        children.push(follow);
         await waitUntilFollowing(stopping, follow);
         await startSleepingRun(stopping);
 
@@ -458,13 +421,10 @@ describe("bob follow across a daemon that stops and starts again", () => {
 
     it("prints the starting-or-stopping notice for a daemon that answers unavailable, and resumes when it is ready", async () => {
         const env = await createHermeticEnv();
-        envs.push(env);
         const starting = startDaemon({ hermetic: env, script: "bash-sleep", turnEndRule: false, holdStart: true });
-        daemons.push(starting);
         // The socket opens while the start is held, and the daemon answers unavailable on it until it is released.
         await until(async () => existsSync(join(env.runtimeDir, "bob.sock")), "the held daemon to open its socket");
         const follow = spawnBob(["follow"], { runtimeDir: env.runtimeDir, env: env.env });
-        children.push(follow);
 
         await follow.waitFor("stderr", UNAVAILABLE_NOTICE);
         assert.equal(await Promise.race([follow.exited, Promise.resolve("running")]), "running");
@@ -480,7 +440,6 @@ describe("bob follow across a daemon that stops and starts again", () => {
 /** A daemon whose start is held: it opens its socket and answers `unavailable` on it until the test releases it. */
 async function heldDaemon(env: HermeticEnv): Promise<DaemonProcess> {
     const held = startDaemon({ hermetic: env, script: "echo", turnEndRule: false, holdStart: true });
-    daemons.push(held);
     await until(async () => existsSync(join(env.runtimeDir, "bob.sock")), "the held daemon to open its socket");
     return held;
 }
@@ -492,10 +451,8 @@ async function isStillRunning(child: BobChild): Promise<boolean> {
 describe("the following commands started while the daemon is starting", () => {
     it("makes bob follow keep trying, with the notice, when the daemon goes away after answering unavailable", async () => {
         const env = await createHermeticEnv();
-        envs.push(env);
         const held = await heldDaemon(env);
         const follow = spawnBob(["follow"], { runtimeDir: env.runtimeDir, env: env.env });
-        children.push(follow);
         await follow.waitFor("stderr", UNAVAILABLE_NOTICE);
 
         held.kill9();
@@ -509,10 +466,8 @@ describe("the following commands started while the daemon is starting", () => {
 
     it("makes piped bob chat wait for the daemon, with the notice, and answer once it is ready", async () => {
         const env = await createHermeticEnv();
-        envs.push(env);
         const held = await heldDaemon(env);
         const chat = spawnBob(["chat"], { runtimeDir: env.runtimeDir, env: env.env });
-        children.push(chat);
         chat.write(`${LINE}\n`);
         chat.endInput();
 
@@ -527,10 +482,8 @@ describe("the following commands started while the daemon is starting", () => {
 
     it("makes bob jobs follow wait for the daemon, with the notice, and go on once it is ready", async () => {
         const env = await createHermeticEnv();
-        envs.push(env);
         const held = await heldDaemon(env);
         const follow = spawnBob(["jobs", "follow", "J-1"], { runtimeDir: env.runtimeDir, env: env.env });
-        children.push(follow);
 
         await follow.waitFor("stderr", UNAVAILABLE_NOTICE);
         assert.equal(await isStillRunning(follow), true, follow.stderr());
@@ -546,10 +499,8 @@ describe("the following commands started while the daemon is starting", () => {
         skip: !hasScript() && !process.env.CI ? SKIP_REASON : false,
     }, async () => {
         const env = await createHermeticEnv();
-        envs.push(env);
         const held = await heldDaemon(env);
         const chat = runInPty(["chat"], { runtimeDir: env.runtimeDir });
-        sessions.push(chat);
 
         await chat.waitFor("stderr", UNAVAILABLE_NOTICE);
         held.release();
@@ -564,9 +515,7 @@ describe("the following commands started with no daemon", () => {
     for (const args of [["chat"], ["follow"], ["jobs", "follow", "J-1"]]) {
         it(`makes bob ${args.join(" ")} say the daemon isn't running and exit 3`, async () => {
             const env = await createHermeticEnv();
-            envs.push(env);
             const child = spawnBob(args, { runtimeDir: env.runtimeDir, env: env.env });
-            children.push(child);
             child.endInput();
 
             assert.equal(await child.exited, 3, child.stderr());

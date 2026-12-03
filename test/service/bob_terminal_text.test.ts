@@ -4,8 +4,8 @@
  * single-line format on one line, and indent the lines of multi-line data.
  */
 import assert from "node:assert/strict";
-import { afterEach, describe, it } from "node:test";
-import { type BobChild, runBob, spawnBob } from "../support/bob_process.ts";
+import { describe, it } from "node:test";
+import { runBob, spawnBob } from "../support/bob_process.ts";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
@@ -20,27 +20,9 @@ const POLL_MS = 10;
 type Fixture = { env: HermeticEnv; daemon: DaemonProcess };
 type JobView = { id: string; number: string; status: string };
 
-const envs: HermeticEnv[] = [];
-const daemons: DaemonProcess[] = [];
-const children: BobChild[] = [];
-
-afterEach(async () => {
-    for (const child of children.splice(0)) {
-        child.signal("SIGKILL");
-        await child.exited;
-    }
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
 async function readyDaemon(): Promise<Fixture> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const daemon = startDaemon({ hermetic: env, turnEndRule: false });
-    daemons.push(daemon);
     await daemon.ready;
     return { env, daemon };
 }
@@ -123,7 +105,6 @@ describe("text commands with hostile data", () => {
             env: env.env,
             deadlineMs: WAIT_MS * 2,
         });
-        children.push(follow);
         await follow.waitFor("stdout", `${job.number} In progress`);
 
         const deadline = Date.now() + WAIT_MS;

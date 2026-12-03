@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { NOTICE_KIND } from "../../src/host/model_wait.ts";
 import type { DaemonStatus } from "../../src/service/status_operation.ts";
 import { SHORT_READ_PERIOD_MS } from "../support/daemon_process.ts";
@@ -28,12 +28,6 @@ type Entry = { kind: string; data: unknown };
 type Job = { id: string; leadConversation: string; status: string; request: { text: string } };
 type ModelRequest = { firstUserText: string };
 
-const rigs: MailRig[] = [];
-
-afterEach(async () => {
-    for (const rig of rigs.splice(0)) await rig.stop();
-});
-
 async function until(what: string, check: () => Promise<boolean>): Promise<void> {
     const deadline = Date.now() + WAIT_MS;
     while (!(await check())) {
@@ -51,7 +45,6 @@ async function startWithNoDefault(): Promise<MailRig> {
         accounts: [{ name: "work", address: ADDRESS, password: PASSWORD }],
         timings: { piAgentReadPeriodMs: SHORT_READ_PERIOD_MS },
     });
-    rigs.push(rig);
     await writeFile(join(rig.env.piAgentDir, "settings.json"), "{}");
     await rig.restart();
     await rig.waitForStatus("work", "ready");

@@ -25,9 +25,10 @@ import { REPORT_KIND, startReportDelivery } from "../../src/host/reports.ts";
 import { changeSeat, createSeatedConversation, readConversationMeta, type SeatActor } from "../../src/host/seating.ts";
 import { localSocketPath } from "../../src/listeners/socket_path.ts";
 import type { Seat } from "../../src/roles/role_model.ts";
-import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
+import { deferCleanup } from "../support/cleanup.ts";
+import { startDaemon } from "../support/daemon_process.ts";
 import { createFakeModel } from "../support/fake_model.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
 
 type FakeModel = ReturnType<typeof createFakeModel>;
@@ -37,21 +38,10 @@ const POLL_MS = 20;
 const ANSWER = "answered";
 const context = BACKGROUND_CONTEXT;
 const actor: SeatActor = { kind: "daemon" };
-const envs: HermeticEnv[] = [];
-const hosts: HarnessHost[] = [];
-const fakes: FakeModel[] = [];
 const deliveries: { stop(): void }[] = [];
-const childDaemons: DaemonProcess[] = [];
 
 afterEach(async () => {
-    for (const child of childDaemons.splice(0)) {
-        child.signal("SIGTERM");
-        await child.exited;
-    }
     for (const delivery of deliveries.splice(0)) delivery.stop();
-    for (const host of hosts.splice(0)) await host.close();
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const env of envs.splice(0)) await env.dispose();
 });
 
 function modelsFor(fake: FakeModel): Models {
@@ -80,12 +70,10 @@ async function until(condition: () => boolean | Promise<boolean>, what: string):
 async function fixture(options: { isDelivering?: boolean } = {}) {
     const { isDelivering = true } = options;
     const env = await createHermeticEnv();
-    envs.push(env);
     const requests: string[] = [];
     const fake = createFakeModel(() => ANSWER, {
         onRequest: (transcript) => requests.push(transcript.at(-1)?.text ?? ""),
     });
-    fakes.push(fake);
     const host = await openHarnessHost({
         databaseFile: join(env.root, "state.sqlite"),
         models: modelsFor(fake),
@@ -94,7 +82,7 @@ async function fixture(options: { isDelivering?: boolean } = {}) {
         defaultCwd: process.cwd(),
         logger: createLogger({ stream: { write: () => true } }),
     });
-    hosts.push(host);
+    deferCleanup(() => host.close());
     host.resume();
     if (isDelivering) {
         deliveries.push(await startReportDelivery(host, { logger: createLogger({ stream: { write: () => true } }) }));
@@ -323,10 +311,8 @@ type WireEntry = { kind: string };
 // A daemon whose pi agent folder is missing, so no default model exists and the front desk and every lead have none.
 async function startDaemonWithNoModel() {
     const env = await createHermeticEnv();
-    envs.push(env);
     await rm(env.piAgentDir, { recursive: true });
     const child = startDaemon({ hermetic: env, realModels: true, networkListener: true });
-    childDaemons.push(child);
     await child.ready;
     return {
         commandLine: createClient(nodeTransport({ socketPath: localSocketPath(env.runtimeDir) })),

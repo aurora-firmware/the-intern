@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Models } from "@earendil-works/pi-ai";
 import { getApiProvider } from "@earendil-works/pi-ai/compat";
@@ -21,8 +21,9 @@ import {
     watchConversation,
     watchInstance,
 } from "../../src/host/host_observation.ts";
+import { deferCleanup } from "../support/cleanup.ts";
 import { createFakeModel } from "../support/fake_model.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
 
 const BUSY_DELAY_MS = 400;
 const POLL_LIMIT = 200;
@@ -32,16 +33,6 @@ const markerEntry = defineEntry<Record<string, never>>(MARKER_KIND);
 
 type FakeModel = ReturnType<typeof createFakeModel>;
 type Fixture = { host: HarnessHost; agentModel: string };
-
-const fakes: FakeModel[] = [];
-const envs: HermeticEnv[] = [];
-const hosts: HarnessHost[] = [];
-
-afterEach(async () => {
-    for (const host of hosts.splice(0)) await host.close();
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const env of envs.splice(0)) await env.dispose();
-});
 
 // createFakeModel registers the fake in pi-ai's global registry; the harness needs it inside a Models collection.
 function modelsFor(fake: FakeModel): Models {
@@ -61,9 +52,7 @@ function modelsFor(fake: FakeModel): Models {
 
 async function openFixture(delayMs = 0, harnessSettings: Record<string, unknown> = {}): Promise<Fixture> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const fake = createFakeModel(() => "ok", { delayMs: () => delayMs });
-    fakes.push(fake);
     const host = await openHarnessHost({
         databaseFile: join(env.root, "state.sqlite"),
         models: modelsFor(fake),
@@ -72,7 +61,7 @@ async function openFixture(delayMs = 0, harnessSettings: Record<string, unknown>
         defaultCwd: process.cwd(),
         logger: createLogger({ stream: { write: () => true } }),
     });
-    hosts.push(host);
+    deferCleanup(() => host.close());
     return { host, agentModel: `${fake.getModel().provider}/${fake.getModel().id}` };
 }
 

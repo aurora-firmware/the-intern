@@ -3,9 +3,9 @@
  * that names it leaves the job To do with an idle lead, and input or the job's cancellation moves the job on.
  */
 import assert from "node:assert/strict";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
 
 const WAIT_MS = scaled(30_000);
@@ -18,17 +18,6 @@ type Page<Entry> = { entries: Entry[] };
 type Entry = { kind: string };
 type HistoryEntry = { field: string; new?: unknown; author: unknown };
 type Rig = { daemon: DaemonProcess; held: Job; job: Job; lead: string };
-
-const envs: HermeticEnv[] = [];
-const daemons: DaemonProcess[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
-    for (const env of envs.splice(0)) await env.dispose();
-});
 
 async function until(describeWait: string, check: () => Promise<boolean>): Promise<void> {
     const deadline = Date.now() + WAIT_MS;
@@ -63,9 +52,7 @@ const entriesOf = async (daemon: DaemonProcess, conversationId: string) =>
 /** One worker thread, held by the first job's lead, so the second job's lead waits for a thread. */
 async function startWaitingLead(): Promise<Rig> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const daemon = startDaemon({ hermetic: env, script: "gated", workerThreads: 1, turnEndRule: false });
-    daemons.push(daemon);
     await daemon.ready;
     const held = (await daemon.invoke("jobs.create", { text: "holds the thread" })) as Job;
     await until("the first lead to hold the worker thread", async () => (await threadsInUse(daemon)) === 1);

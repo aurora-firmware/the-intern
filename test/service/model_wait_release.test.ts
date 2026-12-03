@@ -6,7 +6,7 @@
  */
 
 import assert from "node:assert/strict";
-import { type ChildProcess, fork } from "node:child_process";
+import { fork } from "node:child_process";
 import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
@@ -17,8 +17,9 @@ import { createLogger } from "../../src/daemon/logger.ts";
 import { requireConversation, submitInput, waitForSubmission } from "../../src/host/conversation_control.ts";
 import { type HarnessHost, type HostEntry, openHarnessHost } from "../../src/host/harness_host.ts";
 import { startRunWithoutInput } from "../../src/host/model_wait.ts";
+import { deferCleanup } from "../support/cleanup.ts";
 import { createFakeModel, type FakeModelOptions } from "../support/fake_model.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
 
 type FakeModel = ReturnType<typeof createFakeModel>;
@@ -106,21 +107,14 @@ async function runChild(databaseFile: string, conversationId: string): Promise<v
     await new Promise<void>(() => {});
 }
 
-const envs: HermeticEnv[] = [];
 const hosts: HarnessHost[] = [];
-const fakes: FakeModel[] = [];
-const children: ChildProcess[] = [];
 
 afterEach(async () => {
-    for (const child of children.splice(0)) child.kill("SIGKILL");
     for (const host of hosts.splice(0)) await host.close();
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const env of envs.splice(0)) await env.dispose();
 });
 
 async function fixture(options: FakeModelOptions = {}) {
     const env = await createHermeticEnv();
-    envs.push(env);
     const requests: string[] = [];
     const fake = createFakeModel(() => ANSWER, {
         ...options,
@@ -129,7 +123,6 @@ async function fixture(options: FakeModelOptions = {}) {
             options.onRequest?.(transcript);
         },
     });
-    fakes.push(fake);
     const databaseFile = join(env.root, "state.sqlite");
     const host = await openHost(databaseFile, fake);
     hosts.push(host);
@@ -209,7 +202,7 @@ function registerTests(): void {
             const child = fork(import.meta.filename, [CHILD_ARGUMENT, databaseFile, conversationId], {
                 execArgv: process.execArgv,
             });
-            children.push(child);
+            deferCleanup(() => child.kill("SIGKILL"));
             const requested = new Promise<void>((resolve, reject) => {
                 child.on("message", () => resolve());
                 child.once("exit", () => reject(new Error("The child exited before its model request")));
@@ -224,7 +217,6 @@ function registerTests(): void {
             const answering = createFakeModel(() => ANSWER, {
                 onRequest: (t) => reopenedRequests.push(t.at(-1)?.text ?? ""),
             });
-            fakes.push(answering);
             const reopened = await openHost(databaseFile, answering);
             hosts.push(reopened);
             reopened.resume();

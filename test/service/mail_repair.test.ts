@@ -7,13 +7,13 @@
 import assert from "node:assert/strict";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { type FauxProviderRegistration, fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { getApiProvider, registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
-import { type DaemonComponent, type RunningDaemon, runDaemon, type ServiceContext } from "../../src/daemon/daemon.ts";
+import type { DaemonComponent, RunningDaemon, ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import type { JobAuthor } from "../../src/jobs/job_model.ts";
 import type { Job } from "../../src/jobs/job_store.ts";
@@ -24,9 +24,11 @@ import type { OutboxRow, OutboxState } from "../../src/mail/mail_store.ts";
 import { parseMessage } from "../../src/mail/mime.ts";
 import { createMailPolicy } from "../../src/mail/outbox.ts";
 import { hasSavedCopy, writeSavedCopy } from "../../src/mail/saved_copy.ts";
+import { deferCleanup } from "../support/cleanup.ts";
 import { type DaemonProcess, startDaemon as startChildDaemon } from "../support/daemon_process.ts";
 import { type FakeMailServer, startFakeMailServer, TEST_CA_FILE } from "../support/fake_mail_server.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
 
 const TEST_TIMEOUT_MS = scaled(60_000);
@@ -43,23 +45,6 @@ const RAW_EMAIL = `From: ${SENDER}\r\nSubject: ${SUBJECT}\r\n\r\nhello`;
 
 const address = (name: string): string => `${name}@example.test`;
 
-const envs: HermeticEnv[] = [];
-const daemons: RunningDaemon[] = [];
-const fakes: FauxProviderRegistration[] = [];
-const servers: FakeMailServer[] = [];
-const children: DaemonProcess[] = [];
-
-afterEach(async () => {
-    for (const child of children.splice(0)) {
-        child.kill9();
-        await child.exited;
-    }
-    for (const running of daemons.splice(0)) await running.stop();
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const server of servers.splice(0)) await server.stop();
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
 async function untilTrue(description: string, isWanted: () => boolean | Promise<boolean>): Promise<void> {
     const deadline = Date.now() + WAIT_MS;
     while (!(await isWanted())) {
@@ -72,12 +57,10 @@ type Rig = { env: HermeticEnv; server: FakeMailServer; fake: FauxProviderRegistr
 
 async function startRig(accountNames: string[]): Promise<Rig> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const fake = registerFauxProvider({ models: [{ id: "model-one", reasoning: true }] });
     fake.setResponses([async () => fauxAssistantMessage("done")]);
-    fakes.push(fake);
+    deferCleanup(() => fake.unregister());
     const server = await startFakeMailServer();
-    servers.push(server);
     for (const name of accountNames) {
         server.addAccount({ address: address(name), login: address(name), password: PASSWORD });
     }
@@ -132,7 +115,7 @@ async function startDaemon(rig: Rig, withMail: boolean): Promise<Started> {
         join(env.piAgentDir, "settings.json"),
         JSON.stringify({ defaultProvider: fake.getModel().provider, defaultModel: "model-one" }),
     );
-    const running = runDaemon({
+    const running = runTestDaemon({
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,
@@ -155,7 +138,6 @@ async function startDaemon(rig: Rig, withMail: boolean): Promise<Started> {
             return runtime.models;
         },
     });
-    daemons.push(running);
     await untilTrue("the daemon to become ready", () => running.phase() === "ready");
     return { ctx: captured as ServiceContext, running, ...(mail && { mail }) };
 }
@@ -163,7 +145,6 @@ async function startDaemon(rig: Rig, withMail: boolean): Promise<Started> {
 /** Stops the daemon, as the end of the process a kill would be. */
 async function stopDaemon(started: Started): Promise<void> {
     await started.running.stop();
-    daemons.splice(daemons.indexOf(started.running), 1);
 }
 
 const untilReady = (started: Started, name: string) =>
@@ -252,7 +233,10 @@ async function startChild(rig: Rig, mailCrashAt?: MailWritePoint): Promise<Daemo
         mailClock: CLOCK_START,
         ...(mailCrashAt !== undefined && { mailCrashAt }),
     });
-    children.push(child);
+    deferCleanup(async () => {
+        child.kill9();
+        await child.exited;
+    });
     await child.ready;
     return child;
 }

@@ -7,7 +7,7 @@
  * timeout of the mail clients, so a check of a server that holds a connection fails without a long wait.
  */
 import assert from "node:assert/strict";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { startDaemon } from "../support/daemon_process.ts";
 import { type FakeMailServer, startFakeMailServer, TEST_CA_FILE } from "../support/fake_mail_server.ts";
 import { type FeedDelta, type FeedWatch, watchFeed } from "../support/feed_watch.ts";
@@ -36,20 +36,6 @@ const COMMAND_OUTPUT = "top-secret-output";
 
 type AccountStatus = { name: string; status: string; lastError?: { message: string; at: string }; lastCheck?: string };
 type Job = { request: { text: string } };
-
-const rigs: MailRig[] = [];
-const servers: FakeMailServer[] = [];
-const envs: HermeticEnv[] = [];
-const stops: (() => Promise<unknown>)[] = [];
-const watches: FeedWatch[] = [];
-
-afterEach(async () => {
-    for (const watch of watches.splice(0)) watch.close();
-    for (const stop of stops.splice(0).reverse()) await stop();
-    for (const rig of rigs.splice(0)) await rig.stop();
-    for (const server of servers.splice(0)) await server.stop();
-    for (const env of envs.splice(0)) await env.dispose();
-});
 
 async function until<T>(
     description: string,
@@ -110,7 +96,6 @@ async function startRig(): Promise<MailRig> {
         clockStart: new Date(CLOCK_START),
         timings: { mailConnectionTimeoutMs: SHORT_CONNECTION_TIMEOUT_MS },
     });
-    rigs.push(rig);
     return rig;
 }
 
@@ -136,7 +121,6 @@ describe("an account whose server stops answering for an hour of test time (S-00
         const rig = await startRig();
         const daemon = rig.process();
         const secondServer = await startFakeMailServer();
-        servers.push(secondServer);
         rig.server.addAccount({ address: FIRST_ADDRESS, login: FIRST_ADDRESS, password: PASSWORD });
         secondServer.addAccount({ address: SECOND_ADDRESS, login: SECOND_ADDRESS, password: PASSWORD });
         await daemon.invoke("mail.accounts.create", ownedInput(rig.server, "first", FIRST_ADDRESS));
@@ -204,10 +188,8 @@ type Fixture = { server: FakeMailServer; env: HermeticEnv; daemon: ReturnType<ty
 
 async function startFixture(options: { security?: "none" | "tls"; trustAuthority: boolean }): Promise<Fixture> {
     const server = await startFakeMailServer(options.security ? { security: options.security } : {});
-    servers.push(server);
     server.addAccount({ address: FIRST_ADDRESS, login: FIRST_ADDRESS, password: PASSWORD });
     const env = await createHermeticEnv();
-    envs.push(env);
     const fixture = { server, env, daemon: launch(env, options.trustAuthority) };
     await fixture.daemon.ready;
     return fixture;
@@ -215,22 +197,15 @@ async function startFixture(options: { security?: "none" | "tls"; trustAuthority
 
 function launch(env: HermeticEnv, trustAuthority: boolean): ReturnType<typeof startDaemon> {
     const hermetic = trustAuthority ? { ...env, env: { ...env.env, NODE_EXTRA_CA_CERTS: TEST_CA_FILE } } : env;
-    const daemon = startDaemon({
+    return startDaemon({
         hermetic,
         mailClock: new Date(CLOCK_START).toISOString(),
         networkListener: true,
     });
-    stops.push(async () => {
-        daemon.signal("SIGTERM");
-        await daemon.exited;
-    });
-    return daemon;
 }
 
 async function watchStatusFeed(daemon: ReturnType<typeof startDaemon>): Promise<FeedWatch> {
-    const watch = await watchFeed(await daemon.networkPort());
-    watches.push(watch);
-    return watch;
+    return watchFeed(await daemon.networkPort());
 }
 
 const isStatusDelta = (name: string, status: string) => (delta: FeedDelta) => {

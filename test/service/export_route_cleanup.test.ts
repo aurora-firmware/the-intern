@@ -1,35 +1,24 @@
 import assert from "node:assert/strict";
 import { readdir, stat, writeFile } from "node:fs/promises";
-import { createServer, type IncomingMessage, request, type Server } from "node:http";
+import { createServer, type IncomingMessage, request } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { createExportRoute } from "../../src/listeners/export_route.ts";
 import { type Caller, ServiceError } from "../../src/service/operations.ts";
+import { deferCleanup } from "../support/cleanup.ts";
 import { type ExportDaemon, startExportDaemon, waitFor, webCaller } from "../support/export_daemon.ts";
 
 const NOTE_BYTES = 1_000_000;
 const NOTE_COUNT = 24;
 const GROUP_AND_OTHER_BITS = 0o077;
 
-const daemons: ExportDaemon[] = [];
-const servers: Server[] = [];
-
-afterEach(async () => {
-    for (const server of servers.splice(0)) {
-        server.closeAllConnections();
-        await new Promise((resolve) => server.close(resolve));
-    }
-    for (const daemon of daemons.splice(0)) await daemon.stop();
-});
-
 async function daemonWithLargeDatabase(): Promise<{
     daemon: ExportDaemon;
     job: { id: string; leadConversation: string };
 }> {
     const daemon = await startExportDaemon();
-    daemons.push(daemon);
     const job = (await daemon.daemon.catalogue.invoke("jobs.create", { text: "do it" }, webCaller)) as {
         id: string;
         leadConversation: string;
@@ -121,7 +110,10 @@ async function serveRoute(
         res.once("close", () => closed.resolve());
         void route(req, res);
     });
-    servers.push(server);
+    deferCleanup(async () => {
+        server.closeAllConnections();
+        await new Promise((resolve) => server.close(resolve));
+    });
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     return { target: { host: "127.0.0.1", port: (server.address() as AddressInfo).port }, closed: closed.promise };
 }
@@ -129,7 +121,6 @@ async function serveRoute(
 describe("the export route when the copy cannot be made", () => {
     it("answers with the error body, sends no file and leaves no copy", async () => {
         const daemon = await startExportDaemon();
-        daemons.push(daemon);
         const stateDir = daemon.env.stateDir;
         const { target } = await serveRoute(async (name, input) => {
             if (name === "daemon.status") return { phase: "ready", instance: { stateDir } };
@@ -153,7 +144,6 @@ describe("the export route when the copy cannot be made", () => {
 describe("the export route when the client leaves before the copy exists", () => {
     it("leaves no copy although the response closed before the folder was made", async () => {
         const daemon = await startExportDaemon();
-        daemons.push(daemon);
         const stateDir = daemon.env.stateDir;
         const statusGate = Promise.withResolvers<void>();
         const { target, closed } = await serveRoute(async (name, input) => {

@@ -6,12 +6,12 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
-import { type FauxProviderRegistration, fauxAssistantMessage } from "@earendil-works/pi-ai";
+import { describe, it } from "node:test";
+import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { getApiProvider, registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
-import { type DaemonComponent, type RunningDaemon, runDaemon, type ServiceContext } from "../../src/daemon/daemon.ts";
+import type { DaemonComponent, ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { openHostDatabase } from "../../src/host/harness_host.ts";
 import { startJob } from "../../src/jobs/job_actions.ts";
@@ -19,7 +19,9 @@ import type { JobAuthor } from "../../src/jobs/job_model.ts";
 import { JOB_MIGRATIONS } from "../../src/jobs/job_store.ts";
 import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
 import type { Caller } from "../../src/service/operations.ts";
+import { deferCleanup } from "../support/cleanup.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
 
 const WAIT_MS = scaled(20_000);
@@ -29,16 +31,6 @@ const caller: Caller = { actor: { kind: "team_member", wayIn: "command line" } }
 const author: JobAuthor = { kind: "team_member", wayIn: "command line" };
 const OLD_JOB = "j1";
 const ANSWER = "The certificate is renewed.";
-
-const envs: HermeticEnv[] = [];
-const daemons: RunningDaemon[] = [];
-const fakes: FauxProviderRegistration[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) await daemon.stop();
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const env of envs.splice(0)) await env.dispose();
-});
 
 type JobShown = { id: string; status: string; answer?: { text: string; files: unknown[] } };
 
@@ -72,10 +64,9 @@ async function seedPreviousRelease(env: HermeticEnv): Promise<void> {
 
 async function start() {
     const env = await createHermeticEnv();
-    envs.push(env);
     await seedPreviousRelease(env);
     const fake = registerFauxProvider({ models: [{ id: "model-one", reasoning: true }] });
-    fakes.push(fake);
+    deferCleanup(() => fake.unregister());
     const respond = async () => {
         fake.appendResponses([respond]);
         return fauxAssistantMessage("done");
@@ -95,7 +86,7 @@ async function start() {
             captured = ctx;
         },
     };
-    const daemon = runDaemon({
+    const daemon = runTestDaemon({
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,
@@ -117,7 +108,6 @@ async function start() {
             return runtime.models;
         },
     });
-    daemons.push(daemon);
     await waitFor(() => daemon.phase() === "ready", "the daemon to become ready");
     const ctx = captured as ServiceContext;
     const invoke = <T>(name: string, input: unknown): Promise<T> =>

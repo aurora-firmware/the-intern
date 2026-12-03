@@ -1,25 +1,25 @@
 import assert from "node:assert/strict";
 import { access } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { type Models, Type } from "@earendil-works/pi-ai";
 import { getApiProvider } from "@earendil-works/pi-ai/compat";
 import { createModels, createProvider } from "@earendil-works/pi-ai/models";
 import { defineExtension, defineTool } from "@earendil-works/pi-durable";
 import { SqliteStorage } from "@earendil-works/pi-durable/storage/sqlite";
-import {
-    type DaemonComponent,
-    type DaemonOptions,
-    type RunningDaemon,
-    runDaemon,
-    type ServiceContext,
-    type StopBoundTimer,
+import type {
+    DaemonComponent,
+    DaemonOptions,
+    RunningDaemon,
+    ServiceContext,
+    StopBoundTimer,
 } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import type { Storage } from "../../src/host/harness_host.ts";
 import { ServiceError } from "../../src/service/operations.ts";
 import { createFakeModel, type FakeReply } from "../support/fake_model.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
 
 const TEAM_MEMBER = { actor: { kind: "team_member" } } as const;
@@ -29,16 +29,6 @@ const POLL_INTERVAL_MS = 10;
 const SHORT_STOP_BOUND_MS = 250;
 
 type FakeModel = ReturnType<typeof createFakeModel>;
-
-const fakes: FakeModel[] = [];
-const envs: HermeticEnv[] = [];
-const daemons: RunningDaemon[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) await Promise.race([daemon.stop(), sleep(1_000)]);
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const env of envs.splice(0)) await env.dispose();
-});
 
 function sleep(ms: number): Promise<void> {
     return new Promise((resolve) => setTimeout(resolve, ms));
@@ -98,11 +88,9 @@ type Fixture = {
 
 async function createFixture(reply: FakeReply = "ok"): Promise<Fixture> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const fake = createFakeModel((transcript) =>
         typeof reply === "string" || transcript.some((turn) => turn.role === "toolResult") ? "ok" : reply,
     );
-    fakes.push(fake);
     const lines: string[] = [];
     const logger = createLogger({ verbose: true, stream: { write: (chunk) => lines.push(String(chunk)) } });
     return {
@@ -110,7 +98,7 @@ async function createFixture(reply: FakeReply = "ok"): Promise<Fixture> {
         lines,
         modelId: `${fake.getModel().provider}/${fake.getModel().id}`,
         start(overrides = {}) {
-            const daemon = runDaemon({
+            const daemon = runTestDaemon({
                 flags: {
                     configDir: env.configDir,
                     stateDir: env.stateDir,
@@ -123,7 +111,6 @@ async function createFixture(reply: FakeReply = "ok"): Promise<Fixture> {
                 prepareModels: () => modelsFor(fake),
                 ...overrides,
             });
-            daemons.push(daemon);
             return daemon;
         },
     };

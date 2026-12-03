@@ -7,7 +7,6 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it, mock } from "node:test";
 import {
-    disposeFixtures,
     eventuallyEqual,
     type FeedEvent,
     type FeedStream,
@@ -32,7 +31,6 @@ type Wrapped = { conversationId: string; event: { seq?: number; view?: View } };
 
 afterEach(async () => {
     mock.restoreAll();
-    await disposeFixtures();
 });
 
 const wrapped = (event: FeedEvent) => event.data as Wrapped;

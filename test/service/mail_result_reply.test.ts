@@ -6,24 +6,21 @@
 import assert from "node:assert/strict";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
-import {
-    type FauxProviderRegistration,
-    type FauxResponseFactory,
-    fauxAssistantMessage,
-    fauxToolCall,
-} from "@earendil-works/pi-ai";
+import { describe, it } from "node:test";
+import { type FauxResponseFactory, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { getApiProvider, registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
-import { type DaemonComponent, type RunningDaemon, runDaemon, type ServiceContext } from "../../src/daemon/daemon.ts";
+import type { DaemonComponent, ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
 import { createMailComponent } from "../../src/mail/mail_component.ts";
 import { parseMessage } from "../../src/mail/mime.ts";
 import type { Caller } from "../../src/service/operations.ts";
-import { type FakeMailServer, startFakeMailServer } from "../support/fake_mail_server.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { deferCleanup } from "../support/cleanup.ts";
+import { startFakeMailServer } from "../support/fake_mail_server.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
+import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
 
 const TEST_TIMEOUT_MS = scaled(60_000);
@@ -41,17 +38,6 @@ type Step = { calls: { name: string; arguments: Record<string, unknown> }[] } | 
 type JobView = { id: string; status: string };
 
 const calls = (...named: { name: string; arguments: Record<string, unknown> }[]): Step => ({ calls: named });
-const envs: HermeticEnv[] = [];
-const daemons: RunningDaemon[] = [];
-const fakes: FauxProviderRegistration[] = [];
-const servers: FakeMailServer[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) await daemon.stop();
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const server of servers.splice(0)) await server.stop();
-    for (const env of envs.splice(0)) await env.dispose();
-});
 
 async function until<T>(what: string, attempt: () => Promise<T | undefined> | T | undefined): Promise<T> {
     const deadline = Date.now() + WAIT_MS;
@@ -71,10 +57,8 @@ const textOf = (content: unknown): string =>
 /** A daemon with the agents, jobs and mail components over a fake mail server that serves the owned account. */
 async function start(scriptsFor: (root: string) => Record<string, Step[]>) {
     const env = await createHermeticEnv();
-    envs.push(env);
     const scripts = scriptsFor(env.root);
     const server = await startFakeMailServer();
-    servers.push(server);
     server.addAccount({ address: OWNED, login: OWNED, password: PASSWORD });
     await writeFile(
         join(env.configDir, "config.toml"),
@@ -84,7 +68,7 @@ async function start(scriptsFor: (root: string) => Record<string, Step[]>) {
             `auth = "password_command"\npassword_command = ["printf", "%s", "${PASSWORD}"]\n`,
     );
     const fake = registerFauxProvider({ models: [{ id: "model-one", reasoning: true }] });
-    fakes.push(fake);
+    deferCleanup(() => fake.unregister());
     const respond: FauxResponseFactory = async (context, streamOptions) => {
         fake.appendResponses([respond]);
         const first = context.messages.find((message) => message.role === "user");
@@ -124,7 +108,7 @@ async function start(scriptsFor: (root: string) => Record<string, Step[]>) {
             captured = ctx;
         },
     };
-    const daemon = runDaemon({
+    const daemon = runTestDaemon({
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,
@@ -147,7 +131,6 @@ async function start(scriptsFor: (root: string) => Record<string, Step[]>) {
             return runtime.models;
         },
     });
-    daemons.push(daemon);
     await until("intake to watch the inbox", () => (log.join("").includes("mail intake watching") ? true : undefined));
     const invoke = (op: string, input: unknown) => daemon.catalogue.invoke(op, input, webCaller);
     return { env, server, ctx: captured as ServiceContext, invoke };

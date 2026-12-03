@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { LiveDoc } from "@earendil-works/pi-durable";
 import { hasQueuedInput, submissionIdFor, submissionState, submitInput } from "../../src/host/conversation_control.ts";
@@ -13,15 +13,12 @@ import { leadStartRequestId } from "../../src/service/job_operations.ts";
 import { injectCloseFailures } from "../support/close_failure.ts";
 import {
     assertNoSummaryPlaced,
-    disposeRigs,
     HELD_AGENT_PROMPT,
     HOLD_STEP,
     type Rig,
     start,
     waitFor,
 } from "../support/compaction_rig.ts";
-
-afterEach(disposeRigs);
 
 const author = { kind: "team_member", wayIn: "web interface" } as const;
 

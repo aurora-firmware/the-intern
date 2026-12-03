@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import { chmod, rm, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import type { Models } from "@earendil-works/pi-ai";
 import { getApiProvider } from "@earendil-works/pi-ai/compat";
 import { createModels, createProvider } from "@earendil-works/pi-ai/models";
-import { type DaemonComponent, type DaemonOptions, type RunningDaemon, runDaemon } from "../../src/daemon/daemon.ts";
+import type { DaemonComponent, DaemonOptions, RunningDaemon } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import {
     readStartupReport,
@@ -19,8 +19,10 @@ import { runningVersions } from "../../src/host/versions.ts";
 import { JOB_SCHEMA_VERSION } from "../../src/jobs/job_store.ts";
 import { createNetworkListenerComponent } from "../../src/listeners/network_listener.ts";
 import { networkSection } from "../../src/listeners/network_section.ts";
+import { deferCleanup } from "../support/cleanup.ts";
 import { createFakeModel } from "../support/fake_model.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
 
 const WAIT_TIMEOUT_MS = scaled(10_000);
@@ -30,18 +32,6 @@ const LAST_STEP = 8;
 const SERVICE_LABEL = "the-intern.test";
 
 type FakeModel = ReturnType<typeof createFakeModel>;
-
-const fakes: FakeModel[] = [];
-const envs: HermeticEnv[] = [];
-const daemons: RunningDaemon[] = [];
-const closers: Array<() => void> = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) await daemon.stop();
-    for (const close of closers.splice(0)) close();
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const env of envs.splice(0)) await env.dispose();
-});
 
 function modelsFor(fake: FakeModel): Models {
     const implementation = getApiProvider(fake.api);
@@ -66,16 +56,14 @@ type Fixture = {
 
 async function createFixture(): Promise<Fixture> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const fake = createFakeModel(() => "ok");
-    fakes.push(fake);
     const lines: string[] = [];
     const logger = createLogger({ verbose: true, stream: { write: (chunk) => lines.push(String(chunk)) } });
     return {
         env,
         lines,
         start(overrides = {}, extraEnv = {}) {
-            const daemon = runDaemon({
+            const daemon = runTestDaemon({
                 flags: {
                     configDir: env.configDir,
                     stateDir: env.stateDir,
@@ -88,7 +76,6 @@ async function createFixture(): Promise<Fixture> {
                 prepareModels: () => modelsFor(fake),
                 ...overrides,
             });
-            daemons.push(daemon);
             return daemon;
         },
     };
@@ -274,7 +261,7 @@ describe("the daemon's startup report", () => {
         const fixture = await createFixture();
         const occupier = createServer();
         await new Promise<void>((resolve) => occupier.listen(0, LOOPBACK, resolve));
-        closers.push(() => occupier.close());
+        deferCleanup(() => occupier.close());
         const address = occupier.address();
         assert.ok(address && typeof address === "object");
         await writeFile(

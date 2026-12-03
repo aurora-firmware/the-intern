@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { hasQueuedInput, hasSubmissionWithRequestId, submitInput } from "../../src/host/conversation_control.ts";
 import { parkConversation } from "../../src/host/invocation.ts";
 import { createSeatedConversation } from "../../src/host/seating.ts";
@@ -9,7 +9,6 @@ import { leadConversationOf } from "../../src/service/job_operations.ts";
 import {
     DAEMON,
     deferred,
-    disposeAll,
     invokeAndWait,
     setDefinitionOfDone,
     settle,
@@ -18,7 +17,6 @@ import {
     waitFor,
 } from "../support/turn_end_fixture.ts";
 
-afterEach(disposeAll);
 describe("the turn-end rule", () => {
     it("blocks a job with no definition of done when its lead stops, with the daemon as author (AC-1)", async () => {
         const started = await start({ "no definition": [] });

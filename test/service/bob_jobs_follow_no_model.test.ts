@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { NOTICE_KIND, type NoticeRecord } from "../../src/host/model_wait.ts";
-import { type BobChild, spawnBob } from "../support/bob_process.ts";
+import { spawnBob } from "../support/bob_process.ts";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
@@ -15,29 +15,11 @@ const TEST_TIMEOUT_MS = scaled(90_000);
 type JobView = { id: string; number: string; leadConversation: string };
 type Entry = { kind: string; data: unknown };
 
-const envs: HermeticEnv[] = [];
-const daemons: DaemonProcess[] = [];
-const children: BobChild[] = [];
-
-afterEach(async () => {
-    for (const child of children.splice(0)) {
-        child.signal("SIGKILL");
-        await child.exited;
-    }
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
 /** A daemon whose isolated pi agent folder names no default model, so a job's lead has none. */
 async function noModelDaemon(): Promise<{ env: HermeticEnv; daemon: DaemonProcess }> {
     const env = await createHermeticEnv();
-    envs.push(env);
     await writeFile(join(env.piAgentDir, "settings.json"), "{}");
     const daemon = startDaemon({ hermetic: env, script: "echo", turnEndRule: false });
-    daemons.push(daemon);
     await daemon.ready;
     return { env, daemon };
 }
@@ -64,7 +46,6 @@ describe("bob jobs follow on a job whose lead has no model", () => {
         const { env, daemon } = await noModelDaemon();
         const job = (await daemon.invoke("jobs.create", { text: "wait for a model" })) as JobView;
         const child = spawnBob(["jobs", "follow", job.number], { runtimeDir: env.runtimeDir, env: env.env });
-        children.push(child);
 
         const notice = await untilNotice(daemon, job.leadConversation);
 

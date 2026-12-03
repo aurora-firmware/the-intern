@@ -19,7 +19,8 @@ import {
 } from "../../src/host/seating.ts";
 import { STEER_RECORD_KIND, steerConversation } from "../../src/host/steering.ts";
 import type { Seat } from "../../src/roles/role_model.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { deferCleanup } from "../support/cleanup.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
 
 const WAIT_MS = scaled(10_000);
@@ -27,18 +28,12 @@ const POLL_MS = 20;
 const logger = createLogger({ stream: { write: () => true } });
 const STEERER: SeatActor = { kind: "team_member", wayIn: "command line" };
 
-const fakes: FauxProviderRegistration[] = [];
-const envs: HermeticEnv[] = [];
-const hosts: HarnessHost[] = [];
 const deliveries: { stop(): void }[] = [];
 const releases: (() => void)[] = [];
 
 afterEach(async () => {
     for (const release of releases.splice(0)) release();
     for (const delivery of deliveries.splice(0)) delivery.stop();
-    for (const host of hosts.splice(0)) await host.close();
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const env of envs.splice(0)) await env.dispose();
 });
 
 function modelsFor(fake: FauxProviderRegistration): Models {
@@ -63,9 +58,8 @@ const textOf = (message: Message): string =>
 
 async function createFixture() {
     const env = await createHermeticEnv();
-    envs.push(env);
     const fake = registerFauxProvider({ models: [{ id: "model-one" }] });
-    fakes.push(fake);
+    deferCleanup(() => fake.unregister());
     const holds = new Map<string, Promise<void>>();
     const answer = async (context: { messages: Message[] }) => {
         fake.appendResponses([answer]);
@@ -83,7 +77,7 @@ async function createFixture() {
         defaultCwd: process.cwd(),
         logger,
     });
-    hosts.push(host);
+    deferCleanup(() => host.close());
     const seat: Seat = {
         role: "developer",
         model: `${fake.getModel().provider}/model-one`,

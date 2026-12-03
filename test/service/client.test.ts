@@ -9,7 +9,6 @@ import { ClientError, UnreachableError } from "../../src/client/client.ts";
 import { MAX_SUBMISSION_WAIT_MS } from "../../src/daemon/constants.ts";
 import type { Caller, Catalogue } from "../../src/service/operations.ts";
 import {
-    cleanupFixtures,
     type Fixture,
     LISTENERS,
     type Listener,
@@ -33,7 +32,6 @@ const WATCHED_ROLE = { name: "watched", instructions: "Watch.", tools: ["read"],
 
 afterEach(async () => {
     mock.restoreAll();
-    await cleanupFixtures();
 });
 
 async function rejection(promise: Promise<unknown>): Promise<unknown> {

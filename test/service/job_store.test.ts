@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { openHostDatabase } from "../../src/host/harness_host.ts";
 import {
     checkJobSchemaVersion,
@@ -16,23 +16,15 @@ import {
     OpenScheduledRunError,
     readJobSchemaVersion,
 } from "../../src/jobs/job_store.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { deferCleanup } from "../support/cleanup.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
 
 type Db = Awaited<ReturnType<typeof openHostDatabase>>;
 
-const envs: HermeticEnv[] = [];
-const databases: Db[] = [];
-
-afterEach(async () => {
-    for (const db of databases.splice(0)) await db.close();
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
 async function openDb(): Promise<Db> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const db = await openHostDatabase(join(env.dataDir, "bob.sqlite"));
-    databases.push(db);
+    deferCleanup(() => db.close());
     return db;
 }
 
@@ -132,7 +124,6 @@ const scheduled = (entry: string, extra: Partial<NewJob> = {}): NewJob =>
 describe("scoped idempotency", () => {
     it("retains separate key spaces after reopening the database", async () => {
         const env = await createHermeticEnv();
-        envs.push(env);
         const path = join(env.dataDir, "bob.sqlite");
         const firstDb = await openHostDatabase(path);
         await migrateJobStore(firstDb);
@@ -143,7 +134,7 @@ describe("scoped idempotency", () => {
         const job = await firstStore.insertJob(newJob("C", { idempotencyKey: "schedules.run:x" }));
         await firstDb.close();
         const db = await openHostDatabase(path);
-        databases.push(db);
+        deferCleanup(() => db.close());
         const store = createJobStore(db);
         const [runAgain, jobAgain] = await Promise.all([
             store.insertJob(

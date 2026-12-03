@@ -1,23 +1,20 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Models } from "@earendil-works/pi-ai";
 import { getApiProvider } from "@earendil-works/pi-ai/compat";
 import { createModels, createProvider } from "@earendil-works/pi-ai/models";
 import { type ConversationId, defineEntry } from "@earendil-works/pi-durable";
 import { createLogger } from "../../src/daemon/logger.ts";
-import {
-    type ConversationDelta,
-    createObservationFeed,
-    type ObservationFeed,
-} from "../../src/feed/observation_feed.ts";
+import { type ConversationDelta, createObservationFeed } from "../../src/feed/observation_feed.ts";
 import { submitInput, waitForSubmission } from "../../src/host/conversation_control.ts";
 import { type HarnessHost, type HostEntry, internalHarness, openHarnessHost } from "../../src/host/harness_host.ts";
 import { STEER_RECORD_KIND, steerConversation } from "../../src/host/steering.ts";
 import { readEntriesPage } from "../../src/service/conversation_entries.ts";
+import { deferCleanup } from "../support/cleanup.ts";
 import { createFakeModel } from "../support/fake_model.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
 import { withoutTime } from "../support/without_time.ts";
 
@@ -25,18 +22,6 @@ const SUBMISSION_TIMEOUT_MS = scaled(10_000);
 const NEXT_TIMEOUT_MS = scaled(5000);
 
 type FakeModel = ReturnType<typeof createFakeModel>;
-
-const fakes: FakeModel[] = [];
-const envs: HermeticEnv[] = [];
-const hosts: HarnessHost[] = [];
-const feeds: ObservationFeed[] = [];
-
-afterEach(async () => {
-    for (const feed of feeds.splice(0)) feed.close();
-    for (const host of hosts.splice(0)) await host.close();
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const env of envs.splice(0)) await env.dispose();
-});
 
 function modelsFor(fake: FakeModel): Models {
     const implementation = getApiProvider(fake.api);
@@ -55,9 +40,7 @@ function modelsFor(fake: FakeModel): Models {
 
 async function openFixture() {
     const env = await createHermeticEnv();
-    envs.push(env);
     const fake = createFakeModel(() => "ok");
-    fakes.push(fake);
     const host = await openHarnessHost({
         databaseFile: join(env.root, "state.sqlite"),
         models: modelsFor(fake),
@@ -66,9 +49,9 @@ async function openFixture() {
         defaultCwd: process.cwd(),
         logger: createLogger({ stream: { write: () => true } }),
     });
-    hosts.push(host);
+    deferCleanup(() => host.close());
     const feed = createObservationFeed({ host });
-    feeds.push(feed);
+    deferCleanup(() => feed.close());
     const agentModel = `${fake.getModel().provider}/${fake.getModel().id}`;
     const conversationId = await host.createConversation({ agent: { model: agentModel } });
     return { host, feed, conversationId };

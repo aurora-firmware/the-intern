@@ -10,7 +10,6 @@ import { afterEach, describe, it } from "node:test";
 import { getApiProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
-import { type RunningDaemon, runDaemon } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { createDeskComponent } from "../../src/desk/desk_component.ts";
 import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
@@ -18,7 +17,8 @@ import { createLocalSocketComponent } from "../../src/listeners/local_socket.ts"
 import type { Caller } from "../../src/service/operations.ts";
 import { type BobChild, spawnBob } from "../support/bob_process.ts";
 import { createFakeModel, type FakeReply, type FakeTranscript } from "../support/fake_model.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
+import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
 
 const WAIT_MS = scaled(20_000);
@@ -31,22 +31,11 @@ const COMMAND_LINE: Caller = { actor: { kind: "team_member", wayIn: "command lin
 
 type JobView = { id: string; number: string; status: string };
 
-const envs: HermeticEnv[] = [];
-const daemons: RunningDaemon[] = [];
-const fakes: { unregister(): void }[] = [];
-const children: BobChild[] = [];
 const releases: (() => void)[] = [];
 
 afterEach(async () => {
     // A held answer would keep a failed test from ending.
     for (const release of releases.splice(0)) release();
-    for (const child of children.splice(0)) {
-        child.endInput();
-        await child.exited.catch(() => {});
-    }
-    for (const daemon of daemons.splice(0)) await daemon.stop();
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const env of envs.splice(0)) await env.dispose();
 });
 
 async function waitFor(what: string, isDone: () => Promise<boolean> | boolean): Promise<void> {
@@ -90,7 +79,6 @@ function holdBack() {
 
 async function startDaemon() {
     const env = await createHermeticEnv();
-    envs.push(env);
     // The front desk and the leads of its jobs run on one model. It holds back the lead's turn that blocks the job
     // and the front desk's answer to the question, each until its own promise settles.
     const jobsHold = holdBack();
@@ -113,7 +101,6 @@ async function startDaemon() {
             return toolResults(transcript) === 1 && firstUserText(transcript).includes(BLOCK_TEXT);
         },
     });
-    fakes.push(fake);
     const provider = fake.getModel().provider;
     await writeFile(
         `${env.piAgentDir}/settings.json`,
@@ -123,7 +110,7 @@ async function startDaemon() {
     const agents = await createAgentsComponent({ logger });
     const jobs = await createJobsComponent({ agents, logger, turnEndRule: false });
     const desk = await createDeskComponent({ agents, jobs, logger });
-    const daemon = runDaemon({
+    const daemon = runTestDaemon({
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,
@@ -145,7 +132,6 @@ async function startDaemon() {
             return runtime.models;
         },
     });
-    daemons.push(daemon);
     await waitFor("the daemon to become ready", () => daemon.phase() === "ready");
     const invoke = (name: string, input: unknown, caller: Caller = COMMAND_LINE) =>
         daemon.catalogue.invoke(name, input, caller);
@@ -172,7 +158,6 @@ async function createDeskJob(started: Started, text: string): Promise<JobView> {
 /** Starts `bob chat` with the question written and standard input left open. */
 function chatWithQuestion(started: Started): BobChild {
     const child = spawnBob(["chat"], { runtimeDir: started.env.runtimeDir, env: started.env.env });
-    children.push(child);
     child.write(`${QUESTION}\n`);
     return child;
 }

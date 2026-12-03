@@ -11,24 +11,19 @@ import {
     migrateJobStore,
     type NewJob,
 } from "../../src/jobs/job_store.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { deferCleanup } from "../support/cleanup.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
 
 type Db = Awaited<ReturnType<typeof openHostDatabase>>;
 
-const envs: HermeticEnv[] = [];
-const databases: Db[] = [];
-
 afterEach(async () => {
     mock.timers.reset();
-    for (const db of databases.splice(0)) await db.close();
-    for (const env of envs.splice(0)) await env.dispose();
 });
 
 async function openDb(): Promise<Db> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const db = await openHostDatabase(join(env.dataDir, "bob.sqlite"));
-    databases.push(db);
+    deferCleanup(() => db.close());
     return db;
 }
 

@@ -19,23 +19,13 @@ const ESCAPE = String.fromCharCode(27);
 
 type Fixture = { env: HermeticEnv; daemon: DaemonProcess };
 
-const envs: HermeticEnv[] = [];
-const daemons: DaemonProcess[] = [];
-
 afterEach(async () => {
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
     for (const server of servers.splice(0)) await server.close();
-    for (const env of envs.splice(0)) await env.dispose();
 });
 
 async function readyDaemon(): Promise<Fixture> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const daemon = startDaemon({ hermetic: env, script: "echo", turnEndRule: false });
-    daemons.push(daemon);
     await daemon.ready;
     return { env, daemon };
 }
@@ -51,7 +41,6 @@ const echoLastLine = (transcript: readonly { role: string; text: string }[]) =>
 /** A daemon whose isolated pi agent folder names no default model, so the front desk has none. */
 async function noModelDaemon(): Promise<Fixture> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const server = await startFakeModelServer(echoLastLine);
     servers.push(server);
     const models = {
@@ -73,7 +62,6 @@ async function noModelDaemon(): Promise<Fixture> {
         turnEndRule: false,
         timings: { piAgentReadPeriodMs: SHORT_READ_PERIOD_MS },
     });
-    daemons.push(daemon);
     await daemon.ready;
     return { env, daemon };
 }
@@ -145,7 +133,6 @@ describe("bob chat without a terminal", () => {
 
     it("exits 3 at once when no daemon runs in the runtime directory", async () => {
         const env = await createHermeticEnv();
-        envs.push(env);
         const result = await runBob(["chat"], { runtimeDir: env.runtimeDir, env: env.env, stdin: `${QUESTION}\n` });
         assert.equal(result.status, 3, result.stderr);
         assert.equal(result.stdout, "");

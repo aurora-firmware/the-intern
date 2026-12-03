@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import {
     type DaemonProcess,
     type FakeScript,
@@ -24,21 +24,9 @@ type Listing = { seat: { role: string } | null; status: string; enabledSkills: s
 type Entry = { kind: string; data: unknown };
 type SeatPoint = NonNullable<StartDaemonOptions["killAtSeatChange"]>;
 
-const envs: HermeticEnv[] = [];
-const daemons: DaemonProcess[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
 /** A data folder whose internal skills folder also holds `code-review`, and a pi agent folder defaulting to the fake model. */
 async function hermetic(): Promise<HermeticEnv> {
     const env = await createHermeticEnv();
-    envs.push(env);
     await writeFile(
         join(env.piAgentDir, "settings.json"),
         JSON.stringify({ defaultProvider: FAKE_PROVIDER, defaultModel: FAKE_MODEL }),
@@ -55,7 +43,6 @@ async function hermetic(): Promise<HermeticEnv> {
 function start(env: HermeticEnv, extra: Partial<StartDaemonOptions> = {}): DaemonProcess {
     const script: FakeScript = "echo";
     const daemon = startDaemon({ hermetic: env, script, turnEndRule: false, ...extra });
-    daemons.push(daemon);
     return daemon;
 }
 

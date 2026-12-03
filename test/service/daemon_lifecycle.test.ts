@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import { access, chmod, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
-import { type DaemonComponent, type RunningDaemon, runDaemon } from "../../src/daemon/daemon.ts";
+import { describe, it } from "node:test";
+import type { DaemonComponent } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { type Caller, ServiceError } from "../../src/service/operations.ts";
 import type { DaemonStatus } from "../../src/service/status_operation.ts";
 import { type DaemonProcess, type StartDaemonOptions, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { runTestDaemon } from "../support/in_process_daemon.ts";
 
 const DATABASE_FILE_NAME = "the-intern.sqlite";
 const CONFIG_FILE_NAME = "config.toml";
@@ -16,29 +17,12 @@ const PERMISSION_BITS = 0o777;
 const OWNER_ONLY_DIRECTORY_MODE = 0o700;
 const OWNER_ONLY_FILE_MODE = 0o600;
 
-const envs: HermeticEnv[] = [];
-const daemons: DaemonProcess[] = [];
-const inProcessDaemons: RunningDaemon[] = [];
-
-afterEach(async () => {
-    for (const daemon of inProcessDaemons.splice(0)) await daemon.stop();
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
 async function hermetic(): Promise<HermeticEnv> {
-    const env = await createHermeticEnv();
-    envs.push(env);
-    return env;
+    return createHermeticEnv();
 }
 
 function start(options: StartDaemonOptions): DaemonProcess {
-    const daemon = startDaemon(options);
-    daemons.push(daemon);
-    return daemon;
+    return startDaemon(options);
 }
 
 async function exists(path: string): Promise<boolean> {
@@ -204,7 +188,7 @@ describe("component start", () => {
                 }
             },
         };
-        const daemon = runDaemon({
+        const _daemon = runTestDaemon({
             flags: {
                 configDir: env.configDir,
                 stateDir: env.stateDir,
@@ -216,7 +200,6 @@ describe("component start", () => {
             logger: createLogger({ stream: { write: () => true } }),
             components: [probe],
         });
-        inProcessDaemons.push(daemon);
 
         const status = await statusSeen;
 

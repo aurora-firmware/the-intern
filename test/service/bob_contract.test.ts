@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdir, stat } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { createClient } from "../../src/client/client.ts";
 import { nodeTransport } from "../../src/client/node_transport.ts";
 import { localSocketPath } from "../../src/daemon/state_layout.ts";
@@ -23,27 +23,9 @@ type JobView = { id: string; number: string; status: string; leadConversation?: 
 type Listing = { id: string; status: string };
 type Fixture = { env: HermeticEnv; daemon: DaemonProcess };
 
-const envs: HermeticEnv[] = [];
-const daemons: DaemonProcess[] = [];
-const children: BobChild[] = [];
-
-afterEach(async () => {
-    for (const child of children.splice(0)) {
-        child.signal("SIGKILL");
-        await child.exited;
-    }
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
 async function readyDaemon(): Promise<Fixture> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const daemon = startDaemon({ hermetic: env, script: "echo", turnEndRule: false });
-    daemons.push(daemon);
     await daemon.ready;
     return { env, daemon };
 }
@@ -58,7 +40,6 @@ const bob = (fixture: Fixture, args: string[], stdin?: string): Promise<BobResul
 
 function spawn(fixture: Fixture, args: string[]): BobChild {
     const child = spawnBob(args, { runtimeDir: fixture.env.runtimeDir, env: fixture.env.env });
-    children.push(child);
     return child;
 }
 

@@ -2,23 +2,18 @@
 import assert from "node:assert/strict";
 import { chmod, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { localTimeText } from "../../src/schedules/schedule_time.ts";
 import { ServiceError } from "../../src/service/operations.ts";
+import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { type ScheduleRig, startScheduleRig } from "../support/schedule_rig.ts";
 import { scaled } from "../support/time_scale.ts";
 
-const rigs: ScheduleRig[] = [];
 const TEST_TIMEOUT_MS = scaled(60_000);
 const FAILED_EXIT = 1;
 
-afterEach(async () => {
-    for (const rig of rigs.splice(0)) await rig.dispose();
-});
-
 async function rigWith(configToml: string | ((env: ScheduleRig["env"]) => string)): Promise<ScheduleRig> {
     const rig = await startScheduleRig({ configToml });
-    rigs.push(rig);
     return rig;
 }
 
@@ -564,7 +559,7 @@ describe("schedule run history", () => {
                 );
             assert.deepEqual(fields(await readSource()), expected);
             await source.daemon.stop();
-            const sourceRestarted = runDaemon({
+            const sourceRestarted = runTestDaemon({
                 flags: {
                     configDir: source.env.configDir,
                     stateDir: source.env.stateDir,

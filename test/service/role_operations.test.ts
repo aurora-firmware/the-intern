@@ -1,33 +1,25 @@
 import assert from "node:assert/strict";
 import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
-import { type FauxProviderRegistration, fauxAssistantMessage } from "@earendil-works/pi-ai";
+import { describe, it } from "node:test";
+import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { getApiProvider, registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
-import { type DaemonComponent, type RunningDaemon, runDaemon, type ServiceContext } from "../../src/daemon/daemon.ts";
+import type { DaemonComponent, RunningDaemon, ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { abortJobConversations } from "../../src/host/invocation.ts";
 import { createSeatedConversation, readConversationMeta } from "../../src/host/seating.ts";
 import { ServiceError } from "../../src/service/operations.ts";
 import { roleInstructionPath } from "../../src/skills/internal_folder.ts";
+import { deferCleanup } from "../support/cleanup.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
 
 const WAIT_TIMEOUT_MS = scaled(20_000);
 const caller = { actor: { kind: "team_member" as const } };
 const quietLogger = createLogger({ stream: { write: () => true } });
-
-const envs: HermeticEnv[] = [];
-const daemons: RunningDaemon[] = [];
-const fakes: FauxProviderRegistration[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) await daemon.stop();
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const env of envs.splice(0)) await env.dispose();
-});
 
 type Role = {
     name: string;
@@ -51,7 +43,7 @@ type Started = {
 
 async function start(env: HermeticEnv): Promise<Started> {
     const fake = registerFauxProvider({ models: [{ id: "model-one", reasoning: true }] });
-    fakes.push(fake);
+    deferCleanup(() => fake.unregister());
     fake.setResponses([() => fauxAssistantMessage("ok")]);
     const provider = fake.getModel().provider;
     await writeFile(
@@ -70,7 +62,7 @@ async function start(env: HermeticEnv): Promise<Started> {
             captured = ctx;
         },
     };
-    const daemon = runDaemon({
+    const daemon = runTestDaemon({
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,
@@ -92,7 +84,6 @@ async function start(env: HermeticEnv): Promise<Started> {
             return runtime.models;
         },
     });
-    daemons.push(daemon);
     const deadline = Date.now() + WAIT_TIMEOUT_MS;
     while (daemon.phase() !== "ready") {
         if (Date.now() > deadline) throw new Error("the daemon did not become ready");
@@ -127,7 +118,6 @@ async function start(env: HermeticEnv): Promise<Started> {
 
 async function hermetic(): Promise<HermeticEnv> {
     const env = await createHermeticEnv();
-    envs.push(env);
     return env;
 }
 

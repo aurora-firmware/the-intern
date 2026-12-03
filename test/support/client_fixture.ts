@@ -1,6 +1,6 @@
 /**
  * What the client service tests share: a real daemon with both listeners over a fake model, a client over each
- * listener, and the waiting helpers. A test file calls `cleanupFixtures` after each test.
+ * listener, and the waiting helpers. What a fixture starts is undone when the test that started it ends.
  */
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
@@ -10,8 +10,7 @@ import { createProvider } from "@earendil-works/pi-ai/models";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
 import { type Client, createClient } from "../../src/client/client.ts";
 import { nodeTransport } from "../../src/client/node_transport.ts";
-import { STOP_BOUND_MS } from "../../src/daemon/constants.ts";
-import { type RunningDaemon, runDaemon } from "../../src/daemon/daemon.ts";
+import type { RunningDaemon } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
 import { createLocalSocketComponent } from "../../src/listeners/local_socket.ts";
@@ -20,7 +19,8 @@ import { networkSection } from "../../src/listeners/network_section.ts";
 import { localSocketPath } from "../../src/listeners/socket_path.ts";
 import type { Caller } from "../../src/service/operations.ts";
 import { createFakeModel, type FakeTranscript } from "./fake_model.ts";
-import { createHermeticEnv, type HermeticEnv } from "./hermetic_env.ts";
+import { createHermeticEnv } from "./hermetic_env.ts";
+import { runTestDaemon } from "./in_process_daemon.ts";
 import { scaled } from "./time_scale.ts";
 
 const WAIT_TIMEOUT_MS = scaled(20_000);
@@ -32,17 +32,6 @@ const quietLogger = createLogger({ stream: { write: () => true } });
 export const LISTENERS = ["local socket", "network listener"] as const;
 
 export type Listener = (typeof LISTENERS)[number];
-
-const envs: HermeticEnv[] = [];
-const daemons: RunningDaemon[] = [];
-const fakes: { unregister(): void }[] = [];
-
-/** Stops the daemons the fixtures started and removes their fake models and directories. */
-export async function cleanupFixtures(): Promise<void> {
-    for (const daemon of daemons.splice(0)) await Promise.race([daemon.stop(), sleep(STOP_BOUND_MS)]);
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const env of envs.splice(0)) await env.dispose();
-}
 
 function sleep(ms: number): Promise<void> {
     return new Promise((resolve) => setTimeout(resolve, ms));
@@ -66,9 +55,7 @@ export type Fixture = {
 
 export async function startFixture(delayMs: (transcript: FakeTranscript) => number = () => 0): Promise<Fixture> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const fake = createFakeModel(() => "ok", { delayMs });
-    fakes.push(fake);
     const provider = fake.getModel().provider;
     await writeFile(
         join(env.piAgentDir, "settings.json"),
@@ -78,7 +65,7 @@ export async function startFixture(delayMs: (transcript: FakeTranscript) => numb
     const agents = await createAgentsComponent({ logger: quietLogger });
     const jobs = await createJobsComponent({ agents, logger: quietLogger, turnEndRule: false });
     const network = createNetworkListenerComponent({ freePort: true });
-    const daemon = runDaemon({
+    const daemon = runTestDaemon({
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,
@@ -100,7 +87,6 @@ export async function startFixture(delayMs: (transcript: FakeTranscript) => numb
             return runtime.models;
         },
     });
-    daemons.push(daemon);
     await until(() => daemon.phase() === "ready", "the daemon to be ready");
 
     function targetOf(listener: Listener): string {

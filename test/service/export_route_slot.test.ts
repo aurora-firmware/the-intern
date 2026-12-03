@@ -3,12 +3,13 @@ import { readdir, writeFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, request, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import type { ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { createExportRoute, EXPORT_FREE_SPACE_MARGIN_BYTES } from "../../src/listeners/export_route.ts";
 import { createNetworkListenerComponent } from "../../src/listeners/network_listener.ts";
 import { type Caller, ServiceError } from "../../src/service/operations.ts";
+import { deferCleanup } from "../support/cleanup.ts";
 import { type ExportDaemon, startExportDaemon, waitFor, webCaller } from "../support/export_daemon.ts";
 
 const NOTE_BYTES = 1_000_000;
@@ -16,20 +17,8 @@ const NOTE_COUNT = 24;
 const HTTP_CONFLICT = 409;
 const MEBIBYTE = 1024 * 1024;
 
-const daemons: ExportDaemon[] = [];
-const servers: Server[] = [];
-
-afterEach(async () => {
-    for (const server of servers.splice(0)) {
-        server.closeAllConnections();
-        await new Promise((resolve) => server.close(resolve));
-    }
-    for (const daemon of daemons.splice(0)) await daemon.stop();
-});
-
 async function daemonWithLargeDatabase(): Promise<ExportDaemon> {
     const daemon = await startExportDaemon();
-    daemons.push(daemon);
     const job = (await daemon.daemon.catalogue.invoke("jobs.create", { text: "do it" }, webCaller)) as { id: string };
     const text = "x".repeat(NOTE_BYTES);
     for (let i = 0; i < NOTE_COUNT; i++) {
@@ -96,7 +85,10 @@ type StubInvoke = (name: string, input: unknown, caller: Caller) => Promise<unkn
 const quietLogger = createLogger({ verbose: false, stream: { write: () => true } });
 
 async function listen(server: Server): Promise<{ host: string; port: number }> {
-    servers.push(server);
+    deferCleanup(async () => {
+        server.closeAllConnections();
+        await new Promise((resolve) => server.close(resolve));
+    });
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     return { host: "127.0.0.1", port: (server.address() as AddressInfo).port };
 }
@@ -109,7 +101,6 @@ function statusOf(daemon: ExportDaemon): { phase: string; instance: Record<strin
 describe("the export route when jobs.export answers busy", () => {
     it("answers 409 busy, frees the slot and leaves no copy", async () => {
         const daemon = await startExportDaemon();
-        daemons.push(daemon);
         let refuse = true;
         const invoke: StubInvoke = async (name, input) => {
             if (name === "daemon.status") return statusOf(daemon);

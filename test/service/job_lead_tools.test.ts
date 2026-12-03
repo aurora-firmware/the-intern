@@ -1,40 +1,27 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
-import {
-    type FauxProviderRegistration,
-    type FauxResponseFactory,
-    fauxAssistantMessage,
-    fauxToolCall,
-} from "@earendil-works/pi-ai";
+import { describe, it } from "node:test";
+import { type FauxResponseFactory, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { getApiProvider, registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
 import { conversationEntryLine } from "../../src/cli/feed_text.ts";
-import { type DaemonComponent, type RunningDaemon, runDaemon, type ServiceContext } from "../../src/daemon/daemon.ts";
+import type { DaemonComponent, ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { submissionIdFor, submitInput } from "../../src/host/conversation_control.ts";
 import { readConversationMeta } from "../../src/host/seating.ts";
 import { createJobsComponent, type JobsComponentOptions } from "../../src/jobs/jobs_component.ts";
 import type { Caller } from "../../src/service/operations.ts";
+import { deferCleanup } from "../support/cleanup.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
 
 const WAIT_MS = scaled(20_000);
 const POLL_MS = 10;
 const emailCaller: Caller = { actor: { kind: "team_member", wayIn: "email" } };
 const webCaller: Caller = { actor: { kind: "team_member", wayIn: "web interface" } };
-
-const envs: HermeticEnv[] = [];
-const daemons: RunningDaemon[] = [];
-const fakes: FauxProviderRegistration[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) await daemon.stop();
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const env of envs.splice(0)) await env.dispose();
-});
 
 type Call = { name: string; arguments: Record<string, unknown> };
 /** One model reply of a scripted conversation: tool calls of one round, or a hold that ends in a plain reply. */
@@ -101,9 +88,8 @@ async function start(
         },
     });
     const env = sameEnvAs ?? (await createHermeticEnv());
-    if (sameEnvAs === undefined) envs.push(env);
     const fake = registerFauxProvider({ models: [{ id: "model-one", reasoning: true }] });
-    fakes.push(fake);
+    deferCleanup(() => fake.unregister());
     const results: Record<string, ToolResultSeen[]> = {};
     const replies: Record<string, number> = {};
     const respond: FauxResponseFactory = async (context, streamOptions) => {
@@ -153,7 +139,7 @@ async function start(
             captured = ctx;
         },
     };
-    const daemon = runDaemon({
+    const daemon = runTestDaemon({
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,
@@ -176,7 +162,6 @@ async function start(
             return runtime.models;
         },
     });
-    daemons.push(daemon);
     await waitFor(() => daemon.phase() === "ready", "the daemon to become ready");
     const ctx = captured as ServiceContext;
     return {

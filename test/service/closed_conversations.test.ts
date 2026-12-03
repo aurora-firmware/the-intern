@@ -6,14 +6,14 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { type FauxProviderRegistration, fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { getApiProvider, registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { type ConversationId, InboxDoc } from "@earendil-works/pi-durable";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
-import { type DaemonComponent, type RunningDaemon, runDaemon, type ServiceContext } from "../../src/daemon/daemon.ts";
+import type { DaemonComponent, runDaemon, ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import type { InstanceDelta } from "../../src/feed/instance_feed.ts";
 import { submissionIdFor, submissionState } from "../../src/host/conversation_control.ts";
@@ -28,7 +28,9 @@ import type { Seat } from "../../src/roles/role_model.ts";
 import { DEFAULT_LEAD_ROLE } from "../../src/roles/shipped_roles.ts";
 import type { ConversationListing, InvocationTree } from "../../src/service/conversation_read_operations.ts";
 import type { Caller } from "../../src/service/operations.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { deferCleanup } from "../support/cleanup.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
+import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
 
 const WAIT_MS = scaled(20_000);
@@ -37,16 +39,6 @@ const quietLogger = createLogger({ stream: { write: () => true } });
 const webCaller: Caller = { actor: { kind: "team_member", wayIn: "web interface" } };
 const teamMember: SeatActor = { kind: "team_member", wayIn: "web interface" };
 const author: JobAuthor = { kind: "team_member", wayIn: "web interface" };
-
-const envs: HermeticEnv[] = [];
-const daemons: RunningDaemon[] = [];
-const fakes: FauxProviderRegistration[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) await daemon.stop();
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const env of envs.splice(0)) await env.dispose();
-});
 
 type CreatedJob = { id: string; number: string; leadConversation: string };
 type Entries = { entries: { id: string; kind: string }[]; next?: string };
@@ -84,9 +76,8 @@ function fakeModelComponents(fake: FauxProviderRegistration) {
 
 async function start() {
     const env = await createHermeticEnv();
-    envs.push(env);
     const fake = registerFauxProvider({ models: [{ id: "model-one", reasoning: true }] });
-    fakes.push(fake);
+    deferCleanup(() => fake.unregister());
     const prepareModels = fakeModelComponents(fake);
     await writeFile(
         join(env.piAgentDir, "settings.json"),
@@ -101,7 +92,7 @@ async function start() {
             captured = ctx;
         },
     };
-    const daemon = runDaemon({
+    const daemon = runTestDaemon({
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,
@@ -111,7 +102,6 @@ async function start() {
         operations: [...agents.operations, ...jobs.operations],
         prepareModels,
     });
-    daemons.push(daemon);
     await waitFor(() => daemon.phase() === "ready", "the daemon to become ready");
     const ctx = captured as ServiceContext;
     const deps: JobActionDeps = { ctx, options: jobs.options };

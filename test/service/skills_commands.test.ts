@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { appendFile, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { roleInstructionPath } from "../../src/skills/internal_folder.ts";
 import { runBob } from "../support/bob_process.ts";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
@@ -13,25 +13,12 @@ const SHIPPED = "carry-out-a-part";
 type Fixture = { env: HermeticEnv; daemon: DaemonProcess; conversation: string };
 type SkillView = { name: string; path: string; enabled: boolean };
 
-const envs: HermeticEnv[] = [];
-const daemons: DaemonProcess[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
 async function readyDaemon(): Promise<Fixture> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const folder = join(env.dataDir, "skills", CODE_REVIEW);
     await mkdir(folder, { recursive: true });
     await writeFile(join(folder, "SKILL.md"), `---\nname: ${CODE_REVIEW}\ndescription: Review code.\n---\nBody.\n`);
     const daemon = startDaemon({ hermetic: env, turnEndRule: false });
-    daemons.push(daemon);
     await daemon.ready;
     const listed = (await daemon.invoke("conversations.list", {})) as { id: string; isFrontDesk: boolean }[];
     const desk = listed.find((listing) => listing.isFrontDesk);

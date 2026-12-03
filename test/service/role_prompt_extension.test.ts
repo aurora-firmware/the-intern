@@ -1,35 +1,26 @@
 import assert from "node:assert/strict";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
-import { type FauxProviderRegistration, type FauxResponseFactory, fauxAssistantMessage } from "@earendil-works/pi-ai";
+import { describe, it } from "node:test";
+import { type FauxResponseFactory, fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { getApiProvider, registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { createModels, createProvider } from "@earendil-works/pi-ai/models";
 import { createLogger, type LogFields } from "../../src/daemon/logger.ts";
 import { submitInput, waitForSubmission } from "../../src/host/conversation_control.ts";
-import { type HarnessHost, openHarnessHost } from "../../src/host/harness_host.ts";
+import { openHarnessHost } from "../../src/host/harness_host.ts";
 import { changeSeat, createSeatedConversation, type JobLinks, type SeatActor } from "../../src/host/seating.ts";
 import { createRolePromptExtension, ROLE_PROMPT_EXTENSION_NAME } from "../../src/prompt/role_prompt_extension.ts";
 import type { Seat } from "../../src/roles/role_model.ts";
 import { commonPromptPath, roleInstructionPath } from "../../src/skills/internal_folder.ts";
 import { createDiagnosticLog, type DiagnosticLog } from "../../src/skills/skill_discovery.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { deferCleanup } from "../support/cleanup.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
 
 const WAIT_MS = scaled(10_000);
 const COMMON = "COMMON-TEXT";
 const job: JobLinks = { jobId: "job-1", isLead: true, origin: { kind: "request", wayIn: "cli" }, depth: 0 };
 const actor: SeatActor = { kind: "team_member", wayIn: "cli" };
-
-const fakes: FauxProviderRegistration[] = [];
-const envs: HermeticEnv[] = [];
-const hosts: HarnessHost[] = [];
-
-afterEach(async () => {
-    for (const host of hosts.splice(0)) await host.close();
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const env of envs.splice(0)) await env.dispose();
-});
 
 // The fake model's transcript drops system messages. pi-durable sends the sections of the first system message whole
 // and later ones as replacements by name, with null removing a section; the prompt in effect is the fold of them.
@@ -66,7 +57,6 @@ async function writeWorkspace(root: string, name: string): Promise<string> {
 
 async function createFixture() {
     const env = await createHermeticEnv();
-    envs.push(env);
     const dataDir = join(env.root, "data");
     await mkdir(join(dataDir, "instructions", "roles"), { recursive: true });
     await writeFile(commonPromptPath(dataDir), COMMON);
@@ -78,7 +68,7 @@ async function createFixture() {
         return fauxAssistantMessage("ok");
     };
     fake.setResponses([answer]);
-    fakes.push(fake);
+    deferCleanup(() => fake.unregister());
     const implementation = getApiProvider(fake.api);
     assert.ok(implementation);
     const models = createModels();
@@ -119,7 +109,7 @@ async function createFixture() {
         defaultCwd: process.cwd(),
         logger,
     });
-    hosts.push(host);
+    deferCleanup(() => host.close());
     const model = `${fake.getModel().provider}/${fake.getModel().id}`;
     const seatFor = async (role: string, overrides: Partial<Seat> = {}): Promise<Seat> => {
         await writeFile(roleInstructionPath(dataDir, role), `Instructions of ${role}.`);

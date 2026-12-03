@@ -5,9 +5,9 @@
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import type { AgentsComponent } from "../../src/agents/agents_component.ts";
-import { runDaemon, type ServiceContext } from "../../src/daemon/daemon.ts";
+import type { ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import type { JobsComponent } from "../../src/jobs/jobs_component.ts";
 import { type MessageRef, openImap } from "../../src/mail/imap_client.ts";
@@ -15,6 +15,7 @@ import { createMailComponent } from "../../src/mail/mail_component.ts";
 import { composeMessage } from "../../src/mail/mime.ts";
 import { type FakeMailServer, startFakeMailServer } from "../support/fake_mail_server.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { type MailRig, startMailRig } from "../support/mail_rig.ts";
 import { createTestClock, type TestClock } from "../support/schedule_rig.ts";
 import { scaled } from "../support/time_scale.ts";
@@ -38,12 +39,6 @@ type Job = { id: string; leadConversation?: string; number: string; status: stri
 
 const scenario = (name: string, run: () => Promise<void>) => it(name, { timeout: TEST_TIMEOUT_MS }, run);
 
-const cleanups: (() => Promise<unknown>)[] = [];
-
-afterEach(async () => {
-    for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
-});
-
 async function until<T>(what: string, attempt: () => Promise<T | undefined> | T | undefined): Promise<T> {
     const deadline = Date.now() + WAIT_MS;
     for (;;) {
@@ -63,7 +58,6 @@ const jobsOf = async (rig: MailRig) =>
 async function startWatching(existing: (server: FakeMailServer) => void = () => undefined): Promise<MailRig> {
     const account = { name: "work", address: ADDRESS, password: PASSWORD, isKnownToServer: false };
     const rig = await startMailRig({ accounts: [account] });
-    cleanups.push(() => rig.stop());
     await rig.waitForStatus("work", "failing");
     rig.server.addAccount({ address: ADDRESS, login: ADDRESS, password: PASSWORD });
     existing(rig.server);
@@ -98,8 +92,6 @@ const accountToml = (server: FakeMailServer, address = ADDRESS) =>
 async function setUp() {
     const env = await createHermeticEnv();
     const server = await startFakeMailServer();
-    cleanups.push(() => env.dispose());
-    cleanups.push(() => server.stop());
     server.addAccount({ address: ADDRESS, login: ADDRESS, password: PASSWORD });
     await writeFile(join(env.configDir, "config.toml"), accountToml(server));
     return { env, server, clock: createTestClock(new Date(AFTER_RETRY_PAUSE)) };
@@ -125,7 +117,7 @@ async function runMail(env: HermeticEnv, clock: TestClock, points: string[] = []
     mail.accountStatus.onChange((view) => statuses.push(view.status));
     const contexts: ServiceContext[] = [];
     const { configDir, stateDir, dataDir, runtimeDir } = env;
-    const daemon = runDaemon({
+    const daemon = runTestDaemon({
         flags: { configDir, stateDir, dataDir, runtimeDir },
         env: env.env,
         homeDir: env.root,
@@ -135,7 +127,6 @@ async function runMail(env: HermeticEnv, clock: TestClock, points: string[] = []
         operations: mail.operations,
         accountStatus: mail.accountStatus,
     });
-    cleanups.push(() => daemon.stop());
     await until("intake to watch the inbox", () => (log.join("").includes("mail intake watching") ? true : undefined));
     return { mail, statuses, daemon, ctx: contexts[0] as ServiceContext };
 }

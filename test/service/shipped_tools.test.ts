@@ -1,19 +1,14 @@
 import assert from "node:assert/strict";
 import { mkdir, realpath, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
-import {
-    type FauxProviderRegistration,
-    type FauxResponseFactory,
-    fauxAssistantMessage,
-    fauxToolCall,
-} from "@earendil-works/pi-ai";
+import { describe, it } from "node:test";
+import { type FauxResponseFactory, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { getApiProvider, registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { createModels, createProvider } from "@earendil-works/pi-ai/models";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { submitInput, waitForSubmission } from "../../src/host/conversation_control.ts";
-import { type HarnessHost, openHarnessHost } from "../../src/host/harness_host.ts";
+import { openHarnessHost } from "../../src/host/harness_host.ts";
 import { createSeatedConversation, type JobLinks, type SeatActor } from "../../src/host/seating.ts";
 import { JOB_TOOL_NAMES } from "../../src/jobs/job_model.ts";
 import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
@@ -24,7 +19,8 @@ import {
     SKILL_TOOL_NAME,
 } from "../../src/roles/role_model.ts";
 import { createShippedToolsExtension, SHIPPED_TOOLS_EXTENSION_NAME } from "../../src/tools/shipped_tools_extension.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { deferCleanup } from "../support/cleanup.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
 
 const quietLogger = createLogger({ stream: { write: () => true } });
@@ -34,16 +30,6 @@ const actor: SeatActor = { kind: "team_member", wayIn: "cli" };
 
 type Step = { toolCall: { name: string; arguments: Record<string, unknown> } } | { text: string };
 type ModelContext = Parameters<FauxResponseFactory>[0];
-
-const fakes: FauxProviderRegistration[] = [];
-const envs: HermeticEnv[] = [];
-const hosts: HarnessHost[] = [];
-
-afterEach(async () => {
-    for (const host of hosts.splice(0)) await host.close();
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const env of envs.splice(0)) await env.dispose();
-});
 
 // pi-durable sends the tools as changes on system messages; the tools in effect are the fold of them.
 function toolNamesOf(context: ModelContext): string[] {
@@ -74,7 +60,6 @@ function toolResultsOf(context: ModelContext): ToolResultSeen[] {
 // The fake model plays the steps in order, one per request, and records what each request offered and carried.
 async function createFixture(steps: Step[]) {
     const env = await createHermeticEnv();
-    envs.push(env);
     const offered: string[][] = [];
     const results: ToolResultSeen[][] = [];
     const fake = registerFauxProvider();
@@ -89,7 +74,7 @@ async function createFixture(steps: Step[]) {
         });
     };
     fake.setResponses([respond]);
-    fakes.push(fake);
+    deferCleanup(() => fake.unregister());
     const implementation = getApiProvider(fake.api);
     assert.ok(implementation);
     const models = createModels();
@@ -118,7 +103,7 @@ async function createFixture(steps: Step[]) {
         defaultCwd: process.cwd(),
         logger: createLogger({ stream: { write: () => true } }),
     });
-    hosts.push(host);
+    deferCleanup(() => host.close());
     const workspace = join(env.root, "workspace");
     await mkdir(workspace);
     const seat = (tools: string[]) => ({

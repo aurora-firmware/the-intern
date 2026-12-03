@@ -8,25 +8,21 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
-import {
-    type FauxProviderRegistration,
-    fauxAssistantMessage,
-    fauxToolCall,
-    type JsonObject,
-    type Message,
-} from "@earendil-works/pi-ai";
+import { describe, it } from "node:test";
+import { fauxAssistantMessage, fauxToolCall, type JsonObject, type Message } from "@earendil-works/pi-ai";
 import { getApiProvider, registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
-import { type DaemonComponent, type RunningDaemon, runDaemon, type ServiceContext } from "../../src/daemon/daemon.ts";
+import type { DaemonComponent, ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { NOTICE_KIND } from "../../src/host/model_wait.ts";
 import { readConversationMeta } from "../../src/host/seating.ts";
 import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
 import type { Caller } from "../../src/service/operations.ts";
+import { deferCleanup } from "../support/cleanup.ts";
 import { SHORT_READ_PERIOD_MS } from "../support/daemon_process.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
+import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
 
 const WAIT_MS = scaled(30_000);
@@ -36,16 +32,6 @@ const NOTE = "KEEP-THE-PLAN";
 const FIRST_INPUT = "first input";
 const quietLogger = createLogger({ stream: { write: () => true } });
 const caller: Caller = { actor: { kind: "team_member", wayIn: "command line" } };
-
-const envs: HermeticEnv[] = [];
-const daemons: RunningDaemon[] = [];
-const fakes: FauxProviderRegistration[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) await daemon.stop();
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const env of envs.splice(0)) await env.dispose();
-});
 
 type Request = { messages: readonly Message[] };
 
@@ -90,9 +76,8 @@ async function waitFor(condition: () => Promise<boolean> | boolean, what: string
 // request makes `leadCall` when there is one, and every other request is answered with text.
 async function start(options: { leadCall?: { name: string; args: JsonObject }; workerThreadCount?: number }) {
     const env = await createHermeticEnv();
-    envs.push(env);
     const fake = registerFauxProvider({ models: [{ id: "model-one", reasoning: true }] });
-    fakes.push(fake);
+    deferCleanup(() => fake.unregister());
     const requests: Request[] = [];
     const answer = async (context: { messages: Message[] }) => {
         fake.appendResponses([answer]);
@@ -119,7 +104,7 @@ async function start(options: { leadCall?: { name: string; args: JsonObject }; w
             captured = ctx;
         },
     };
-    const daemon = runDaemon({
+    const daemon = runTestDaemon({
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,
@@ -143,7 +128,6 @@ async function start(options: { leadCall?: { name: string; args: JsonObject }; w
             return runtime.models;
         },
     });
-    daemons.push(daemon);
     await waitFor(() => daemon.phase() === "ready", "the daemon to become ready");
     const ctx = captured as ServiceContext;
     const invoke = (name: string, args: Record<string, unknown>) => daemon.catalogue.invoke(name, args, caller);

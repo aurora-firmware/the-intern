@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir, readdir, writeFile } from "node:fs/promises";
 import { type IncomingMessage, request } from "node:http";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { type DaemonProcess, type StartDaemonOptions, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
@@ -17,20 +17,8 @@ const LOOPBACK = "127.0.0.1";
 const FAKE_PROVIDER = "faux";
 const FAKE_MODEL = "faux-1";
 
-const envs: HermeticEnv[] = [];
-const daemons: DaemonProcess[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
 async function newEnv(): Promise<HermeticEnv> {
     const env = await createHermeticEnv();
-    envs.push(env);
     await writeFile(
         join(env.piAgentDir, "settings.json"),
         JSON.stringify({ defaultProvider: FAKE_PROVIDER, defaultModel: FAKE_MODEL }),
@@ -40,7 +28,6 @@ async function newEnv(): Promise<HermeticEnv> {
 
 async function start(env: HermeticEnv, options: Omit<StartDaemonOptions, "hermetic">): Promise<DaemonProcess> {
     const daemon = startDaemon({ hermetic: env, ...options });
-    daemons.push(daemon);
     await daemon.ready;
     return daemon;
 }

@@ -2,9 +2,10 @@ import assert from "node:assert/strict";
 import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { DEFAULT_SHIPPED_ROOT } from "../../src/skills/internal_folder.ts";
+import { deferCleanup } from "../support/cleanup.ts";
 import type { HermeticEnv } from "../support/hermetic_env.ts";
 import { type SkillsRig, startSkillsRig } from "../support/skills_rig.ts";
 
@@ -29,17 +30,8 @@ type Listing = {
     seat?: { role: string; workspace: string };
 };
 
-const rigs: SkillsRig[] = [];
-const shippedRoots: string[] = [];
-
-afterEach(async () => {
-    for (const root of shippedRoots.splice(0)) rmSync(root, { recursive: true, force: true });
-    for (const rig of rigs.splice(0)) await rig.stop();
-});
-
 async function start(options: Parameters<typeof startSkillsRig>[0] = {}): Promise<SkillsRig> {
     const rig = await startSkillsRig(options);
-    rigs.push(rig);
     return rig;
 }
 
@@ -314,7 +306,7 @@ describe("skills.paths", () => {
 /** A copy of the installed shipped text that also holds the two shipped skills `bob` enables by default. */
 function shippedRootWithSkills(): string {
     const root = mkdtempSync(join(tmpdir(), "intern-shipped-"));
-    shippedRoots.push(root);
+    deferCleanup(() => rmSync(root, { recursive: true, force: true }));
     cpSync(DEFAULT_SHIPPED_ROOT, root, { recursive: true });
     for (const name of ["about-the-intern", "bob-command-line"]) {
         mkdirSync(join(root, "skills", name), { recursive: true });

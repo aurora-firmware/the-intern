@@ -3,12 +3,12 @@ import assert from "node:assert/strict";
 import { chmod, mkdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import { join } from "node:path";
-import { afterEach, describe, it, type TestContext } from "node:test";
+import { describe, it, type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { getApiProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
-import { runDaemon, type ServiceContext } from "../../src/daemon/daemon.ts";
+import type { ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { NOTICE_KIND } from "../../src/host/model_wait.ts";
 import { blockJob } from "../../src/jobs/job_actions.ts";
@@ -24,23 +24,19 @@ import { roleInstructionPath } from "../../src/skills/internal_folder.ts";
 import { SHORT_READ_PERIOD_MS, startDaemon } from "../support/daemon_process.ts";
 import { createFakeModel, type FakeModelOptions, type FakeTranscript } from "../support/fake_model.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
+import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { waitForJobStatus } from "../support/job_status.ts";
 import { createTestClock, type ScheduleRig, startScheduleRig } from "../support/schedule_rig.ts";
 import { scaled } from "../support/time_scale.ts";
 
 type ReplyFn = Parameters<typeof createFakeModel>[0];
 
-const rigs: ScheduleRig[] = [];
 const TEST_TIMEOUT_MS = scaled(60_000);
 const WAIT_TIMEOUT_MS = scaled(20_000);
 const POLL_INTERVAL_MS = 10;
 const FAKE_MODEL = "faux/faux-1";
 const MINUTE_MS = 60_000;
 const at = (hour: number, minute = 0): Date => new Date(2026, 10, 8, hour, minute, 0);
-
-afterEach(async () => {
-    for (const rig of rigs.splice(0)) await rig.dispose();
-});
 
 /** A real daemon with a held fake model, exposing the store for history and fault injection. */
 async function fireRig(t: TestContext, extra = "", model: FakeModelOptions & { reply?: ReplyFn } = {}) {
@@ -66,7 +62,7 @@ async function fireRig(t: TestContext, extra = "", model: FakeModelOptions & { r
     const clock = createTestClock(at(1));
     const schedules = await createSchedulesComponent({ agents, jobs, logger, clock });
     let captured: ServiceContext | undefined;
-    const daemon = runDaemon({
+    const daemon = runTestDaemon({
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,
@@ -336,7 +332,6 @@ const entryToml = (name: string, cron: string, extra = ""): string =>
 
 async function rigWith(configToml: string | ((env: ScheduleRig["env"]) => string)): Promise<ScheduleRig> {
     const rig = await startScheduleRig({ configToml });
-    rigs.push(rig);
     return rig;
 }
 
@@ -879,7 +874,6 @@ const MODELS_JSON = {
  */
 async function noDefaultRig(configToml: string): Promise<ScheduleRig> {
     const rig = await startScheduleRig({ configToml, timings: { piAgentReadPeriodMs: SHORT_READ_PERIOD_MS } });
-    rigs.push(rig);
     await writeFile(join(rig.env.piAgentDir, "models.json"), JSON.stringify(MODELS_JSON));
     await writeFile(join(rig.env.piAgentDir, "settings.json"), "{}");
     await rig.restart();

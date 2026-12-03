@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { chmod, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
-import { type FauxProviderRegistration, fauxAssistantMessage } from "@earendil-works/pi-ai";
+import { describe, it } from "node:test";
+import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { getApiProvider, registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
-import { type DaemonComponent, type RunningDaemon, runDaemon, type ServiceContext } from "../../src/daemon/daemon.ts";
+import type { DaemonComponent, ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { hasQueuedInput } from "../../src/host/conversation_control.ts";
 import { createSeatedConversation, readConversationMeta, SEAT_RECORD_KIND } from "../../src/host/seating.ts";
@@ -19,7 +19,9 @@ import {
     startLeadConversation,
 } from "../../src/service/job_operations.ts";
 import { type Caller, ServiceError } from "../../src/service/operations.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { deferCleanup } from "../support/cleanup.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
+import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
 
 const WAIT_MS = scaled(20_000);
@@ -29,16 +31,6 @@ const caller: Caller = { actor: { kind: "team_member", wayIn: "cli" } };
 const cliCaller: Caller = { actor: { kind: "team_member", wayIn: "command line" } };
 const scheduleOrigin = { kind: "schedule", entry: "nightly", fireTime: "2026-10-31T02:00:00Z" } as const;
 const requestOrigin = { kind: "request", wayIn: "cli" } as const;
-
-const envs: HermeticEnv[] = [];
-const daemons: RunningDaemon[] = [];
-const fakes: FauxProviderRegistration[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) await daemon.stop();
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const env of envs.splice(0)) await env.dispose();
-});
 
 type JobResult = {
     id: string;
@@ -70,7 +62,6 @@ type Started = {
 
 async function start(afterWrite?: (started: Started) => AfterWrite): Promise<Started> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const fake = registerFauxProvider({
         models: [
             { id: "model-one", reasoning: true },
@@ -82,7 +73,7 @@ async function start(afterWrite?: (started: Started) => AfterWrite): Promise<Sta
         return fauxAssistantMessage("done");
     };
     fake.setResponses([answer]);
-    fakes.push(fake);
+    deferCleanup(() => fake.unregister());
     const provider = fake.getModel().provider;
     await writeFile(
         join(env.piAgentDir, "settings.json"),
@@ -103,7 +94,7 @@ async function start(afterWrite?: (started: Started) => AfterWrite): Promise<Sta
             captured = ctx;
         },
     };
-    const daemon = runDaemon({
+    const daemon = runTestDaemon({
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,
@@ -125,7 +116,6 @@ async function start(afterWrite?: (started: Started) => AfterWrite): Promise<Sta
             return runtime.models;
         },
     });
-    daemons.push(daemon);
     const deadline = Date.now() + WAIT_MS;
     while (daemon.phase() !== "ready") {
         if (Date.now() > deadline) throw new Error("the daemon did not become ready");

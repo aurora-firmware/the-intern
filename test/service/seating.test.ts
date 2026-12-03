@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
     type FauxProviderRegistration,
@@ -32,7 +32,8 @@ import {
 } from "../../src/host/seating.ts";
 import type { Seat } from "../../src/roles/role_model.ts";
 import { summarizeSeat } from "../../src/service/conversation_entries.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { deferCleanup } from "../support/cleanup.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
 import { withoutTime } from "../support/without_time.ts";
 
@@ -41,15 +42,6 @@ type ModelId = "model-one" | "model-two";
 
 const WAIT_MS = scaled(10_000);
 const context = BACKGROUND_CONTEXT;
-const fakes: FakeModel[] = [];
-const envs: HermeticEnv[] = [];
-const hosts: HarnessHost[] = [];
-
-afterEach(async () => {
-    for (const host of hosts.splice(0)) await host.close();
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const env of envs.splice(0)) await env.dispose();
-});
 
 function modelsFor(fake: FakeModel): Models {
     const implementation = getApiProvider(fake.api);
@@ -91,10 +83,9 @@ type Fixture = {
 
 async function createFixture(firstDelayMs = 0): Promise<Fixture> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const firstRequest = Promise.withResolvers<void>();
     const fake = registerTwoModels(firstDelayMs, firstRequest.resolve);
-    fakes.push(fake);
+    deferCleanup(() => fake.unregister());
     const open = async (): Promise<HarnessHost> => {
         const host = await openHarnessHost({
             databaseFile: join(env.root, "state.sqlite"),
@@ -104,7 +95,7 @@ async function createFixture(firstDelayMs = 0): Promise<Fixture> {
             defaultCwd: process.cwd(),
             logger: createLogger({ stream: { write: () => true } }),
         });
-        hosts.push(host);
+        deferCleanup(() => host.close());
         return host;
     };
     const seatOn = (id: ModelId, overrides: Partial<Seat> = {}): Seat => ({

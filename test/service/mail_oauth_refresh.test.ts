@@ -6,8 +6,8 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
-import { type FakeMailServer, startFakeMailServer } from "../support/fake_mail_server.ts";
+import { describe, it } from "node:test";
+import { startFakeMailServer } from "../support/fake_mail_server.ts";
 import { type MailRig, startMailRig } from "../support/mail_rig.ts";
 import { scaled } from "../support/time_scale.ts";
 
@@ -33,17 +33,8 @@ type AccountView = { name: string; status: string; lastError?: { message: string
 type Secret = { accessToken?: string; refreshToken?: string };
 type Job = { request: { text: string } };
 
-const rigs: MailRig[] = [];
-const servers: FakeMailServer[] = [];
-
-afterEach(async () => {
-    for (const rig of rigs.splice(0)) await rig.stop();
-    for (const server of servers.splice(0)) await server.stop();
-});
-
 async function start(): Promise<MailRig> {
     const rig = await startMailRig({ accounts: [], clockStart: new Date(CLOCK_START) });
-    rigs.push(rig);
     rig.server.addAccount({ address: OWNED_ADDRESS, login: OWNED_ADDRESS, password: PASSWORD });
     return rig;
 }
@@ -176,7 +167,6 @@ describe("a revoked sign-in (S-009 AC-004.3, REQ-005)", () => {
         const clock = await signIn(rig, "work");
         await intakeWatching(rig, "work");
         const otherServer = await startFakeMailServer();
-        servers.push(otherServer);
         otherServer.addAccount({ address: OTHER_ADDRESS, login: OTHER_ADDRESS, password: PASSWORD });
         await rig.process().invoke("mail.accounts.create", {
             name: "other",

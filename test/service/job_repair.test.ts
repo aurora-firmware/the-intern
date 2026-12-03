@@ -3,12 +3,12 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { type FauxProviderRegistration, fauxAssistantMessage, type Message } from "@earendil-works/pi-ai";
+import { fauxAssistantMessage, type Message } from "@earendil-works/pi-ai";
 import { getApiProvider, registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { defineExtension, defineTask, InboxDoc } from "@earendil-works/pi-durable";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
-import { type DaemonComponent, type RunningDaemon, runDaemon, type ServiceContext } from "../../src/daemon/daemon.ts";
+import type { DaemonComponent, RunningDaemon, ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { hasQueuedInput, hasSubmissionWithRequestId } from "../../src/host/conversation_control.ts";
 import { internalHarness } from "../../src/host/harness_host.ts";
@@ -22,7 +22,9 @@ import { createJobsComponent, type WritePoint } from "../../src/jobs/jobs_compon
 import { REMINDER_TEXT } from "../../src/jobs/turn_end_rule.ts";
 import { DEFAULT_LEAD_ROLE } from "../../src/roles/shipped_roles.ts";
 import type { Caller } from "../../src/service/operations.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { deferCleanup } from "../support/cleanup.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
+import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
 
 const WAIT_MS = scaled(20_000);
@@ -36,16 +38,10 @@ const webCaller: Caller = { actor: { kind: "team_member", wayIn: "web interface"
 const daemonAuthor = { kind: "daemon" } as const;
 const teamMember: JobAuthor = { kind: "team_member", wayIn: "web interface" };
 
-const envs: HermeticEnv[] = [];
-const daemons: RunningDaemon[] = [];
-const fakes: FauxProviderRegistration[] = [];
 const gates: (() => void)[] = [];
 
 afterEach(async () => {
     for (const release of gates.splice(0)) release();
-    for (const daemon of daemons.splice(0)) await daemon.stop();
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const env of envs.splice(0)) await env.dispose();
 });
 
 type Booted = {
@@ -104,9 +100,8 @@ const BACKGROUND_COMPACTION_RESERVE = 128000 - 32768 - 100;
 
 async function createRig(options: { isCompactingAtSecondTurn?: boolean } = {}): Promise<Rig> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const fake = registerFauxProvider({ models: [{ id: "model-one", reasoning: true }] });
-    fakes.push(fake);
+    deferCleanup(() => fake.unregister());
     const modelInputs: string[][] = [];
     let gate: Promise<void> | undefined;
     let summaryRequests = 0;
@@ -171,7 +166,7 @@ async function createRig(options: { isCompactingAtSecondTurn?: boolean } = {}): 
                     captured = ctx;
                 },
             };
-            const daemon = runDaemon({
+            const daemon = runTestDaemon({
                 flags: {
                     configDir: env.configDir,
                     stateDir: env.stateDir,
@@ -207,7 +202,6 @@ async function createRig(options: { isCompactingAtSecondTurn?: boolean } = {}): 
                     return runtime.models;
                 },
             });
-            daemons.push(daemon);
             if (bootOptions.isReadyAwaited === false) {
                 // The caller waits for the phase it wants.
             } else if (bootOptions.isStartupExpectedToFail) {

@@ -1,22 +1,12 @@
 import assert from "node:assert/strict";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { hasSubmissionWithRequestId } from "../../src/host/conversation_control.ts";
 import { readConversationMeta } from "../../src/host/seating.ts";
 import { reminderRequestId } from "../../src/jobs/job_model.ts";
 import type { InvocationTree } from "../../src/service/conversation_read_operations.ts";
-import {
-    DAEMON,
-    deferred,
-    disposeAll,
-    invokeAndWait,
-    setDefinitionOfDone,
-    start,
-    waitFor,
-} from "../support/turn_end_fixture.ts";
+import { DAEMON, deferred, invokeAndWait, setDefinitionOfDone, start, waitFor } from "../support/turn_end_fixture.ts";
 
 const STOPPED_REASON = "stopped by a team member";
-
-afterEach(disposeAll);
 
 type Started = Awaited<ReturnType<typeof start>>;
 

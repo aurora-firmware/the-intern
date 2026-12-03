@@ -6,13 +6,12 @@ import assert from "node:assert/strict";
 import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { type IncomingHttpHeaders, type OutgoingHttpHeaders, request } from "node:http";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { getApiProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { SqliteStorage } from "@earendil-works/pi-durable/storage/sqlite";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
-import { STOP_BOUND_MS } from "../../src/daemon/constants.ts";
-import { type DaemonComponent, type RunningDaemon, runDaemon, type ServiceContext } from "../../src/daemon/daemon.ts";
+import type { DaemonComponent, RunningDaemon, ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import type { Storage } from "../../src/host/harness_host.ts";
 import { blockJob, startJob } from "../../src/jobs/job_actions.ts";
@@ -26,6 +25,7 @@ import { createSchedulesComponent } from "../../src/schedules/schedules_componen
 import { type Caller, ServiceError, type ServiceErrorCode } from "../../src/service/operations.ts";
 import { createFakeModel, type FakeTranscript } from "../support/fake_model.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { createTestOperations, type StorageSwitch } from "../support/test_operations.ts";
 import { scaled } from "../support/time_scale.ts";
 
@@ -88,16 +88,6 @@ type CreatedJob = { id: string; number: string; leadConversation: string };
 const AUTHOR: JobAuthor = { kind: "team_member", wayIn: "command line" };
 const BLOCKED_REASON = "which build is failing?";
 const DONE_WHEN = "the build is green";
-
-const envs: HermeticEnv[] = [];
-const daemons: RunningDaemon[] = [];
-const fakes: { unregister(): void }[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) await Promise.race([daemon.stop(), sleep(STOP_BOUND_MS)]);
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const env of envs.splice(0)) await env.dispose();
-});
 
 function sleep(ms: number): Promise<void> {
     return new Promise((resolve) => setTimeout(resolve, ms));
@@ -182,11 +172,9 @@ type FixtureOptions = { lastComponents?: readonly DaemonComponent[] };
 
 async function startFixture(options: FixtureOptions = {}): Promise<Fixture> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const fake = createFakeModel(() => "ok", {
         delayMs: (transcript) => (isHeld(lastUserText(transcript)) ? HOLD_DELAY_MS : 0),
     });
-    fakes.push(fake);
     const provider = fake.getModel().provider;
     const modelId = `${provider}/${fake.getModel().id}`;
     await writeFile(
@@ -209,7 +197,7 @@ async function startFixture(options: FixtureOptions = {}): Promise<Fixture> {
         },
     };
     const network = createNetworkListenerComponent({ freePort: true });
-    const daemon = runDaemon({
+    const daemon = runTestDaemon({
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,
@@ -245,7 +233,6 @@ async function startFixture(options: FixtureOptions = {}): Promise<Fixture> {
         },
         openStorage: async (database) => failingOnDemand(await SqliteStorage.open(database), storageSwitch),
     });
-    daemons.push(daemon);
     await until(() => daemon.phase() === "ready", "the daemon to be ready");
     assert.ok(captured, "the probe component has started");
     const ctx = captured;

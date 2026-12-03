@@ -4,15 +4,13 @@
  * the park (S-001 AC-026.1).
  */
 import assert from "node:assert/strict";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { deskSteeringTools } from "../../src/desk/desk_steering_tools.ts";
 import { readConversationMeta } from "../../src/host/seating.ts";
-import { call, disposeAll, invokeAndWait, setDefinitionOfDone, start, waitFor } from "../support/turn_end_fixture.ts";
+import { call, invokeAndWait, setDefinitionOfDone, start, waitFor } from "../support/turn_end_fixture.ts";
 
 const REASON = "which build is failing?";
 const ANSWER = "the nightly build on ci-2";
-
-afterEach(disposeAll);
 
 type Started = Awaited<ReturnType<typeof start>>;
 

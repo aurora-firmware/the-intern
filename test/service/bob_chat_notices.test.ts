@@ -7,18 +7,18 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { getApiProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
-import { type RunningDaemon, runDaemon } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { createDeskComponent } from "../../src/desk/desk_component.ts";
 import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
 import { createLocalSocketComponent } from "../../src/listeners/local_socket.ts";
 import type { Caller } from "../../src/service/operations.ts";
 import { createFakeModel, type FakeReply, type FakeTranscript } from "../support/fake_model.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
+import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { hasScript, type PtySession, runInPty } from "../support/pty.ts";
 import { scaled } from "../support/time_scale.ts";
 
@@ -34,21 +34,6 @@ const WAITING_PREFIX = "wait ";
 const COMMAND_LINE: Caller = { actor: { kind: "team_member", wayIn: "command line" } };
 
 type JobView = { id: string; number: string; status: string };
-
-const envs: HermeticEnv[] = [];
-const daemons: RunningDaemon[] = [];
-const fakes: { unregister(): void }[] = [];
-const sessions: PtySession[] = [];
-
-afterEach(async () => {
-    for (const session of sessions.splice(0)) {
-        session.kill();
-        await session.exited;
-    }
-    for (const daemon of daemons.splice(0)) await daemon.stop();
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const env of envs.splice(0)) await env.dispose();
-});
 
 async function waitFor(what: string, isDone: () => Promise<boolean> | boolean): Promise<void> {
     const deadline = Date.now() + WAIT_MS;
@@ -92,11 +77,9 @@ function script(filePath: string): (transcript: FakeTranscript) => FakeReply {
 
 async function startDaemon() {
     const env = await createHermeticEnv();
-    envs.push(env);
     const filePath = join(env.root, "report.txt");
     await writeFile(filePath, FILE_CONTENT);
     const fake = createFakeModel(script(filePath));
-    fakes.push(fake);
     const provider = fake.getModel().provider;
     await writeFile(
         join(env.piAgentDir, "settings.json"),
@@ -106,7 +89,7 @@ async function startDaemon() {
     const agents = await createAgentsComponent({ logger });
     const jobs = await createJobsComponent({ agents, logger, turnEndRule: false });
     const desk = await createDeskComponent({ agents, jobs, logger });
-    const daemon = runDaemon({
+    const daemon = runTestDaemon({
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,
@@ -128,7 +111,6 @@ async function startDaemon() {
             return runtime.models;
         },
     });
-    daemons.push(daemon);
     await waitFor("the daemon to become ready", () => daemon.phase() === "ready");
     const invoke = (name: string, input: unknown, caller: Caller = COMMAND_LINE) =>
         daemon.catalogue.invoke(name, input, caller);
@@ -147,7 +129,6 @@ async function createDeskJob(started: Started, text: string): Promise<JobView> {
 
 function chat(started: Started): PtySession {
     const session = runInPty(["chat"], { runtimeDir: started.env.runtimeDir });
-    sessions.push(session);
     return session;
 }
 

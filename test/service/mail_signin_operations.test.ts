@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import type { ServiceContext } from "../../src/daemon/daemon.ts";
 import { mailOperations } from "../../src/service/mail_operations.ts";
 import { type MailRig, startMailRig } from "../support/mail_rig.ts";
@@ -23,15 +23,8 @@ const DEVICE_POLL_STEP_MS = 10_000;
 type TestResult = { imap: { ok: boolean; message?: string }; smtp?: { ok: boolean; message?: string } };
 type SignInStart = { kind: string; code?: string; address: string; port?: number };
 
-const rigs: MailRig[] = [];
-
-afterEach(async () => {
-    for (const rig of rigs.splice(0)) await rig.stop();
-});
-
 async function start(options: Parameters<typeof startMailRig>[0]): Promise<MailRig> {
     const rig = await startMailRig(options);
-    rigs.push(rig);
     return rig;
 }
 

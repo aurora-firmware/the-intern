@@ -7,12 +7,12 @@ import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
-import { type FauxProviderRegistration, fauxAssistantMessage } from "@earendil-works/pi-ai";
+import { describe, it } from "node:test";
+import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { getApiProvider, registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
-import { type DaemonComponent, type RunningDaemon, runDaemon, type ServiceContext } from "../../src/daemon/daemon.ts";
+import type { DaemonComponent, ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import type { JobAuthor } from "../../src/jobs/job_model.ts";
 import type { Job } from "../../src/jobs/job_store.ts";
@@ -21,8 +21,10 @@ import type { MailAccount, MailNotice } from "../../src/mail/mail_model.ts";
 import type { OutboxRow, OutboxState } from "../../src/mail/mail_store.ts";
 import { parseMessage } from "../../src/mail/mime.ts";
 import { createMailPolicy, createOutbox, type Outbox } from "../../src/mail/outbox.ts";
+import { deferCleanup } from "../support/cleanup.ts";
 import { type FakeMailServer, startFakeMailServer } from "../support/fake_mail_server.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
+import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
 
 const TEST_TIMEOUT_MS = scaled(60_000);
@@ -53,20 +55,6 @@ const account = (extra: Partial<MailAccount> = {}): MailAccount => ({
     checkIntervalSeconds: 60,
     allow: [],
     ...extra,
-});
-
-const envs: HermeticEnv[] = [];
-const daemons: RunningDaemon[] = [];
-const fakes: FauxProviderRegistration[] = [];
-const servers: FakeMailServer[] = [];
-const outboxes: Outbox[] = [];
-
-afterEach(async () => {
-    for (const outbox of outboxes.splice(0)) await outbox.stopAll();
-    for (const running of daemons.splice(0)) await running.stop();
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const server of servers.splice(0)) await server.stop();
-    for (const env of envs.splice(0)) await env.dispose();
 });
 
 async function untilTrue(description: string, isWanted: () => boolean | Promise<boolean>): Promise<void> {
@@ -104,17 +92,15 @@ type World = {
 
 async function start(): Promise<World> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const fake = registerFauxProvider({ models: [{ id: "model-one", reasoning: true }] });
     fake.setResponses([async () => fauxAssistantMessage("done")]);
-    fakes.push(fake);
+    deferCleanup(() => fake.unregister());
     const provider = fake.getModel().provider;
     await writeFile(
         join(env.piAgentDir, "settings.json"),
         JSON.stringify({ defaultProvider: provider, defaultModel: "model-one" }),
     );
     const server = await startFakeMailServer();
-    servers.push(server);
     server.addAccount({ address: ADDRESS, login: ADDRESS, password: PASSWORD });
     const agents = await createAgentsComponent({ logger: quietLogger });
     const jobs = await createJobsComponent({ agents, logger: quietLogger, turnEndRule: false });
@@ -125,7 +111,7 @@ async function start(): Promise<World> {
             captured = ctx;
         },
     };
-    const running = runDaemon({
+    const running = runTestDaemon({
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,
@@ -147,7 +133,6 @@ async function start(): Promise<World> {
             return runtime.models;
         },
     });
-    daemons.push(running);
     await untilTrue("the daemon to become ready", () => running.phase() === "ready");
     const ctx = captured as ServiceContext;
     const accounts = [
@@ -168,7 +153,7 @@ async function start(): Promise<World> {
         },
         logger: quietLogger,
     });
-    outboxes.push(outbox);
+    deferCleanup(() => outbox.stopAll());
     const policy = createMailPolicy({
         jobStore: ctx.jobStore,
         accounts: () => accounts,

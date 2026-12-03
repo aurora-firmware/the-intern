@@ -6,13 +6,13 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { type FauxProviderRegistration, fauxAssistantMessage, type Models } from "@earendil-works/pi-ai";
 import { getApiProvider, registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { createModels, createProvider } from "@earendil-works/pi-ai/models";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
-import { type RunningDaemon, runDaemon, type ServiceContext } from "../../src/daemon/daemon.ts";
+import type { ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { type BusyMode, hasQueuedInput, submissionState, submitInput } from "../../src/host/conversation_control.ts";
 import { type HarnessHost, internalHarness, openHarnessHost } from "../../src/host/harness_host.ts";
@@ -30,8 +30,10 @@ import type { JobAuthor } from "../../src/jobs/job_model.ts";
 import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
 import type { Seat } from "../../src/roles/role_model.ts";
 import type { Caller } from "../../src/service/operations.ts";
+import { deferCleanup } from "../support/cleanup.ts";
 import { createFakeModel } from "../support/fake_model.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
+import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
 
 const WAIT_MS = scaled(20_000);
@@ -40,18 +42,6 @@ const quietLogger = createLogger({ stream: { write: () => true } });
 const webCaller: Caller = { actor: { kind: "team_member", wayIn: "web interface" } };
 const author: JobAuthor = { kind: "team_member", wayIn: "web interface" };
 const steerActor: SeatActor = { kind: "team_member", wayIn: "web interface" };
-
-const envs: HermeticEnv[] = [];
-const hosts: HarnessHost[] = [];
-const fakes: { unregister(): void }[] = [];
-const daemons: RunningDaemon[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) await daemon.stop();
-    for (const host of hosts.splice(0)) await host.close();
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const env of envs.splice(0)) await env.dispose();
-});
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -88,9 +78,7 @@ function modelsFor(fake: ReturnType<typeof createFakeModel>): Models {
 
 async function openHostFixture() {
     const env = await createHermeticEnv();
-    envs.push(env);
     const fake = createFakeModel(() => "ok");
-    fakes.push(fake);
     const host = await openHarnessHost({
         databaseFile: join(env.root, "state.sqlite"),
         models: modelsFor(fake),
@@ -99,7 +87,7 @@ async function openHostFixture() {
         defaultCwd: process.cwd(),
         logger: quietLogger,
     });
-    hosts.push(host);
+    deferCleanup(() => host.close());
     const seat: Seat = {
         role: "developer",
         model: `${fake.getModel().provider}/${fake.getModel().id}`,
@@ -217,7 +205,6 @@ describe("input to the front desk after every job is Done", () => {
 describe("a submit held in the section while the job is cancelled", () => {
     it("settles unanswered or is refused, and the lead runs no model turn after the cancel", async (t) => {
         const env = await createHermeticEnv();
-        envs.push(env);
         const fake: FauxProviderRegistration = registerFauxProvider({ models: [{ id: "model-one", reasoning: true }] });
         let modelCalls = 0;
         fake.setResponses([
@@ -226,7 +213,7 @@ describe("a submit held in the section while the job is cancelled", () => {
                 return fauxAssistantMessage("done");
             },
         ]);
-        fakes.push(fake);
+        deferCleanup(() => fake.unregister());
         const provider = fake.getModel().provider;
         await writeFile(
             join(env.piAgentDir, "settings.json"),
@@ -235,7 +222,7 @@ describe("a submit held in the section while the job is cancelled", () => {
         const agents = await createAgentsComponent({ logger: quietLogger });
         const jobs = await createJobsComponent({ agents, logger: quietLogger, turnEndRule: false });
         let ctx: ServiceContext | undefined;
-        const daemon = runDaemon({
+        const daemon = runTestDaemon({
             flags: {
                 configDir: env.configDir,
                 stateDir: env.stateDir,
@@ -271,7 +258,6 @@ describe("a submit held in the section while the job is cancelled", () => {
                 return runtime.models;
             },
         });
-        daemons.push(daemon);
         await waitFor(async () => daemon.phase() === "ready", "the daemon");
         const running = ctx as ServiceContext;
         const job = (await daemon.catalogue.invoke("jobs.create", { text: "do it" }, webCaller)) as {

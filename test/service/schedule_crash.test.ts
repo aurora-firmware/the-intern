@@ -7,12 +7,11 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import type { HermeticEnv } from "../support/hermetic_env.ts";
 import {
     conversationsOf,
-    disposeCrashTest,
     type HistoryEntry,
     hermetic,
     historyOf,
@@ -33,16 +32,6 @@ const at = (hour: number, minute = 0, second = 0): string => new Date(2026, 10, 
 
 type RunItem = { kind: "run"; job: JobView } | { kind: "skip"; skip: { dueTime: string; reason: string } };
 
-const daemons: DaemonProcess[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
-    await disposeCrashTest();
-});
-
 /** A child daemon whose schedules run on the test clock at `clockAt`, killed at the creation of a job when asked. */
 function start(env: HermeticEnv, clockAt: string, shouldCrash = false): DaemonProcess {
     const daemon = startDaemon({
@@ -52,7 +41,6 @@ function start(env: HermeticEnv, clockAt: string, shouldCrash = false): DaemonPr
         scheduleClock: clockAt,
         ...(shouldCrash && { jobCrashAt: "job-created" as const }),
     });
-    daemons.push(daemon);
     return daemon;
 }
 

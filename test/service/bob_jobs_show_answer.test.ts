@@ -7,23 +7,19 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
-import {
-    type FauxProviderRegistration,
-    type FauxResponseFactory,
-    fauxAssistantMessage,
-    fauxToolCall,
-} from "@earendil-works/pi-ai";
+import { describe, it } from "node:test";
+import { type FauxResponseFactory, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { getApiProvider, registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
-import { type RunningDaemon, runDaemon } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
 import { createLocalSocketComponent } from "../../src/listeners/local_socket.ts";
 import { runBob } from "../support/bob_process.ts";
+import { deferCleanup } from "../support/cleanup.ts";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
 
 const WAIT_MS = scaled(20_000);
@@ -38,23 +34,6 @@ type JobView = {
     status: string;
     answer?: { text: string; files: { path: string; size: number }[] };
 };
-
-const envs: HermeticEnv[] = [];
-const daemons: DaemonProcess[] = [];
-const running: RunningDaemon[] = [];
-const fakes: FauxProviderRegistration[] = [];
-const folders: string[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
-    for (const daemon of running.splice(0)) await daemon.stop();
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const env of envs.splice(0)) await env.dispose();
-    for (const folder of folders.splice(0)) await rm(folder, { recursive: true, force: true });
-});
 
 const textOf = (content: unknown): string =>
     typeof content === "string"
@@ -73,9 +52,8 @@ async function waitFor(what: string, isDone: () => Promise<boolean> | boolean): 
 // with an answer that attaches two files; every other request is answered "done".
 async function daemonWithScriptedLead(files: string[]) {
     const env = await createHermeticEnv();
-    envs.push(env);
     const fake = registerFauxProvider({ models: [{ id: "model-one", reasoning: true }] });
-    fakes.push(fake);
+    deferCleanup(() => fake.unregister());
     const steps = [
         { name: "update_job", arguments: { definitionOfDone: "The certificate is renewed" } },
         {
@@ -100,7 +78,7 @@ async function daemonWithScriptedLead(files: string[]) {
     const logger = createLogger({ stream: { write: () => true } });
     const agents = await createAgentsComponent({ logger });
     const jobs = await createJobsComponent({ agents, logger, turnEndRule: false });
-    const daemon = runDaemon({
+    const daemon = runTestDaemon({
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,
@@ -122,7 +100,6 @@ async function daemonWithScriptedLead(files: string[]) {
             return runtime.models;
         },
     });
-    running.push(daemon);
     await waitFor("the daemon to become ready", () => daemon.phase() === "ready");
     return {
         env,
@@ -133,9 +110,7 @@ async function daemonWithScriptedLead(files: string[]) {
 
 async function readyChildDaemon() {
     const env = await createHermeticEnv();
-    envs.push(env);
     const daemon = startDaemon({ hermetic: env, turnEndRule: false });
-    daemons.push(daemon);
     await daemon.ready;
     return { env, daemon };
 }
@@ -152,7 +127,7 @@ async function inProgressJob(daemon: DaemonProcess): Promise<JobView> {
 describe("bob jobs show with an answer", () => {
     it("prints the answer and each attached file's original path and size for a Done job", async () => {
         const folder = await mkdtemp(join(tmpdir(), "bob-show-answer-"));
-        folders.push(folder);
+        deferCleanup(() => rm(folder, { recursive: true, force: true }));
         const paths = Object.entries(FILE_CONTENTS).map(([name]) => join(folder, name));
         for (const [name, content] of Object.entries(FILE_CONTENTS)) await writeFile(join(folder, name), content);
         const { env, invoke } = await daemonWithScriptedLead(paths);

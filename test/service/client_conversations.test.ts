@@ -7,18 +7,10 @@ import assert from "node:assert/strict";
 import { afterEach, describe, it, mock } from "node:test";
 import { createClient } from "../../src/client/client.ts";
 import { nodeTransport } from "../../src/client/node_transport.ts";
-import {
-    cleanupFixtures,
-    idleConversation,
-    LISTENERS,
-    readUntilEnd,
-    startFixture,
-    TEST_TIMEOUT_MS,
-} from "../support/client_fixture.ts";
+import { idleConversation, LISTENERS, readUntilEnd, startFixture, TEST_TIMEOUT_MS } from "../support/client_fixture.ts";
 
 afterEach(async () => {
     mock.restoreAll();
-    await cleanupFixtures();
 });
 
 type ConversationDelta = { conversationId: string; delta: { seq: number } };
