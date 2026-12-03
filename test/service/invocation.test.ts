@@ -36,6 +36,7 @@ import type { Seat } from "../../src/roles/role_model.ts";
 import { deferCleanup } from "../support/cleanup.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const SUMMARY_TEXT = "SUMMARY-OF-THE-EARLIER-WORK";
 const EARLIER_INPUT = "the earlier input";
@@ -442,15 +443,17 @@ describe("createInvokedConversations", () => {
 });
 
 async function waitForRequestsTo(fixture: Fixture, prompt: string): Promise<Message[][]> {
-    const deadline = Date.now() + WAIT_MS;
-    while (Date.now() < deadline) {
-        const found = fixture
-            .requestsTo(prompt)
-            .filter((messages) => !messages.some((m) => textOf(m) === SUMMARY_TEXT));
-        if (found.length > 0) return found;
-        await new Promise((resolve) => setTimeout(resolve, 10));
-    }
-    throw new Error(`No model request carried "${prompt}".`);
+    return until(
+        `No model request carried "${prompt}".`,
+        () => {
+            const found = fixture
+                .requestsTo(prompt)
+                .filter((messages) => !messages.some((m) => textOf(m) === SUMMARY_TEXT));
+            if (found.length > 0) return found;
+            return undefined;
+        },
+        { timeoutMs: WAIT_MS },
+    );
 }
 
 describe("parkConversation and continueParked", () => {

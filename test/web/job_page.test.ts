@@ -5,6 +5,7 @@ import { type DaemonProcess, type FakeScript, startDaemon } from "../support/dae
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { waitForJobStatus } from "../support/job_status.ts";
 import { scaled } from "../support/time_scale.ts";
+import { pause } from "../support/wait.ts";
 import { startWebProxy, type WebProxy } from "../support/web_proxy.ts";
 
 const WAIT_MS = scaled(20_000);
@@ -40,7 +41,10 @@ async function waitUntilQuiet(proxy: WebProxy): Promise<void> {
     let seen = -1;
     while (proxy.requests().length !== seen) {
         seen = proxy.requests().length;
-        await new Promise((resolve) => setTimeout(resolve, QUIET_MS));
+        await pause(
+            QUIET_MS,
+            "the page's first reads end with no event, so the test waits until a moment passes with no new request",
+        );
     }
 }
 

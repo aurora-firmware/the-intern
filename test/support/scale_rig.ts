@@ -4,6 +4,7 @@
  */
 import type { DaemonProcess } from "./daemon_process.ts";
 import { scaled } from "./time_scale.ts";
+import { until } from "./wait.ts";
 
 export type ScaleJob = { id: string; number: string };
 export type LongJob = ScaleJob & { lead: string };
@@ -63,14 +64,16 @@ const entryCount = async (daemon: DaemonProcess, conversationId: string) =>
 
 /** Waits until the conversation holds `entries` entries and `results` tool results and its newest entry is an answer. */
 async function waitSettled(daemon: DaemonProcess, conversationId: string, entries: number, results = 0): Promise<void> {
-    const deadline = Date.now() + SETTLE_WAIT_MS;
-    for (;;) {
-        const kinds = (await allEntries(daemon, conversationId)).map((entry) => entry.kind);
-        const toolResults = kinds.filter((kind) => kind === "pi.tool-result").length;
-        if (kinds.at(-1) === "pi.assistant" && kinds.length >= entries && toolResults >= results) return;
-        if (Date.now() > deadline) throw new Error(`${conversationId} did not settle at ${entries} entries`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
+    await until(
+        `${conversationId} to settle at ${entries} entries`,
+        async () => {
+            const kinds = (await allEntries(daemon, conversationId)).map((entry) => entry.kind);
+            const toolResults = kinds.filter((kind) => kind === "pi.tool-result").length;
+            if (kinds.at(-1) === "pi.assistant" && kinds.length >= entries && toolResults >= results) return true;
+            return undefined;
+        },
+        { timeoutMs: SETTLE_WAIT_MS, pollMs: POLL_MS },
+    );
 }
 
 /** Submits an input to the conversation through the service. */

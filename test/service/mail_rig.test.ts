@@ -29,10 +29,6 @@ function isAlive(pid: number): boolean {
     }
 }
 
-async function untilTrue(description: string, isWanted: () => boolean): Promise<void> {
-    await until(`${description}`, () => isWanted(), { timeoutMs: WAIT_BOUND_MS });
-}
-
 describe("the mail test rig", () => {
     it("runs the mail component with the test clock in the daemon process (AC-1)", {
         timeout: TEST_TIMEOUT_MS,
@@ -54,8 +50,10 @@ describe("the mail test rig", () => {
             ],
         });
 
-        await untilTrue("the provider to receive a token request", () =>
-            rig.oauth.requests().some((request) => request.path.endsWith("/oauth2/v2.0/token")),
+        await until(
+            "the provider to receive a token request",
+            () => rig.oauth.requests().some((request) => request.path.endsWith("/oauth2/v2.0/token")),
+            { timeoutMs: WAIT_BOUND_MS },
         );
     });
 

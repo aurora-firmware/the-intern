@@ -8,7 +8,6 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import { setTimeout as sleep } from "node:timers/promises";
 import {
     type FauxProviderRegistration,
     type FauxResponseFactory,
@@ -80,16 +79,13 @@ function modelScript(fake: FauxProviderRegistration): FauxResponseFactory {
 const asTeamMember = { actor: { kind: "team_member", wayIn: "command line" } } as const;
 
 /** The front desk's conversation, asked until the daemon is ready to answer. */
-async function deskConversation(daemon: RunningDaemon, deadline: number): Promise<string> {
-    for (;;) {
-        try {
-            const desk = (await daemon.catalogue.invoke("desk.get", {}, asTeamMember)) as { conversationId: string };
-            return desk.conversationId;
-        } catch (error) {
-            if ((error as { code?: string }).code !== "unavailable" || Date.now() > deadline) throw error;
-            await sleep(POLL_MS);
-        }
-    }
+async function deskConversation(daemon: RunningDaemon): Promise<string> {
+    const desk = await until(
+        "the daemon to answer desk.get",
+        async () => (await daemon.catalogue.invoke("desk.get", {}, asTeamMember)) as { conversationId: string },
+        { timeoutMs: WAIT_MS, pollMs: POLL_MS },
+    );
+    return desk.conversationId;
 }
 
 async function startWorld(): Promise<World> {
@@ -133,14 +129,11 @@ async function startWorld(): Promise<World> {
             return runtime.models;
         },
     });
-    const deadline = Date.now() + WAIT_MS;
-    let port = network.address()?.port;
-    while (port === undefined) {
-        if (Date.now() > deadline) throw new Error("timed out waiting for the network listener");
-        await sleep(POLL_MS);
-        port = network.address()?.port;
-    }
-    return { daemon, port, desk: await deskConversation(daemon, deadline) };
+    const port = await until("the network listener", () => network.address()?.port, {
+        timeoutMs: WAIT_MS,
+        pollMs: POLL_MS,
+    });
+    return { daemon, port, desk: await deskConversation(daemon) };
 }
 
 const invoke = (world: World, name: string, input: unknown) => world.daemon.catalogue.invoke(name, input, asTeamMember);

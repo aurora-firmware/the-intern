@@ -4,6 +4,7 @@ import { type BrowserName, launchBrowser, pageUrl } from "../support/browser.ts"
 import { type DaemonProcess, freeLoopbackPort, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 import { startWebProxy } from "../support/web_proxy.ts";
 
 const BROWSERS: BrowserName[] = ["chrome", "msedge", "firefox"];
@@ -134,9 +135,10 @@ for (const name of BROWSERS) {
             t.assert.equal(code, "unavailable");
             await waitForBanner(page, true);
             // The failed call itself and the worker's check made at once because the tab told it.
-            while (statusCalls() < before + 2) {
-                await new Promise((resolve) => setTimeout(resolve, 50));
-            }
+            await until("the worker's status check", () => statusCalls() >= before + 2, {
+                timeoutMs: WAIT_MS,
+                pollMs: 50,
+            });
             t.assert.equal(await page.locator(".refusal").count(), 0);
             // The service answers again, so the banner goes.
             await waitForBanner(page, false);

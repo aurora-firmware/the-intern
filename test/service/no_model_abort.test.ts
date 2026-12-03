@@ -29,9 +29,9 @@ import {
     STOPPED_REASON,
     steersWith,
     TEST_TIMEOUT_MS,
-    untilTrue,
 } from "../support/jobs_crash_support.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const FAKE_MODEL = "faux/faux-1";
 const WAIT_MS = scaled(30_000);
@@ -60,7 +60,9 @@ const kindsOf = async (daemon: DaemonProcess, conversationId: string): Promise<s
     (await entriesOf(daemon, conversationId)).map((entry) => entry.kind);
 
 const untilNotice = (daemon: DaemonProcess, conversationId: string) =>
-    untilTrue(async () => (await kindsOf(daemon, conversationId)).includes(NOTICE_KIND), "the notice");
+    until("the notice", async () => (await kindsOf(daemon, conversationId)).includes(NOTICE_KIND), {
+        timeoutMs: scaled(30_000),
+    });
 
 async function createJob(daemon: DaemonProcess, text: string, role?: string) {
     return (await daemon.invoke("jobs.create", { text, ...(role !== undefined && { role }) })) as {
@@ -83,7 +85,9 @@ async function nameDefaultModelAndAwaitProbe(env: HermeticEnv, daemon: DaemonPro
         join(env.piAgentDir, "settings.json"),
         JSON.stringify({ defaultProvider: "faux", defaultModel: "faux-1" }),
     );
-    await untilTrue(async () => (await requestsFor(daemon, PROBE_TEXT)) > 0, "the probe lead to be answered");
+    await until("the probe lead to be answered", async () => (await requestsFor(daemon, PROBE_TEXT)) > 0, {
+        timeoutMs: scaled(30_000),
+    });
 }
 
 async function stop(daemon: DaemonProcess): Promise<void> {

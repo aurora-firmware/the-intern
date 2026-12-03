@@ -60,10 +60,6 @@ export type FeedEvent = { name: string; id?: number; data: unknown };
 export type AnswerBody = { result?: unknown; error?: { code: string; message?: string } };
 export type Answer = { status: number; body: AnswerBody };
 
-export function sleep(ms: number): Promise<void> {
-    return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
 /** Parses one Server-Sent Event block: `event:`, an optional `id:` and one `data:` line holding JSON. */
 export function parseEvent(block: string): FeedEvent {
     const fields = new Map(
@@ -487,11 +483,14 @@ export async function loopUntilClosed(
 
 /** Polls `read` until it equals `expected` or the wait ends, then asserts it does. */
 export async function eventuallyEqual(read: () => unknown, expected: unknown, what: string): Promise<void> {
-    const deadline = Date.now() + WAIT_TIMEOUT_MS;
-    let actual = await read();
-    while (!isDeepStrictEqual(actual, expected) && Date.now() < deadline) {
-        await sleep(POLL_INTERVAL_MS);
-        actual = await read();
-    }
+    let actual: unknown;
+    await until(
+        what,
+        async () => {
+            actual = await read();
+            return isDeepStrictEqual(actual, expected);
+        },
+        { timeoutMs: WAIT_TIMEOUT_MS },
+    ).catch(() => undefined);
     assert.deepEqual(actual, expected, what);
 }

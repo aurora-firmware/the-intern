@@ -11,7 +11,7 @@ import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import { TEST_CA_FILE } from "../support/fake_mail_server.ts";
 import { type MailRig, startMailRig } from "../support/mail_rig.ts";
 import { scaled } from "../support/time_scale.ts";
-import { until } from "../support/wait.ts";
+import { pause, until } from "../support/wait.ts";
 
 const TEST_TIMEOUT_MS = scaled(180_000);
 const WAIT_MS = scaled(30_000);
@@ -76,7 +76,10 @@ async function killRepeatedly(rig: MailRig, point: MailWritePoint, first: Daemon
         if (kill === KILL_COUNT) return;
         rig.server.pause();
         daemon = await launch(rig, point);
-        await sleep(SERVER_DOWN_MS);
+        await pause(
+            SERVER_DOWN_MS,
+            "the server must stay down while the next daemon starts, and no event marks that the start met the outage",
+        );
         rig.server.resume();
     }
 }

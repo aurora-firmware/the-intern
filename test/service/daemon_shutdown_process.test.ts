@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const EXIT_BOUND_MS = 10_000;
 const LONG_SLEEP_SECONDS = "60";
@@ -50,12 +51,10 @@ async function untilEntry(
     isWanted: (entry: Entry) => boolean,
     description: string,
 ): Promise<void> {
-    const deadline = Date.now() + WAIT_BOUND_MS;
-    while (Date.now() < deadline) {
-        if ((await entriesOf(daemon, conversationId)).some(isWanted)) return;
-        await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
-    }
-    assert.fail(`Timed out waiting for ${description}`);
+    await until(`${description}`, async () => (await entriesOf(daemon, conversationId)).some(isWanted), {
+        timeoutMs: WAIT_BOUND_MS,
+        pollMs: POLL_INTERVAL_MS,
+    });
 }
 
 const isToolCall = (entry: Entry) => entry.kind === "pi.assistant" && JSON.stringify(entry.data).includes("toolCall");

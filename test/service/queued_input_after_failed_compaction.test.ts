@@ -1,12 +1,11 @@
-import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
+import { pause, until } from "../support/wait.ts";
 
-const POLL_INTERVAL_MS = 20;
 const WAIT_BOUND_MS = scaled(30_000);
 const TEST_TIMEOUT_MS = scaled(90_000);
 const ENTRIES_LIMIT = 200;
@@ -14,15 +13,6 @@ const ENTRIES_LIMIT = 200;
 const INSIDE_COMPACTION_MS = 800;
 
 type Entry = { kind: string };
-
-async function untilTrue(isWanted: () => Promise<boolean>, description: string): Promise<void> {
-    const deadline = Date.now() + WAIT_BOUND_MS;
-    while (Date.now() < deadline) {
-        if (await isWanted()) return;
-        await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
-    }
-    assert.fail(`Timed out waiting for ${description}`);
-}
 
 async function startFailingSummaryDaemon(): Promise<DaemonProcess> {
     const env = await createHermeticEnv();
@@ -40,22 +30,33 @@ describe("an input queued while a run ends at a failed compaction", () => {
         const daemon = await startFailingSummaryDaemon();
         const job = (await daemon.invoke("jobs.create", { text: "make output" })) as { leadConversation: string };
         const conversationId = job.leadConversation;
-        await untilTrue(async () => {
-            const { entries } = (await daemon.invoke("conversations.entries", {
-                conversationId,
-                limit: ENTRIES_LIMIT,
-            })) as { entries: Entry[] };
-            return entries.some((entry) => entry.kind === "pi.tool-result");
-        }, "the 1 MiB tool result");
-        await new Promise((resolve) => setTimeout(resolve, INSIDE_COMPACTION_MS));
+        await until(
+            "the 1 MiB tool result",
+            async () => {
+                const { entries } = (await daemon.invoke("conversations.entries", {
+                    conversationId,
+                    limit: ENTRIES_LIMIT,
+                })) as { entries: Entry[] };
+                return entries.some((entry) => entry.kind === "pi.tool-result");
+            },
+            { timeoutMs: WAIT_BOUND_MS },
+        );
+        await pause(
+            INSIDE_COMPACTION_MS,
+            "the daemon shows no event for the point inside a compaction where the next input arrives",
+        );
 
         await daemon.invoke("conversations.submit", { conversationId, content: "second", requestId: "r2" });
 
-        await untilTrue(async () => {
-            const state = (await daemon.invoke("test.submissionState", { conversationId, requestId: "r2" })) as {
-                state: string;
-            };
-            return state.state === "unanswered";
-        }, "the queued input to settle unanswered");
+        await until(
+            "the queued input to settle unanswered",
+            async () => {
+                const state = (await daemon.invoke("test.submissionState", { conversationId, requestId: "r2" })) as {
+                    state: string;
+                };
+                return state.state === "unanswered";
+            },
+            { timeoutMs: WAIT_BOUND_MS },
+        );
     });
 });

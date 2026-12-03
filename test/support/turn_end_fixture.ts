@@ -55,8 +55,6 @@ export function untilAborted(signal: AbortSignal | undefined): Promise<void> {
     });
 }
 
-export const settle = () => new Promise((resolve) => setTimeout(resolve, SETTLE_MS));
-
 export const textOf = (content: unknown): string =>
     typeof content === "string"
         ? content

@@ -26,7 +26,7 @@ import { deferCleanup } from "../support/cleanup.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
-import { until } from "../support/wait.ts";
+import { pause, until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(20_000);
 // Only for the one wait that no event can replace; see its comment.
@@ -1684,7 +1684,10 @@ describe("rule 4: the wait after the host resumes", () => {
 
         await until("the abort of the marked task to begin", () => heldAborts.entered, { timeoutMs: WAIT_MS });
         // Not an event: the startup shows no step between the start of the abort and the opening of the listeners.
-        await new Promise((resolve) => setTimeout(resolve, SETTLE_MS));
+        await pause(
+            SETTLE_MS,
+            "the startup shows no step between the start of the abort and the opening of the listeners",
+        );
         assert.equal(second.daemon.phase(), "starting", "listeners do not open while the abort is running");
         heldAborts.release.resolve();
         await until("the daemon to become ready", () => second.daemon.phase() === "ready", { timeoutMs: WAIT_MS });

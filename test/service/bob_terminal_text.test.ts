@@ -107,12 +107,18 @@ describe("text commands with hostile data", () => {
         });
         await follow.waitFor("stdout", `${job.number} In progress`);
 
-        const deadline = Date.now() + WAIT_MS;
-        while (!follow.stdout().includes("worklog:")) {
-            assert.ok(Date.now() < deadline, `timed out waiting for the worklog line; got ${follow.stdout()}`);
-            await daemon.invoke("jobs.worklog.add", { job: job.id, text: `note\n${FORGED_DONE}${CLIPBOARD_WRITE}` });
-            await new Promise((resolve) => setTimeout(resolve, 200));
-        }
+        await until(
+            () => `the worklog line; got ${follow.stdout()}`,
+            async () => {
+                if (follow.stdout().includes("worklog:")) return true;
+                await daemon.invoke("jobs.worklog.add", {
+                    job: job.id,
+                    text: `note\n${FORGED_DONE}${CLIPBOARD_WRITE}`,
+                });
+                return false;
+            },
+            { timeoutMs: WAIT_MS, pollMs: 200 },
+        );
 
         const text = follow.stdout();
         assert.ok(!text.includes(ESC) && !text.includes(BEL), JSON.stringify(text));

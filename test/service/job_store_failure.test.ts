@@ -20,7 +20,7 @@ import { deferCleanup } from "../support/cleanup.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
-import { until } from "../support/wait.ts";
+import { pause, until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(20_000);
 const SHUTDOWN_SETTLE_MS = 300;
@@ -31,8 +31,6 @@ const WRITE_FAILED_LOG = "job store write failed; the daemon exits";
 const BOUND_PASSED_LOG = "shutdown did not finish within the bound";
 const cliCaller = { actor: { kind: "team_member", wayIn: "command line" } } as const;
 const JOB_TOOLS = [...JOB_TOOL_NAMES];
-
-const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 /** Makes the statements the predicate names fail, in whatever transaction they run; the earlier ones roll back. */
 type FailureSwitch = { shouldFail: (sql: string) => boolean };
@@ -318,7 +316,10 @@ describe("a failed job store write in the daemon", () => {
 
         assert.notEqual(await exitedWithin(started.daemon, started.lines), 0);
         // Not an event: nothing shows that the startup has given up once the failing component's start returns.
-        await sleep(SHUTDOWN_SETTLE_MS);
+        await pause(
+            SHUTDOWN_SETTLE_MS,
+            "nothing shows that the startup has given up once the failing component's start returns",
+        );
 
         assert.notEqual(started.daemon.phase(), "ready");
         assert.equal(logged(started.lines, "ready").filter((line) => line.endsWith("ready")).length, 0);

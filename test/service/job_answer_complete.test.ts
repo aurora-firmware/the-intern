@@ -343,11 +343,10 @@ describe("complete_job when a file can't be kept", () => {
 
         await started.run(lead, complete({ answer: LEAD_ANSWER, files: ["report.txt"] }));
 
-        const deadline = Date.now() + WAIT_MS;
-        while ((await openDescriptorsOf(report)) > 0 && Date.now() < deadline) {
-            await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-        }
-        assert.equal(await openDescriptorsOf(report), 0);
+        await until("the report file to be closed", async () => (await openDescriptorsOf(report)) === 0, {
+            timeoutMs: WAIT_MS,
+            pollMs: POLL_MS,
+        });
     });
 });
 

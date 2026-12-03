@@ -57,10 +57,6 @@ const account = (extra: Partial<MailAccount> = {}): MailAccount => ({
     ...extra,
 });
 
-async function untilTrue(description: string, isWanted: () => boolean | Promise<boolean>): Promise<void> {
-    await until(`${description}`, async () => await isWanted(), { timeoutMs: WAIT_MS });
-}
-
 async function closedPort(): Promise<number> {
     const holder = createServer();
     await new Promise<void>((resolve) => holder.listen(0, "127.0.0.1", resolve));
@@ -129,7 +125,7 @@ async function start(): Promise<World> {
             return runtime.models;
         },
     });
-    await untilTrue("the daemon to become ready", () => running.phase() === "ready");
+    await until("the daemon to become ready", () => running.phase() === "ready", { timeoutMs: WAIT_MS });
     const ctx = captured as ServiceContext;
     const accounts = [
         account({ smtpPort: server.smtpPort }),
@@ -240,7 +236,7 @@ async function start(): Promise<World> {
 const received = (world: World) => world.server.received();
 
 async function untilReceived(world: World, count: number): Promise<void> {
-    await untilTrue(`${count} sent email(s)`, () => received(world).length >= count);
+    await until(`${count} sent email(s)`, () => received(world).length >= count, { timeoutMs: WAIT_MS });
 }
 
 describe("sending owed mail", () => {
@@ -261,7 +257,9 @@ describe("sending owed mail", () => {
         assert.equal(parsed.subject, SUBJECT);
         assert.equal(parsed.from, ADDRESS);
         assert.equal(parsed.inReplyTo, "<m1@example.test>");
-        await untilTrue("the row to be sent", async () => (await world.rowsIn("sent")).length === 1);
+        await until("the row to be sent", async () => (await world.rowsIn("sent")).length === 1, {
+            timeoutMs: WAIT_MS,
+        });
         const [row] = await world.rowsIn("sent");
         assert.equal(row?.messageId, parsed.messageId);
         const thread = await world.ctx.jobStore.readMail((tx) => tx.jobsOfMessageIds([parsed.messageId as string]));
@@ -321,7 +319,9 @@ describe("sending owed mail", () => {
             history.filter((entry) => entry.mail === "held_back"),
             [{ mail: "held_back", from: ADDRESS, to: [SENDER], subject: SUBJECT, notAllowed: [SENDER] }],
         );
-        await untilTrue("the notice to be sent", async () => (await world.rowsIn("sent")).length === 1);
+        await until("the notice to be sent", async () => (await world.rowsIn("sent")).length === 1, {
+            timeoutMs: WAIT_MS,
+        });
         assert.equal((await world.rowsIn("sent"))[0]?.key, `notice:${held?.id}`);
         assert.equal(received(world).length, 1);
     });
@@ -341,7 +341,9 @@ describe("sending owed mail", () => {
         const plain = await world.plainJob();
         await world.block(plain, "Which schema?");
 
-        await untilTrue("both rows to be refused", async () => (await world.rowsIn("refused")).length >= 3);
+        await until("both rows to be refused", async () => (await world.rowsIn("refused")).length >= 3, {
+            timeoutMs: WAIT_MS,
+        });
         const refusedRows = await world.rowsIn("refused");
         assert.deepEqual(
             refusedRows.map((row) => row.key).sort(),
@@ -373,7 +375,7 @@ describe("sending owed mail", () => {
 
         await world.block(job, "Which schema?");
 
-        await untilTrue("the account to be reported failing", () => world.failures.length === 1);
+        await until("the account to be reported failing", () => world.failures.length === 1, { timeoutMs: WAIT_MS });
         assert.equal(world.failures[0]?.name, "work");
         assert.equal((await world.rowsIn("owed")).length, 1);
         assert.equal(received(world).length, 0);
@@ -381,7 +383,9 @@ describe("sending owed mail", () => {
         world.settings.isReady = true;
         world.outbox.startAccount(owner);
         await untilReceived(world, 1);
-        await untilTrue("the row to be sent", async () => (await world.rowsIn("sent")).length === 1);
+        await until("the row to be sent", async () => (await world.rowsIn("sent")).length === 1, {
+            timeoutMs: WAIT_MS,
+        });
         assert.equal((await world.rowsIn("owed")).length, 0);
         assert.equal(received(world).length, 1);
     });
@@ -410,7 +414,9 @@ describe("sending owed mail", () => {
 
         world.outbox.wake();
 
-        await untilTrue("the notice to be sent", async () => (await world.rowsIn("sent")).length === 2);
+        await until("the notice to be sent", async () => (await world.rowsIn("sent")).length === 2, {
+            timeoutMs: WAIT_MS,
+        });
         const sent = await world.rowsIn("sent");
         assert.deepEqual(sent.map((entry) => entry.key).sort(), [`question:${job.id}:1`, `refused:${row.id}`].sort());
         const history = await world.mailHistory(job);
@@ -440,7 +446,9 @@ describe("sending owed mail", () => {
 
         await world.block(job, "Which schema?");
 
-        await untilTrue("the row to be marked", async () => (await world.rowsIn("may_not_have_gone_out")).length === 1);
+        await until("the row to be marked", async () => (await world.rowsIn("may_not_have_gone_out")).length === 1, {
+            timeoutMs: WAIT_MS,
+        });
         const history = await world.mailHistory(job);
         assert.deepEqual(
             history.filter((entry) => entry.mail === "may_not_have_gone_out"),

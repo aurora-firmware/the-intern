@@ -21,12 +21,12 @@ import { deferCleanup } from "../support/cleanup.ts";
 import { createFakeModel, type FakeModelOptions } from "../support/fake_model.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 type FakeModel = ReturnType<typeof createFakeModel>;
 
 const CHILD_ARGUMENT = "child";
 const WAIT_MS = scaled(30_000);
-const POLL_INTERVAL_MS = 25;
 const ANSWER = "answered after the model came";
 const INPUT = "hello";
 const context = BACKGROUND_CONTEXT;
@@ -64,12 +64,11 @@ async function entriesOf(host: HarnessHost, conversationId: string): Promise<Hos
 }
 
 async function waitForAnswerEntry(host: HarnessHost, conversationId: string): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (Date.now() < deadline) {
-        if ((await entriesOf(host, conversationId)).some((entry) => entry.kind === "pi.assistant")) return;
-        await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
-    }
-    assert.fail("Timed out waiting for the answer entry in the transcript");
+    await until(
+        "the answer entry in the transcript",
+        async () => (await entriesOf(host, conversationId)).some((entry) => entry.kind === "pi.assistant"),
+        { timeoutMs: WAIT_MS },
+    );
 }
 
 type Waiting = { conversationId: string; submissionId: string };

@@ -12,6 +12,7 @@ import { type BobChild, type BobResult, runBob, spawnBob } from "../support/bob_
 import { type MailRig, startMailRig } from "../support/mail_rig.ts";
 import { hasScript, runInPty } from "../support/pty.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const TEST_TIMEOUT_MS = scaled(60_000);
 const ADDRESS = "intern@example.test";
@@ -333,16 +334,21 @@ async function driveSignInToReady(rig: MailRig, child: BobChild, clockStart: num
     const exited = child.exited.finally(() => {
         isDone = true;
     });
-    while (!isDone) {
-        const token = await storedToken(rig, "work");
-        if (token !== undefined) {
-            // The login check retries after a pause on the mail clock, so the clock moves once the token is known.
-            rig.server.acceptToken(ADDRESS, token);
-            clock += CLOCK_STEP_MS;
-            await rig.setClock(new Date(clock));
-        }
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
+    await until(
+        "the sign-in command to exit",
+        async () => {
+            if (isDone) return true;
+            const token = await storedToken(rig, "work");
+            if (token !== undefined) {
+                // The login check retries after a pause on the mail clock, so the clock moves once the token is known.
+                rig.server.acceptToken(ADDRESS, token);
+                clock += CLOCK_STEP_MS;
+                await rig.setClock(new Date(clock));
+            }
+            return false;
+        },
+        { timeoutMs: scaled(30_000), pollMs: POLL_MS },
+    );
     await exited;
     return { exited, clock: () => clock };
 }

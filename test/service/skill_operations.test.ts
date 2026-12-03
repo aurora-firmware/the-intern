@@ -3,11 +3,11 @@ import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeF
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import { setTimeout as sleep } from "node:timers/promises";
 import { DEFAULT_SHIPPED_ROOT } from "../../src/skills/internal_folder.ts";
 import { deferCleanup } from "../support/cleanup.ts";
 import type { HermeticEnv } from "../support/hermetic_env.ts";
 import { type SkillsRig, startSkillsRig } from "../support/skills_rig.ts";
+import { until } from "../support/wait.ts";
 
 const OWNER_ONLY_MODE = 0o700;
 
@@ -102,13 +102,15 @@ async function seatGp(rig: SkillsRig): Promise<string> {
 }
 
 async function firstPrompt(rig: SkillsRig, conversation: string): Promise<string> {
-    const deadline = Date.now() + 20_000;
-    for (;;) {
-        const [prompt] = await rig.systemPrompts(conversation);
-        if (prompt !== undefined) return prompt;
-        if (Date.now() > deadline) throw new Error("the conversation made no model request in time");
-        await sleep(10);
-    }
+    return until(
+        "the conversation to make a model request",
+        async () => {
+            const [prompt] = await rig.systemPrompts(conversation);
+            if (prompt !== undefined) return prompt;
+            return undefined;
+        },
+        { timeoutMs: 20_000 },
+    );
 }
 
 const enabledOf = async (rig: SkillsRig, input: object): Promise<string[]> =>

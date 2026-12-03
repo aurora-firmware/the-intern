@@ -14,6 +14,7 @@ import { createFakeModel } from "../support/fake_model.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { pause } from "../support/wait.ts";
 
 const SHORT_TIMEOUT_MS = scaled(500);
 const READY_TIMEOUT_MS = scaled(30_000);
@@ -104,7 +105,7 @@ describe("the ready wait", () => {
     it("keeps trying while no daemon answers and returns ready once a daemon started late is ready", async () => {
         const world = await createWorld();
         const waiting = waitForReady(world.record, { timeoutMs: READY_TIMEOUT_MS });
-        await new Promise((resolve) => setTimeout(resolve, LATE_START_DELAY_MS));
+        await pause(LATE_START_DELAY_MS, "no event marks that the wait has started and found no daemon");
         world.start();
 
         assert.deepEqual(await waiting, { ready: true, version: runningVersions().intern, noDefaultModel: true });

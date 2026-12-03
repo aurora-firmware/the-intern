@@ -28,7 +28,7 @@ import { type FakeMailServer, startFakeMailServer } from "../support/fake_mail_s
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
-import { until } from "../support/wait.ts";
+import { pause, until } from "../support/wait.ts";
 
 const TEST_TIMEOUT_MS = scaled(60_000);
 const WAIT_MS = scaled(20_000);
@@ -64,8 +64,6 @@ function toolsOf(messages: Message[]): string[] {
     }
     return [...inEffect.keys()];
 }
-
-const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 async function mailServer(address: string): Promise<FakeMailServer> {
     const server = await startFakeMailServer();
@@ -535,7 +533,7 @@ describe("the mail tools' connections", () => {
             tools.use("work", async () => {
                 state.running += 1;
                 state.mostRunning = Math.max(state.mostRunning, state.running);
-                await sleep(POLL_MS);
+                await pause(POLL_MS, "the tool holds its connection for a moment so that overlapping calls show");
                 state.running -= 1;
             });
         return { state, tools, call };

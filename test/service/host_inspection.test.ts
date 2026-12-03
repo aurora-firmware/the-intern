@@ -13,10 +13,10 @@ import { conversationUsage, liveTasks, totalUsage } from "../../src/host/host_in
 import { deferCleanup } from "../support/cleanup.ts";
 import { createFakeModel, type FakeReply } from "../support/fake_model.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
+import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const ctx = BACKGROUND_CONTEXT;
-const POLL_ATTEMPTS = 200;
-const POLL_PAUSE_MS = 25;
 
 type FakeModel = ReturnType<typeof createFakeModel>;
 
@@ -80,12 +80,15 @@ async function answer(host: HarnessHost, conversationId: string, requestId: stri
 }
 
 async function pollUntil<T>(read: () => Promise<T>, isDone: (value: T) => boolean): Promise<T> {
-    for (let attempt = 0; attempt < POLL_ATTEMPTS; attempt++) {
-        const value = await read();
-        if (isDone(value)) return value;
-        await new Promise((resolve) => setTimeout(resolve, POLL_PAUSE_MS));
-    }
-    return assert.fail("the expected condition never held");
+    return until(
+        "the expected condition to hold",
+        async () => {
+            const value = await read();
+            if (isDone(value)) return value;
+            return undefined;
+        },
+        { timeoutMs: scaled(5_000) },
+    );
 }
 
 describe("conversationUsage and totalUsage", () => {

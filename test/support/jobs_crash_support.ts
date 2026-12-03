@@ -11,6 +11,7 @@ import { type DaemonProcess, type FakeScript, startDaemon } from "./daemon_proce
 import { createHermeticEnv, type HermeticEnv } from "./hermetic_env.ts";
 import { waitForJobStatus } from "./job_status.ts";
 import { scaled } from "./time_scale.ts";
+import { until } from "./wait.ts";
 
 export const TEST_TIMEOUT_MS = scaled(90_000);
 export const DAEMON_AUTHOR = { kind: "daemon" };
@@ -51,15 +52,6 @@ export function start(
     return daemon;
 }
 
-export async function untilTrue(isWanted: () => Promise<boolean>, description: string): Promise<void> {
-    const deadline = Date.now() + WAIT_BOUND_MS;
-    while (Date.now() < deadline) {
-        if (await isWanted()) return;
-        await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
-    }
-    assert.fail(`Timed out waiting for ${description}`);
-}
-
 export const listingOf = async (daemon: DaemonProcess, conversationId: string) =>
     (await daemon.invoke("conversations.get", { conversationId })) as Listing;
 
@@ -96,7 +88,10 @@ export const steersWith = async (daemon: DaemonProcess, conversationId: string, 
     ).length;
 
 export const untilStatus = (daemon: DaemonProcess, conversationId: string, status: string) =>
-    untilTrue(async () => (await listingOf(daemon, conversationId)).status === status, `the lead to be ${status}`);
+    until(`the lead to be ${status}`, async () => (await listingOf(daemon, conversationId)).status === status, {
+        timeoutMs: WAIT_BOUND_MS,
+        pollMs: POLL_INTERVAL_MS,
+    });
 
 export async function createJob(daemon: DaemonProcess, text: string, idempotencyKey?: string): Promise<JobView> {
     const job = (await daemon.invoke("jobs.create", {

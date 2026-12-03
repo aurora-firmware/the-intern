@@ -10,6 +10,7 @@ import {
 } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const POLL_INTERVAL_MS = 50;
 const WAIT_BOUND_MS = scaled(30_000);
@@ -51,15 +52,6 @@ async function crash(daemon: DaemonProcess): Promise<void> {
     await daemon.exited;
 }
 
-async function untilTrue(isWanted: () => Promise<boolean>, description: string): Promise<void> {
-    const deadline = Date.now() + WAIT_BOUND_MS;
-    while (Date.now() < deadline) {
-        if (await isWanted()) return;
-        await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
-    }
-    assert.fail(`Timed out waiting for ${description}`);
-}
-
 const listingOf = async (daemon: DaemonProcess, conversationId: string): Promise<Listing> =>
     (await daemon.invoke("conversations.get", { conversationId })) as Listing;
 
@@ -70,7 +62,10 @@ async function idleLead(daemon: DaemonProcess, text: string, role?: string): Pro
     };
     assert.ok(job.leadConversation, "the created job names its lead conversation");
     const leadId = job.leadConversation;
-    await untilTrue(async () => (await listingOf(daemon, leadId)).status === "idle", "the lead to be idle");
+    await until("the lead to be idle", async () => (await listingOf(daemon, leadId)).status === "idle", {
+        timeoutMs: WAIT_BOUND_MS,
+        pollMs: POLL_INTERVAL_MS,
+    });
     return leadId;
 }
 

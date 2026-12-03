@@ -4,6 +4,7 @@ import { type BrowserName, launchBrowser, pageUrl } from "../support/browser.ts"
 import { startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
+import { pause } from "../support/wait.ts";
 import { startWebProxy, type WebProxy } from "../support/web_proxy.ts";
 
 const BROWSERS: BrowserName[] = ["chrome", "msedge", "firefox"];
@@ -77,7 +78,7 @@ for (const name of BROWSERS) {
             }
             // Kept: a stream the worker should not open leaves no event the test could wait for, and the proxy
             // records its request at an unobservable moment after the tab's connection message.
-            await new Promise((resolve) => setTimeout(resolve, SETTLE_MS));
+            await pause(SETTLE_MS, "a stream the worker should not open leaves no event to wait for");
             t.assert.equal(feedRequests(proxy, "scope=instance").length, 1);
             t.assert.equal(feedRequests(proxy, "scope=conversations").length, 1);
         });
@@ -100,7 +101,7 @@ for (const name of BROWSERS) {
             await waitForMessage(reloaded, "connection");
             // Kept: a stream the worker should not open leaves no event the test could wait for, and the proxy
             // records its request at an unobservable moment after the tab's connection message.
-            await new Promise((resolve) => setTimeout(resolve, SETTLE_MS));
+            await pause(SETTLE_MS, "a stream the worker should not open leaves no event to wait for");
             t.assert.equal(feedRequests(proxy, "scope=instance").length, 1);
             t.assert.equal(feedRequests(proxy, "scope=conversations").length, 1);
         });

@@ -6,12 +6,12 @@ import { describe, it } from "node:test";
 import { type DaemonProcess, type StartDaemonOptions, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const NOTE_BYTES = 1_000_000;
 const NOTE_COUNT = 24;
 const EXIT_BOUND_MS = 10_000;
 const TEST_TIMEOUT_MS = scaled(90_000);
-const POLL_INTERVAL_MS = 20;
 const WAIT_BOUND_MS = scaled(20_000);
 const LOOPBACK = "127.0.0.1";
 const FAKE_PROVIDER = "faux";
@@ -42,15 +42,6 @@ function entriesOf(env: HermeticEnv): Promise<string[]> {
     return readdir(join(env.stateDir, "exports")).catch(() => []);
 }
 
-async function untilTrue(isWanted: () => Promise<boolean>, description: string): Promise<void> {
-    const deadline = Date.now() + WAIT_BOUND_MS;
-    while (Date.now() < deadline) {
-        if (await isWanted()) return;
-        await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
-    }
-    assert.fail(`Timed out waiting for ${description}`);
-}
-
 /** Starts a download and returns its response once the headers are in, with its body left unread. */
 function startDownload(port: number): Promise<IncomingMessage> {
     return new Promise((resolve, reject) => {
@@ -69,7 +60,7 @@ async function holdDownload(env: HermeticEnv): Promise<{ daemon: DaemonProcess; 
     const daemon = await start(env, { networkListener: true });
     await fillDatabase(daemon);
     const response = await startDownload(await daemon.networkPort());
-    await untilTrue(async () => (await entriesOf(env)).length > 0, "the temporary copy");
+    await until("the temporary copy", async () => (await entriesOf(env)).length > 0, { timeoutMs: WAIT_BOUND_MS });
     return { daemon, response };
 }
 

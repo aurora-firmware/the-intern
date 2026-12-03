@@ -15,6 +15,7 @@ import { resolvePiAgentDir } from "../../src/models/model_runtime.ts";
 import type { JobView } from "../../src/service/job_operations.ts";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import type { HermeticEnv } from "../support/hermetic_env.ts";
+import { until } from "../support/wait.ts";
 
 const OWNER_ONLY_MODE = 0o700;
 const POLL_INTERVAL_MS = 200;
@@ -109,13 +110,15 @@ async function entriesOf(daemon: DaemonProcess, conversationId: string): Promise
 
 /** Waits for a live `pi.tool` task: the tool call has started, so a kill lands during the long `bash` call. */
 async function untilToolTaskLive(daemon: DaemonProcess, conversationId: string): Promise<void> {
-    const deadline = Date.now() + WAIT_BOUND_MS;
-    while (Date.now() < deadline) {
-        const tasks = (await daemon.invoke("tasks.live", { conversationId })) as { kind: string }[];
-        if (tasks.some((task) => task.kind === "pi.tool")) return;
-        await new Promise((resolveWait) => setTimeout(resolveWait, POLL_INTERVAL_MS));
-    }
-    assert.fail("Timed out waiting for the bash tool task to be live");
+    await until(
+        "the bash tool task to be live",
+        async () => {
+            const tasks = (await daemon.invoke("tasks.live", { conversationId })) as { kind: string }[];
+            if (tasks.some((task) => task.kind === "pi.tool")) return true;
+            return undefined;
+        },
+        { timeoutMs: WAIT_BOUND_MS, pollMs: POLL_INTERVAL_MS },
+    );
 }
 
 function isFinalAnswer(entry: Entry): boolean {

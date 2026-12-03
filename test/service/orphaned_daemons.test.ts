@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 import { processCommand } from "../support/process_command.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const FIXTURE = join(import.meta.dirname, "..", "support", "orphan_fixture.ts");
 const START_TIMEOUT_MS = scaled(30_000);
@@ -19,12 +20,10 @@ async function isDaemonAlive(started: Started): Promise<boolean> {
 }
 
 async function waitUntil(condition: () => Promise<boolean>, timeoutMs: number): Promise<boolean> {
-    const deadline = Date.now() + timeoutMs;
-    while (Date.now() < deadline) {
-        if (await condition()) return true;
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
-    return condition();
+    return until("the condition to hold", condition, { timeoutMs, pollMs: POLL_MS }).then(
+        () => true,
+        () => false,
+    );
 }
 
 async function exists(path: string): Promise<boolean> {

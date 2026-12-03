@@ -16,12 +16,11 @@ import { deferCleanup } from "../support/cleanup.ts";
 import { createFakeModel, type FakeReply } from "../support/fake_model.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const SETTLE_TIMEOUT_MS = scaled(20_000);
 const SLOW_REPLY_MS = 1_500;
 const SHORT_WAIT_MS = 50;
-const POLL_ATTEMPTS = 200;
-const POLL_PAUSE_MS = 25;
 const caller: Caller = { actor: { kind: "team_member" } };
 
 const listedModels = [
@@ -118,12 +117,15 @@ async function openFixture(options: FixtureOptions = {}): Promise<Fixture> {
 }
 
 async function pollUntil<T>(read: () => Promise<T>, isDone: (value: T) => boolean): Promise<T> {
-    for (let attempt = 0; attempt < POLL_ATTEMPTS; attempt++) {
-        const value = await read();
-        if (isDone(value)) return value;
-        await new Promise((resolve) => setTimeout(resolve, POLL_PAUSE_MS));
-    }
-    return assert.fail("the expected condition never held");
+    return until(
+        "the expected condition never held",
+        async () => {
+            const value = await read();
+            if (isDone(value)) return value;
+            return undefined;
+        },
+        { timeoutMs: scaled(5_000) },
+    );
 }
 
 async function rejection(promise: Promise<unknown>): Promise<ServiceError> {

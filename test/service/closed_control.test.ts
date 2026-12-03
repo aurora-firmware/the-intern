@@ -22,15 +22,13 @@ import { deferCleanup } from "../support/cleanup.ts";
 import { createFakeModel, type FakeReply } from "../support/fake_model.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
-import { until } from "../support/wait.ts";
+import { pause, until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(20_000);
 const BUSY_DELAY_MS = 400;
 const caller: Caller = { actor: { kind: "team_member" } };
 const actor: SeatActor = { kind: "agent", conversationId: "1", role: "lead" };
 const BUSY_MODES = ["followUp", "steer", "reject"];
-
-const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function gate() {
     let open!: () => void;
@@ -205,7 +203,10 @@ describe("conversations.abort waiting for the aborted run", () => {
         const aborting = (call("conversations.abort", { conversationId: id }) as Promise<unknown>).then(() => {
             isAborted = true;
         });
-        await pause(BUSY_DELAY_MS);
+        await pause(
+            BUSY_DELAY_MS,
+            "the abort waits for the run, and nothing marks that it has had time to finish too early",
+        );
         assert.equal(isAborted, false, "the abort still waits for the run");
         let isClosedWhileWaiting = false;
 

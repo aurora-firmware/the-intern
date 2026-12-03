@@ -13,6 +13,7 @@ import { deferCleanup } from "../support/cleanup.ts";
 import { createFakeModel } from "../support/fake_model.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
+import { pause, until } from "../support/wait.ts";
 
 const POLL_ATTEMPTS = scaled(200);
 const POLL_PAUSE_MS = 25;
@@ -117,11 +118,7 @@ async function newEnv(): Promise<HermeticEnv> {
 }
 
 async function pollUntil(isDone: () => boolean): Promise<void> {
-    for (let attempt = 0; attempt < POLL_ATTEMPTS; attempt++) {
-        if (isDone()) return;
-        await new Promise((resolve) => setTimeout(resolve, POLL_PAUSE_MS));
-    }
-    assert.fail("the expected condition never held");
+    await until("the expected admission state", isDone, { timeoutMs: scaled(POLL_ATTEMPTS * POLL_PAUSE_MS) });
 }
 
 /** Submits to the conversation and waits until it is in the admission queue, so the next submission arrives after it. */
@@ -242,7 +239,7 @@ describe("admission with one worker thread", () => {
 
         const submission = await fixture.submit(conversation, "message-0");
         await pollUntil(() => granted.length === 1);
-        await new Promise((resolve) => setTimeout(resolve, REPLY_DELAY_MS));
+        await pause(REPLY_DELAY_MS, "a second grant would come after a delay, and no event says that none follows");
 
         assert.deepEqual(granted, [conversation]);
         assert.deepEqual(fixture.requests, []);

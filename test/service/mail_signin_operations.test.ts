@@ -40,10 +40,6 @@ async function storedAccessToken(rig: MailRig, name: string): Promise<string | u
     }
 }
 
-async function untilTrue(description: string, isWanted: () => Promise<boolean>): Promise<void> {
-    await until(`${description}`, async () => await isWanted(), { timeoutMs: WAIT_BOUND_MS });
-}
-
 function accountInput(rig: MailRig, name: string, extra: Record<string, unknown>): Record<string, unknown> {
     return {
         name,
@@ -74,18 +70,22 @@ async function refusal(call: Promise<unknown>): Promise<{ code: string; message:
  */
 async function waitReadyWithStoredToken(rig: MailRig, name: string): Promise<void> {
     let clock = CLOCK_START;
-    await untilTrue(`account ${name} to be ready`, async () => {
-        const token = await storedAccessToken(rig, name);
-        if (token === undefined) return false;
-        rig.server.acceptToken(OWNED_ADDRESS, token);
-        const { accounts } = (await rig.process().invoke("mail.accounts.list", {})) as {
-            accounts: { name: string; status: string }[];
-        };
-        if (accounts.find((account) => account.name === name)?.status === "ready") return true;
-        clock += CLOCK_STEP_MS;
-        await rig.setClock(new Date(clock));
-        return false;
-    });
+    await until(
+        `account ${name} to be ready`,
+        async () => {
+            const token = await storedAccessToken(rig, name);
+            if (token === undefined) return false;
+            rig.server.acceptToken(OWNED_ADDRESS, token);
+            const { accounts } = (await rig.process().invoke("mail.accounts.list", {})) as {
+                accounts: { name: string; status: string }[];
+            };
+            if (accounts.find((account) => account.name === name)?.status === "ready") return true;
+            clock += CLOCK_STEP_MS;
+            await rig.setClock(new Date(clock));
+            return false;
+        },
+        { timeoutMs: WAIT_BOUND_MS },
+    );
 }
 
 async function startWithOwnedAddress(): Promise<MailRig> {
@@ -184,7 +184,9 @@ describe("mail.accounts.test", () => {
                 },
             ],
         });
-        await untilTrue("the app token to be stored", async () => (await storedAccessToken(rig, "app")) !== undefined);
+        await until("the app token to be stored", async () => (await storedAccessToken(rig, "app")) !== undefined, {
+            timeoutMs: WAIT_BOUND_MS,
+        });
         const token = (await storedAccessToken(rig, "app")) as string;
         rig.server.acceptToken(OWNED_ADDRESS, token);
 

@@ -23,6 +23,8 @@ import { type HarnessHost, type HostEntry, internalHarness, openHarnessHost } fr
 import { deferCleanup } from "../support/cleanup.ts";
 import { createFakeModel, type FakeReply, type FakeTranscript } from "../support/fake_model.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
+import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const ctx = BACKGROUND_CONTEXT;
 const BUSY_DELAY_MS = 300;
@@ -104,13 +106,11 @@ async function waitForSettled(host: HarnessHost, submissionId: string): Promise<
 }
 
 async function waitForEntryKind(host: HarnessHost, conversationId: string, kind: string): Promise<void> {
-    const attemptLimit = 200;
-    const pauseMs = 25;
-    for (let attempt = 0; attempt < attemptLimit; attempt++) {
-        if ((await allEntries(host, conversationId)).some((entry) => entry.kind === kind)) return;
-        await new Promise((resolve) => setTimeout(resolve, pauseMs));
-    }
-    assert.fail(`no ${kind} entry appeared in conversation ${conversationId}`);
+    await until(
+        `a ${kind} entry in conversation ${conversationId}`,
+        async () => (await allEntries(host, conversationId)).some((entry) => entry.kind === kind),
+        { timeoutMs: scaled(5_000) },
+    );
 }
 
 const userTexts = (entries: HostEntry[]): string[] =>

@@ -4,10 +4,10 @@ import { launchBrowser, pageUrl } from "../support/browser.ts";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 import { startWebProxy } from "../support/web_proxy.ts";
 
 const WAIT_MS = scaled(30_000);
-const POLL_MS = 100;
 const TEST_TIMEOUT_MS = scaled(120_000);
 const REFUSAL = "The activity could not be read for this test";
 
@@ -31,8 +31,6 @@ async function leadOf(daemon: DaemonProcess, job: Job): Promise<string> {
     if (detail.leadConversation === undefined) throw new Error(`job ${job.number} has no lead conversation`);
     return detail.leadConversation;
 }
-
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 describe("the Job page's live activity when a read fails, in chrome", () => {
     it("shows the refusal in the section of a conversation whose entries are refused, and no banner", {
@@ -90,9 +88,11 @@ describe("the Job page's live activity when a read fails, in chrome", () => {
 
         await page.goto(pageUrl(port, `/ui/#/jobs/${job.number}`));
 
-        while (!proxy.requests().some((request) => request.url.endsWith("/operations/conversations.entries"))) {
-            await wait(POLL_MS / 10);
-        }
+        await until(
+            "the page to call conversations.entries",
+            () => proxy.requests().some((request) => request.url.endsWith("/operations/conversations.entries")),
+            { timeoutMs: WAIT_MS },
+        );
         const releaseStatus = proxy.holdUnavailable("daemon.status");
         await page.waitForSelector(".connection-banner", { timeout: WAIT_MS });
         t.assert.equal(await page.locator(`main details.activity[data-conversation="${lead}"]`).count(), 1);
@@ -121,11 +121,11 @@ describe("the Job page's live activity when a read fails, in chrome", () => {
         const other = (await daemon.invoke("jobs.create", { text: "second job" })) as Job;
         const otherLead = await leadOf(daemon, other);
         // The page learns of the new conversation from the feed and reads it to see which job it belongs to.
-        const deadline = Date.now() + WAIT_MS;
-        while (!statusReads.some((body) => body?.includes(`"${otherLead}"`))) {
-            if (Date.now() > deadline) throw new Error("the page did not read the new conversation");
-            await wait(POLL_MS / 10);
-        }
+        await until(
+            "the page to read the new conversation",
+            () => statusReads.some((body) => body?.includes(`"${otherLead}"`)),
+            { timeoutMs: WAIT_MS },
+        );
         await page.evaluate(
             () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
         );

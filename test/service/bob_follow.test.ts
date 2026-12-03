@@ -29,14 +29,17 @@ function follow(env: HermeticEnv, ...flags: string[]): BobChild {
 
 // The text output has no marker of a subscription, so probe jobs are created until one shows as a line.
 async function waitUntilFollowing(daemon: DaemonProcess, child: BobChild): Promise<void> {
-    const deadline = Date.now() + 20_000;
     const createdLines = () => child.stdout().split(" created ").length;
     const before = createdLines();
-    while (createdLines() === before) {
-        assert.ok(Date.now() < deadline, "timed out waiting for the follow to print a probe job");
-        await daemon.invoke("jobs.create", { text: "probe" });
-        await new Promise((resolve) => setTimeout(resolve, 200));
-    }
+    await until(
+        "the follow to print a probe job",
+        async () => {
+            if (createdLines() !== before) return true;
+            await daemon.invoke("jobs.create", { text: "probe" });
+            return false;
+        },
+        { timeoutMs: 20_000, pollMs: 200 },
+    );
 }
 
 async function waitForStatus(daemon: DaemonProcess, job: string, status: string): Promise<void> {
@@ -159,15 +162,19 @@ describe("bob follow when the reader of its output goes away", () => {
         await waitUntilFollowing(daemon, child);
 
         child.closeStdout();
-        const deadline = Date.now() + 20_000;
         let status: number | null | undefined;
         child.exited.then((exit) => {
             status = exit;
         });
-        while (status === undefined && Date.now() < deadline) {
-            await daemon.invoke("jobs.create", { text: "after the reader left" });
-            await new Promise((resolve) => setTimeout(resolve, 100));
-        }
+        await until(
+            () => `the follow to exit; stderr ${child.stderr()}`,
+            async () => {
+                if (status !== undefined) return true;
+                await daemon.invoke("jobs.create", { text: "after the reader left" });
+                return false;
+            },
+            { timeoutMs: 20_000, pollMs: 100 },
+        );
 
         assert.equal(status, EXIT_OK, child.stderr());
         assert.equal(child.stderr(), "");

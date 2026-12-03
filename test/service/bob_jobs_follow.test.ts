@@ -15,11 +15,11 @@ import { createFakeModel, type FakeReply, type FakeTranscript } from "../support
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const EXIT_OK = 0;
 const EXIT_REFUSED = 1;
 const WAIT_BOUND_MS = scaled(30_000);
-const POLL_INTERVAL_MS = 20;
 const TEST_TIMEOUT_MS = scaled(90_000);
 const FAKE_PROVIDER = "faux";
 const FAKE_MODEL = "faux-1";
@@ -58,21 +58,14 @@ function jobsFollow(env: HermeticEnv, ...args: string[]): BobChild {
     return child;
 }
 
-async function untilTrue(isWanted: () => Promise<boolean>, description: string): Promise<void> {
-    const deadline = Date.now() + WAIT_BOUND_MS;
-    while (Date.now() < deadline) {
-        if (await isWanted()) return;
-        await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
-    }
-    assert.fail(`Timed out waiting for ${description}`);
-}
-
 const jobOf = async (daemon: DaemonProcess, job: string): Promise<JobView> =>
     (await daemon.invoke("jobs.get", { job })) as JobView;
 
 async function createJob(daemon: DaemonProcess): Promise<JobView> {
     const created = (await daemon.invoke("jobs.create", { text: "invoke and complete" })) as JobView;
-    await untilTrue(async () => (await jobOf(daemon, created.id)).status !== "to_do", "the job to start");
+    await until("the job to start", async () => (await jobOf(daemon, created.id)).status !== "to_do", {
+        timeoutMs: WAIT_BOUND_MS,
+    });
     return created;
 }
 
@@ -158,7 +151,7 @@ async function startAnsweringDaemon(): Promise<AnswerFixture> {
         },
     });
     inProcessDaemons.push(daemon);
-    await untilTrue(async () => daemon.phase() === "ready", "the daemon to be ready");
+    await until("the daemon to be ready", async () => daemon.phase() === "ready", { timeoutMs: WAIT_BOUND_MS });
     const created = (await daemon.catalogue.invoke("jobs.create", { text: "invoke and complete" }, COMMAND_LINE)) as {
         number: string;
     };
@@ -233,11 +226,12 @@ describe("bob jobs follow", () => {
         const { env, filePath, release, jobNumber } = await startAnsweringDaemon();
         release();
         const daemon = inProcessDaemons[0];
-        await untilTrue(
+        await until(
+            "the job to be Done",
             async () =>
                 ((await daemon.catalogue.invoke("jobs.get", { job: jobNumber }, COMMAND_LINE)) as JobView).status ===
                 "done",
-            "the job to be Done",
+            { timeoutMs: WAIT_BOUND_MS },
         );
 
         const result = await runBob(["jobs", "follow", jobNumber], { runtimeDir: env.runtimeDir, env: env.env });
@@ -286,7 +280,9 @@ describe("bob jobs follow", () => {
         const env = await newEnv();
         const daemon = await readyDaemon(env, "invoke-and-complete");
         const job = await createJob(daemon);
-        await untilTrue(async () => (await jobOf(daemon, job.id)).status === "done", "the job to be Done");
+        await until("the job to be Done", async () => (await jobOf(daemon, job.id)).status === "done", {
+            timeoutMs: WAIT_BOUND_MS,
+        });
 
         const result = await runBob(["jobs", "follow", job.number], { runtimeDir: env.runtimeDir, env: env.env });
 

@@ -23,7 +23,7 @@ import { startFakeMailServer } from "../support/fake_mail_server.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
-import { until } from "../support/wait.ts";
+import { pause, until } from "../support/wait.ts";
 
 const TEST_TIMEOUT_MS = scaled(60_000);
 const WAIT_MS = scaled(20_000);
@@ -192,8 +192,6 @@ const mailEntries = async (world: World, job: JobView) => {
     return entries.filter((entry) => entry.field === "mail").map((entry) => entry.new as Record<string, unknown>);
 };
 
-const settle = () => new Promise((resolve) => setTimeout(resolve, scaled(500)));
-
 describe("a result reply too large to store", { timeout: TEST_TIMEOUT_MS }, () => {
     it("sends nothing and writes a refused entry with the daemon's reason, mailing no notice without an address (AC-1, AC-2, AC-3)", async () => {
         const { world, job } = await completeWithReport({ bound: LOWERED_BOUND, hasNotice: false });
@@ -205,7 +203,7 @@ describe("a result reply too large to store", { timeout: TEST_TIMEOUT_MS }, () =
             },
             { timeoutMs: WAIT_MS },
         );
-        await settle();
+        await pause(scaled(500), "the daemon sends nothing, so no event marks that it has decided against sending");
         assert.equal(world.server.received().length, 0, "nothing reaches the server");
         assert.equal(refused?.text, "refused by The Intern: too large to store");
         assert.equal(refused?.serverAnswer, undefined);
@@ -219,7 +217,10 @@ describe("a result reply too large to store", { timeout: TEST_TIMEOUT_MS }, () =
             () => (world.server.received().length > 0 ? world.server.received() : undefined),
             { timeoutMs: WAIT_MS },
         );
-        await settle();
+        await pause(
+            scaled(500),
+            "a second mail would come after the one received, and no event says that none follows",
+        );
         assert.equal(world.server.received().length, 1, "only the notice");
         assert.deepEqual(notice?.envelope.to, [OPS]);
         const parsed = await parseMessage((notice as { raw: Buffer }).raw);
@@ -254,7 +255,10 @@ describe("a result reply too large to store", { timeout: TEST_TIMEOUT_MS }, () =
             () => (world.server.received().length > 0 ? world.server.received() : undefined),
             { timeoutMs: WAIT_MS },
         );
-        await settle();
+        await pause(
+            scaled(500),
+            "a second mail would come after the one received, and no event says that none follows",
+        );
         assert.equal(world.server.received().length, 1);
         assert.deepEqual(mail?.envelope.to, [ANA]);
         const parsed = await parseMessage((mail as { raw: Buffer }).raw);

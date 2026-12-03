@@ -45,10 +45,6 @@ const RAW_EMAIL = `From: ${SENDER}\r\nSubject: ${SUBJECT}\r\n\r\nhello`;
 
 const address = (name: string): string => `${name}@example.test`;
 
-async function untilTrue(description: string, isWanted: () => boolean | Promise<boolean>): Promise<void> {
-    await until(`${description}`, async () => await isWanted(), { timeoutMs: WAIT_MS });
-}
-
 type Rig = { env: HermeticEnv; server: FakeMailServer; fake: FauxProviderRegistration };
 
 async function startRig(accountNames: string[]): Promise<Rig> {
@@ -134,7 +130,7 @@ async function startDaemon(rig: Rig, withMail: boolean): Promise<Started> {
             return runtime.models;
         },
     });
-    await untilTrue("the daemon to become ready", () => running.phase() === "ready");
+    await until("the daemon to become ready", () => running.phase() === "ready", { timeoutMs: WAIT_MS });
     return { ctx: captured as ServiceContext, running, ...(mail && { mail }) };
 }
 
@@ -144,7 +140,9 @@ async function stopDaemon(started: Started): Promise<void> {
 }
 
 const untilReady = (started: Started, name: string) =>
-    untilTrue(`account ${name} to be ready`, () => started.mail?.accountStatus.get("mail", name)?.status === "ready");
+    until(`account ${name} to be ready`, () => started.mail?.accountStatus.get("mail", name)?.status === "ready", {
+        timeoutMs: WAIT_MS,
+    });
 
 let uid = 0;
 
@@ -272,7 +270,9 @@ describe("the mail repair at startup", () => {
         assert.equal(rig.server.received().length, 0);
 
         const started = await startDaemon(rig, true);
-        await untilTrue("the marker to be sent", async () => (await rowsIn(started.ctx, "sent")).length === 1);
+        await until("the marker to be sent", async () => (await rowsIn(started.ctx, "sent")).length === 1, {
+            timeoutMs: WAIT_MS,
+        });
 
         assert.equal(rig.server.received().length, 1);
         assert.equal((await rowsIn(started.ctx, "may_not_have_gone_out")).length, 1);
@@ -295,7 +295,9 @@ describe("the mail repair at startup", () => {
         rig.server.resume();
 
         const started = await startDaemon(rig, true);
-        await untilTrue("the reply to be sent", async () => (await rowsIn(started.ctx, "sent")).length === 1);
+        await until("the reply to be sent", async () => (await rowsIn(started.ctx, "sent")).length === 1, {
+            timeoutMs: WAIT_MS,
+        });
 
         assert.equal(rig.server.received().length, 1);
         assert.deepEqual(
@@ -321,7 +323,9 @@ describe("the mail repair at startup", () => {
         rig.server.resume();
 
         const started = await startDaemon(rig, true);
-        await untilTrue("the reply to be sent", async () => (await rowsIn(started.ctx, "sent")).length === 1);
+        await until("the reply to be sent", async () => (await rowsIn(started.ctx, "sent")).length === 1, {
+            timeoutMs: WAIT_MS,
+        });
 
         assert.equal(rig.server.received().length, 1);
         const parsed = await parseMessage(rig.server.received()[0]?.raw as Buffer);
@@ -365,7 +369,9 @@ describe("the mail repair at startup", () => {
         const later = await emailJob(added.ctx, "work");
         await completeWithReply(rig, added.ctx, later, "work", "Goes out.");
         await added.mail?.control.restartAccount("work");
-        await untilTrue("the new reply to be sent", async () => (await rowsIn(added.ctx, "sent")).length === 1);
+        await until("the new reply to be sent", async () => (await rowsIn(added.ctx, "sent")).length === 1, {
+            timeoutMs: WAIT_MS,
+        });
 
         assert.equal(rig.server.received().length, 1);
         assert.equal((await rowsIn(added.ctx, "account_removed")).length, 1);

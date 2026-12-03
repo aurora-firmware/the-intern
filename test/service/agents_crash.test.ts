@@ -5,6 +5,7 @@ import { describe, it } from "node:test";
 import { type DaemonProcess, type FakeScript, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const POLL_INTERVAL_MS = 50;
 const WAIT_BOUND_MS = scaled(30_000);
@@ -52,15 +53,6 @@ function start(env: HermeticEnv, script: FakeScript): DaemonProcess {
 async function crash(daemon: DaemonProcess): Promise<void> {
     daemon.kill9();
     await daemon.exited;
-}
-
-async function untilTrue(isWanted: () => Promise<boolean>, description: string): Promise<void> {
-    const deadline = Date.now() + WAIT_BOUND_MS;
-    while (Date.now() < deadline) {
-        if (await isWanted()) return;
-        await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
-    }
-    assert.fail(`Timed out waiting for ${description}`);
 }
 
 type CreatedJob = { id: string; leadConversation?: string };
@@ -116,24 +108,30 @@ async function conversationsAcrossJobs(daemon: DaemonProcess, jobs: CreatedJob[]
 }
 
 async function untilRequestAnswered(daemon: DaemonProcess, conversationId: string, requestText: string): Promise<void> {
-    await untilTrue(
-        async () => (await entriesOf(daemon, conversationId)).some(answers(requestText)),
+    await until(
         `the answer to ${requestText}`,
+        async () => (await entriesOf(daemon, conversationId)).some(answers(requestText)),
+        { timeoutMs: WAIT_BOUND_MS, pollMs: POLL_INTERVAL_MS },
     );
 }
 
 async function untilAnswered(daemon: DaemonProcess, conversationId: string, text: string): Promise<void> {
-    await untilTrue(
-        async () => (await entriesOf(daemon, conversationId)).some(mentions(`echo: ${text}`)),
+    await until(
         `the answer to ${text}`,
+        async () => (await entriesOf(daemon, conversationId)).some(mentions(`echo: ${text}`)),
+        { timeoutMs: WAIT_BOUND_MS, pollMs: POLL_INTERVAL_MS },
     );
 }
 
 async function untilIdle(daemon: DaemonProcess, conversationIds: string[]): Promise<void> {
-    await untilTrue(async () => {
-        for (const id of conversationIds) if ((await listingOf(daemon, id)).status !== "idle") return false;
-        return true;
-    }, "every conversation to be idle");
+    await until(
+        "every conversation to be idle",
+        async () => {
+            for (const id of conversationIds) if ((await listingOf(daemon, id)).status !== "idle") return false;
+            return true;
+        },
+        { timeoutMs: WAIT_BOUND_MS, pollMs: POLL_INTERVAL_MS },
+    );
 }
 
 /** The seat of a conversation is the seat its latest record names, and each record continues from the one before. */
@@ -186,7 +184,10 @@ describe("kill -9 during a Clean handoff", () => {
         const first = start(env, "handoff-clean");
         await first.ready;
         const { jobId, leadId } = await createJob(first, "first input");
-        await untilTrue(async () => (await listingOf(first, leadId)).seat?.role === "gp", "the handoff to apply");
+        await until("the handoff to apply", async () => (await listingOf(first, leadId)).seat?.role === "gp", {
+            timeoutMs: WAIT_BOUND_MS,
+            pollMs: POLL_INTERVAL_MS,
+        });
         await crash(first);
 
         const second = start(env, "handoff-clean");
@@ -214,7 +215,10 @@ describe("kill -9 during an agent invocation", () => {
         const first = start(env, "invoke-parked");
         await first.ready;
         const { jobId, leadId } = await createJob(first, "lead work");
-        await untilTrue(async () => (await conversationsOfJob(first, jobId)).length === 3, "both invocations");
+        await until("both invocations", async () => (await conversationsOfJob(first, jobId)).length === 3, {
+            timeoutMs: WAIT_BOUND_MS,
+            pollMs: POLL_INTERVAL_MS,
+        });
         await crash(first);
 
         const second = start(env, "invoke-parked");
@@ -235,9 +239,10 @@ describe("kill -9 during an agent invocation", () => {
             invoked.map((conversation) => conversation.id).toSorted(),
         );
         for (const conversation of invoked) {
-            await untilTrue(
-                async () => (await entriesOf(second, conversation.id)).some((entry) => entry.kind === "pi.assistant"),
+            await until(
                 `the answer of invoked conversation ${conversation.id}`,
+                async () => (await entriesOf(second, conversation.id)).some((entry) => entry.kind === "pi.assistant"),
+                { timeoutMs: WAIT_BOUND_MS, pollMs: POLL_INTERVAL_MS },
             );
         }
         await untilIdle(

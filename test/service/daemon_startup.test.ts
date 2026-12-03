@@ -26,7 +26,7 @@ import { createFakeModel } from "../support/fake_model.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
-import { until } from "../support/wait.ts";
+import { pause, until } from "../support/wait.ts";
 
 const TEAM_MEMBER = { actor: { kind: "team_member" } } as const;
 const WAIT_TIMEOUT_MS = scaled(10_000);
@@ -129,7 +129,10 @@ describe("runDaemon startup", () => {
             async start() {
                 calls.push("start");
                 if (daemon) phasesSeen.push((await status(daemon)).phase);
-                await new Promise((resolve) => setTimeout(resolve, 50));
+                await pause(
+                    50,
+                    "the fake component's start takes a moment, so the phase is read while the daemon is still starting",
+                );
                 if (daemon) phasesSeen.push((await status(daemon)).phase);
             },
         };

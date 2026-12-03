@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import { type DaemonProcess, type FakeScript, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const POLL_INTERVAL_MS = 50;
 const WAIT_BOUND_MS = scaled(30_000);
@@ -70,12 +71,10 @@ async function untilEntry(
     isWanted: (entry: Entry) => boolean,
     description: string,
 ): Promise<void> {
-    const deadline = Date.now() + WAIT_BOUND_MS;
-    while (Date.now() < deadline) {
-        if ((await entriesOf(daemon, conversationId)).some(isWanted)) return;
-        await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
-    }
-    assert.fail(`Timed out waiting for ${description}`);
+    await until(`${description}`, async () => (await entriesOf(daemon, conversationId)).some(isWanted), {
+        timeoutMs: WAIT_BOUND_MS,
+        pollMs: POLL_INTERVAL_MS,
+    });
 }
 
 async function settle(daemon: DaemonProcess, submissionId: string): Promise<unknown> {
@@ -102,15 +101,14 @@ async function untilModelRequestInFlight(daemon: DaemonProcess, conversationId: 
  * prompt is read, so a run just submitted or resumed may not have asked yet.
  */
 async function untilAdmitted(daemon: DaemonProcess, when: string): Promise<void> {
-    const deadline = Date.now() + WAIT_BOUND_MS;
     let workerThreads: Status["workerThreads"] | undefined;
-    while (Date.now() < deadline) {
-        ({ workerThreads } = (await daemon.invoke("daemon.status", {})) as Status);
-        if (workerThreads.inUse === 1 && workerThreads.waiting.length === 1) return;
-        await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
-    }
-    assert.fail(
-        `one run does not hold the worker thread with the other waiting ${when}: ${JSON.stringify(workerThreads)}`,
+    await until(
+        () => `one run to hold the worker thread with the other waiting ${when}: ${JSON.stringify(workerThreads)}`,
+        async () => {
+            ({ workerThreads } = (await daemon.invoke("daemon.status", {})) as Status);
+            return workerThreads.inUse === 1 && workerThreads.waiting.length === 1;
+        },
+        { timeoutMs: WAIT_BOUND_MS, pollMs: POLL_INTERVAL_MS },
     );
 }
 

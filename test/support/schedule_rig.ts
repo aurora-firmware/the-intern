@@ -5,7 +5,6 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
 import { getApiProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
@@ -19,9 +18,9 @@ import { createFakeModel } from "./fake_model.ts";
 import { createHermeticEnv, type HermeticEnv } from "./hermetic_env.ts";
 import { runTestDaemon, stopTestDaemon } from "./in_process_daemon.ts";
 import { scaled } from "./time_scale.ts";
+import { until } from "./wait.ts";
 
 const WAIT_TIMEOUT_MS = scaled(20_000);
-const POLL_INTERVAL_MS = 10;
 /** `jobs.create` refuses the in-process way in, so calls are made as a team member at the command line. */
 const TEAM_MEMBER: Caller = { actor: { kind: "team_member", wayIn: "command line" } };
 
@@ -146,15 +145,13 @@ export async function startScheduleRig(options: ScheduleRigOptions): Promise<Sch
         });
         current = daemon;
         exit = daemon.exited;
-        const deadline = Date.now() + WAIT_TIMEOUT_MS;
         let hasExited = false;
         daemon.exited.then(() => {
             hasExited = true;
         });
-        while (daemon.phase() !== "ready" && !hasExited) {
-            if (Date.now() > deadline) throw new Error("timed out waiting for the daemon to be ready or to exit");
-            await sleep(POLL_INTERVAL_MS);
-        }
+        await until("the daemon to be ready or to exit", () => daemon.phase() === "ready" || hasExited, {
+            timeoutMs: WAIT_TIMEOUT_MS,
+        });
     };
 
     const requireDaemon = (): RunningDaemon => {

@@ -24,8 +24,6 @@ import { createFakeModel } from "../support/fake_model.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { until } from "../support/wait.ts";
 
-const POLL_ATTEMPTS = 400;
-const POLL_PAUSE_MS = 25;
 const ctx = BACKGROUND_CONTEXT;
 
 type FakeModel = ReturnType<typeof createFakeModel>;
@@ -68,7 +66,6 @@ const waitTool = defineTool({
 });
 const waitExtension = defineExtension({ name: "wait", tools: [waitTool] });
 
-const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 /** Resolves once every microtask queued so far has run. */
 const afterMicrotasks = () => new Promise((resolve) => setImmediate(resolve));
 
@@ -120,12 +117,11 @@ async function openFixture(): Promise<Fixture> {
     const actor: SeatActor = { kind: "agent", conversationId: "1", role: "lead" };
     const busy = async (id: string) => (await host.conversationInfo(id))?.busy === true;
     const waitUntilBusy = async (ids: string[]) => {
-        for (let attempt = 0; attempt < POLL_ATTEMPTS; attempt++) {
+        await until(`conversations ${ids.join(", ")} to all become busy`, async () => {
             const states = await Promise.all(ids.map(busy));
-            if (states.every(Boolean)) return;
-            await pause(POLL_PAUSE_MS);
-        }
-        assert.fail(`conversations ${ids.join(", ")} did not all become busy`);
+            if (states.every(Boolean)) return true;
+            return undefined;
+        });
     };
     const start = async (jobId: string, prompt: string) => {
         const { conversationId } = await createSeatedConversation(host, {

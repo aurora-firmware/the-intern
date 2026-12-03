@@ -1,4 +1,3 @@
-import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -7,9 +6,9 @@ import { spawnBob } from "../support/bob_process.ts";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_BOUND_MS = scaled(30_000);
-const POLL_INTERVAL_MS = 20;
 const TEST_TIMEOUT_MS = scaled(90_000);
 
 type JobView = { id: string; number: string; leadConversation: string };
@@ -32,13 +31,15 @@ async function noticeOf(daemon: DaemonProcess, conversationId: string): Promise<
 }
 
 async function untilNotice(daemon: DaemonProcess, conversationId: string): Promise<NoticeRecord> {
-    const deadline = Date.now() + WAIT_BOUND_MS;
-    while (Date.now() < deadline) {
-        const notice = await noticeOf(daemon, conversationId);
-        if (notice !== undefined) return notice;
-        await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
-    }
-    return assert.fail("Timed out waiting for the notice entry");
+    return until(
+        "the notice entry",
+        async () => {
+            const notice = await noticeOf(daemon, conversationId);
+            if (notice !== undefined) return notice;
+            return undefined;
+        },
+        { timeoutMs: WAIT_BOUND_MS },
+    );
 }
 
 describe("bob jobs follow on a job whose lead has no model", () => {

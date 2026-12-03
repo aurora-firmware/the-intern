@@ -8,6 +8,7 @@ import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { holdNextRead } from "../support/hold_read.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 import { startWebProxy } from "../support/web_proxy.ts";
 
 const WAIT_MS = scaled(30_000);
@@ -48,20 +49,22 @@ type Entry = { kind: string };
 /** The text of the system entry a new job's lead stores when it is seated, which holds the role's instructions. */
 async function seatedInstructions(daemon: DaemonProcess, text: string): Promise<string> {
     const job = (await daemon.invoke("jobs.create", { text })) as { id: string };
-    const deadline = Date.now() + WAIT_MS;
-    for (;;) {
-        const detail = (await daemon.invoke("jobs.get", { job: job.id })) as { leadConversation?: string };
-        if (detail.leadConversation !== undefined) {
-            const { entries } = (await daemon.invoke("conversations.entries", {
-                conversationId: detail.leadConversation,
-                limit: 50,
-            })) as { entries: Entry[] };
-            const system = entries.find((entry) => entry.kind === "pi.system");
-            if (system !== undefined) return JSON.stringify(system);
-        }
-        if (Date.now() > deadline) throw new Error("the new lead stored no system entry");
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
+    return until(
+        "the new lead to store a system entry",
+        async () => {
+            const detail = (await daemon.invoke("jobs.get", { job: job.id })) as { leadConversation?: string };
+            if (detail.leadConversation !== undefined) {
+                const { entries } = (await daemon.invoke("conversations.entries", {
+                    conversationId: detail.leadConversation,
+                    limit: 50,
+                })) as { entries: Entry[] };
+                const system = entries.find((entry) => entry.kind === "pi.system");
+                if (system !== undefined) return JSON.stringify(system);
+            }
+            return undefined;
+        },
+        { timeoutMs: WAIT_MS, pollMs: POLL_MS },
+    );
 }
 
 const waitFor = (page: Page, condition: string) =>
@@ -512,11 +515,11 @@ describe("the Skills and instructions section of the Roles page in chrome", () =
 
         await box.check({ timeout: WAIT_MS });
 
-        const deadline = Date.now() + WAIT_MS;
-        while (!((await roleOf(daemon, "gp"))?.skills ?? []).includes(checked) && Date.now() < deadline) {
-            await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-        }
-        t.assert.equal(((await roleOf(daemon, "gp"))?.skills ?? []).includes(checked), true);
+        await until(
+            `the role to list ${checked}`,
+            async () => ((await roleOf(daemon, "gp"))?.skills ?? []).includes(checked),
+            { timeoutMs: WAIT_MS, pollMs: POLL_MS },
+        );
     });
 
     it("shows the common prompt in the editor", { timeout: TEST_TIMEOUT_MS }, async (t) => {

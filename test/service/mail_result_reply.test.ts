@@ -22,7 +22,7 @@ import { startFakeMailServer } from "../support/fake_mail_server.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
-import { until } from "../support/wait.ts";
+import { pause, until } from "../support/wait.ts";
 
 const TEST_TIMEOUT_MS = scaled(60_000);
 const WAIT_MS = scaled(20_000);
@@ -186,7 +186,7 @@ describe("the result reply with the answer's files", { timeout: TEST_TIMEOUT_MS 
             { timeoutMs: WAIT_MS },
         );
         assert.ok(mail !== undefined);
-        await new Promise((resolve) => setTimeout(resolve, scaled(300)));
+        await pause(scaled(300), "a second mail would come after the first, and no event says that none follows");
         assert.equal(world.server.received().length, 1, "exactly one email from the job");
         const parsed = await parseMessage(mail.raw);
         assert.equal(parsed.text.trim(), ANSWER);

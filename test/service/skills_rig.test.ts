@@ -3,14 +3,13 @@ import { cp, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import { setTimeout as sleep } from "node:timers/promises";
 import { DEFAULT_SHIPPED_ROOT } from "../../src/skills/internal_folder.ts";
 import { deferCleanup } from "../support/cleanup.ts";
 import { type SkillsRig, startSkillsRig } from "../support/skills_rig.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
 
 async function start(options?: Parameters<typeof startSkillsRig>[0]): Promise<SkillsRig> {
     const rig = await startSkillsRig(options);
@@ -18,13 +17,14 @@ async function start(options?: Parameters<typeof startSkillsRig>[0]): Promise<Sk
 }
 
 async function untilPrompts(rig: SkillsRig, conversationId: string, count: number): Promise<string[]> {
-    const deadline = Date.now() + WAIT_MS;
-    for (;;) {
-        const prompts = await rig.systemPrompts(conversationId);
-        if (prompts.length >= count) return prompts;
-        if (Date.now() > deadline) throw new Error("the conversation made no model request in time");
-        await sleep(POLL_MS);
-    }
+    return until(
+        "the conversation to make a model request",
+        async () => {
+            const prompts = await rig.systemPrompts(conversationId);
+            return prompts.length >= count ? prompts : undefined;
+        },
+        { timeoutMs: WAIT_MS },
+    );
 }
 
 async function seatGp(rig: SkillsRig): Promise<string> {
@@ -62,13 +62,12 @@ describe("the skills rig", () => {
         const conversationId = await seatGp(rig);
         await untilPrompts(rig, conversationId, 1);
 
-        const deadline = Date.now() + WAIT_MS;
-        for (;;) {
-            const entries = JSON.stringify(await rig.invoke("conversations.entries", { conversationId }));
-            if (entries.includes("from the rig")) break;
-            if (Date.now() > deadline) throw new Error("the reply did not reach the conversation");
-            await sleep(POLL_MS);
-        }
+        await until(
+            "the reply to reach the conversation",
+            async () =>
+                JSON.stringify(await rig.invoke("conversations.entries", { conversationId })).includes("from the rig"),
+            { timeoutMs: WAIT_MS },
+        );
     });
 
     it("reads the shipped text from the shipped root it is given", async () => {

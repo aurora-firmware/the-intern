@@ -21,7 +21,7 @@ import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { hasScript, type PtySession, runInPty } from "../support/pty.ts";
 import { scaled } from "../support/time_scale.ts";
-import { until } from "../support/wait.ts";
+import { pause, until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(20_000);
 const TEST_TIMEOUT_MS = scaled(90_000);
@@ -160,7 +160,10 @@ describe("bob chat on a terminal, notices of the front desk's jobs", { skip: !ha
         const started = await startDaemon();
         const session = chat(started);
         await session.waitFor("output", "> ");
-        await new Promise((resolve) => setTimeout(resolve, scaled(300)));
+        await pause(
+            scaled(300),
+            "the chat shows no sign that it has subscribed to the front desk's notices after its prompt",
+        );
 
         const job = await createDeskJob(started, BLOCK_TEXT);
         await session.waitFor("output", `${job.number} blocked: ${BLOCK_TEXT}`);
@@ -188,7 +191,10 @@ describe("bob chat on a terminal, notices of the front desk's jobs", { skip: !ha
         const started = await startDaemon();
         const session = chat(started);
         await session.waitFor("output", "> ");
-        await new Promise((resolve) => setTimeout(resolve, scaled(300)));
+        await pause(
+            scaled(300),
+            "the chat shows no sign that it has subscribed to the front desk's notices after its prompt",
+        );
 
         const direct = (await started.invoke("jobs.create", { text: DIRECT_TEXT })) as JobView;
         await until("the direct job to be Done", async () => (await jobOf(started, direct.id)).status === "done", {

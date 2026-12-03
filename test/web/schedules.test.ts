@@ -57,13 +57,15 @@ const runNumberOf = async (daemon: DaemonProcess, name = ENTRY): Promise<string 
 };
 
 async function untilRun(daemon: DaemonProcess, name = ENTRY): Promise<string> {
-    const deadline = Date.now() + WAIT_MS;
-    for (;;) {
-        const number = await runNumberOf(daemon, name);
-        if (number !== undefined) return number;
-        if (Date.now() > deadline) throw new Error("the entry started no scheduled run");
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
+    return until(
+        "the entry to start a scheduled run",
+        async () => {
+            const number = await runNumberOf(daemon, name);
+            if (number !== undefined) return number;
+            return undefined;
+        },
+        { timeoutMs: WAIT_MS, pollMs: POLL_MS },
+    );
 }
 
 const setClock = (daemon: DaemonProcess, time: string) => daemon.invoke("test.setClock", { time });

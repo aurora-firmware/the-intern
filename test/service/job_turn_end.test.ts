@@ -11,12 +11,12 @@ import {
     DAEMON,
     deferred,
     invokeAndWait,
+    SETTLE_MS,
     setDefinitionOfDone,
-    settle,
     start,
     TEAM_TEXT,
 } from "../support/turn_end_fixture.ts";
-import { until } from "../support/wait.ts";
+import { pause, until } from "../support/wait.ts";
 
 describe("the turn-end rule", () => {
     it("blocks a job with no definition of done when its lead stops, with the daemon as author (AC-1)", async () => {
@@ -125,7 +125,10 @@ describe("the turn-end rule", () => {
             timeoutMs: scaled(20_000),
         });
 
-        await settle();
+        await pause(
+            SETTLE_MS,
+            "a lead that applies no turn-end rule leaves no event to show that nothing more happens",
+        );
 
         assert.equal(await started.status(job.id), "in_progress");
         assert.deepEqual(await started.steersOf(job.leadConversation), []);

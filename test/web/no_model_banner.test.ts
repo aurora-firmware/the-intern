@@ -65,7 +65,7 @@ const readStatus = async (daemon: DaemonProcess) => (await daemon.invoke("daemon
 async function setDefault(rig: Rig, settings: string, hasModel: boolean): Promise<void> {
     await writeFile(join(rig.env.piAgentDir, "settings.json"), settings);
     await until(
-        "the daemon did not notice the change of the default model",
+        "the daemon to notice the change of the default model",
         async () => ((await readStatus(rig.daemon)).noDefaultModel === null) === hasModel,
         { timeoutMs: WAIT_MS, pollMs: POLL_MS },
     );

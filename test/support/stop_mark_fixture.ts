@@ -16,7 +16,7 @@ import type { Seat } from "../../src/roles/role_model.ts";
 import { deferCleanup } from "./cleanup.ts";
 import { createFakeModel } from "./fake_model.ts";
 import { createHermeticEnv } from "./hermetic_env.ts";
-import { until } from "./wait.ts";
+import { pause, until } from "./wait.ts";
 
 export const POLL_ATTEMPTS = 400;
 export const POLL_PAUSE_MS = 25;
@@ -51,8 +51,6 @@ const waitTool = defineTool({
         return { output: [{ type: "text", text: "stopped" }] };
     },
 });
-
-export const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // A prompt starting "idle" is answered at once; every other prompt calls the wait tool and keeps its conversation busy.
 export async function openFixture(status: JobStatus | undefined = "in_progress") {
@@ -124,7 +122,7 @@ export async function openFixture(status: JobStatus | undefined = "in_progress")
             parked: { waitingFor: "reports" as const, continueOn: "each" as const },
         });
     const waitUntil = async (what: string, condition: () => Promise<boolean>) => {
-        await until(`${what} did not happen`, async () => await condition());
+        await until(what, async () => await condition());
     };
     const waitUntilBusy = (id: string) =>
         waitUntil(`${id} busy`, async () => (await host.conversationInfo(id))?.busy === true);
@@ -137,7 +135,10 @@ export async function openFixture(status: JobStatus | undefined = "in_progress")
             const newest = await host.readNewestEntryId(id);
             const isSteady = newest === previous;
             previous = newest;
-            await pause(POLL_PAUSE_MS * 2);
+            await pause(
+                POLL_PAUSE_MS * 2,
+                "the conversation exposes no event for reaching the wait tool, only an entry that stops changing",
+            );
             return isSteady;
         });
     };

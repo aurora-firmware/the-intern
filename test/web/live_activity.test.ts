@@ -47,7 +47,7 @@ async function entriesOf(daemon: DaemonProcess, conversationId: string): Promise
 
 async function waitForEntry(daemon: DaemonProcess, conversationId: string, kind: string): Promise<void> {
     await until(
-        `no ${kind} entry in ${conversationId}`,
+        `a ${kind} entry in ${conversationId}`,
         async () => (await entriesOf(daemon, conversationId)).some((entry) => entry.kind === kind),
         { timeoutMs: WAIT_MS, pollMs: POLL_MS },
     );
@@ -57,15 +57,17 @@ type Tree = { status: string; invoked: Tree[] };
 
 /** Waits until the lead is not running, every agent it invoked is idle, and the lead has been told that each finished. */
 async function waitUntilReported(daemon: DaemonProcess, conversationId: string): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    for (;;) {
-        const tree = (await daemon.invoke("conversations.invocations", { conversationId })) as Tree;
-        const reports = (await entriesOf(daemon, conversationId)).filter((entry) => entry.kind === "intern.report");
-        const isDone = tree.status !== "running" && tree.invoked.every((node) => node.status === "idle");
-        if (isDone && reports.length >= tree.invoked.length) return;
-        if (Date.now() > deadline) throw new Error(`${conversationId} was not told that its agents finished`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
+    await until(
+        `${conversationId} to be told that its agents finished`,
+        async () => {
+            const tree = (await daemon.invoke("conversations.invocations", { conversationId })) as Tree;
+            const reports = (await entriesOf(daemon, conversationId)).filter((entry) => entry.kind === "intern.report");
+            const isDone = tree.status !== "running" && tree.invoked.every((node) => node.status === "idle");
+            if (isDone && reports.length >= tree.invoked.length) return true;
+            return undefined;
+        },
+        { timeoutMs: WAIT_MS, pollMs: POLL_MS },
+    );
 }
 
 const sections = (page: Page) => page.locator("main details.activity");

@@ -55,10 +55,6 @@ const account = (name: string): MailAccount => ({
     allow: [],
 });
 
-async function untilTrue(description: string, isWanted: () => boolean): Promise<void> {
-    await until(`${description}`, () => isWanted(), { timeoutMs: WAIT_MS });
-}
-
 type World = {
     env: HermeticEnv;
     server: FakeMailServer;
@@ -111,7 +107,7 @@ async function start(): Promise<World> {
             return runtime.models;
         },
     });
-    await untilTrue("the daemon to become ready", () => running.phase() === "ready");
+    await until("the daemon to become ready", () => running.phase() === "ready", { timeoutMs: WAIT_MS });
     const ctx = captured as ServiceContext;
     const accounts = ["intern", "work"].map((name) => ({ ...account(name), smtpPort: server.smtpPort }));
     const outbox = createOutbox({
@@ -254,7 +250,7 @@ describe("bob jobs with email", () => {
 
         assert.equal(done.status, 0, done.stderr);
         assert.match(done.stdout, /Done/);
-        await untilTrue("the result reply", () => world.server.received().length >= 1);
+        await until("the result reply", () => world.server.received().length >= 1, { timeoutMs: WAIT_MS });
         const [mail] = world.server.received();
         assert.deepEqual(mail?.envelope.to, [SENDER]);
         assert.equal((await parseMessage(mail?.raw as Buffer)).text.trim(), "All done.");

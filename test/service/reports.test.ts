@@ -23,7 +23,7 @@ import type { Seat } from "../../src/roles/role_model.ts";
 import { deferCleanup } from "../support/cleanup.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
-import { until } from "../support/wait.ts";
+import { pause, until } from "../support/wait.ts";
 
 const EARLIER_INPUT = "the earlier input";
 const WAIT_MS = scaled(10_000);
@@ -445,7 +445,10 @@ describe("report delivery to the invoker of a Done job whose close failed", () =
         await untilRunEnded(fixture.host, idA);
         // Not an event: a delivery that waits for the held section is right here, and it holds the one delivery
         // queue, so no later delivery can show how far it got.
-        await new Promise((resolve) => setTimeout(resolve, SECTION_REACH_MS));
+        await pause(
+            SECTION_REACH_MS,
+            "a delivery that waits for the held section is right here, and it holds the one delivery queue, so no later delivery can show how far it got",
+        );
 
         const during = await readConversationMeta(fixture.host, invokerId);
         openSection();
@@ -482,7 +485,10 @@ describe("report delivery while a close of the invoker's job is in progress", ()
         await untilRunEnded(fixture.host, idA);
         // Not an event: the delivery waits for the held section, and it holds the one delivery queue, so no later
         // delivery can show that it has reached the section.
-        await new Promise((resolve) => setTimeout(resolve, SECTION_REACH_MS));
+        await pause(
+            SECTION_REACH_MS,
+            "the delivery waits for the held section, and it holds the one delivery queue, so no later delivery can show that it has reached the section",
+        );
         const whileClosing = await readConversationMeta(fixture.host, invokerId);
         finishClose();
         await closing;

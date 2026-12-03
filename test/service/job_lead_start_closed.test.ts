@@ -27,7 +27,6 @@ import { scaled } from "../support/time_scale.ts";
 import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
 const quietLogger = createLogger({ stream: { write: () => true } });
 const caller: Caller = { actor: { kind: "team_member", wayIn: "command line" } };
 const teamMember: JobAuthor = { kind: "team_member", wayIn: "command line" };
@@ -143,12 +142,14 @@ async function cancelCount(started: Started, jobId: string): Promise<number> {
 }
 
 async function waitForInputs(started: Started, conversationId: string, count: number): Promise<string[]> {
-    const deadline = Date.now() + WAIT_MS;
-    for (;;) {
-        const inputs = await started.userInputs(conversationId);
-        if (inputs.length >= count || Date.now() > deadline) return inputs;
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
+    return until(
+        `${count} inputs of ${conversationId}`,
+        async () => {
+            const inputs = await started.userInputs(conversationId);
+            return inputs.length >= count ? inputs : undefined;
+        },
+        { timeoutMs: WAIT_MS },
+    );
 }
 
 describe("a lead start for a job cancelled before its lead conversation is created", () => {

@@ -4,6 +4,7 @@ import { type BrowserName, launchBrowser, pageUrl } from "../support/browser.ts"
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
+import { pause } from "../support/wait.ts";
 
 const WAIT_MS = scaled(30_000);
 const POLL_MS = 100;
@@ -62,7 +63,10 @@ async function runInThreeTabs(t: TestContext, name: BrowserName): Promise<void> 
     const pages = await openTabs(context, rig.port, rig.job);
     // Kept: this run goes through no proxy, so nothing marks the end of the feeds' first rounds of events after which
     // a section could vanish or a banner appear.
-    await new Promise((resolve) => setTimeout(resolve, SETTLE_MS));
+    await pause(
+        SETTLE_MS,
+        "this run goes through no proxy, so nothing marks the end of the feeds' first rounds of events",
+    );
     await expectAllAgentsShown(t, pages);
 
     const controls = pages[0]?.locator(`${SECTIONS}[data-conversation="${rig.lead}"] .conversation-controls`);

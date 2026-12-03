@@ -8,7 +8,7 @@ import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts"
 import { hasScript, type PtySession, runInPty } from "../support/pty.ts";
 import { renderTerminal } from "../support/screen_renderer.ts";
 import { scaled } from "../support/time_scale.ts";
-import { until } from "../support/wait.ts";
+import { pause, until } from "../support/wait.ts";
 
 const CTRL_C = "\x03";
 const CTRL_D = "\x04";
@@ -37,7 +37,6 @@ async function waitUntilFollowing(daemon: DaemonProcess, follow: BobChild): Prom
         "the follow to print a probe job",
         async () => {
             await daemon.invoke("jobs.create", { text: "probe" });
-            await new Promise((resolve) => setTimeout(resolve, 200));
             return occurrences(follow.stdout(), " created ") > before;
         },
         { timeoutMs: WAIT_MS },
@@ -184,7 +183,10 @@ describe("bob chat used during a daemon outage", {
         chat.write(CTRL_C);
         // Not an event: the chat shows nothing when it takes Ctrl-C during an outage, so its retries of the abort are
         // hidden.
-        await new Promise((resolve) => setTimeout(resolve, 1500));
+        await pause(
+            1500,
+            "the chat shows nothing when it takes Ctrl-C during an outage, so its retries of the abort are hidden",
+        );
         assert.equal(await Promise.race([chat.exited, Promise.resolve("running")]), "running", chat.stderr());
         await readyDaemon(env);
         await chat.waitFor("stderr", `Dropped, not answered: ${TYPED_DURING_OUTAGE}`);
@@ -217,7 +219,7 @@ describe("bob chat used during a daemon outage", {
 
         chat.write(CTRL_C);
         // Not an event: the chat shows nothing when it takes Ctrl-C during an outage.
-        await new Promise((resolve) => setTimeout(resolve, 300));
+        await pause(300, "the chat shows nothing when it takes Ctrl-C during an outage");
         chat.write(CTRL_D);
 
         assert.equal(await ptyExitedWithin(chat), 0, chat.stderr());
@@ -244,7 +246,7 @@ describe("bob chat waiting for an answer after Ctrl-D", {
         }
         chat.write(CTRL_D);
         // Not an event: nothing shows that the chat has taken Ctrl-D and begun to wait for the answers.
-        await new Promise((resolve) => setTimeout(resolve, 500));
+        await pause(500, "nothing shows that the chat has taken Ctrl-D and begun to wait for the answers");
         assert.equal(await Promise.race([chat.exited, Promise.resolve("running")]), "running", chat.stderr());
         return { chat, daemon };
     }
@@ -302,7 +304,10 @@ describe("bob chat dropping several lines on Ctrl-C during the Ctrl-D wait", {
         chat.write(CTRL_D);
         // Not an event: nothing shows that the chat has sent the lines and begun to wait for the answers, which is
         // when it starts to take Ctrl-C as the signal.
-        await new Promise((resolve) => setTimeout(resolve, 600));
+        await pause(
+            600,
+            "nothing shows that the chat has sent the lines and begun to wait for the answers, which is when it starts to take Ctrl-C as the signal",
+        );
 
         chat.write(CTRL_C);
 
@@ -331,7 +336,7 @@ describe("bob chat restarted in the middle of an answer", {
         restarted.releaseRuns();
         await chat.waitFor("output", `echo: ${LONG_LINE}`);
         // Not an event: nothing shows that the chat has drawn every live delta the daemon sent.
-        await new Promise((resolve) => setTimeout(resolve, 300));
+        await pause(300, "nothing shows that the chat has drawn every live delta the daemon sent");
         chat.write(CTRL_D);
 
         assert.equal(await ptyExitedWithin(chat), 0, chat.stderr());
@@ -370,7 +375,7 @@ describe("bob chat and bob follow across a daemon restart", {
             timeoutMs: WAIT_MS,
         });
         // Not an event: nothing shows that the chat has drawn every live delta the daemon sent.
-        await new Promise((resolve) => setTimeout(resolve, 500));
+        await pause(500, "nothing shows that the chat has drawn every live delta the daemon sent");
         chat.write(CTRL_D);
 
         assert.equal(await chat.exited, 0, chat.stderr());

@@ -127,7 +127,7 @@ async function allEntries(host: HarnessHost, id: string): Promise<HostEntry[]> {
 
 async function waitForEntryKind(host: HarnessHost, conversationId: string, kind: string): Promise<void> {
     await until(
-        `no ${kind} entry appeared in conversation ${conversationId}`,
+        `a ${kind} entry in conversation ${conversationId}`,
         async () => (await allEntries(host, conversationId)).some((entry) => entry.kind === kind),
         { timeoutMs: scaled(5_000) },
     );

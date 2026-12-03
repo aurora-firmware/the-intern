@@ -113,13 +113,15 @@ const tokensOf = (report: UsageReport): number =>
 
 /** Waits until the daemon's total usage has tokens, which is when the fake model has answered. */
 async function waitForUsage(daemon: DaemonProcess, above: number): Promise<number> {
-    const deadline = Date.now() + WAIT_MS;
-    for (;;) {
-        const tokens = tokensOf(await totalUsage(daemon));
-        if (tokens > above) return tokens;
-        if (Date.now() > deadline) throw new Error(`usage did not rise above ${above}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
+    return until(
+        `usage to rise above ${above}`,
+        async () => {
+            const tokens = tokensOf(await totalUsage(daemon));
+            if (tokens > above) return tokens;
+            return undefined;
+        },
+        { timeoutMs: WAIT_MS, pollMs: POLL_MS },
+    );
 }
 
 const waitForShownTotal = (page: Page, tokens: number) =>

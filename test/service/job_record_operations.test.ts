@@ -16,7 +16,7 @@ import { deferCleanup } from "../support/cleanup.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
-import { until } from "../support/wait.ts";
+import { pause, until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(20_000);
 const quietLogger = createLogger({ stream: { write: () => true } });
@@ -152,7 +152,10 @@ describe("job record operations", () => {
         const job = await started.seed("W");
         await started.ctx.jobStore.applyAction(job.id, "start", {}, daemonAuthor);
         const before = await started.invoke<JobResult>("jobs.get", { job: job.number });
-        await new Promise((resolve) => setTimeout(resolve, 5));
+        await pause(
+            5,
+            "the two job records must carry different times, and the clock offers no step to make them differ",
+        );
         const updated = await started.invoke<JobResult>("jobs.update", {
             job: job.number,
             definitionOfDone: "the page loads",

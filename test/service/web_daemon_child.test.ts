@@ -15,8 +15,8 @@ import {
 } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
+import { pause, until } from "../support/wait.ts";
 
-const POLL_INTERVAL_MS = 20;
 const WAIT_BOUND_MS = scaled(30_000);
 const TEST_TIMEOUT_MS = scaled(90_000);
 const HOLD_CHECK_MS = 500;
@@ -53,16 +53,6 @@ async function start(options: Omit<StartDaemonOptions, "hermetic">, env?: Hermet
     return daemon;
 }
 
-async function untilTrue(isWanted: () => Promise<boolean>, description: string): Promise<void> {
-    const deadline = Date.now() + WAIT_BOUND_MS;
-    while (Date.now() < deadline) {
-        if (await isWanted()) return;
-        await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
-    }
-    assert.fail(`Timed out waiting for ${description}`);
-}
-
-const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const jobOf = async (daemon: DaemonProcess, job: string) => (await daemon.invoke("jobs.get", { job })) as Job;
 const conversationsOf = async (daemon: DaemonProcess, jobId: string) =>
     (await daemon.invoke("conversations.list", { jobId })) as Listing[];
@@ -125,15 +115,22 @@ describe("the block-with-reason script", () => {
         const daemon = await start({ script: "block-with-reason" });
         const created = (await daemon.invoke("jobs.create", { text: "which colour" })) as Job;
 
-        await untilTrue(async () => (await jobOf(daemon, created.id)).status === "blocked", "the job to be Blocked");
+        await until("the job to be Blocked", async () => (await jobOf(daemon, created.id)).status === "blocked", {
+            timeoutMs: WAIT_BOUND_MS,
+        });
         assert.ok((await jobOf(daemon, created.id)).blockedReason?.includes("which colour"));
         await daemon.invoke("jobs.resume", { job: created.id, text: "blue" });
-        await pause(HOLD_CHECK_MS);
+        await pause(
+            HOLD_CHECK_MS,
+            "the held run gives no event for staying held, so the test gives it time to move wrongly",
+        );
         assert.notEqual((await jobOf(daemon, created.id)).status, "done", "the lead is held");
         assert.notEqual((await jobOf(daemon, created.id)).status, "blocked", "the lead did not block again");
         daemon.releaseRuns();
 
-        await untilTrue(async () => (await jobOf(daemon, created.id)).status === "done", "the job to be Done");
+        await until("the job to be Done", async () => (await jobOf(daemon, created.id)).status === "done", {
+            timeoutMs: WAIT_BOUND_MS,
+        });
     });
 });
 
@@ -146,15 +143,19 @@ describe("the invoke-many script", () => {
 
         const isInvokedRunning = async () =>
             (await conversationsOf(daemon, created.id)).filter(({ isLead, status }) => !isLead && status === "running");
-        await untilTrue(
-            async () => (await isInvokedRunning()).length === INVOKED_COUNT,
-            "eight running invoked agents",
+        await until("eight running invoked agents", async () => (await isInvokedRunning()).length === INVOKED_COUNT, {
+            timeoutMs: WAIT_BOUND_MS,
+        });
+        await pause(
+            HOLD_CHECK_MS,
+            "the held run gives no event for staying held, so the test gives it time to move wrongly",
         );
-        await pause(HOLD_CHECK_MS);
         assert.equal((await isInvokedRunning()).length, INVOKED_COUNT, "they stay running");
         daemon.releaseRuns();
 
-        await untilTrue(async () => (await isInvokedRunning()).length === 0, "the invoked agents to finish");
+        await until("the invoked agents to finish", async () => (await isInvokedRunning()).length === 0, {
+            timeoutMs: WAIT_BOUND_MS,
+        });
     });
 });
 
@@ -173,7 +174,9 @@ describe("the long-output and desk-create-job scripts", () => {
             const [message] = (result?.data ?? []) as { content: { text: string }[] }[];
             return message?.content.map(({ text }) => text).join("").length ?? 0;
         };
-        await untilTrue(async () => (await toolResultLength()) > 0, "the tool result in the lead's transcript");
+        await until("the tool result in the lead's transcript", async () => (await toolResultLength()) > 0, {
+            timeoutMs: WAIT_BOUND_MS,
+        });
         assert.equal(await toolResultLength(), ONE_MIB);
     });
 
@@ -188,7 +191,9 @@ describe("the long-output and desk-create-job scripts", () => {
         });
 
         const listed = async () => (await daemon.invoke("jobs.list", {})) as { jobs: Job[] };
-        await untilTrue(async () => (await listed()).jobs.length === 1, "the front desk's job");
+        await until("the front desk's job", async () => (await listed()).jobs.length === 1, {
+            timeoutMs: WAIT_BOUND_MS,
+        });
         const [job] = (await listed()).jobs;
         assert.equal(job?.request.origin.frontDesk, desk.conversationId, "the front desk is in the origin details");
     });

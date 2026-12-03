@@ -4,7 +4,6 @@ import { chmod, mkdir, readFile, rm, stat, symlink, writeFile } from "node:fs/pr
 import { request } from "node:http";
 import { join } from "node:path";
 import { describe, it, type TestContext } from "node:test";
-import { setTimeout as sleep } from "node:timers/promises";
 import { getApiProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
@@ -28,13 +27,12 @@ import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { waitForJobStatus } from "../support/job_status.ts";
 import { createTestClock, type ScheduleRig, startScheduleRig } from "../support/schedule_rig.ts";
 import { scaled } from "../support/time_scale.ts";
-import { until } from "../support/wait.ts";
+import { pause, until } from "../support/wait.ts";
 
 type ReplyFn = Parameters<typeof createFakeModel>[0];
 
 const TEST_TIMEOUT_MS = scaled(60_000);
 const WAIT_TIMEOUT_MS = scaled(20_000);
-const POLL_INTERVAL_MS = 10;
 const FAKE_MODEL = "faux/faux-1";
 const MINUTE_MS = 60_000;
 const at = (hour: number, minute = 0): Date => new Date(2026, 10, 8, hour, minute, 0);
@@ -363,13 +361,15 @@ const jobsOf = async (rig: ScheduleRig): Promise<JobSummary[]> =>
     ((await rig.invoke("jobs.list")) as { jobs: JobSummary[] }).jobs;
 
 async function waitForJobs(rig: ScheduleRig, count: number): Promise<JobSummary[]> {
-    const deadline = Date.now() + WAIT_TIMEOUT_MS;
-    for (;;) {
-        const jobs = await jobsOf(rig);
-        if (jobs.length >= count) return jobs;
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${count} jobs, have ${jobs.length}`);
-        await sleep(POLL_INTERVAL_MS);
-    }
+    let jobs: JobSummary[] = [];
+    return until(
+        () => `${count} jobs, have ${jobs.length}`,
+        async () => {
+            jobs = await jobsOf(rig);
+            return jobs.length >= count ? jobs : undefined;
+        },
+        { timeoutMs: WAIT_TIMEOUT_MS },
+    );
 }
 
 type Entry = { kind: string; data: { actor?: unknown } };
@@ -504,7 +504,7 @@ describe("a scheduled job at each due time", () => {
         await assert.rejects(stat(workspace), { code: "ELOOP" });
         rig.clock.set(at(2));
         await until(
-            `the access error was not logged in: ${rig.logs()}`,
+            `the access error to be logged in: ${rig.logs()}`,
             () => rig.logs().includes("A schedule fire failed"),
             { timeoutMs: WAIT_TIMEOUT_MS },
         );
@@ -761,7 +761,7 @@ describe("missed due times and job endings", { timeout: TEST_TIMEOUT_MS }, () =>
             timeoutMs: WAIT_TIMEOUT_MS,
         });
         // Not an event: a fire the check started may still be in flight, and the scheduler shows no fires in flight.
-        await sleep(100);
+        await pause(100, "a fire the check started may still be in flight, and the scheduler shows no fires in flight");
         assert.equal((await rig.ctx.jobStore.listJobs({})).jobs.length, 2);
         assert.deepEqual(await numbers(), ["S-1", "S-2"]);
         await rig.invoke("jobs.update", { job: "S-2", definitionOfDone: "The work is done." });
@@ -788,7 +788,7 @@ describe("missed due times and job endings", { timeout: TEST_TIMEOUT_MS }, () =>
         await rig.invoke("jobs.update", { job: "S-1", definitionOfDone: "The work is done." });
         await rig.invoke("jobs.complete", { job: "S-1", justification: "Finished." });
         // Not an event: nothing shows that the work a completion sets off has ended.
-        await sleep(100);
+        await pause(100, "nothing shows that the work a completion sets off has ended");
         assert.equal((await rig.ctx.jobStore.listJobs({})).jobs.length, 1);
         rig.clock.set(at(1, 2));
         await until("the second run", async () => (await rig.history()).items.length === 2, {
@@ -796,7 +796,7 @@ describe("missed due times and job endings", { timeout: TEST_TIMEOUT_MS }, () =>
         });
         await rig.invoke("jobs.cancel", { job: "S-2", justification: "No longer needed." });
         // Not an event: nothing shows that the work a cancellation sets off has ended.
-        await sleep(100);
+        await pause(100, "nothing shows that the work a cancellation sets off has ended");
         assert.equal((await rig.ctx.jobStore.listJobs({})).jobs.length, 2);
         await rig.invoke("jobs.create", { text: "A team member's job." });
         assert.equal((await rig.ctx.jobStore.listJobs({})).jobs.length, 3);

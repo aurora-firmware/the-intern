@@ -19,6 +19,7 @@ import type { JobView } from "../../src/service/job_operations.ts";
 import { roleWorkspacePath } from "../../src/workspaces/workspace_folder.ts";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import type { HermeticEnv } from "../support/hermetic_env.ts";
+import { until } from "../support/wait.ts";
 
 const OWNER_ONLY_MODE = 0o700;
 const POLL_INTERVAL_MS = 500;
@@ -62,16 +63,16 @@ async function createLiveEnv(): Promise<HermeticEnv> {
     };
 }
 
-const sleep = (ms: number) => new Promise((resolveWait) => setTimeout(resolveWait, ms));
-
 async function untilValue<T>(description: string, bound: number, read: () => Promise<T | undefined>): Promise<T> {
-    const deadline = Date.now() + bound;
-    while (Date.now() < deadline) {
-        const value = await read();
-        if (value !== undefined) return value;
-        await sleep(POLL_INTERVAL_MS);
-    }
-    return assert.fail(`Timed out waiting for ${description}`);
+    return until(
+        `${description}`,
+        async () => {
+            const value = await read();
+            if (value !== undefined) return value;
+            return undefined;
+        },
+        { timeoutMs: bound, pollMs: POLL_INTERVAL_MS },
+    );
 }
 
 /** The newest job a fire of the entry started, found by kind: the history's order across offsets is B-034. */
