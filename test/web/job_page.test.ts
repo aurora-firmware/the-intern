@@ -3,6 +3,7 @@ import type { Page } from "playwright-core";
 import { launchBrowser, pageUrl } from "../support/browser.ts";
 import { type DaemonProcess, type FakeScript, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
+import { holdNextRead } from "../support/hold_read.ts";
 import { waitForJobStatus } from "../support/job_status.ts";
 import { scaled } from "../support/time_scale.ts";
 import { startWebProxy } from "../support/web_proxy.ts";
@@ -137,30 +138,42 @@ describe("the Job page's record in chrome", () => {
         const page = await browser.newPage();
         const snapshot = proxy.nextFeedEvent(isInstanceSnapshot);
         await openJob(page, port, job.number);
-        // An entry added once the feed is live shows through the feed, after every read the page started for the
-        // snapshot: the page has applied the snapshot and is quiet.
+        // The feed is live once its snapshot has passed. The first entry shown ends the page's first read, and the
+        // second, written after it, comes after the snapshot in the feed: the page has applied the snapshot and no read
+        // of it is still under way.
         await snapshot;
-        await daemon.invoke("jobs.worklog.add", { job: job.id, text: "written while listening" });
-        await page.waitForFunction(
-            () => document.querySelectorAll("main [data-section='worklog'] .card").length === 1,
-            { timeout: WAIT_MS },
-        );
+        for (const [index, text] of ["written while listening", "written while listening, too"].entries()) {
+            await daemon.invoke("jobs.worklog.add", { job: job.id, text });
+            await page.waitForFunction(
+                (wanted) => document.querySelectorAll("main [data-section='worklog'] .card").length === wanted,
+                index + 1,
+                { timeout: WAIT_MS },
+            );
+        }
 
         proxy.dropFeedEvents();
+        const held = await holdNextRead(page, port, "jobs.get");
         const dropped = proxy.nextFeedEvent((event) => event.includes('"type":"job_worklog_added"'));
         await daemon.invoke("jobs.worklog.add", { job: job.id, text: "written while deaf" });
         await dropped;
-        t.assert.deepEqual(await worklogTexts(page), ["written while listening"]);
-
         proxy.forceFeedEnd("lagging");
 
+        // The page's first read after the feed ended is the one held, so nothing it showed before can have read the entry.
+        await held.isRead;
+        t.assert.deepEqual(await worklogTexts(page), ["written while listening", "written while listening, too"]);
+        held.release();
+
         await page.waitForFunction(
-            () => document.querySelectorAll("main [data-section='worklog'] .card").length === 2,
+            () => document.querySelectorAll("main [data-section='worklog'] .card").length === 3,
             {
                 timeout: WAIT_MS,
             },
         );
-        t.assert.deepEqual(await worklogTexts(page), ["written while listening", "written while deaf"]);
+        t.assert.deepEqual(await worklogTexts(page), [
+            "written while listening",
+            "written while listening, too",
+            "written while deaf",
+        ]);
     });
 
     it("draws the fields of a Blocked job, with the Blocked reason, in one plain white card", {
