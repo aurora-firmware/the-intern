@@ -12,7 +12,14 @@ import { type FauxProviderRegistration, fauxAssistantMessage } from "@earendil-w
 import { getApiProvider, registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
-import { type DaemonComponent, type RunningDaemon, runDaemon, type ServiceContext } from "../../src/daemon/daemon.ts";
+import {
+    type DaemonComponent,
+    type DaemonOptions,
+    type RunningDaemon,
+    runDaemon,
+    type ServiceContext,
+    type StopBoundTimer,
+} from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
 import { createLocalSocketComponent } from "../../src/listeners/local_socket.ts";
@@ -77,7 +84,9 @@ type Fixture = {
     ctx(): ServiceContext;
 };
 
-async function startDaemon(extra: DaemonComponent[] = []): Promise<Fixture> {
+type ExtraOptions = Pick<DaemonOptions, "startStopBound">;
+
+async function startDaemon(extra: DaemonComponent[] = [], options: ExtraOptions = {}): Promise<Fixture> {
     const env = await createHermeticEnv();
     envs.push(env);
     await writeFile(join(env.configDir, "config.toml"), NETWORK_CONFIG);
@@ -112,6 +121,7 @@ async function startDaemon(extra: DaemonComponent[] = []): Promise<Fixture> {
         logger,
         sections: [...agents.sections, networkSection],
         components: [agents.component, jobs.component, createLocalSocketComponent(), listener, probe, ...extra],
+        ...options,
         operations: [...agents.operations, ...jobs.operations],
         prepareModels: (runtime) => {
             const implementation = getApiProvider(fake.api);
@@ -142,8 +152,8 @@ async function startDaemon(extra: DaemonComponent[] = []): Promise<Fixture> {
     };
 }
 
-async function readyDaemon(extra: DaemonComponent[] = []): Promise<Fixture> {
-    const fixture = await startDaemon(extra);
+async function readyDaemon(extra: DaemonComponent[] = [], options: ExtraOptions = {}): Promise<Fixture> {
+    const fixture = await startDaemon(extra, options);
     await waitFor(() => fixture.daemon.phase() === "ready", "the daemon to be ready");
     return fixture;
 }
@@ -310,7 +320,17 @@ describe("GET /jobs/<job>/answer/<n> on the network listener", () => {
     });
 
     it("closes the connection short of its length when the daemon stops during a download", async () => {
-        const fixture = await readyDaemon();
+        // The stop bound passes only when the test's wait runs out, so a stop that waited for the download would end
+        // with status 1 instead of hanging.
+        let hasBoundPassed = false;
+        const startStopBound: StopBoundTimer = (onPassed) => {
+            const timer = setTimeout(() => {
+                hasBoundPassed = true;
+                onPassed();
+            }, WAIT_MS);
+            return () => clearTimeout(timer);
+        };
+        const fixture = await readyDaemon([], { startStopBound });
         const chunk = new Uint8Array(BIG_CHUNK_BYTES).fill(7);
         const { number } = await doneJobWith(fixture, [
             { path: "/work/big.bin", chunks: Array.from({ length: BIG_CHUNK_COUNT }, () => chunk) },
@@ -339,14 +359,13 @@ describe("GET /jobs/<job>/answer/<n> on the network listener", () => {
         call.end();
         await started.promise;
 
-        const stopping = performance.now();
-        await fixture.daemon.stop();
-        const stopMs = performance.now() - stopping;
+        const status = await fixture.daemon.stop();
         call.destroy();
         const result = await ended.promise;
 
         assert.equal(result.isComplete, false);
         assert.ok(result.received < result.length, `${result.received} of ${result.length} bytes arrived`);
-        assert.ok(stopMs < scaled(10_000), `the stop took ${stopMs} ms`);
+        assert.equal(status, 0, "the stop ended by its bound");
+        assert.equal(hasBoundPassed, false);
     });
 });
