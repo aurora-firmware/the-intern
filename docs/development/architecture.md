@@ -323,13 +323,21 @@ small.
 | Lifecycle | Startup sequence, single-owner lock, readiness, signals, shutdown, exit on a storage failure | Runs in the foreground; the supervisor handles daemonizing and restarts. Offers start and stop hooks so other components (listeners, scheduler) start after readiness and stop before the harness closes |
 | Configuration | Produces one validated configuration from built-in defaults, the configuration file, command-line flags and the environment; refuses to start when it is invalid; persists settings changed through service operations | The file is read at startup and written only by settings operations |
 | State layout | Resolves the instance's directories, creates them owner-only when they are missing, and refuses unsafe existing ones | Gives the paths of the database, the runtime directory (for S-003's socket), the data directory (for S-001's per-role default workspaces) and the configuration file |
-| Model runtime | Resolves models and thinking levels through the pi agent login and model registry; validates model and thinking-level choices for the seat operations; maps pi agent settings into the harness explicitly; reads the folder again every 10 seconds and opens a new pi `ModelRuntime` when it changed; reports whether a default model exists; closes model connections on shutdown | Reads pi agent's folder only, apart from the login's own token refresh (ADR-014 decision 6; see Work without a model). The fake model replaces it in tests |
+| Model runtime | Resolves models and thinking levels through the pi agent login and model registry; validates model and thinking-level choices for the seat operations; maps pi agent settings into the harness explicitly; reads the folder again once every reading period (10 seconds) and opens a new pi `ModelRuntime` when it changed; reports whether a default model exists; closes model connections on shutdown | Reads pi agent's folder only, apart from the login's own token refresh (ADR-014 decision 6; see Work without a model). The fake model replaces it in tests |
 | Harness host | Opens the database, installs the-intern's extensions, applies settings, builds the execution environment for each tool call from the seat's workspace, then resumes | The only user of pi-durable outside the-intern's extensions; exposes the narrow host interface the service layer, admission and observation feed use |
 | Admission | Counts worker threads, grants one to each ready agent run, holds the rest in arrival order, and keeps that order across restarts | Implements S-001 REQ-010. pi-durable has no concurrency cap of its own, so admission gates when runs start, including runs that resume after a restart. State kept in the daemon's admission document |
 | Service layer | The catalogue of read and control operations, their validation and their error outcomes | Called by listeners, job sources and agent tools alike |
 | Observation feed | Publishes snapshots and deltas for the instance and for each conversation, never a replay; drops a subscriber that falls too far behind | The source for the command line's and the web interface's live views and for monitoring |
 | Status | Reports whether the daemon is starting, ready or stopping, its versions, start time, instance paths, worker threads in use and waiting, and `noDefaultModel` while pi agent names no default model | A read operation and an instance-scope feed entry. The versions that last opened the database are kept in a daemon document, `intern.versions`, in that database, so a copy of the database carries them (S-002 REQ-020) |
 
+- **Start values for tests.** Three durations are values the daemon is started with: the reading period of the pi
+  agent folder (S-001 REQ-027), the stop bound (S-002 REQ-005) and the mail clients' connection timeout (S-009
+  AC-005.1). `DEFAULT_TIMINGS` in `src/daemon/constants.ts` holds them, and `bob serve` always uses it.
+  `DaemonOptions.timings` replaces some of them, and `ServiceContext.timings` carries the values in effect to the
+  components; no flag, environment variable or configuration key reaches them. A test starts the daemon with shorter
+  ones, through `timings` of `startDaemon`, the mail rig or the schedule rig, so it waits for the outcome, not a
+  length of time. `DaemonOptions.startStopBound` replaces the stop bound's timer, so a test reads the order of the
+  bound passing and the exit (AC-005.3).
 - **Durability belongs to the runtime.** Recovery, exactly-once admission of input, queued input and checkpoints come
   from pi-durable. The daemon adds no retry loops, intake tables or recovery code of its own, except three bounded
   exceptions (ADR-001 decision 4). The first: the facts the-intern owns about a conversation (held messages, awaiting
@@ -1306,7 +1314,7 @@ component's options, for `createJob` and the job actions.
   account starts: an owned one connects for intake, a monitored one makes a login check, and each sender drains its
   owed rows once the account is ready.
 - **Stop.** Each account closes its connections and its sign-in listener, and the sender waits for a send in flight
-  within the 10-second stop bound. A send cut off by the stop is a row left `sending`, which the next start settles.
+  within the daemon's stop bound. A send cut off by the stop is a row left `sending`, which the next start settles.
 
 ### Accounts and sign-in
 
@@ -1338,8 +1346,9 @@ never wait for a slow server. Each connection
 reports its outcome to the accounts layer: a refused password, an unreachable server, a certificate that doesn't
 verify and an SMTP failure turn the account `failing`, and a token the provider refuses turns it `needs_sign_in`.
 The layer's timer tries a `failing` account again after its check interval, then at doubling pauses of at most 30
-minutes (REQ-005). Connections set a 30-second limit on connecting, the greeting and
-each answer, so a server that hangs fails its own account only.
+minutes (REQ-005). Connections set the mail clients' connection timeout, 30 seconds, as the limit on connecting, the
+greeting and each answer, so a server that hangs fails its own account only. A test starts the daemon with a shorter
+one (Daemon internals, Start values for tests).
 
 **Writes.** `mail.accounts.create`, `mail.accounts.change`, `mail.accounts.remove` and `mail.notices.set` use
 `ConfigStore.update`, so the checks and the write are one step in the store's queue (REQ-003). Inside it: the
@@ -1355,9 +1364,9 @@ Each `ready` owned account holds one IMAP connection with `INBOX` selected, apar
 tool's folder never breaks the inbox's IDLE. When the server offers IDLE, an `exists` event runs a check at once; a
 check also runs at every check interval, and imapflow's `maxIdleTime` is set to it (REQ-023). A check's commands end
 IDLE, and imapflow starts it again by itself only after 15 quiet seconds, so intake starts IDLE again at the end of
-every check; otherwise mail that arrives just after a check would wait past REQ-023's 10 seconds. The `exists`
-listener is registered once, after the first check, since the server announces new mail only to a connection with
-`INBOX` selected. A UID the inbox no longer holds, moved or deleted before intake reached it, reads as no message, not
+every check; otherwise mail that arrives just after a check would not be taken in on its announcement (REQ-023). The
+`exists` listener is registered once, after the first check, since the server announces new mail only to a connection
+with `INBOX` selected. A UID the inbox no longer holds, moved or deleted before intake reached it, reads as no message, not
 as a failure, and intake passes over it.
 
 A check reads `INBOX`'s UIDVALIDITY and UIDNEXT:
@@ -1520,6 +1529,9 @@ for a job without an email. It writes `request_mark` through the job store's upd
 
 The fakes are in [tech_stack.md](tech_stack.md), Email. `MailComponentOptions` takes the test-only `clock`,
 `oauthEndpoints` and `afterWrite`, and `daemon_child.ts` takes a switch for each, as for the schedules component. The
+mail rig's `timings` starts the daemon with a shorter connection timeout, so AC-005.1's outage fails each check
+without a long wait. The fake server's `commandsAnswered` counts the IMAP commands it answered: AC-023.1 counts the
+`SELECT` of each check to show that none ran before the test clock moved by the interval. The
 write points `mail-saved`, `mail-routed`, `mail-sending` and `mail-sent` mark the steps above, so the kill tests of
 AC-021.1, AC-022.1 and AC-022.2 stop the daemon between them. AC-020.1 searches the database file's bytes, the export,
 the logs, the recorded feed, command output and every request the fake model received for each secret.

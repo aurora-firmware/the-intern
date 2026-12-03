@@ -367,11 +367,11 @@ variable carries a secret (S-009 REQ-017).
 These answers settle CR-002's design questions. The design is in [architecture.md](architecture.md), Work without a
 model, and ADR-014 records it.
 
-**How does the daemon notice a default model that appears or disappears?** It reads the pi agent folder every 10
-seconds with `node:fs/promises`: `settings.json` whole, and the size and modification time of `auth.json` and
-`models.json` (ADR-014 decision 6). It uses no `fs.watch`, for the reasons ADR-009 gives, and it writes nothing. On a
-change it opens a new `ModelRuntime` from `@earendil-works/pi-coding-agent` 1.4.0, and the harness takes it through
-pi-durable's `models: () => Models` option, which pi-durable calls at each use.
+**How does the daemon notice a default model that appears or disappears?** It reads the pi agent folder once every
+reading period, 10 seconds, with `node:fs/promises`: `settings.json` whole, and the size and modification time of
+`auth.json` and `models.json` (ADR-014 decision 6). It uses no `fs.watch`, for the reasons ADR-009 gives, and it
+writes nothing. On a change it opens a new `ModelRuntime` from `@earendil-works/pi-coding-agent` 1.4.0, and the
+harness takes it through pi-durable's `models: () => Models` option, which pi-durable calls at each use.
 
 **Where does input wait for a model?** In the transcript, where pi-durable 1.4.0 places it before its generation ends
 with `no_model` (`failNoModel`, before the admission hook). The-intern's `waitingForModel` fact marks the wait, and a

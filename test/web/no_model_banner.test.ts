@@ -10,7 +10,7 @@ import { afterEach, describe, it } from "node:test";
 import type { Page } from "playwright-core";
 import { type FakeModelServer, MODEL_ID, startFakeModelServer } from "../install/fake_model_server.ts";
 import { launchBrowser, pageUrl } from "../support/browser.ts";
-import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
+import { type DaemonProcess, SHORT_READ_PERIOD_MS, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
 
@@ -57,7 +57,14 @@ async function startNoModelDaemon(): Promise<Rig> {
     };
     await writeFile(join(env.piAgentDir, "models.json"), JSON.stringify(models));
     await writeFile(join(env.piAgentDir, "settings.json"), NO_DEFAULT);
-    const daemon = startDaemon({ hermetic: env, realModels: true, turnEndRule: false, networkListener: true });
+    // The tests change the folder while the daemon runs, so it reads the folder with a short period.
+    const daemon = startDaemon({
+        hermetic: env,
+        realModels: true,
+        turnEndRule: false,
+        networkListener: true,
+        timings: { piAgentReadPeriodMs: SHORT_READ_PERIOD_MS },
+    });
     daemons.push(daemon);
     await daemon.ready;
     return { env, daemon, port: await daemon.networkPort() };

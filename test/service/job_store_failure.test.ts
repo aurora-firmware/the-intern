@@ -30,6 +30,8 @@ const SHUTDOWN_SETTLE_MS = 300;
 const SCRIPT_INPUT = "script";
 const WRITE_REFUSED = "job store write refused";
 const WRITE_FAILED_LOG = "job store write failed; the daemon exits";
+// The error the daemon logs when the stop bound passes before its shutdown finished.
+const BOUND_PASSED_LOG = "shutdown did not finish within the bound";
 const cliCaller = { actor: { kind: "team_member", wayIn: "command line" } } as const;
 const JOB_TOOLS = [...JOB_TOOL_NAMES];
 
@@ -249,12 +251,14 @@ async function start(options: StartOptions = {}) {
     };
 }
 
-async function exitedWithin(daemon: RunningDaemon, since: number): Promise<number> {
-    const status = await Promise.race([
-        daemon.exited,
-        sleep(STOP_BOUND_MS + 1_000).then(() => Promise.reject(new Error("the daemon did not exit"))),
-    ]);
-    assert.ok(Date.now() - since <= STOP_BOUND_MS, "the daemon exited within the stop bound");
+/** Waits for the exit and shows it came within the stop bound: the error line of a bound that passed is not logged. */
+async function exitedWithin(daemon: RunningDaemon, lines: string[]): Promise<number> {
+    let timer: NodeJS.Timeout | undefined;
+    const hang = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("the daemon did not exit")), scaled(STOP_BOUND_MS));
+    });
+    const status = await Promise.race([daemon.exited, hang]).finally(() => clearTimeout(timer));
+    assert.equal(logged(lines, BOUND_PASSED_LOG).length, 0, "the daemon exited within the stop bound");
     return status;
 }
 
@@ -269,14 +273,13 @@ describe("a failed job store write in the daemon", () => {
         const job = (await started.daemon.catalogue.invoke("jobs.create", { text: "renew" }, cliCaller)) as Created;
         const before = (await started.ctx().jobStore.listHistory(job.id, {})).entries.length;
         started.failure.shouldFail = isHistoryWrite;
-        const since = Date.now();
 
         await assert.rejects(
             started.daemon.catalogue.invoke("jobs.update", { job: job.id, title: "Renew" }, cliCaller),
             (error: unknown) => error instanceof ServiceError && error.code === "internal",
         );
 
-        assert.notEqual(await exitedWithin(started.daemon, since), 0);
+        assert.notEqual(await exitedWithin(started.daemon, started.lines), 0);
         assert.equal(logged(started.lines, WRITE_FAILED_LOG).length, 1);
         assert.match(logged(started.lines, WRITE_FAILED_LOG)[0] ?? "", new RegExp(WRITE_REFUSED));
         assert.equal(started.wrapCount(), 1, "the database is not reopened");
@@ -297,11 +300,10 @@ describe("a failed job store write in the daemon", () => {
         const job = (await started.daemon.catalogue.invoke("jobs.create", { text: "renew" }, cliCaller)) as Created;
         const conversation = await started.seat(job.id);
         started.failure.shouldFail = isHistoryWrite;
-        const since = Date.now();
 
         await started.run(conversation, [{ name: "update_job", arguments: { title: "Renew" } }]);
 
-        assert.notEqual(await exitedWithin(started.daemon, since), 0);
+        assert.notEqual(await exitedWithin(started.daemon, started.lines), 0);
         assert.equal(logged(started.lines, WRITE_FAILED_LOG).length, 1);
         assert.equal(started.wrapCount(), 1);
     });
@@ -310,11 +312,10 @@ describe("a failed job store write in the daemon", () => {
         const started = await start();
         await started.ready();
         started.failure.shouldFail = isStartWrite;
-        const since = Date.now();
 
         await started.daemon.catalogue.invoke("jobs.create", { text: "renew" }, cliCaller).catch(() => undefined);
 
-        assert.notEqual(await exitedWithin(started.daemon, since), 0);
+        assert.notEqual(await exitedWithin(started.daemon, started.lines), 0);
         assert.equal(logged(started.lines, WRITE_FAILED_LOG).length, 1);
         assert.equal(started.wrapCount(), 1);
     });
@@ -336,9 +337,8 @@ describe("a failed job store write in the daemon", () => {
         };
         const late: DaemonComponent = { name: "late", stop: async () => void stops.push("late") };
         const started = await start({ components: [failing, late], failure });
-        const since = Date.now();
 
-        assert.notEqual(await exitedWithin(started.daemon, since), 0);
+        assert.notEqual(await exitedWithin(started.daemon, started.lines), 0);
         await sleep(SHUTDOWN_SETTLE_MS);
 
         assert.notEqual(started.daemon.phase(), "ready");

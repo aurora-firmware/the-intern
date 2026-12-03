@@ -37,7 +37,8 @@ const TEST_TIMEOUT_MS = scaled(60_000);
 const WAIT_MS = scaled(20_000);
 const POLL_MS = 10;
 /** How long `openImap`'s client lets its socket sit quiet (its `socketTimeout`). */
-const IMAP_SOCKET_TIMEOUT_MS = 30_000;
+// Short enough that the test needs no long wait, long enough that a loaded machine answers a command within it.
+const SHORT_CONNECTION_TIMEOUT_MS = 5_000;
 const SCRIPT_INPUT = "script";
 const WORK = { name: "work", address: "bob@example.test" };
 const WATCH = { name: "watch", address: "inbox@example.test" };
@@ -636,13 +637,14 @@ describe("the mail tools' connections", () => {
                 ({ ...account, imapHost: "127.0.0.1", imapPort: server.imapPort, checkIntervalSeconds: 60 }) as never,
             status: () => "ready",
             credential: async () => ({ user: WORK.address, password: PASSWORD }),
+            connectionTimeoutMs: () => SHORT_CONNECTION_TIMEOUT_MS,
         });
         await tools.use("work", (imap) => imap.listFolders());
+        const noopsBefore = server.commandsAnswered("NOOP");
 
-        // Not a wait for a state: the claim is that nothing ends the connection while it is quiet. The client's
-        // socket timer (30 s, `imap_client.ts`) was armed by the call's last reply, before this timer, and Node
-        // fires timers in the order they fall due, so the socket timeout has run by the time this one ends.
-        await sleep(IMAP_SOCKET_TIMEOUT_MS + 5_000);
+        // The client answers its quiet-socket timeout with a NOOP, so the server's answer to one shows that the
+        // timeout has run on the quiet connection.
+        await until("the quiet-socket timeout to run", () => server.commandsAnswered("NOOP") > noopsBefore);
         const folders = await tools.use("work", (imap) => imap.listFolders());
 
         assert.equal(folders.length, 4);

@@ -9,7 +9,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { getApiProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
-import { STOP_BOUND_MS } from "../../src/daemon/constants.ts";
+import { STOP_BOUND_MS, type Timings } from "../../src/daemon/constants.ts";
 import { type RunningDaemon, runDaemon } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
@@ -65,6 +65,8 @@ export type ScheduleRigOptions = {
     configToml: string | ((env: HermeticEnv) => string);
     /** The clock's first moment; a fixed local time by default. */
     startTime?: Date;
+    /** Durations the daemon is started with in place of the built-in ones, at each start. */
+    timings?: Partial<Timings>;
 };
 
 export type ScheduleRig = {
@@ -126,6 +128,7 @@ export async function startScheduleRig(options: ScheduleRigOptions): Promise<Sch
             sections: [...agents.sections, ...schedules.sections],
             components: [agents.component, jobs.component, schedules.component],
             operations: [...agents.operations, ...jobs.operations, ...schedules.operations],
+            ...(options.timings && { timings: options.timings }),
             prepareModels: (runtime) => {
                 const implementation = getApiProvider(fake.api);
                 assert.ok(implementation, "the fake model's api is registered");

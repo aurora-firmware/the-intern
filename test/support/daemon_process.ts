@@ -7,6 +7,7 @@ import { fork } from "node:child_process";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import type { ProviderEndpoints } from "../../src/accounts/providers.ts";
+import type { Timings } from "../../src/daemon/constants.ts";
 import type { DeskCreatePoint } from "../../src/desk/desk_component.ts";
 import type { WritePoint } from "../../src/jobs/jobs_component.ts";
 import type { MailWritePoint } from "../../src/mail/mail_component.ts";
@@ -18,6 +19,12 @@ import { scaled } from "./time_scale.ts";
 
 const CHILD_ENTRY = join(import.meta.dirname, "daemon_child.ts");
 const READY_POLL_TIMEOUT_MS = scaled(30_000);
+
+/**
+ * A reading period of the pi agent folder for a test that changes the folder while the daemon runs (S-001 AC-027.8):
+ * the test waits for the outcome, and the short period only keeps that wait short.
+ */
+export const SHORT_READ_PERIOD_MS = 200;
 
 /**
  * `handoff-clean`: a seated agent's first answer is a Clean handoff to `gp` with the note `CLEAN-NOTE`; the new agent's
@@ -148,6 +155,8 @@ export type StartDaemonOptions = {
     mailClock?: string;
     /** The OAuth endpoints the mail component uses, in place of the providers' own: the fake provider's. */
     oauthEndpoints?: ProviderEndpoints;
+    /** Durations the daemon is started with in place of the built-in ones, such as `SHORT_READ_PERIOD_MS`. */
+    timings?: Partial<Timings>;
 };
 
 export type DaemonProcess = {

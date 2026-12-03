@@ -2,7 +2,8 @@
  * The release of conversations that wait for a model (ADR-014 decisions 4 and 5; S-001 REQ-005, REQ-007, REQ-027): the
  * daemon takes up pi agent's default model when the folder comes to name one, seats it in every conversation with no
  * model and releases the waiting ones in order, and a team member's seat change releases one too. The tests run a
- * daemon on the fake model with one worker thread and rewrite `settings.json` in its isolated pi agent folder.
+ * daemon on the fake model with one worker thread and a short reading period of its isolated pi agent folder, and
+ * rewrite `settings.json` in that folder.
  */
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
@@ -11,7 +12,12 @@ import { afterEach, describe, it } from "node:test";
 import { NOTICE_KIND } from "../../src/host/model_wait.ts";
 import type { JobView } from "../../src/service/job_operations.ts";
 import { ServiceError } from "../../src/service/operations.ts";
-import { type DaemonProcess, type StartDaemonOptions, startDaemon } from "../support/daemon_process.ts";
+import {
+    type DaemonProcess,
+    SHORT_READ_PERIOD_MS,
+    type StartDaemonOptions,
+    startDaemon,
+} from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { JOB_STATUS_DEADLINE_MS, waitForJobStatus } from "../support/job_status.ts";
 import { scaled } from "../support/time_scale.ts";
@@ -56,7 +62,13 @@ async function startWithNoDefault(options: Partial<StartDaemonOptions> = {}) {
     const env = await createHermeticEnv();
     envs.push(env);
     await writeFile(join(env.piAgentDir, "settings.json"), "{}");
-    const daemon = startDaemon({ hermetic: env, workerThreads: 1, turnEndRule: false, ...options });
+    const daemon = startDaemon({
+        hermetic: env,
+        workerThreads: 1,
+        turnEndRule: false,
+        timings: { piAgentReadPeriodMs: SHORT_READ_PERIOD_MS },
+        ...options,
+    });
     daemons.push(daemon);
     await daemon.ready;
     const entriesOf = async (conversationId: string): Promise<Entry[]> =>
