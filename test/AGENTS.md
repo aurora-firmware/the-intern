@@ -52,6 +52,33 @@ these causes:
 9. **Treat a test that fails now and then as a finding.** File a bug, and reproduce it by forcing the interleaving,
    not by loading the machine. Several were real product races.
 
+## Which folder a test belongs in
+
+Put each test in the cheapest folder where it can fail for the reason it exists:
+
+- **`test/unit`** holds a rule: a decision, a validation, a state change, a text format or an order. Call the module
+  that owns the rule with fakes: the fake model, the fake mail server, a job store on a temporary SQLite file, a
+  memory `CommandIo`, a fake `bob.sock`, a clock or timer the test moves. A unit test starts no daemon and no `bob`
+  child.
+- **`test/service`** holds wiring: a daemon child process, a `kill -9` and restart, a socket or listener, a signal or
+  a closed pipe at the process boundary, a pty, real worker threads, the feed over HTTP, or an order forced across
+  components. A rule on pi-durable state (parks, inboxes, closed marks) runs on `openHarnessHost`, which is cheap.
+- **`test/web`** holds what a page does in a real browser.
+
+To decide, ask: if the daemon were swapped for the module and its fakes, would the test still fail for its reason?
+If yes, it is a unit test. Then write one service test that shows the daemon wires the rule, and vary the inputs
+in the unit test. S-001 AC-027.8 is the model: the unit test moves an injected timer through the reading period, and
+the service tests start the daemon with a 200 ms period and wait for the outcome.
+
+When the rule can't be reached without the daemon, name in the task the dependency that would have to be passed in,
+such as a clock, a store or a client factory. Don't change behaviour to make a test fit.
+
+Keep one service test for each criterion whose Verification line asks for a service test or names a `test/service`
+file. To move that test, the spec's Verification line changes first, as it did for AC-027.8.
+
+Never wait out a delay the fake model or a fake server adds in real time: hold the answer with a gate and release it,
+as `holdSlowAnswers` with `releaseRuns()` and the fake mail server's `pause()` and `resume()` do.
+
 ## Fixtures clean up after themselves
 
 A test gets its environment, daemon and browser from the fixtures in `test/support`, and never writes their cleanup:
