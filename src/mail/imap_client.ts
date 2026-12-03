@@ -1,5 +1,6 @@
 import { ImapFlow, type ImapFlowError, type SearchObject } from "imapflow";
 import type { Credential } from "../accounts/providers.ts";
+import { MAIL_CONNECTION_TIMEOUT_MS } from "../daemon/constants.ts";
 import type { MailSecurity } from "./mail_model.ts";
 
 export type ImapFailureKind = "certificate" | "auth_refused" | "unreachable" | "protocol";
@@ -24,6 +25,8 @@ export type ImapOptions = {
     idleSeconds: number;
     /** An abort closes the connection being made or held; a connect in progress then fails. */
     signal?: AbortSignal;
+    /** How long to wait for the connection, the greeting or a quiet socket; `MAIL_CONNECTION_TIMEOUT_MS` by default. */
+    timeoutMs?: number;
 };
 
 /** Names one message for good: UIDs mean nothing once the folder's UIDVALIDITY changes. */
@@ -104,7 +107,6 @@ function searchCriteria(query: SearchQuery): SearchObject {
     return Object.keys(criteria).length === 0 ? { all: true } : criteria;
 }
 
-const TIMEOUT_MS = 30_000;
 const INBOX = "INBOX";
 const CERTIFICATE_CODES =
     /^(CERT_|DEPTH_ZERO_SELF_SIGNED_CERT|SELF_SIGNED_CERT_IN_CHAIN|UNABLE_TO_|ERR_TLS_CERT|HOSTNAME_MISMATCH)/;
@@ -165,6 +167,7 @@ function authOf(credential: Credential): { user: string; pass: string } | { user
  * EXPUNGE or CLOSE: IMAP CLOSE expunges messages a person marked deleted.
  */
 export async function openImap(options: ImapOptions): Promise<ImapConnection> {
+    const timeoutMs = options.timeoutMs ?? MAIL_CONNECTION_TIMEOUT_MS;
     const client = new ImapFlow({
         host: options.host,
         port: options.port,
@@ -172,9 +175,9 @@ export async function openImap(options: ImapOptions): Promise<ImapConnection> {
         doSTARTTLS: options.security === "starttls",
         auth: authOf(options.credential),
         logger: false,
-        connectionTimeout: TIMEOUT_MS,
-        greetingTimeout: TIMEOUT_MS,
-        socketTimeout: TIMEOUT_MS,
+        connectionTimeout: timeoutMs,
+        greetingTimeout: timeoutMs,
+        socketTimeout: timeoutMs,
         maxIdleTime: options.idleSeconds * 1000,
     });
     // imapflow emits `error` for a lost connection and throws when nobody listens. The command that was running

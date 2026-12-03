@@ -215,6 +215,7 @@ async function watch(account: MailAccount, deps: IntakeDeps, signal: AbortSignal
         credential: await deps.credential(account),
         idleSeconds: account.checkIntervalSeconds,
         signal,
+        timeoutMs: deps.context().timings.mailConnectionTimeoutMs,
     });
     try {
         const session: Session = { account, deps, imap, ctx: deps.context() };

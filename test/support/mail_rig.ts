@@ -6,6 +6,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import type { Timings } from "../../src/daemon/constants.ts";
 import { type DaemonProcess, startDaemon } from "./daemon_process.ts";
 import { type FakeMailServer, startFakeMailServer, TEST_CA_FILE } from "./fake_mail_server.ts";
 import { FAKE_OAUTH_CLIENT_SECRET, type FakeOAuthProvider, startFakeOAuthProvider } from "./fake_oauth_provider.ts";
@@ -40,6 +41,8 @@ export type MailRigOptions = {
     accounts: MailRigAccount[];
     /** The mail clock's first moment at each start; a fixed instant by default. */
     clockStart?: Date;
+    /** Durations the daemon is started with in place of the built-in ones, at each start. */
+    timings?: Partial<Timings>;
 };
 
 type JobRecord = { id: string; status: string; [field: string]: unknown };
@@ -134,6 +137,7 @@ export async function startMailRig(options: MailRigOptions): Promise<MailRig> {
             hermetic: { ...env, env: { ...env.env, NODE_EXTRA_CA_CERTS: TEST_CA_FILE } },
             mailClock: (options.clockStart ?? new Date(DEFAULT_CLOCK_START)).toISOString(),
             oauthEndpoints: oauth.endpoints,
+            ...(options.timings && { timings: options.timings }),
         });
         await current.ready;
     };

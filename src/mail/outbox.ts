@@ -6,6 +6,7 @@
  */
 import { basename } from "node:path";
 import type { Credential } from "../accounts/providers.ts";
+import { STOP_BOUND_MS } from "../daemon/constants.ts";
 import type { Logger } from "../daemon/logger.ts";
 import type { JobAuthor } from "../jobs/job_model.ts";
 import type { Job, JobStore, MailTx } from "../jobs/job_store.ts";
@@ -239,6 +240,10 @@ export type OutboxDeps = {
     afterWrite?: (point: OutboxPoint) => Promise<void>;
     /** Test only: replaces `MAX_STORED_MAIL_BYTES`. */
     maxStoredMailBytes?: number;
+    /** The mail clients' connection timeout; `MAIL_CONNECTION_TIMEOUT_MS` by default. */
+    connectionTimeoutMs?: number;
+    /** How long `stopAll` waits for the sends in flight: the daemon's stop bound, `STOP_BOUND_MS` by default. */
+    stopBoundMs?: number;
 };
 
 /** One email an agent's `mail_send` call writes: its row is keyed by the conversation and the tool call. */
@@ -281,7 +286,6 @@ export type Outbox = {
     stopAll(): Promise<void>;
 };
 
-const STOP_BOUND_MS = 10_000;
 const DAEMON_AUTHOR: JobAuthor = { kind: "daemon" };
 
 type Sender = { name: string; isStopped: boolean; isQueued: boolean };
@@ -492,6 +496,7 @@ export function createOutbox(deps: OutboxDeps): Outbox {
             credential: await deps.credential(account),
             envelope: { from: account.address, to: row.recipients },
             raw,
+            ...(deps.connectionTimeoutMs !== undefined && { timeoutMs: deps.connectionTimeoutMs }),
         });
         if (outcome.kind === "not_taken") {
             await jobStore.writeMail((tx) => tx.setOutboxState(row.id, "owed"));
@@ -522,6 +527,7 @@ export function createOutbox(deps: OutboxDeps): Outbox {
             security: account.imapSecurity,
             credential: await deps.credential(account),
             idleSeconds: account.checkIntervalSeconds,
+            ...(deps.connectionTimeoutMs !== undefined && { timeoutMs: deps.connectionTimeoutMs }),
         });
         try {
             const folder = await imap.specialFolder("sent");
@@ -696,7 +702,7 @@ export function createOutbox(deps: OutboxDeps): Outbox {
             for (const name of [...senders.keys()]) stopAccount(name);
             let timer: NodeJS.Timeout | undefined;
             const bound = new Promise<void>((resolve) => {
-                timer = setTimeout(resolve, STOP_BOUND_MS);
+                timer = setTimeout(resolve, deps.stopBoundMs ?? STOP_BOUND_MS);
             });
             await Promise.race([Promise.all(tails.values()), bound]);
             clearTimeout(timer);
