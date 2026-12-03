@@ -33,7 +33,8 @@ these causes:
    outcome: S-003 AC-011.3 proves a stalled reader doesn't delay a run by showing that the run finishes while the
    reader still has read nothing. If a spec criterion can only be checked with a stopwatch, raise it instead of
    measuring it. A speed budget that a spec shows by demonstration, such as S-006 AC-018.2 and AC-019.4, is timed in
-   `test/perf`, which `npm run test:perf` runs outside `npm test`.
+   `test/perf`, which `npm run test:perf` runs outside `npm test`. The forms a timed requirement takes, and the test
+   for each, are in [timed_requirements.md](../docs/development/timed_requirements.md).
 6. **Make the wait's condition prove the outcome.** The condition must fail when the product does the wrong thing.
    Check the result itself, such as the job in `jobs.list`, not a reply the fake model sends whatever the tool result
    was. Pass Playwright a function predicate, never a string: a string is always truthy, so the wait ends at once
