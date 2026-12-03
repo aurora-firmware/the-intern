@@ -15,13 +15,14 @@ import {
 import { getApiProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
-import { type RunningDaemon, runDaemon } from "../../src/daemon/daemon.ts";
+import type { RunningDaemon } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
 import { createLocalSocketComponent } from "../../src/listeners/local_socket.ts";
 import { createMailComponent } from "../../src/mail/mail_component.ts";
 import type { FakeOAuthProvider } from "./fake_oauth_provider.ts";
 import type { HermeticEnv } from "./hermetic_env.ts";
+import { runTestDaemon } from "./in_process_daemon.ts";
 import type { TestClock } from "./schedule_rig.ts";
 import { scaled } from "./time_scale.ts";
 
@@ -95,7 +96,7 @@ export async function startDaemon(parts: {
     const jobs = await createJobsComponent({ agents, logger, turnEndRule: false });
     const mail = await createMailComponent({ agents, jobs, logger, clock, oauthEndpoints: oauth.endpoints });
     const provider = fake.getModel().provider;
-    const daemon = runDaemon({
+    const daemon = runTestDaemon({
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,

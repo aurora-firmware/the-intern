@@ -1,3 +1,4 @@
+import { deferCleanup } from "./cleanup.ts";
 import { scaled } from "./time_scale.ts";
 
 /**
@@ -51,6 +52,7 @@ export async function watchFeed(port: number): Promise<FeedWatch> {
         if (!controller.signal.aborted) throw error;
     });
     void reading;
+    deferCleanup(() => controller.abort());
     return {
         nextDelta(accepts) {
             return new Promise((resolve, reject) => {

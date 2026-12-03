@@ -7,6 +7,7 @@
  */
 import { type ClientRequest, createServer, type IncomingMessage, request, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
+import { deferCleanup } from "./cleanup.ts";
 
 const LOOPBACK_ADDRESS = "127.0.0.1";
 const INTERN_HOST = "intern.test";
@@ -148,6 +149,7 @@ export async function startWebProxy(): Promise<WebProxy> {
     });
     await new Promise<void>((resolve) => server.listen(0, LOOPBACK_ADDRESS, resolve));
 
+    deferCleanup(stop);
     return {
         port: (server.address() as AddressInfo).port,
         requests: () => [...recorded],
@@ -176,15 +178,16 @@ export async function startWebProxy(): Promise<WebProxy> {
                 unavailableHeld.delete(operationName);
             };
         },
-        stop: async () => {
-            for (const { res, upstream } of openFeeds) {
-                res.destroy();
-                upstream.destroy();
-            }
-            openFeeds.clear();
-            for (const upstream of openUpstreams) upstream.destroy();
-            server.close();
-            server.closeAllConnections();
-        },
+        stop,
     };
+    async function stop(): Promise<void> {
+        for (const { res, upstream } of openFeeds) {
+            res.destroy();
+            upstream.destroy();
+        }
+        openFeeds.clear();
+        for (const upstream of openUpstreams) upstream.destroy();
+        server.close();
+        server.closeAllConnections();
+    }
 }

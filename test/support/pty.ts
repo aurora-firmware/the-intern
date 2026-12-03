@@ -2,6 +2,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { deferCleanup } from "./cleanup.ts";
 import { DEFAULT_EXIT_DEADLINE_MS, exitWithin } from "./exit_deadline.ts";
 import { scaled } from "./time_scale.ts";
 
@@ -79,6 +80,10 @@ export function runInPty(
     });
     // A test that never awaits `exited` must not turn the deadline into an unhandled rejection.
     exited.catch(() => {});
+    deferCleanup(async () => {
+        if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+        await exited.catch(() => {});
+    });
     return {
         ...streams,
         async waitFor(stream, text, timeoutMs = DEFAULT_WAIT_FOR_MS) {

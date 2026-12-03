@@ -9,14 +9,15 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { getApiProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
-import { STOP_BOUND_MS, type Timings } from "../../src/daemon/constants.ts";
-import { type RunningDaemon, runDaemon } from "../../src/daemon/daemon.ts";
+import type { Timings } from "../../src/daemon/constants.ts";
+import type { RunningDaemon } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
 import { createSchedulesComponent, type ScheduleClock } from "../../src/schedules/schedules_component.ts";
 import type { Caller } from "../../src/service/operations.ts";
 import { createFakeModel } from "./fake_model.ts";
 import { createHermeticEnv, type HermeticEnv } from "./hermetic_env.ts";
+import { runTestDaemon, stopTestDaemon } from "./in_process_daemon.ts";
 import { scaled } from "./time_scale.ts";
 
 const WAIT_TIMEOUT_MS = scaled(20_000);
@@ -115,7 +116,7 @@ export async function startScheduleRig(options: ScheduleRigOptions): Promise<Sch
         const agents = await createAgentsComponent({ logger });
         const jobs = await createJobsComponent({ agents, logger, turnEndRule: false });
         const schedules = await createSchedulesComponent({ agents, jobs, logger, clock });
-        const daemon = runDaemon({
+        const daemon = runTestDaemon({
             flags: {
                 configDir: env.configDir,
                 stateDir: env.stateDir,
@@ -161,7 +162,7 @@ export async function startScheduleRig(options: ScheduleRigOptions): Promise<Sch
         return current;
     };
     const stopCurrent = async (): Promise<void> => {
-        if (current) await Promise.race([current.stop(), sleep(STOP_BOUND_MS)]);
+        if (current) await stopTestDaemon(current);
     };
 
     await writeConfig(options.configToml);
