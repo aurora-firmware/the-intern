@@ -60,7 +60,7 @@ function stubbornExtension(release: Promise<void>, started: () => void, signalle
         description: "Ends only when released",
         parameters: Type.Object({}),
         execute: async (_input, _api, toolContext) => {
-            toolContext.abortSignal.addEventListener("abort", signalled);
+            toolContext.abortSignal?.addEventListener("abort", signalled);
             started();
             await release;
             return { output: [{ type: "text", text: "released" }] };
