@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import type { Page } from "playwright-core";
 import { droppedMessages, type SentMessage, unsettledMessages } from "../../web/ui/model/desk_queue.ts";
 import { launchBrowser, pageUrl } from "../support/browser.ts";
 import { type DaemonProcess, type FakeScript, startDaemon } from "../support/daemon_process.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { holdNextRead, trackOperations } from "../support/hold_read.ts";
 import { scaled } from "../support/time_scale.ts";
-import { startWebProxy, type WebProxy } from "../support/web_proxy.ts";
+import { startWebProxy } from "../support/web_proxy.ts";
 
 const sent = (submissionId: string, text: string): SentMessage => ({ submissionId, text });
 
@@ -55,24 +55,9 @@ const BANNER = ".connection-banner";
 type Job = { id: string; number: string };
 type Entry = { id: string; kind: string };
 
-const envs: HermeticEnv[] = [];
-const daemons: DaemonProcess[] = [];
-const proxies: WebProxy[] = [];
-
-afterEach(async () => {
-    for (const proxy of proxies.splice(0)) await proxy.stop();
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
 async function startDesk(script: FakeScript): Promise<{ daemon: DaemonProcess; port: number; desk: string }> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const daemon = startDaemon({ hermetic: env, script, turnEndRule: true, networkListener: true });
-    daemons.push(daemon);
     await daemon.ready;
     const { conversationId } = (await daemon.invoke("desk.get", {})) as { conversationId: string };
     return { daemon, port: await daemon.networkPort(), desk: conversationId };
@@ -199,7 +184,6 @@ describe("the Front desk page in chrome", () => {
     }, async (t) => {
         const { daemon, port, desk } = await startDesk("echo");
         const proxy = await startWebProxy();
-        proxies.push(proxy);
         const browser = await launchBrowser(t, "chrome", { proxyPort: proxy.port });
         if (browser === undefined) return;
         const page = await browser.newPage();
@@ -225,7 +209,6 @@ describe("the Front desk page in chrome", () => {
     }, async (t) => {
         const { port } = await startDesk("echo");
         const proxy = await startWebProxy();
-        proxies.push(proxy);
         const browser = await launchBrowser(t, "chrome", { proxyPort: proxy.port });
         if (browser === undefined) return;
         const page = await browser.newPage();

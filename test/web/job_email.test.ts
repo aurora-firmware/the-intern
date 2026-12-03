@@ -5,7 +5,7 @@
  */
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
     type FauxProviderRegistration,
@@ -17,7 +17,7 @@ import { getApiProvider, registerFauxProvider } from "@earendil-works/pi-ai/comp
 import { createProvider } from "@earendil-works/pi-ai/models";
 import type { Page } from "playwright-core";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
-import { type RunningDaemon, runDaemon } from "../../src/daemon/daemon.ts";
+import type { RunningDaemon } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
 import { createNetworkListenerComponent } from "../../src/listeners/network_listener.ts";
@@ -25,8 +25,10 @@ import { networkSection } from "../../src/listeners/network_section.ts";
 import { createMailComponent } from "../../src/mail/mail_component.ts";
 import { composeMessage } from "../../src/mail/mime.ts";
 import { launchBrowser, pageUrl } from "../support/browser.ts";
+import { deferCleanup } from "../support/cleanup.ts";
 import { type FakeMailServer, startFakeMailServer } from "../support/fake_mail_server.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { createTestClock } from "../support/schedule_rig.ts";
 import { scaled } from "../support/time_scale.ts";
 
@@ -44,12 +46,6 @@ const NOTE = { filename: "note.txt", contentType: "text/plain", content: Buffer.
 
 type Job = { id: string; number: string };
 type World = { daemon: RunningDaemon; server: FakeMailServer; port: number; markRequest(): void };
-
-const cleanups: (() => Promise<unknown>)[] = [];
-
-afterEach(async () => {
-    for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
-});
 
 async function until<T>(what: string, attempt: () => Promise<T | undefined> | T | undefined): Promise<T> {
     const deadline = Date.now() + WAIT_MS;
@@ -109,12 +105,10 @@ async function writeConfig(env: HermeticEnv, fake: FauxProviderRegistration, ser
 /** The agents, jobs, mail and network listener components in this process, watching the account's inbox. */
 async function startWorld(): Promise<World> {
     const env = await createHermeticEnv();
-    cleanups.push(() => env.dispose());
     const server = await startFakeMailServer();
-    cleanups.push(() => server.stop());
     server.addAccount({ address: ADDRESS, login: ADDRESS, password: PASSWORD });
     const fake = registerFauxProvider({ models: [{ id: "model-one", reasoning: true }] });
-    cleanups.push(async () => fake.unregister());
+    deferCleanup(() => fake.unregister());
     const gate = Promise.withResolvers<void>();
     fake.setResponses([leadScript(fake, gate.promise)]);
     await writeConfig(env, fake, server);
@@ -126,7 +120,7 @@ async function startWorld(): Promise<World> {
     const mail = await createMailComponent({ agents, jobs, logger, clock: createTestClock(new Date(CLOCK_START)) });
     const network = createNetworkListenerComponent({ freePort: true });
     const provider = fake.getModel().provider;
-    const daemon = runDaemon({
+    const daemon = runTestDaemon({
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,
@@ -149,7 +143,6 @@ async function startWorld(): Promise<World> {
             return runtime.models;
         },
     });
-    cleanups.push(() => daemon.stop());
     await until("intake to watch the inbox", () => (log.join("").includes("mail intake watching") ? true : undefined));
     const port = await until("the network listener", () => network.address()?.port);
     return { daemon, server, port, markRequest: gate.resolve };

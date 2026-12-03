@@ -1,8 +1,8 @@
-import { afterEach, describe, it, type TestContext } from "node:test";
+import { describe, it, type TestContext } from "node:test";
 import type { Page } from "playwright-core";
 import { type BrowserName, launchBrowser, pageUrl } from "../support/browser.ts";
-import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { startDaemon } from "../support/daemon_process.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
 
 const BROWSERS: BrowserName[] = ["chrome", "msedge", "firefox"];
@@ -20,22 +20,9 @@ const PAGES = [
 
 type Job = { id: string; number: string };
 
-const envs: HermeticEnv[] = [];
-const daemons: DaemonProcess[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
 async function startRig(): Promise<{ port: number; job: Job }> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const daemon = startDaemon({ hermetic: env, script: "echo", turnEndRule: false, networkListener: true });
-    daemons.push(daemon);
     await daemon.ready;
     const job = (await daemon.invoke("jobs.create", { text: "paint the shed" })) as Job;
     await daemon.invoke("jobs.update", { job: job.id, title: "Paint the shed" });

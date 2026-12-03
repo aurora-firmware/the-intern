@@ -1,8 +1,8 @@
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import type { Page } from "playwright-core";
 import { type BrowserName, launchBrowser, pageUrl } from "../support/browser.ts";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
 
 const BROWSERS: BrowserName[] = ["chrome", "msedge", "firefox"];
@@ -16,27 +16,14 @@ const REASON = 'main .job-field[data-field="blocked-reason"]';
 type Job = { id: string; number: string };
 type Detail = { leadConversation?: string };
 
-const envs: HermeticEnv[] = [];
-const daemons: DaemonProcess[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
 async function startBlockedJob(): Promise<{ daemon: DaemonProcess; port: number; job: Job; lead: string }> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const daemon = startDaemon({
         hermetic: env,
         script: "block-with-reason",
         turnEndRule: true,
         networkListener: true,
     });
-    daemons.push(daemon);
     await daemon.ready;
     const job = (await daemon.invoke("jobs.create", { text: "which colour" })) as Job;
     const lead = ((await daemon.invoke("jobs.get", { job: job.id })) as Detail).leadConversation;

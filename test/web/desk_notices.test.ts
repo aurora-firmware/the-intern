@@ -6,7 +6,7 @@
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
     type FauxProviderRegistration,
@@ -18,15 +18,17 @@ import { getApiProvider, registerFauxProvider } from "@earendil-works/pi-ai/comp
 import { createProvider } from "@earendil-works/pi-ai/models";
 import type { Page } from "playwright-core";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
-import { type RunningDaemon, runDaemon } from "../../src/daemon/daemon.ts";
+import type { RunningDaemon } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { createDeskComponent } from "../../src/desk/desk_component.ts";
 import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
 import { createNetworkListenerComponent } from "../../src/listeners/network_listener.ts";
 import { networkSection } from "../../src/listeners/network_section.ts";
 import { launchBrowser, pageUrl } from "../support/browser.ts";
+import { deferCleanup } from "../support/cleanup.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { trackOperations } from "../support/hold_read.ts";
+import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { waitForJobStatus } from "../support/job_status.ts";
 import { scaled } from "../support/time_scale.ts";
 
@@ -49,12 +51,6 @@ type World = {
     desk: string;
     releaseLead(): void;
 };
-
-const cleanups: (() => Promise<unknown>)[] = [];
-
-afterEach(async () => {
-    for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
-});
 
 const textOf = (content: unknown): string =>
     typeof content === "string"
@@ -113,13 +109,12 @@ async function deskConversation(daemon: RunningDaemon, deadline: number): Promis
 
 async function startWorld(): Promise<World> {
     const env: HermeticEnv = await createHermeticEnv();
-    cleanups.push(() => env.dispose());
     const folder = await mkdtemp(join(tmpdir(), "bob-desk-notices-"));
-    cleanups.push(() => rm(folder, { recursive: true, force: true }));
+    deferCleanup(() => rm(folder, { recursive: true, force: true }));
     const file = join(folder, "report.txt");
     await writeFile(file, FILE_CONTENT);
     const fake = registerFauxProvider({ models: [{ id: "model-one", reasoning: true }] });
-    cleanups.push(async () => fake.unregister());
+    deferCleanup(() => fake.unregister());
     const gate = Promise.withResolvers<void>();
     fake.setResponses([modelScript(fake, file, gate.promise)]);
     const provider = fake.getModel().provider;
@@ -136,7 +131,7 @@ async function startWorld(): Promise<World> {
     const jobs = await createJobsComponent({ agents, logger, turnEndRule: false });
     const desk = await createDeskComponent({ agents, jobs, logger });
     const network = createNetworkListenerComponent({ freePort: true });
-    const daemon = runDaemon({
+    const daemon = runTestDaemon({
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,
@@ -158,7 +153,6 @@ async function startWorld(): Promise<World> {
             return runtime.models;
         },
     });
-    cleanups.push(() => daemon.stop());
     const deadline = Date.now() + WAIT_MS;
     let port = network.address()?.port;
     while (port === undefined) {
@@ -271,7 +265,7 @@ describe("the front desk's notices on the Front desk page in chrome", () => {
         const download = page.waitForEvent("download", { timeout: WAIT_MS });
         await row.getByRole("button", { name: "Download" }).click();
         const saved = join(await mkdtemp(join(tmpdir(), "bob-desk-notice-saved-")), "saved");
-        cleanups.push(() => rm(join(saved, ".."), { recursive: true, force: true }));
+        deferCleanup(() => rm(join(saved, ".."), { recursive: true, force: true }));
         await (await download).saveAs(saved);
         t.assert.deepEqual(await readFile(saved), FILE_CONTENT);
     });

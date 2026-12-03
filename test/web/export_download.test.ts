@@ -1,13 +1,13 @@
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import type { Page } from "playwright-core";
 import { runBob } from "../support/bob_process.ts";
 import { launchBrowser, pageUrl } from "../support/browser.ts";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
-import { startWebProxy, type WebProxy } from "../support/web_proxy.ts";
+import { startWebProxy } from "../support/web_proxy.ts";
 
 const WAIT_MS = scaled(30_000);
 const POLL_MS = 100;
@@ -24,28 +24,13 @@ const BUSY_MESSAGE = "Another export download is running; try again when it ends
 
 type Job = { id: string; number: string; status: string };
 
-const envs: HermeticEnv[] = [];
-const daemons: DaemonProcess[] = [];
-const proxies: WebProxy[] = [];
-
-afterEach(async () => {
-    for (const proxy of proxies.splice(0)) await proxy.stop();
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
 async function newEnv(): Promise<HermeticEnv> {
     const env = await createHermeticEnv();
-    envs.push(env);
     return env;
 }
 
 async function startServer(env: HermeticEnv): Promise<{ daemon: DaemonProcess; port: number }> {
     const daemon = startDaemon({ hermetic: env, script: "gated", networkListener: true });
-    daemons.push(daemon);
     await daemon.ready;
     return { daemon, port: await daemon.networkPort() };
 }
@@ -147,7 +132,6 @@ describe("the export download in chrome", () => {
     }, async (t) => {
         const { port } = await startServer(await newEnv());
         const proxy = await startWebProxy();
-        proxies.push(proxy);
         const browser = await launchBrowser(t, "chrome", { proxyPort: proxy.port });
         if (browser === undefined) return;
         const page = await browser.newPage();

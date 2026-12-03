@@ -1,8 +1,8 @@
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import type { BrowserContext, Page } from "playwright-core";
 import { type BrowserName, launchBrowser, pageUrl } from "../support/browser.ts";
-import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { startDaemon } from "../support/daemon_process.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
 import { startWebProxy, type WebProxy } from "../support/web_proxy.ts";
 
@@ -12,36 +12,16 @@ const PAGE_PATH = "/ui/index.html";
 const SETTLE_MS = scaled(400);
 const WAIT_MS = scaled(15_000);
 
-const envs: HermeticEnv[] = [];
-const daemons: DaemonProcess[] = [];
-const proxies: WebProxy[] = [];
-
-afterEach(async () => {
-    for (const proxy of proxies.splice(0)) {
-        await proxy.stop();
-    }
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
-    for (const env of envs.splice(0)) {
-        await env.dispose();
-    }
-});
-
 type Fixture = { port: number; proxy: WebProxy; conversationId: string };
 
 async function startFixture(): Promise<Fixture> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const daemon = startDaemon({ hermetic: env, script: "echo", turnEndRule: false, networkListener: true });
-    daemons.push(daemon);
     await daemon.ready;
     const { conversationId } = (await daemon.invoke("test.createConversation", { key: "feed", cwd: "." })) as {
         conversationId: string;
     };
     const proxy = await startWebProxy();
-    proxies.push(proxy);
     return { port: await daemon.networkPort(), proxy, conversationId };
 }
 

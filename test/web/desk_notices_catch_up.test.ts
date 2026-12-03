@@ -7,7 +7,7 @@
  */
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
     type FauxProviderRegistration,
@@ -19,15 +19,17 @@ import { getApiProvider, registerFauxProvider } from "@earendil-works/pi-ai/comp
 import { createProvider } from "@earendil-works/pi-ai/models";
 import type { Page } from "playwright-core";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
-import { type RunningDaemon, runDaemon } from "../../src/daemon/daemon.ts";
+import type { RunningDaemon } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { createDeskComponent } from "../../src/desk/desk_component.ts";
 import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
 import { createNetworkListenerComponent } from "../../src/listeners/network_listener.ts";
 import { networkSection } from "../../src/listeners/network_section.ts";
 import { launchBrowser, pageUrl } from "../support/browser.ts";
+import { deferCleanup } from "../support/cleanup.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { trackOperations } from "../support/hold_read.ts";
+import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { waitForJobStatus } from "../support/job_status.ts";
 import { scaled } from "../support/time_scale.ts";
 import { startWebProxy, type WebProxy } from "../support/web_proxy.ts";
@@ -43,12 +45,6 @@ const ANSWER_TEXT = "The certificate is renewed.";
 
 type Job = { id: string; number: string; status: string };
 type World = { daemon: RunningDaemon; port: number; desk: string };
-
-const cleanups: (() => Promise<unknown>)[] = [];
-
-afterEach(async () => {
-    for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
-});
 
 const textOf = (content: unknown): string =>
     typeof content === "string"
@@ -97,9 +93,8 @@ async function deskConversation(daemon: RunningDaemon, deadline: number): Promis
 
 async function startWorld(): Promise<World> {
     const env = await createHermeticEnv();
-    cleanups.push(() => env.dispose());
     const fake = registerFauxProvider({ models: [{ id: "model-one", reasoning: true }] });
-    cleanups.push(async () => fake.unregister());
+    deferCleanup(() => fake.unregister());
     fake.setResponses([modelScript(fake)]);
     const provider = fake.getModel().provider;
     await writeFile(
@@ -115,7 +110,7 @@ async function startWorld(): Promise<World> {
     const jobs = await createJobsComponent({ agents, logger, turnEndRule: false });
     const desk = await createDeskComponent({ agents, jobs, logger });
     const network = createNetworkListenerComponent({ freePort: true });
-    const daemon = runDaemon({
+    const daemon = runTestDaemon({
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,
@@ -137,7 +132,6 @@ async function startWorld(): Promise<World> {
             return runtime.models;
         },
     });
-    cleanups.push(() => daemon.stop());
     const deadline = Date.now() + WAIT_MS;
     let port = network.address()?.port;
     while (port === undefined) {
@@ -201,7 +195,6 @@ describe("the front desk's missed notices on the Front desk page in chrome", () 
     }, async (t) => {
         const world = await startWorld();
         const proxy = await startWebProxy();
-        cleanups.push(() => proxy.stop());
         const browser = await launchBrowser(t, "chrome", { proxyPort: proxy.port });
         if (browser === undefined) return;
         const page = await browser.newPage();
@@ -226,7 +219,6 @@ describe("the front desk's missed notices on the Front desk page in chrome", () 
     }, async (t) => {
         const world = await startWorld();
         const proxy = await startWebProxy();
-        cleanups.push(() => proxy.stop());
         const browser = await launchBrowser(t, "chrome", { proxyPort: proxy.port });
         if (browser === undefined) return;
         const page = await browser.newPage();
@@ -253,7 +245,6 @@ describe("the front desk's missed notices on the Front desk page in chrome", () 
         const earlier = await createByFrontDesk(world, ANSWERED);
         await waitForJobStatus(() => statusOf(world, earlier), "done");
         const proxy = await startWebProxy();
-        cleanups.push(() => proxy.stop());
         const browser = await launchBrowser(t, "chrome", { proxyPort: proxy.port });
         if (browser === undefined) return;
         const page = await browser.newPage();

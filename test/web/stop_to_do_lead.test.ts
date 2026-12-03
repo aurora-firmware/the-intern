@@ -1,9 +1,9 @@
 /** The Job page offers no Stop on the lead of a To do job, and offers it with no reload once the job is In progress (S-006 AC-006.6). */
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import type { Page } from "playwright-core";
 import { launchBrowser, pageUrl } from "../support/browser.ts";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
 
 const WAIT_MS = scaled(30_000);
@@ -12,17 +12,6 @@ const TEST_TIMEOUT_MS = scaled(120_000);
 
 type Job = { id: string; number: string };
 type Detail = { leadConversation?: string };
-
-const envs: HermeticEnv[] = [];
-const daemons: DaemonProcess[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
-    for (const env of envs.splice(0)) await env.dispose();
-});
 
 async function until(describeWait: string, check: () => Promise<boolean>): Promise<void> {
     const deadline = Date.now() + WAIT_MS;
@@ -50,7 +39,6 @@ const waitFor = (page: Page, condition: string) =>
 /** One worker thread, held by the first job's lead, so the second job's lead waits for a thread. */
 async function startWaitingLead() {
     const env = await createHermeticEnv();
-    envs.push(env);
     const daemon = startDaemon({
         hermetic: env,
         script: "gated",
@@ -58,7 +46,6 @@ async function startWaitingLead() {
         turnEndRule: false,
         networkListener: true,
     });
-    daemons.push(daemon);
     await daemon.ready;
     const held = (await daemon.invoke("jobs.create", { text: "holds the thread" })) as Job;
     const heldLead = await leadOf(daemon, held);

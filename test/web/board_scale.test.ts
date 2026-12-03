@@ -3,11 +3,11 @@
  * REQ-018 and REQ-019 are speed budgets that `npm run test:perf` shows (`test/perf/web_speed.test.ts`); these tests
  * measure no time.
  */
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { type BrowserName, launchBrowser, pageUrl } from "../support/browser.ts";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
-import { type FeedWatch, watchFeed } from "../support/feed_watch.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { watchFeed } from "../support/feed_watch.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { createJobs, type ScaleJob } from "../support/scale_rig.ts";
 import { scaled } from "../support/time_scale.ts";
 
@@ -21,24 +21,9 @@ const JOB_STATUS = "main .job-field[data-field='status'] .job-value";
 // A mark the test leaves in each page's window: a reload would remove it.
 const NO_RELOAD_MARK = "boardScaleMark";
 
-const envs: HermeticEnv[] = [];
-const daemons: DaemonProcess[] = [];
-const watches: FeedWatch[] = [];
-
-afterEach(async () => {
-    for (const watch of watches.splice(0)) watch.close();
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
 async function startRig(jobCount: number): Promise<{ daemon: DaemonProcess; port: number; jobs: ScaleJob[] }> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const daemon = startDaemon({ hermetic: env, script: "echo", turnEndRule: false, networkListener: true });
-    daemons.push(daemon);
     await daemon.ready;
     const jobs = await createJobs(daemon, jobCount);
     return { daemon, port: await daemon.networkPort(), jobs };
@@ -67,7 +52,6 @@ for (const name of BROWSERS) {
                 await page.evaluate((mark) => Object.assign(window, { [mark]: true }), NO_RELOAD_MARK);
             }
             const feed = await watchFeed(port);
-            watches.push(feed);
 
             const event = feed.nextDelta((delta) => delta.type === "job_done" && delta.number === job.number);
             await daemon.invoke("jobs.cancel", { job: job.id, justification: "not needed" });

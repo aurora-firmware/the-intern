@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import type { Page } from "playwright-core";
 import { launchBrowser, pageUrl } from "../support/browser.ts";
 import { type DaemonProcess, freeLoopbackPort, startDaemon } from "../support/daemon_process.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { holdNextRead, refuseOperations, trackOperations } from "../support/hold_read.ts";
 import { scaled } from "../support/time_scale.ts";
 
@@ -25,21 +25,9 @@ const BANNER = ".connection-banner";
 const cardOf = (name: string) => `main .schedule[data-entry="${name}"]`;
 const SKIPS = `${entryCard} .schedule-skip`;
 
-const envs: HermeticEnv[] = [];
-const daemons: DaemonProcess[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
 /** A daemon whose schedules run on the test clock, with the entry `nightly` due at 02:00 each day. */
 async function startServer(): Promise<{ daemon: DaemonProcess; port: number }> {
     const env = await createHermeticEnv();
-    envs.push(env);
     await writeFile(
         join(env.configDir, "config.toml"),
         `[[schedule]]\nname = "${ENTRY}"\ncron = "0 2 * * *"\nrequest = "${REQUEST_TEXT}"\n`,
@@ -51,7 +39,6 @@ async function startServer(): Promise<{ daemon: DaemonProcess; port: number }> {
         networkListener: true,
         scheduleClock: at(8, 1, 59),
     });
-    daemons.push(daemon);
     await daemon.ready;
     return { daemon, port: await daemon.networkPort() };
 }
@@ -442,7 +429,6 @@ describe("the Schedules page when the connection is lost, in chrome", () => {
         timeout: TEST_TIMEOUT_MS,
     }, async (t) => {
         const env = await createHermeticEnv();
-        envs.push(env);
         await writeFile(
             join(env.configDir, "config.toml"),
             `[[schedule]]\nname = "${ENTRY}"\ncron = "0 2 * * *"\nrequest = "${REQUEST_TEXT}"\n`,
@@ -457,7 +443,6 @@ describe("the Schedules page when the connection is lost, in chrome", () => {
                 fixedPort: port,
                 scheduleClock: at(8, 1, 59),
             });
-            daemons.push(daemon);
             await daemon.ready;
             return daemon;
         };

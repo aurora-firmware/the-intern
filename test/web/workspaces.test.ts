@@ -1,13 +1,13 @@
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import type { Page } from "playwright-core";
 import { launchBrowser, pageUrl } from "../support/browser.ts";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { holdNextRead, refuseOperations, trackOperations } from "../support/hold_read.ts";
 import { scaled } from "../support/time_scale.ts";
-import { startWebProxy, type WebProxy } from "../support/web_proxy.ts";
+import { startWebProxy } from "../support/web_proxy.ts";
 
 const WAIT_MS = scaled(30_000);
 const POLL_MS = 100;
@@ -18,24 +18,9 @@ const BANNER = ".connection-banner";
 
 const workspaceRow = (path: string) => `main .workspace[data-path=${JSON.stringify(path)}]`;
 
-const envs: HermeticEnv[] = [];
-const daemons: DaemonProcess[] = [];
-const proxies: WebProxy[] = [];
-
-afterEach(async () => {
-    for (const proxy of proxies.splice(0)) await proxy.stop();
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
 async function startServer(): Promise<{ daemon: DaemonProcess; port: number; env: HermeticEnv }> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const daemon = startDaemon({ hermetic: env, script: "echo", turnEndRule: false, networkListener: true });
-    daemons.push(daemon);
     await daemon.ready;
     return { daemon, port: await daemon.networkPort(), env };
 }
@@ -114,7 +99,6 @@ describe("the Workspaces page in chrome", () => {
     it("reads the workspaces again on a new instance snapshot", { timeout: TEST_TIMEOUT_MS }, async (t) => {
         const { daemon, port, env } = await startServer();
         const proxy = await startWebProxy();
-        proxies.push(proxy);
         const browser = await launchBrowser(t, "chrome", { proxyPort: proxy.port });
         if (browser === undefined) return;
         const page = await browser.newPage();

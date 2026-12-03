@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Page } from "playwright-core";
 import { launchBrowser, pageUrl } from "../support/browser.ts";
@@ -24,21 +24,9 @@ const NOTICE = "main .mail-notice";
 
 type Listed = { accounts: { name: string; status: string; lastError?: { message: string } }[] };
 
-const rigs: MailRig[] = [];
-const daemons: DaemonProcess[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
-    for (const rig of rigs.splice(0)) await rig.stop();
-});
-
 /** The rig's daemon has no network listener, so another with one takes its directories, as `listeners_mail` does. */
 async function startServer(): Promise<{ rig: MailRig; daemon: DaemonProcess; port: number }> {
     const rig = await startMailRig({ accounts: [GOOD, BROKEN], clockStart: new Date(CLOCK_START) });
-    rigs.push(rig);
     const first = rig.process();
     first.signal("SIGTERM");
     await Promise.race([first.exited, sleep(STOP_TIMEOUT_MS, undefined, { ref: false })]);
@@ -48,7 +36,6 @@ async function startServer(): Promise<{ rig: MailRig; daemon: DaemonProcess; por
         oauthEndpoints: rig.oauth.endpoints,
         networkListener: true,
     });
-    daemons.push(daemon);
     await daemon.ready;
     return { rig, daemon, port: await daemon.networkPort() };
 }

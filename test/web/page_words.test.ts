@@ -1,12 +1,12 @@
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Page } from "playwright-core";
 import { composeMessage } from "../../src/mail/mime.ts";
 import { launchBrowser, pageUrl } from "../support/browser.ts";
-import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
+import { startDaemon } from "../support/daemon_process.ts";
 import { TEST_CA_FILE } from "../support/fake_mail_server.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
-import { type MailRig, startMailRig } from "../support/mail_rig.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
+import { startMailRig } from "../support/mail_rig.ts";
 import { scaled } from "../support/time_scale.ts";
 
 const WAIT_MS = scaled(30_000);
@@ -37,29 +37,14 @@ const wordsRuledOut = (text: string): string[] =>
 
 type Job = { id: string; number: string };
 
-const envs: HermeticEnv[] = [];
-const daemons: DaemonProcess[] = [];
-const rigs: MailRig[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
-    for (const rig of rigs.splice(0)) await rig.stop();
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
 async function startBlockedJob(): Promise<{ port: number; job: Job }> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const daemon = startDaemon({
         hermetic: env,
         script: "block-with-reason",
         turnEndRule: true,
         networkListener: true,
     });
-    daemons.push(daemon);
     await daemon.ready;
     const job = (await daemon.invoke("jobs.create", { text: "which colour" })) as Job;
     await daemon.invoke("schedules.create", { name: "weekly", cron: "0 3 * * *", request: "Run the weekly review." });
@@ -129,7 +114,6 @@ async function until<T>(description: string, attempt: () => Promise<T | undefine
  */
 async function startMailJob(): Promise<{ port: number; job: Job }> {
     const rig = await startMailRig({ accounts: [MAIL_ACCOUNT], clockStart: new Date(MAIL_CLOCK) });
-    rigs.push(rig);
     const first = rig.process();
     first.signal("SIGTERM");
     await Promise.race([first.exited, sleep(STOP_TIMEOUT_MS, undefined, { ref: false })]);
@@ -139,7 +123,6 @@ async function startMailJob(): Promise<{ port: number; job: Job }> {
         oauthEndpoints: rig.oauth.endpoints,
         networkListener: true,
     });
-    daemons.push(daemon);
     await daemon.ready;
     await until("intake to watch the inbox", async () =>
         daemon.stderr().includes("mail intake watching") ? true : undefined,

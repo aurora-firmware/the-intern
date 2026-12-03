@@ -1,9 +1,9 @@
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import type { Page } from "playwright-core";
 import { type Clock, throttled } from "../../web/ui/model/throttle.ts";
 import { launchBrowser, pageUrl } from "../support/browser.ts";
 import { type DaemonProcess, type FakeScript, startDaemon } from "../support/daemon_process.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { holdNextRead, refuseOperations, trackOperations } from "../support/hold_read.ts";
 import { scaled } from "../support/time_scale.ts";
 import { startWebProxy, type WebProxy } from "../support/web_proxy.ts";
@@ -24,19 +24,6 @@ type Status = {
     workerThreads: { count: number; inUse: number; waiting: unknown[] };
 };
 type ModelSummary = { model: string; thinkingLevels: string[] };
-
-const envs: HermeticEnv[] = [];
-const daemons: DaemonProcess[] = [];
-const proxies: WebProxy[] = [];
-
-afterEach(async () => {
-    for (const proxy of proxies.splice(0)) await proxy.stop();
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
-    for (const env of envs.splice(0)) await env.dispose();
-});
 
 /** A clock the test moves by hand; a timer runs when the clock reaches its time. */
 function manualClock(): Clock & { advance(ms: number): void } {
@@ -98,9 +85,7 @@ async function startServer(
     script: FakeScript = "echo",
 ): Promise<{ daemon: DaemonProcess; port: number; desk: string }> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const daemon = startDaemon({ hermetic: env, script, turnEndRule: false, networkListener: true });
-    daemons.push(daemon);
     await daemon.ready;
     const { conversationId } = (await daemon.invoke("desk.get", {})) as { conversationId: string };
     return { daemon, port: await daemon.networkPort(), desk: conversationId };
@@ -179,7 +164,6 @@ async function until(describeWait: string, check: () => Promise<boolean>): Promi
 /** Opens the Status page through a proxy and waits until it shows its usage, models and an open feed. */
 async function openStatusThroughProxy(t: Parameters<typeof launchBrowser>[0], port: number, isUsageAwaited = true) {
     const proxy = await startWebProxy();
-    proxies.push(proxy);
     const browser = await launchBrowser(t, "chrome", { proxyPort: proxy.port });
     if (browser === undefined) return undefined;
     const page = await browser.newPage();
@@ -269,7 +253,6 @@ describe("the Status page in chrome", () => {
     it("reads the status and usage again on a new instance snapshot", { timeout: TEST_TIMEOUT_MS }, async (t) => {
         const { daemon, port, desk } = await startServer();
         const proxy = await startWebProxy();
-        proxies.push(proxy);
         const browser = await launchBrowser(t, "chrome", { proxyPort: proxy.port });
         if (browser === undefined) return;
         await say(daemon, desk, "first");

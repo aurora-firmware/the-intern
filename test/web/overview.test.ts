@@ -1,11 +1,11 @@
 /** The overview on the Board follows the counts, the recent changes and the next schedule fires (S-006 AC-025.1, AC-025.2). */
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import type { Page } from "playwright-core";
 import { launchBrowser, pageUrl } from "../support/browser.ts";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { trackOperations } from "../support/hold_read.ts";
 import { scaled } from "../support/time_scale.ts";
 
@@ -23,17 +23,6 @@ const TIME = /\d{1,2}:\d{2}/;
 
 type Job = { id: string; number: string };
 type Counts = Record<string, number>;
-
-const envs: HermeticEnv[] = [];
-const daemons: DaemonProcess[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
-    for (const env of envs.splice(0)) await env.dispose();
-});
 
 async function until(describeWait: string, check: () => Promise<boolean>): Promise<void> {
     const deadline = Date.now() + WAIT_MS;
@@ -70,7 +59,6 @@ const changeKinds = async (page: Page): Promise<string[]> =>
 /** One worker thread: the run of the answered job holds it, so a second job's lead waits and the job stays To do. */
 async function startBoardDaemon(): Promise<{ daemon: DaemonProcess; port: number }> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const daemon = startDaemon({
         hermetic: env,
         script: "block-with-reason",
@@ -78,7 +66,6 @@ async function startBoardDaemon(): Promise<{ daemon: DaemonProcess; port: number
         turnEndRule: true,
         networkListener: true,
     });
-    daemons.push(daemon);
     await daemon.ready;
     return { daemon, port: await daemon.networkPort() };
 }
@@ -86,7 +73,6 @@ async function startBoardDaemon(): Promise<{ daemon: DaemonProcess; port: number
 /** A daemon whose schedule clock is in the past, with the entries `late` (04:00) and `middle` (03:00). */
 async function startScheduleDaemon(): Promise<DaemonProcess> {
     const env = await createHermeticEnv();
-    envs.push(env);
     await writeFile(
         join(env.configDir, "config.toml"),
         `[[schedule]]\nname = "late"\ncron = "0 4 * * *"\nrequest = "Late."\n\n` +
@@ -99,7 +85,6 @@ async function startScheduleDaemon(): Promise<DaemonProcess> {
         networkListener: true,
         scheduleClock: CLOCK,
     });
-    daemons.push(daemon);
     await daemon.ready;
     return daemon;
 }

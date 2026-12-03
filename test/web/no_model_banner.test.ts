@@ -6,10 +6,11 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import type { Page } from "playwright-core";
-import { type FakeModelServer, MODEL_ID, startFakeModelServer } from "../install/fake_model_server.ts";
+import { MODEL_ID, startFakeModelServer } from "../install/fake_model_server.ts";
 import { launchBrowser, pageUrl } from "../support/browser.ts";
+import { deferCleanup } from "../support/cleanup.ts";
 import { type DaemonProcess, SHORT_READ_PERIOD_MS, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
@@ -23,28 +24,14 @@ const NO_DEFAULT = "{}";
 const LOOPBACK_DEFAULT = JSON.stringify({ defaultProvider: "loopback", defaultModel: MODEL_ID });
 const PAGES = ["#/", "#/desk", "#/roles", "#/workspaces", "#/schedules", "#/mail", "#/status"];
 
-const envs: HermeticEnv[] = [];
-const daemons: DaemonProcess[] = [];
-const servers: FakeModelServer[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
-    for (const server of servers.splice(0)) await server.close();
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
 type Rig = { env: HermeticEnv; daemon: DaemonProcess; port: number };
 
 // The fake model registers in the daemon's first model runtime only, so the default the test names is a model the
 // pi agent folder defines in `models.json`, on a loopback server.
 async function startNoModelDaemon(): Promise<Rig> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const server = await startFakeModelServer(() => "ok");
-    servers.push(server);
+    deferCleanup(() => server.close());
     const models = {
         providers: {
             loopback: {
@@ -65,7 +52,6 @@ async function startNoModelDaemon(): Promise<Rig> {
         networkListener: true,
         timings: { piAgentReadPeriodMs: SHORT_READ_PERIOD_MS },
     });
-    daemons.push(daemon);
     await daemon.ready;
     return { env, daemon, port: await daemon.networkPort() };
 }
