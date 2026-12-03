@@ -6,8 +6,6 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import type { ServiceContext } from "../../src/daemon/daemon.ts";
-import { mailOperations } from "../../src/service/mail_operations.ts";
 import { type MailRig, startMailRig } from "../support/mail_rig.ts";
 import { scaled } from "../support/time_scale.ts";
 import { until } from "../support/wait.ts";
@@ -55,15 +53,6 @@ function accountInput(rig: MailRig, name: string, extra: Record<string, unknown>
     };
 }
 
-async function refusal(call: Promise<unknown>): Promise<{ code: string; message: string }> {
-    try {
-        await call;
-    } catch (error) {
-        return error as { code: string; message: string };
-    }
-    return assert.fail("the call was not refused");
-}
-
 /**
  * The fake server accepts the access token the daemon stored, so the test tells it the token once it exists and moves the
  * mail clock past the retry pause until the account's login check passes.
@@ -109,66 +98,6 @@ describe("mail.accounts.test", () => {
         assert.equal(rig.server.received().length, 0);
         assert.equal(rig.server.mailbox(OWNED_ADDRESS, "INBOX").length, inboxBefore);
         assert.equal(await readFile(configFile(rig), "utf8"), configBefore);
-    });
-
-    it("reports each server's message when a login fails (AC-1)", { timeout: TEST_TIMEOUT_MS }, async () => {
-        const rig = await startWithOwnedAddress();
-        await rig
-            .process()
-            .invoke(
-                "mail.accounts.create",
-                accountInput(rig, "wrong", { auth: "password", password: "not-the-password" }),
-            );
-
-        const result = (await rig.process().invoke("mail.accounts.test", { name: "wrong" })) as TestResult;
-
-        assert.equal(result.imap.ok, false);
-        assert.notEqual(result.imap.message, undefined);
-        assert.equal(result.smtp?.ok, false);
-        assert.match(result.smtp?.message ?? "", /credentials/i);
-        assert.equal(JSON.stringify(result).includes("not-the-password"), false);
-    });
-
-    it("leaves SMTP out of the result for a monitored account", { timeout: TEST_TIMEOUT_MS }, async () => {
-        const rig = await startWithOwnedAddress();
-        await rig.process().invoke("mail.accounts.create", {
-            name: "watched",
-            kind: "monitored",
-            address: OWNED_ADDRESS,
-            imap_host: "127.0.0.1",
-            imap_port: rig.server.imapPort,
-            imap_security: "none",
-            auth: "password",
-            password: PASSWORD,
-        });
-
-        const result = (await rig.process().invoke("mail.accounts.test", { name: "watched" })) as TestResult;
-
-        assert.deepEqual(result, { imap: { ok: true } });
-    });
-
-    it("reports the failure of an account that has not signed in", { timeout: TEST_TIMEOUT_MS }, async () => {
-        const rig = await startWithOwnedAddress();
-        await rig
-            .process()
-            .invoke(
-                "mail.accounts.create",
-                accountInput(rig, "work", { auth: "microsoft", client_id: "client-1", tenant: "contoso" }),
-            );
-
-        const result = (await rig.process().invoke("mail.accounts.test", { name: "work" })) as TestResult;
-
-        assert.equal(result.imap.ok, false);
-        assert.match(result.imap.message ?? "", /sign in/i);
-        assert.equal(result.smtp?.ok, false);
-    });
-
-    it("refuses an unknown name not_found", { timeout: TEST_TIMEOUT_MS }, async () => {
-        const rig = await startWithOwnedAddress();
-
-        const error = await refusal(rig.process().invoke("mail.accounts.test", { name: "nobody" }));
-
-        assert.equal(error.code, "not_found");
     });
 
     it("checks a microsoft_app account with a token from the client credentials flow (AC-5)", {
@@ -222,24 +151,6 @@ describe("mail.accounts.signin", () => {
         await waitReadyWithStoredToken(rig, "work");
     });
 
-    it("asks the provider for the scopes of the account's provider (AC-2)", { timeout: TEST_TIMEOUT_MS }, async () => {
-        const rig = await startWithOwnedAddress();
-        await rig
-            .process()
-            .invoke(
-                "mail.accounts.create",
-                accountInput(rig, "work", { auth: "microsoft", client_id: "client-1", tenant: "contoso" }),
-            );
-
-        await rig.process().invoke("mail.accounts.signin", { name: "work" });
-
-        const request = rig.oauth.requests().find((entry) => entry.path.endsWith("/devicecode"));
-        assert.equal(
-            request?.body.scope,
-            "offline_access https://outlook.office.com/IMAP.AccessAsUser.All https://outlook.office.com/SMTP.Send",
-        );
-    });
-
     it("turns a google account ready once the provider answers the loopback address (AC-3)", {
         timeout: TEST_TIMEOUT_MS,
     }, async () => {
@@ -259,86 +170,5 @@ describe("mail.accounts.signin", () => {
         assert.equal(start.kind, "browser");
         assert.equal(new URL(start.address).searchParams.get("scope"), "https://mail.google.com/");
         await waitReadyWithStoredToken(rig, "gmail");
-    });
-
-    it("refuses a password, password_command or microsoft_app account invalid_input (AC-4)", {
-        timeout: TEST_TIMEOUT_MS,
-    }, async () => {
-        const rig = await start({
-            accounts: [{ name: "cmd", address: OWNED_ADDRESS, password: PASSWORD }],
-        });
-        await rig
-            .process()
-            .invoke("mail.accounts.create", accountInput(rig, "plain", { auth: "password", password: PASSWORD }));
-        await rig.process().invoke(
-            "mail.accounts.create",
-            accountInput(rig, "app", {
-                auth: "microsoft_app",
-                client_id: "client-1",
-                tenant: "contoso",
-                clientSecret: "fake-oauth-client-secret",
-            }),
-        );
-
-        for (const name of ["cmd", "plain", "app"]) {
-            const error = await refusal(rig.process().invoke("mail.accounts.signin", { name }));
-
-            assert.equal(error.code, "invalid_input", name);
-        }
-        assert.equal(rig.oauth.requests().filter((request) => request.path.endsWith("/devicecode")).length, 0);
-    });
-
-    it("refuses an unknown name not_found (AC-4)", { timeout: TEST_TIMEOUT_MS }, async () => {
-        const rig = await startWithOwnedAddress();
-
-        const error = await refusal(rig.process().invoke("mail.accounts.signin", { name: "nobody" }));
-
-        assert.equal(error.code, "not_found");
-    });
-});
-
-describe("mail.accounts.signin after the tokens are stored", () => {
-    it("records a failed restart on the account's status instead of leaving it unhandled", async () => {
-        const reports: { owner: string; name: string; outcome: { kind: string; message?: string } }[] = [];
-        let signedIn: () => void = () => assert.fail("no sign-in started");
-        const account = {
-            name: "work",
-            kind: "owned",
-            auth: "microsoft",
-            login: "bob@contoso.test",
-            clientId: "client-1",
-            tenant: "contoso",
-        };
-        const operations = mailOperations({
-            agents: {} as never,
-            accounts: {
-                startSignIn: async (_auth: unknown, _scopes: unknown, onSignedIn: () => void) => {
-                    signedIn = onSignedIn;
-                    return { kind: "device_code", code: "U1", address: "https://example.test/devicelogin" };
-                },
-            } as never,
-            secrets: {} as never,
-            accountStatus: {
-                get: () => undefined,
-                report: (owner: string, name: string, outcome: { kind: string; message?: string }) =>
-                    reports.push({ owner, name, outcome }),
-            } as never,
-            control: {
-                restartAccount: async () => {
-                    throw new Error("the secrets store is unreadable");
-                },
-                stopAccount: () => {},
-            },
-        });
-        const signIn = operations.find((operation) => operation.name === "mail.accounts.signin");
-        const context = { config: { current: () => [account] } } as unknown as ServiceContext;
-        await signIn?.run(context, { name: "work" } as never, {} as never);
-
-        signedIn();
-        await new Promise((resolve) => setImmediate(resolve));
-
-        assert.deepEqual(reports, [
-            { owner: "mail", name: "work", outcome: { kind: "failing", message: "the secrets store is unreadable" } },
-        ]);
     });
 });

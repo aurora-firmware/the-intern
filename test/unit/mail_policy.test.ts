@@ -1,21 +1,15 @@
 /**
  * The mail policy (S-009 REQ-014, REQ-015; S-004 REQ-014): the mail a block or a completion owes, and the email details
- * `jobs.get` returns. The policy is built over a daemon's job store with the fake model; the accounts and the notice
+ * `jobs.get` returns. The policy is built over a job store on a temporary SQLite file; the accounts and the notice
  * settings are given directly.
  */
 import assert from "node:assert/strict";
-import { access, writeFile } from "node:fs/promises";
+import { access } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import { fauxAssistantMessage } from "@earendil-works/pi-ai";
-import { getApiProvider, registerFauxProvider } from "@earendil-works/pi-ai/compat";
-import { createProvider } from "@earendil-works/pi-ai/models";
-import { createAgentsComponent } from "../../src/agents/agents_component.ts";
-import type { DaemonComponent, ServiceContext } from "../../src/daemon/daemon.ts";
-import { createLogger } from "../../src/daemon/logger.ts";
+import { openHostDatabase } from "../../src/host/harness_host.ts";
 import type { JobAuthor } from "../../src/jobs/job_model.ts";
-import type { Job } from "../../src/jobs/job_store.ts";
-import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
+import { createJobStore, type Job, type JobStore, migrateJobStore } from "../../src/jobs/job_store.ts";
 import type { MailDecision, OwedMail } from "../../src/jobs/mail_policy.ts";
 import type { MailAccount, MailNotice } from "../../src/mail/mail_model.ts";
 import type { NewOutboxRow } from "../../src/mail/mail_store.ts";
@@ -23,12 +17,7 @@ import { createMailPolicy } from "../../src/mail/outbox.ts";
 import { writeSavedCopy } from "../../src/mail/saved_copy.ts";
 import { deferCleanup } from "../support/cleanup.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
-import { runTestDaemon } from "../support/in_process_daemon.ts";
-import { scaled } from "../support/time_scale.ts";
-import { until } from "../support/wait.ts";
 
-const WAIT_MS = scaled(20_000);
-const quietLogger = createLogger({ stream: { write: () => true } });
 const lead: JobAuthor = { kind: "agent", conversationId: "c-1", role: "lead" };
 const teamMember: JobAuthor = { kind: "team_member", wayIn: "web interface" };
 const daemon: JobAuthor = { kind: "daemon" };
@@ -56,7 +45,7 @@ const NOTICE: MailNotice = { to: "team@example.test", from: "notices" };
 const NOTICE_ACCOUNT = account({ name: "notices", address: "intern@example.test" });
 
 type Started = {
-    ctx: ServiceContext;
+    ctx: { jobStore: JobStore; dirs: { mailDir: string } };
     policy: (accounts: MailAccount[], notice: MailNotice | undefined) => ReturnType<typeof createMailPolicy>;
     /** Saves an email of the account into a started email job; returns the job. */
     emailJob(options?: { raw?: string; messageId?: string; attachments?: unknown[] }): Promise<Job>;
@@ -67,47 +56,11 @@ type Started = {
 
 async function start(): Promise<Started> {
     const env = await createHermeticEnv();
-    const fake = registerFauxProvider({ models: [{ id: "model-one", reasoning: true }] });
-    fake.setResponses([async () => fauxAssistantMessage("done")]);
-    deferCleanup(() => fake.unregister());
-    const provider = fake.getModel().provider;
-    await writeFile(
-        join(env.piAgentDir, "settings.json"),
-        JSON.stringify({ defaultProvider: provider, defaultModel: "model-one" }),
-    );
-    const agents = await createAgentsComponent({ logger: quietLogger });
-    const jobs = await createJobsComponent({ agents, logger: quietLogger, turnEndRule: false });
-    let captured: ServiceContext | undefined;
-    const probe: DaemonComponent = {
-        name: "probe",
-        start: async (ctx) => {
-            captured = ctx;
-        },
-    };
-    const running = runTestDaemon({
-        flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
-        env: env.env,
-        homeDir: env.root,
-        logger: quietLogger,
-        sections: agents.sections,
-        components: [agents.component, jobs.component, probe],
-        operations: [...agents.operations, ...jobs.operations],
-        prepareModels: (runtime) => {
-            const implementation = getApiProvider(fake.api);
-            if (!implementation) throw new Error("the fake model's api is not registered");
-            runtime.models.registerNativeProvider(
-                createProvider({
-                    id: provider,
-                    auth: { apiKey: { name: "Fake", resolve: async () => ({ auth: {} }) } },
-                    models: fake.models,
-                    api: { stream: implementation.stream, streamSimple: implementation.streamSimple },
-                }),
-            );
-            return runtime.models;
-        },
-    });
-    await until("the daemon to become ready", () => running.phase() === "ready", { timeoutMs: WAIT_MS });
-    const ctx = captured as ServiceContext;
+    const db = await openHostDatabase(join(env.dataDir, "bob.sqlite"));
+    deferCleanup(() => db.close());
+    await migrateJobStore(db);
+    const jobStore = createJobStore(db);
+    const ctx = { jobStore, dirs: { mailDir: join(env.dataDir, "mail") } };
     let uid = 0;
     return {
         ctx,

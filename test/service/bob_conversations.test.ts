@@ -1,3 +1,10 @@
+/**
+ * `bob conversations` as a child process against a test daemon on the fake model (S-005 REQ-011): the tests that need
+ * the daemon's own behaviour, a steer recorded with way in command line (AC-011.1), a run that ends on stop (AC-011.1),
+ * the seat, reset and compaction records (AC-011.2), an unknown role refused with the seat unchanged (AC-011.2), a
+ * closed conversation (AC-011.4), and the real `--json` round trip of show. The text, option mapping and exit codes
+ * are unit tests over a fake daemon socket in `test/unit/conversations_commands.test.ts`.
+ */
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -130,26 +137,6 @@ describe("bob conversations", () => {
         );
     });
 
-    it("holds a follow-up and refuses nothing of its own when --follow-up is given", async () => {
-        const fixture = await readyDaemon();
-        const { id } = await idleLead(fixture);
-
-        const result = await bob(fixture, ["conversations", "send", id, STEER_TEXT, "--follow-up"]);
-
-        assert.equal(result.status, 0, result.stderr);
-        assert.equal(result.stdout, `submitted to ${id}\n`);
-    });
-
-    it("exits 2 when --follow-up and --reject are both given", async () => {
-        const fixture = await readyDaemon();
-        const { id } = await idleLead(fixture);
-
-        const result = await bob(fixture, ["conversations", "send", id, STEER_TEXT, "--follow-up", "--reject"]);
-
-        assert.equal(result.status, 2);
-        assert.equal(result.stdout, "");
-    });
-
     it("seats a conversation in another role, resets it and compacts it, each with a record in the transcript", async () => {
         const fixture = await readyDaemon();
         const { id } = await idleLead(fixture);
@@ -170,50 +157,6 @@ describe("bob conversations", () => {
         assert.match(seated.stdout, new RegExp(`^${id} seated as gp `));
     });
 
-    it("exits 1 with the service's invalid_input when seat gets no --role", async () => {
-        const fixture = await readyDaemon();
-        const { id } = await idleLead(fixture);
-
-        const result = await bob(fixture, ["conversations", "seat", id]);
-
-        assert.equal(result.status, 1);
-        assert.equal(result.stdout, "");
-        assert.match(result.stderr, /^invalid_input: .+\n$/);
-    });
-
-    it("writes a seat record that resets the conversation with --reset and --note", async () => {
-        const fixture = await readyDaemon();
-        const { id } = await idleLead(fixture);
-
-        const result = await bob(fixture, [
-            "conversations",
-            "seat",
-            id,
-            "--role",
-            "gp",
-            "--reset",
-            "--note",
-            "start over",
-        ]);
-
-        assert.equal(result.status, 0, result.stderr);
-        const transcript = await transcriptOf(fixture.daemon, id);
-        assert.ok(transcript.includes("start over"), transcript);
-    });
-
-    it("exits 2 and leaves the conversation as it was when seat gets --note without --reset", async () => {
-        const fixture = await readyDaemon();
-        const { id } = await idleLead(fixture);
-        const before = await transcriptOf(fixture.daemon, id);
-
-        const result = await bob(fixture, ["conversations", "seat", id, "--role", "gp", "--note", "start over"]);
-
-        assert.equal(result.status, 2);
-        assert.equal(result.stdout, "");
-        assert.match(result.stderr, /--note needs --reset/);
-        assert.equal(await transcriptOf(fixture.daemon, id), before);
-    });
-
     it("exits 1 with the service's refusal and leaves the seat unchanged for an unknown role", async () => {
         const fixture = await readyDaemon();
         const { id } = await idleLead(fixture);
@@ -225,17 +168,6 @@ describe("bob conversations", () => {
         assert.equal(result.stdout, "");
         assert.match(result.stderr, /^(not_found|invalid_input): .+\n$/);
         assert.deepEqual(await fixture.daemon.invoke("conversations.get", { conversationId: id }), before);
-    });
-
-    it("marks the front desk's line as the front desk, with no job", async () => {
-        const fixture = await readyDaemon();
-        const desk = (await listings(fixture.daemon)).find((listing) => listing.isFrontDesk) as Listing;
-
-        const result = await bob(fixture, ["conversations", "list"]);
-
-        assert.equal(result.status, 0, result.stderr);
-        const line = result.stdout.split("\n").find((candidate) => candidate.startsWith(`${desk.id}  `));
-        assert.match(line ?? "", /^\S+ {2}front desk {2}/);
     });
 
     it("lists a conversation of a Done job as closed and refuses send, stop, reset, seat and compact with conflict", async () => {
