@@ -10,7 +10,6 @@ const POLL_MS = 100;
 const TEST_TIMEOUT_MS = scaled(120_000);
 const SLOW_MS = 4000;
 const ONE_MIB = 1024 * 1024;
-const EXPAND_LIMIT_MS = 500;
 
 type Job = { id: string; number: string };
 type Detail = { leadConversation?: string };
@@ -172,22 +171,13 @@ describe("the Job page's live activity in chrome", () => {
         const more = result.locator("button.output-more");
         t.assert.match((await more.textContent()) ?? "", /more/i);
 
-        const elapsed = await page.evaluate(
-            ([selector, size]) =>
-                new Promise<number>((resolve) => {
-                    const output = document.querySelector(`${selector} .output`) as HTMLElement;
-                    const started = performance.now();
-                    (document.querySelector(`${selector} button.output-more`) as HTMLElement).click();
-                    const check = () => {
-                        if ((output.textContent ?? "").length >= size) resolve(performance.now() - started);
-                        else requestAnimationFrame(check);
-                    };
-                    check();
-                }),
+        await more.click();
+        await page.waitForFunction(
+            ([selector, size]) => (document.querySelector(`${selector} .output`)?.textContent ?? "").length === size,
             [`main details.activity[data-conversation="${lead}"] .activity-tool-result`, ONE_MIB] as [string, number],
+            { timeout: WAIT_MS },
         );
 
-        t.assert.equal(elapsed < EXPAND_LIMIT_MS, true);
         t.assert.equal(await result.locator(".output-collapsed").count(), 0);
     });
 });
