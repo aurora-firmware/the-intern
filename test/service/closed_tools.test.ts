@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { afterEach, describe, it, type TestContext } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
     type AssistantMessage,
@@ -41,7 +41,6 @@ import { scaled } from "../support/time_scale.ts";
 
 const WAIT_MS = scaled(20_000);
 const POLL_MS = 10;
-const SETTLE_PAUSE_MS = 100;
 const SUBMISSION_ID_PROBE_LIMIT = 200;
 const quietLogger = createLogger({ stream: { write: () => true } });
 const commandLine: Caller = { actor: { kind: "team_member", wayIn: "command line" } };
@@ -433,6 +432,37 @@ function leadCompletesWhen(started: Started, ready: Promise<void>): void {
     });
 }
 
+/**
+ * Watches for the close that follows the job's Done write to wait in the job's section. After the write the close reads
+ * the instance's front desk, then queues its section with no further wait: once the first read after the write has
+ * answered and the microtasks have run, the close waits behind the section the test holds. `onWrite` goes on hearing
+ * every write point.
+ */
+function watchCloseQueued(
+    t: TestContext,
+    started: Started,
+    jobId: string,
+    onWrite: (point: WritePoint, jobId: string) => Promise<void> = async () => {},
+): Promise<void> {
+    const harness = internalHarness(started.ctx.host);
+    const snapshot = harness.snapshot.bind(harness);
+    let isDoneWritten = false;
+    const read = Promise.withResolvers<void>();
+    t.mock.method(harness, "snapshot", async (...args: Parameters<typeof snapshot>) => {
+        const isAfterWrite = isDoneWritten;
+        try {
+            return await snapshot(...args);
+        } finally {
+            if (isAfterWrite) read.resolve();
+        }
+    });
+    started.setAfterWrite(async (point, writtenJobId) => {
+        if (point === "job-completed" && writtenJobId === jobId) isDoneWritten = true;
+        await onWrite(point, writtenJobId);
+    });
+    return read.promise.then(() => new Promise((resolve) => setImmediate(resolve)));
+}
+
 async function submitCompleteInput(started: Started, leadId: string): Promise<void> {
     await started.invoke("conversations.submit", {
         conversationId: leadId,
@@ -442,7 +472,7 @@ async function submitCompleteInput(started: Started, leadId: string): Promise<vo
 }
 
 describe("an invoke in flight as the lead calls complete_job", () => {
-    it("closes the conversation it creates with the others when its check passed first", async () => {
+    it("closes the conversation it creates with the others when its check passed first", async (t) => {
         const started = await start();
         const job = await startedJob(started, "racing job");
         const go = gate();
@@ -463,14 +493,13 @@ describe("an invoke in flight as the lead calls complete_job", () => {
             await release.opened;
         });
         let results: Result[] = [];
-        started.setAfterWrite(async (point, jobId) => {
+        const closeQueued = watchCloseQueued(t, started, job.id, async (point, jobId) => {
             if (point === "conversations-closed" && jobId === job.id) results = await resultsAfter(started, prompt, 1);
         });
 
         await submitCompleteInput(started, job.leadConversation);
         go.open();
-        await waitFor(async () => (await started.ctx.jobStore.getJob(job.id)).status === "done", "the job to be Done");
-        await sleep(SETTLE_PAUSE_MS);
+        await closeQueued;
         release.open();
         await waitFor(() => results.length > 0, "the invoke's result");
 
@@ -525,7 +554,7 @@ describe("an invoke in flight as the lead calls complete_job", () => {
 });
 
 describe("a handoff in flight as the lead calls complete_job", () => {
-    it("commits its seat change before the conversation closes when its check passed first", async () => {
+    it("commits its seat change before the conversation closes when its check passed first", async (t) => {
         const started = await start();
         const job = await startedJob(started, "racing job");
         const go = gate();
@@ -546,14 +575,13 @@ describe("a handoff in flight as the lead calls complete_job", () => {
             await release.opened;
         });
         let results: Result[] = [];
-        started.setAfterWrite(async (point, jobId) => {
+        const closeQueued = watchCloseQueued(t, started, job.id, async (point, jobId) => {
             if (point === "conversations-closed" && jobId === job.id) results = await resultsAfter(started, prompt, 1);
         });
 
         await submitCompleteInput(started, job.leadConversation);
         go.open();
-        await waitFor(async () => (await started.ctx.jobStore.getJob(job.id)).status === "done", "the job to be Done");
-        await sleep(SETTLE_PAUSE_MS);
+        await closeQueued;
         release.open();
         await waitFor(() => results.length > 0, "the handoff's result");
 
@@ -742,7 +770,7 @@ async function resetCount(started: Started, conversationId: string): Promise<num
 }
 
 describe("a clean handoff committed just before the job closes", () => {
-    it("settles its queued note unanswered by the job's abort, and the note runs no model turn", async () => {
+    it("settles its queued note unanswered by the job's abort, and the note runs no model turn", async (t) => {
         const started = await start();
         const job = await startedJob(started, "racing job");
         const go = gate();
@@ -769,10 +797,10 @@ describe("a clean handoff committed just before the job closes", () => {
         });
 
         const resetsBefore = await resetCount(started, caller);
+        const closeQueued = watchCloseQueued(t, started, job.id);
         await submitCompleteInput(started, job.leadConversation);
         go.open();
-        await waitFor(async () => (await started.ctx.jobStore.getJob(job.id)).status === "done", "the job to be Done");
-        await sleep(SETTLE_PAUSE_MS);
+        await closeQueued;
         release.open();
         await waitFor(async () => (await closedOf(started, caller)).length === 2, "the queued items to be closed");
 

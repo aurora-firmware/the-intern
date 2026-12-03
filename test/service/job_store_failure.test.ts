@@ -323,6 +323,7 @@ describe("a failed job store write in the daemon", () => {
     it("never becomes ready and stops late components when a write fails during startup", async () => {
         const failure: FailureSwitch = { shouldFail: isNoWrite };
         const stops: string[] = [];
+        const daemonExited = Promise.withResolvers<number>();
         const failing: DaemonComponent = {
             name: "failing",
             async start(ctx) {
@@ -330,15 +331,15 @@ describe("a failed job store write in the daemon", () => {
                 await ctx.jobStore.insertJob(newJob("during startup")).catch(() => undefined);
                 failure.shouldFail = isNoWrite;
                 // Lets the shutdown finish, so the steps after the failure no longer meet a closed harness first.
-                const deadline = Date.now() + WAIT_MS;
-                while (ctx.status.phase() !== "stopping" && Date.now() < deadline) await sleep(POLL_MS);
-                await sleep(SHUTDOWN_SETTLE_MS);
+                await daemonExited.promise;
             },
         };
         const late: DaemonComponent = { name: "late", stop: async () => void stops.push("late") };
         const started = await start({ components: [failing, late], failure });
+        daemonExited.resolve(started.daemon.exited);
 
         assert.notEqual(await exitedWithin(started.daemon, started.lines), 0);
+        // Not an event: nothing shows that the startup has given up once the failing component's start returns.
         await sleep(SHUTDOWN_SETTLE_MS);
 
         assert.notEqual(started.daemon.phase(), "ready");
