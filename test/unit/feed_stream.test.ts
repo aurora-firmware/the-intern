@@ -420,6 +420,8 @@ describe("feed stream: a quiet stream", () => {
         const events = eventReader(res);
         await events.next();
 
+        // Waiting past the server's idle timer is the claim. That timer was set first and timers never fire early, so
+        // the wait can't end before it; a stream that stays open has no event to wait for.
         await new Promise((resolve) => setTimeout(resolve, 300));
         harness.feed.push({ seq: 1, text: "late" });
 
