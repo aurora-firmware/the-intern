@@ -9,7 +9,8 @@
             "package.json",
             "tsconfig.json",
             "biome.json",
-            "!src/shipped/skills/about-the-intern/manual"
+            "!src/shipped/skills/about-the-intern/manual",
+            "!!.claude"
         ]
     },
     "formatter": {
