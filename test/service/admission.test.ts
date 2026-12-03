@@ -13,7 +13,7 @@ import { deferCleanup } from "../support/cleanup.ts";
 import { createFakeModel } from "../support/fake_model.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
-import { pause, until } from "../support/wait.ts";
+import { until } from "../support/wait.ts";
 
 const POLL_ATTEMPTS = scaled(200);
 const POLL_PAUSE_MS = 25;
@@ -224,28 +224,32 @@ describe("admission with one worker thread", () => {
     });
 
     it("awaits a granted listener, with the conversation's id, before the model request is made", async () => {
-        const fixture = await openFixture({ env: await newEnv(), capacity: 1 });
+        const fixture = await openFixture({ env: await newEnv(), capacity: 2 });
         await fixture.admission.restore();
         fixture.host.resume();
-        const conversation = await fixture.newConversation();
+        const [held, other] = [await fixture.newConversation(), await fixture.newConversation()];
         const granted: string[] = [];
         let finishListener = (): void => {};
         fixture.admission.onGranted(async (conversationId) => {
             granted.push(conversationId);
+            if (conversationId !== held) return;
             await new Promise<void>((resolve) => {
                 finishListener = resolve;
             });
         });
 
-        const submission = await fixture.submit(conversation, "message-0");
+        const heldSubmission = await fixture.submit(held, "message-0");
         await pollUntil(() => granted.length === 1);
-        await pause(REPLY_DELAY_MS, "a second grant would come after a delay, and no event says that none follows");
+        // The other conversation's request comes after the held one's would have, so it marks that the held one's did not.
+        const otherSubmission = await fixture.submit(other, "message-1");
+        await pollUntil(() => fixture.requests.includes("message-1"));
 
-        assert.deepEqual(granted, [conversation]);
-        assert.deepEqual(fixture.requests, []);
+        assert.deepEqual(granted, [held, other]);
+        assert.deepEqual(fixture.requests, ["message-1"]);
         finishListener();
-        await settle(fixture.host, submission);
-        assert.deepEqual(fixture.requests, ["message-0"]);
+        await settle(fixture.host, heldSubmission);
+        await settle(fixture.host, otherSubmission);
+        assert.deepEqual(fixture.requests, ["message-1", "message-0"]);
     });
 
     it("rejects acquire with a granted listener's error, and stops calling a removed listener", async () => {
