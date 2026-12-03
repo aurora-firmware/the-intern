@@ -74,6 +74,10 @@ Test waits and timeouts run at 2 to 4 times their written length, more on a busi
 Docker container with systemd. `npm test` leaves it out.
 [docs/development/releasing.md](docs/development/releasing.md) says how to run it and how to cut a release.
 
+`npm run test:perf` times the web pages against S-006's speed budgets (AC-018.2, AC-019.4) in Chrome, and prints each
+value against its budget. A stopwatch on a shared machine measures its load, so `npm test` and `npm run check` leave it
+out; it runs before a release on a machine doing no other work, as `releasing.md` says.
+
 Before writing or changing a test, read `test/AGENTS.md`: how to keep a test from depending on timing or on an order
 it never set up.
 
