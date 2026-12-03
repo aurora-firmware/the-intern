@@ -12,6 +12,7 @@ import {
     restoreShippedSkill,
     shippedFileStates,
 } from "../../src/skills/internal_folder.ts";
+import { scaled } from "../support/time_scale.ts";
 
 const COMMON = "instructions/common.md";
 const SKILL = "skills/alpha/SKILL.md";
@@ -165,7 +166,9 @@ describe("restoring shipped files and skills", () => {
                 }),
         );
         const restored = restoreFile(COMMON).then(() => order.push("restore"));
-        await new Promise((resolve) => setTimeout(resolve, 20));
+        // Not observable: a restore that ignored the queue would only finish after file reads and writes, with no event
+        // to wait for, so the test gives it time to do so. A longer wait only makes the check stricter.
+        await new Promise((resolve) => setTimeout(resolve, scaled(20)));
         order.push("before release");
         release();
         await blocker;

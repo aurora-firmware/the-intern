@@ -131,7 +131,9 @@ const installFakeDocument = (): void => {
     });
 };
 
-const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 5));
+// Preact re-renders through promises and the handlers write the draft at once, so one turn of the event loop settles
+// what a typed key or a click started; it is not a length of time.
+const settle = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
 
 const mount = (props: DraftTextBoxProps) => {
     installFakeDocument();
