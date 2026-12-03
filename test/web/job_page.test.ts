@@ -5,11 +5,9 @@ import { type DaemonProcess, type FakeScript, startDaemon } from "../support/dae
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { waitForJobStatus } from "../support/job_status.ts";
 import { scaled } from "../support/time_scale.ts";
-import { pause } from "../support/wait.ts";
-import { startWebProxy, type WebProxy } from "../support/web_proxy.ts";
+import { startWebProxy } from "../support/web_proxy.ts";
 
 const WAIT_MS = scaled(20_000);
-const QUIET_MS = 700;
 const TEST_TIMEOUT_MS = scaled(120_000);
 
 type Job = { id: string; number: string; title: string };
@@ -37,16 +35,9 @@ const waitForText = (page: Page, selector: string, text: string) =>
         { timeout: WAIT_MS },
     );
 
-async function waitUntilQuiet(proxy: WebProxy): Promise<void> {
-    let seen = -1;
-    while (proxy.requests().length !== seen) {
-        seen = proxy.requests().length;
-        await pause(
-            QUIET_MS,
-            "the page's first reads end with no event, so the test waits until a moment passes with no new request",
-        );
-    }
-}
+/** The snapshot of the instance feed, not that of a conversation. */
+const isInstanceSnapshot = (event: string): boolean =>
+    event.includes("event: snapshot") && !event.includes('"conversationId"');
 
 describe("the Job page's record in chrome", () => {
     it("shows every field, the resolution, the justification, the worklog and the history of a completed job", {
@@ -144,24 +135,32 @@ describe("the Job page's record in chrome", () => {
         const browser = await launchBrowser(t, "chrome", { proxyPort: proxy.port });
         if (browser === undefined) return;
         const page = await browser.newPage();
+        const snapshot = proxy.nextFeedEvent(isInstanceSnapshot);
         await openJob(page, port, job.number);
-        await waitUntilQuiet(proxy);
+        // An entry added once the feed is live shows through the feed, after every read the page started for the
+        // snapshot: the page has applied the snapshot and is quiet.
+        await snapshot;
+        await daemon.invoke("jobs.worklog.add", { job: job.id, text: "written while listening" });
+        await page.waitForFunction(
+            () => document.querySelectorAll("main [data-section='worklog'] .card").length === 1,
+            { timeout: WAIT_MS },
+        );
 
         proxy.dropFeedEvents();
         const dropped = proxy.nextFeedEvent((event) => event.includes('"type":"job_worklog_added"'));
         await daemon.invoke("jobs.worklog.add", { job: job.id, text: "written while deaf" });
         await dropped;
-        t.assert.deepEqual(await worklogTexts(page), []);
+        t.assert.deepEqual(await worklogTexts(page), ["written while listening"]);
 
         proxy.forceFeedEnd("lagging");
 
         await page.waitForFunction(
-            () => document.querySelectorAll("main [data-section='worklog'] .card").length === 1,
+            () => document.querySelectorAll("main [data-section='worklog'] .card").length === 2,
             {
                 timeout: WAIT_MS,
             },
         );
-        t.assert.deepEqual(await worklogTexts(page), ["written while deaf"]);
+        t.assert.deepEqual(await worklogTexts(page), ["written while listening", "written while deaf"]);
     });
 
     it("draws the fields of a Blocked job, with the Blocked reason, in one plain white card", {
