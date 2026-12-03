@@ -314,6 +314,9 @@ describe("bob chat streaming an answer", { skip }, () => {
         await until("the second line queued", async () => (await inboxOf(fixture)).includes(SECOND), {
             timeoutMs: WAIT_MS,
         });
+        await until("the second line on the screen", () => screenRows(session).includes(`> ${SECOND}`), {
+            timeoutMs: WAIT_MS,
+        });
         const whileStreaming = screenRows(session);
         fixture.daemon.releaseRuns();
         await session.waitFor("output", `echo: ${SECOND}`);
