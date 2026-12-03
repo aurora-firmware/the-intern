@@ -21,8 +21,18 @@ export type FakeTranscript = readonly { role: "user" | "assistant" | "toolResult
 
 export type FakeReply = string | { toolCall: { name: string; arguments: Record<string, unknown> } };
 
+/** Starts a timer that calls `callback` after `ms`, and returns the function that stops it. */
+export type FakeTimer = (callback: () => void, ms: number) => () => void;
+
+const realTimer: FakeTimer = (callback, ms) => {
+    const timer = setTimeout(callback, ms);
+    return () => clearTimeout(timer);
+};
+
 export type FakeModelOptions = {
     delayMs?: (transcript: FakeTranscript) => number;
+    /** Starts the timer that holds an answer back for `delayMs`; a test passes its own to see if and when it is set. */
+    timer?: FakeTimer;
     /** Called with the transcript of each model request as it starts, before any delay or gate. */
     onRequest?: (transcript: FakeTranscript) => void;
     /**
@@ -63,15 +73,15 @@ function systemTextOf(context: TranscriptContext): string {
         .join("\n\n");
 }
 
-function waitUnlessAborted(delayMs: number, signal: AbortSignal | undefined): Promise<void> {
+function waitUnlessAborted(delayMs: number, signal: AbortSignal | undefined, timer: FakeTimer): Promise<void> {
     if (delayMs <= 0 || signal?.aborted) return Promise.resolve();
     return new Promise((resolve) => {
         const finish = (): void => {
-            clearTimeout(timer);
+            stopTimer();
             signal?.removeEventListener("abort", finish);
             resolve();
         };
-        const timer = setTimeout(finish, delayMs);
+        const stopTimer = timer(finish, delayMs);
         signal?.addEventListener("abort", finish, { once: true });
     });
 }
@@ -173,7 +183,7 @@ export function createFakeModel(
         const transcript = toFakeTranscript(context);
         options.onRequest?.(transcript);
         options.onSystemPrompt?.(systemTextOf(context), streamOptions?.sessionId);
-        await waitUnlessAborted(options.delayMs?.(transcript) ?? 0, streamOptions?.signal);
+        await waitUnlessAborted(options.delayMs?.(transcript) ?? 0, streamOptions?.signal, options.timer ?? realTimer);
         if (options.gate && (options.isGated?.(transcript) ?? true))
             await untilOrAborted(options.gate, streamOptions?.signal);
         return messageFor(reply(transcript), transcript);

@@ -1,15 +1,19 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
 import { completeSimple, streamSimple } from "@earendil-works/pi-ai/compat";
-import { createFakeModel, type FakeReply, type FakeTranscript } from "../support/fake_model.ts";
+import { createFakeModel, type FakeReply, type FakeTimer, type FakeTranscript } from "../support/fake_model.ts";
 
 type FakeModel = ReturnType<typeof createFakeModel>;
 const created: FakeModel[] = [];
 
 type DelayMs = (transcript: FakeTranscript) => number;
 
-function makeModel(reply: (transcript: FakeTranscript) => FakeReply, delayMs?: DelayMs): FakeModel {
-    const fake = createFakeModel(reply, delayMs ? { delayMs } : undefined);
+function makeModel(
+    reply: (transcript: FakeTranscript) => FakeReply,
+    delayMs?: DelayMs,
+    options: { timer?: FakeTimer } = {},
+): FakeModel {
+    const fake = createFakeModel(reply, delayMs ? { delayMs, ...options } : undefined);
     created.push(fake);
     return fake;
 }
@@ -112,43 +116,93 @@ describe("createFakeModel tool calls", () => {
     });
 });
 
+/** A timer the test controls: it records each timer the fake model sets and fires one only when told to. */
+function controlledTimer() {
+    const set: { ms: number; fire: () => void; isStopped: boolean }[] = [];
+    const firstSet = Promise.withResolvers<void>();
+    const timer: FakeTimer = (callback, ms) => {
+        const entry = { ms, fire: callback, isStopped: false };
+        set.push(entry);
+        firstSet.resolve();
+        return () => {
+            entry.isStopped = true;
+        };
+    };
+    return { timer, set, firstSet: firstSet.promise };
+}
+
+/**
+ * A timer that records each timer the fake model sets and fires it on the next microtask, so a test that expects no
+ * timer fails on its assertion instead of waiting for an answer that never comes.
+ */
+function recordingTimer() {
+    const set: number[] = [];
+    const timer: FakeTimer = (callback, ms) => {
+        set.push(ms);
+        queueMicrotask(callback);
+        return () => {};
+    };
+    return { timer, set };
+}
+
 describe("createFakeModel delay", () => {
     const context = { messages: [{ role: "user" as const, content: "slow", timestamp: 0 }] };
 
-    it("starts the answer no sooner than delayMs after the request", async () => {
-        const fake = makeModel(describeTranscript, () => 80);
-        const startedAt = performance.now();
-        await completeSimple(fake.getModel(), context);
-        assert.ok(performance.now() - startedAt >= 75, "answer arrived before the delay elapsed");
+    it("holds the answer back until a timer of delayMs fires", async () => {
+        const { timer, set, firstSet } = controlledTimer();
+        const fake = makeModel(describeTranscript, () => 80, { timer });
+        let isAnswered = false;
+        const pending = completeSimple(fake.getModel(), context).then((answer) => {
+            isAnswered = true;
+            return answer;
+        });
+        await firstSet;
+        assert.deepEqual(
+            set.map((entry) => entry.ms),
+            [80],
+        );
+        // A request to a model without delay, started later, runs to its end: an answer not held back would have come
+        // first.
+        assert.equal(await ask(makeModel(describeTranscript), "fast"), "user:fast");
+        assert.equal(isAnswered, false, "the answer arrived before its delay timer fired");
+        set[0]?.fire();
+        const answer = await pending;
+        assert.equal(answer.stopReason, "stop");
     });
 
-    it("answers at once when delayMs returns zero", async () => {
-        const fake = makeModel(describeTranscript, () => 0);
-        const startedAt = performance.now();
-        await completeSimple(fake.getModel(), context);
-        assert.ok(performance.now() - startedAt < 75);
+    it("answers without setting a timer when delayMs returns zero", async () => {
+        const { timer, set } = recordingTimer();
+        const fake = makeModel(describeTranscript, () => 0, { timer });
+        assert.equal(await ask(fake, "slow"), "user:slow");
+        assert.deepEqual(set, []);
     });
 
-    it("ends the response at once as aborted when the request is aborted during the delay", async () => {
-        const fake = makeModel(describeTranscript, () => 60_000);
+    it("ends the response as aborted and stops the timer when the request is aborted during the delay", async () => {
+        const { timer, set, firstSet } = controlledTimer();
+        const fake = makeModel(describeTranscript, () => 60_000, { timer });
         const controller = new AbortController();
-        const startedAt = performance.now();
         const pending = completeSimple(fake.getModel(), context, { signal: controller.signal });
-        setTimeout(() => controller.abort(), 20);
+        await firstSet;
+        controller.abort();
         const answer = await pending;
         assert.equal(answer.stopReason, "aborted");
-        assert.ok(performance.now() - startedAt < 5_000);
+        assert.equal(set[0]?.isStopped, true);
     });
 
     it("applies delayMs to the transcript of each request", async () => {
-        const fake = makeModel(describeTranscript, (transcript) => (transcript[0]?.text === "slow" ? 80 : 0));
-        const startedAt = performance.now();
-        await completeSimple(fake.getModel(), { messages: [{ role: "user", content: "fast", timestamp: 0 }] });
-        assert.ok(performance.now() - startedAt < 75);
+        const { timer, set } = recordingTimer();
+        const fake = makeModel(describeTranscript, (transcript) => (transcript[0]?.text === "slow" ? 80 : 0), {
+            timer,
+        });
+        await ask(fake, "fast");
+        assert.deepEqual(set, [], "the fast request set a delay timer");
+        await ask(fake, "slow");
+        assert.deepEqual(set, [80]);
     });
 
     it("streams only the first piece of text until the stream gate opens, then the whole answer", async () => {
         const gate = Promise.withResolvers<void>();
+        const firstPiece = Promise.withResolvers<void>();
         const fake = createFakeModel(() => "a long enough answer to stream in several pieces", {
             streamGate: gate.promise,
         });
@@ -160,10 +214,15 @@ describe("createFakeModel delay", () => {
                 if (event.type !== "text_delta") continue;
                 const [block] = event.partial.content;
                 partials.push(block?.type === "text" ? block.text : "");
+                firstPiece.resolve();
             }
         })();
 
-        await new Promise((resolve) => setTimeout(resolve, 50));
+        await firstPiece.promise;
+        // The same answer without a gate, started later, streams to its end: a stream that didn't wait for the gate
+        // would have sent its other pieces by then.
+        const reference = makeModel(() => "a long enough answer to stream in several pieces");
+        await completeSimple(reference.getModel(), { messages: [{ role: "user", content: "go", timestamp: 0 }] });
         assert.equal(partials.length, 1, "the stream waits after its first piece");
         assert.ok(
             partials[0] !== undefined && "a long enough answer to stream in several pieces".startsWith(partials[0]),
