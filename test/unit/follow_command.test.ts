@@ -8,17 +8,13 @@ import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { type CommandInput, type CommandIo, EXIT_CODES } from "../../src/cli/command_line.ts";
 import { followCommand } from "../../src/cli/follow_commands.ts";
+import { deferCleanup } from "../support/cleanup.ts";
 import { scaled } from "../support/time_scale.ts";
 
 const DEADLINE_MS = scaled(20_000);
-const cleanups: (() => Promise<void>)[] = [];
-
-afterEach(async () => {
-    for (const cleanup of cleanups.splice(0)) await cleanup();
-});
 
 function memoryIo() {
     const out = new PassThrough();
@@ -69,7 +65,7 @@ async function runtimeDirRefusing(code: string, message: string): Promise<string
         response.end(JSON.stringify({ error: { code, message } }));
     });
     await new Promise<void>((resolve) => server.listen(join(dir, "bob.sock"), resolve));
-    cleanups.push(async () => {
+    deferCleanup(async () => {
         server.close();
         await rm(dir, { recursive: true, force: true });
     });

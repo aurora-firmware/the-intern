@@ -4,10 +4,11 @@ import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { type CommandInput, type CommandIo, EXIT_CODES } from "../../src/cli/command_line.ts";
 import { resolveRuntimeDir, socketPathFor, UNREACHABLE_MESSAGE, withClient } from "../../src/cli/connection.ts";
 import { paint, writeError, writeJson, writeLine } from "../../src/cli/output.ts";
+import { deferCleanup } from "../support/cleanup.ts";
 
 const ESC = String.fromCharCode(27);
 const BEL = String.fromCharCode(7);
@@ -43,11 +44,6 @@ function inputOf(io: CommandIo, runtimeDir?: string): CommandInput {
     return { positionals: [], options: {}, json: false, io, ...(runtimeDir !== undefined && { runtimeDir }) };
 }
 
-const cleanups: (() => Promise<void>)[] = [];
-afterEach(async () => {
-    for (const cleanup of cleanups.splice(0)) await cleanup();
-});
-
 async function runtimeDirWithServer(answer: unknown): Promise<string> {
     const dir = await mkdtemp(join(tmpdir(), "bob-cli-"));
     const server: Server = createServer((_request, response) => {
@@ -55,7 +51,7 @@ async function runtimeDirWithServer(answer: unknown): Promise<string> {
         response.end(JSON.stringify(answer));
     });
     await new Promise<void>((resolve) => server.listen(join(dir, "bob.sock"), resolve));
-    cleanups.push(async () => {
+    deferCleanup(async () => {
         server.close();
         await rm(dir, { recursive: true, force: true });
     });
@@ -97,7 +93,7 @@ describe("resolveRuntimeDir", () => {
 describe("withClient", () => {
     it("returns_3_and_names_the_socket_when_no_daemon_answers", async () => {
         const dir = await mkdtemp(join(tmpdir(), "bob-cli-"));
-        cleanups.push(() => rm(dir, { recursive: true, force: true }));
+        deferCleanup(() => rm(dir, { recursive: true, force: true }));
         const memory = memoryIo();
         const status = await withClient(inputOf(memory.io, dir), (client) => client.invoke("status").then(() => 0));
         assert.equal(status, EXIT_CODES.unreachable);
