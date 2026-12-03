@@ -15,13 +15,13 @@ import {
 } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
-import { pause, until } from "../support/wait.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_BOUND_MS = scaled(30_000);
 const TEST_TIMEOUT_MS = scaled(90_000);
-const HOLD_CHECK_MS = 500;
 const ENTRIES_LIMIT = 200;
 const INVOKED_COUNT = 8;
+const MARKER_TEXTS = ["which size", "which shape", "which weight", "which place"];
 const ONE_MIB = 1024 * 1024;
 const FAKE_PROVIDER = "faux";
 const FAKE_MODEL = "faux-1";
@@ -120,10 +120,18 @@ describe("the block-with-reason script", () => {
         });
         assert.ok((await jobOf(daemon, created.id)).blockedReason?.includes("which colour"));
         await daemon.invoke("jobs.resume", { job: created.id, text: "blue" });
-        await pause(
-            HOLD_CHECK_MS,
-            "the held run gives no event for staying held, so the test gives it time to move wrongly",
-        );
+        // A lead that is not held goes on through its update and completion, three model calls in a row. The leads of
+        // the markers, started one after the other once this one was resumed, block after more calls than that.
+        for (const text of MARKER_TEXTS) {
+            const marker = (await daemon.invoke("jobs.create", { text })) as Job;
+            await until(
+                "a marker job to be Blocked",
+                async () => (await jobOf(daemon, marker.id)).status === "blocked",
+                {
+                    timeoutMs: WAIT_BOUND_MS,
+                },
+            );
+        }
         assert.notEqual((await jobOf(daemon, created.id)).status, "done", "the lead is held");
         assert.notEqual((await jobOf(daemon, created.id)).status, "blocked", "the lead did not block again");
         daemon.releaseRuns();
@@ -146,9 +154,12 @@ describe("the invoke-many script", () => {
         await until("eight running invoked agents", async () => (await isInvokedRunning()).length === INVOKED_COUNT, {
             timeoutMs: WAIT_BOUND_MS,
         });
-        await pause(
-            HOLD_CHECK_MS,
-            "the held run gives no event for staying held, so the test gives it time to move wrongly",
+        // Agents that were not held would have finished before a second job's lead, started after them, invokes its own.
+        const marker = (await daemon.invoke("jobs.create", { text: "fan out again" })) as Job;
+        await until(
+            "the second job's lead to invoke an agent",
+            async () => (await conversationsOf(daemon, marker.id)).some(({ isLead }) => !isLead),
+            { timeoutMs: WAIT_BOUND_MS },
         );
         assert.equal((await isInvokedRunning()).length, INVOKED_COUNT, "they stay running");
         daemon.releaseRuns();

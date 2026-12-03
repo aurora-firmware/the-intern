@@ -7,16 +7,8 @@ import { reminderRequestId } from "../../src/jobs/job_model.ts";
 import { checkTurnEnd, REMINDER_TEXT } from "../../src/jobs/turn_end_rule.ts";
 import { leadConversationOf } from "../../src/service/job_operations.ts";
 import { scaled } from "../support/time_scale.ts";
-import {
-    DAEMON,
-    deferred,
-    invokeAndWait,
-    SETTLE_MS,
-    setDefinitionOfDone,
-    start,
-    TEAM_TEXT,
-} from "../support/turn_end_fixture.ts";
-import { pause, until } from "../support/wait.ts";
+import { DAEMON, deferred, invokeAndWait, setDefinitionOfDone, start, TEAM_TEXT } from "../support/turn_end_fixture.ts";
+import { until } from "../support/wait.ts";
 
 describe("the turn-end rule", () => {
     it("blocks a job with no definition of done when its lead stops, with the daemon as author (AC-1)", async () => {
@@ -119,15 +111,20 @@ describe("the turn-end rule", () => {
     });
 
     it("applies no rule when the Jobs component is created with turnEndRule false (AC-5)", async () => {
-        const started = await start({ "no definition": [] }, { turnEndRule: false });
+        const started = await start({ "no definition": [], "marker job": [] }, { turnEndRule: false });
         const job = await started.createJob("no definition of done here");
         await until("the lead to stop", async () => started.isIdle(job.leadConversation), {
             timeoutMs: scaled(20_000),
         });
 
-        await pause(
-            SETTLE_MS,
-            "a lead that applies no turn-end rule leaves no event to show that nothing more happens",
+        // A rule applied to the first lead would act right after its stop. The stop of a second job's lead, which
+        // comes after it, marks that nothing followed.
+        const marker = await started.createJob("marker job");
+        await until(
+            "the marker job's lead to stop",
+            async () =>
+                started.userMessages["marker job"] !== undefined && (await started.isIdle(marker.leadConversation)),
+            { timeoutMs: scaled(20_000) },
         );
 
         assert.equal(await started.status(job.id), "in_progress");

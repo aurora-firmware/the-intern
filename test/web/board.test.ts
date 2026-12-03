@@ -3,13 +3,12 @@ import type { Page } from "playwright-core";
 import { launchBrowser, pageUrl } from "../support/browser.ts";
 import { type DaemonProcess, type FakeScript, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
+import { holdNextRead } from "../support/hold_read.ts";
 import { scaled } from "../support/time_scale.ts";
-import { pause } from "../support/wait.ts";
-import { startWebProxy, type WebProxy } from "../support/web_proxy.ts";
+import { startWebProxy } from "../support/web_proxy.ts";
 
 const WAIT_MS = scaled(20_000);
 const REFUSAL = "The board could not be read for this test";
-const QUIET_MS = 700;
 const TEST_TIMEOUT_MS = scaled(180_000);
 const FIRST_DONE_COUNT = 50;
 const OLDER_DONE_COUNT = 2;
@@ -53,17 +52,14 @@ async function openBoard(page: Page, port: number): Promise<void> {
     await page.waitForSelector("main .board-column");
 }
 
-/** Waits until the page has made no request for a moment, so its first reads, and the snapshot's, are over. */
-async function waitUntilQuiet(proxy: WebProxy): Promise<void> {
-    let seen = -1;
-    while (proxy.requests().length !== seen) {
-        seen = proxy.requests().length;
-        await pause(
-            QUIET_MS,
-            "the page's first reads end with no event, so the test waits until a moment passes with no new request",
-        );
-    }
-}
+/** The snapshot of the instance feed, not that of a conversation. */
+const isInstanceSnapshot = (event: string): boolean =>
+    event.includes("event: snapshot") && !event.includes('"conversationId"');
+
+const waitForCardCount = (page: Page, count: number) =>
+    page.waitForFunction((wanted) => document.querySelectorAll("main .board-column .card").length === wanted, count, {
+        timeout: WAIT_MS,
+    });
 
 async function createFinishedJobs(daemon: DaemonProcess, count: number): Promise<Job[]> {
     const jobs: Job[] = [];
@@ -145,16 +141,28 @@ describe("the Board in chrome", () => {
         const browser = await launchBrowser(t, "chrome", { proxyPort: proxy.port });
         if (browser === undefined) return;
         const page = await browser.newPage();
+        const snapshot = proxy.nextFeedEvent(isInstanceSnapshot);
         await openBoard(page, port);
-        await waitUntilQuiet(proxy);
+        // The feed is live once its snapshot has passed. The first job shown ends the page's first read, and the second,
+        // created after it, comes after the snapshot in the feed: the page has applied the snapshot and no read of it
+        // is still under way.
+        await snapshot;
+        for (const [index, text] of ["created while listening", "created while listening, too"].entries()) {
+            await daemon.invoke("jobs.create", { text });
+            await waitForCardCount(page, index + 1);
+        }
 
         proxy.dropFeedEvents();
+        const held = await holdNextRead(page, port, "jobs.list");
         const dropped = proxy.nextFeedEvent((event) => event.includes('"type":"job_created"'));
         const missed = (await daemon.invoke("jobs.create", { text: "created while deaf" })) as Job;
         await dropped;
-        t.assert.equal(await page.locator("main .board-column .card").count(), 0);
-
         proxy.forceFeedEnd("lagging");
+
+        // The page's first read after the feed ended is the one held, so nothing it showed before can have read the job.
+        await held.isRead;
+        t.assert.equal(await page.locator(`main .card a[href='#/jobs/${missed.number}']`).count(), 0);
+        held.release();
 
         await page.waitForSelector(`main .card a[href='#/jobs/${missed.number}']`, { timeout: WAIT_MS });
     });
