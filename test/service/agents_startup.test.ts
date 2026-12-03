@@ -10,6 +10,7 @@ import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts"
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { guardProcess } from "../support/process_guard.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const BOB_ENTRY = join(import.meta.dirname, "..", "..", "src", "cli", "bob.ts");
 const WAIT_TIMEOUT_MS = scaled(20_000);
@@ -62,11 +63,7 @@ function serve(env: HermeticEnv): Serving {
         stderr: () => stderr,
         exit: new Promise((resolve) => child.on("close", (code) => resolve(code))),
         async untilStderr(text) {
-            const deadline = Date.now() + WAIT_TIMEOUT_MS;
-            while (!stderr.includes(text)) {
-                if (Date.now() > deadline) throw new Error(`timed out waiting for "${text}" in: ${stderr}`);
-                await new Promise((resolve) => setTimeout(resolve, 20));
-            }
+            await until(`"${text}" in: ${stderr}`, () => stderr.includes(text), { timeoutMs: WAIT_TIMEOUT_MS });
         },
     };
 }
@@ -82,11 +79,7 @@ async function startReady(env: HermeticEnv) {
         components: [agents.component],
         operations: agents.operations,
     });
-    const deadline = Date.now() + WAIT_TIMEOUT_MS;
-    while (daemon.phase() !== "ready") {
-        if (Date.now() > deadline) throw new Error("the daemon did not become ready");
-        await new Promise((resolve) => setTimeout(resolve, 10));
-    }
+    await until("the daemon to become ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_TIMEOUT_MS });
     return agents;
 }
 

@@ -7,6 +7,7 @@ import { launchBrowser, pageUrl } from "../support/browser.ts";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 import { startWebProxy } from "../support/web_proxy.ts";
 
 const WAIT_MS = scaled(30_000);
@@ -39,11 +40,11 @@ const getJob = async (daemon: DaemonProcess, id: string) => (await daemon.invoke
 
 async function runningJob(daemon: DaemonProcess): Promise<Job> {
     const created = (await daemon.invoke("jobs.create", { text: "keep going" })) as Job;
-    const deadline = Date.now() + WAIT_MS;
-    while ((await getJob(daemon, created.id)).status !== "in_progress") {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${created.id} to be in progress`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
+    await until(
+        `${created.id} to be in progress`,
+        async () => (await getJob(daemon, created.id)).status === "in_progress",
+        { timeoutMs: WAIT_MS, pollMs: POLL_MS },
+    );
     return getJob(daemon, created.id);
 }
 

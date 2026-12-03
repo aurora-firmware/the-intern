@@ -18,7 +18,6 @@ import { scaled } from "../support/time_scale.ts";
 import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
 const quietLogger = createLogger({ stream: { write: () => true } });
 const caller: Caller = { actor: { kind: "team_member", wayIn: "command line" } };
 const SUMMARY_TEXT = "SUMMARY-OF-THE-EARLIER-WORK";
@@ -130,11 +129,7 @@ async function start(options: StartOptions): Promise<Started & { release(): void
             return runtime.models;
         },
     });
-    const deadline = Date.now() + WAIT_MS;
-    while (daemon.phase() !== "ready") {
-        if (Date.now() > deadline) throw new Error("the daemon did not become ready");
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
+    await until("the daemon to become ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_MS });
     const ctx = captured as ServiceContext;
     const readAll = async (conversationId: string) =>
         (await ctx.host.readEntries(conversationId, { limit: 200 })).entries;

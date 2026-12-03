@@ -37,6 +37,7 @@ import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { type SkillsRig, startSkillsRig } from "../support/skills_rig.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const EACCES = constants.errno.EACCES;
 const ELOOP = constants.errno.ELOOP;
@@ -417,11 +418,7 @@ describe("the skill tool in the front desk", () => {
                 return runtime.models;
             },
         });
-        const deadline = Date.now() + WAIT_MS;
-        while (daemon.phase() !== "ready") {
-            assert.ok(Date.now() < deadline, "the daemon became ready");
-            await new Promise((resolve) => setTimeout(resolve, 10));
-        }
+        await until("the daemon to become ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_MS });
         const caller = { actor: { kind: "team_member" as const, wayIn: "command line" as const } };
         const { conversationId } = (await daemon.catalogue.invoke("desk.get", {}, caller)) as {
             conversationId: string;

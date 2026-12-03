@@ -13,9 +13,9 @@ import type { Caller } from "../../src/service/operations.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_TIMEOUT_MS = scaled(10_000);
-const POLL_INTERVAL_MS = 10;
 const TEAM_MEMBER: Caller = { actor: { kind: "team_member", wayIn: "command line" } };
 const NOW = new Date("2026-11-19T10:00:00.000Z");
 const START = { checkIntervalSeconds: 60, needsSignIn: false, retry: () => {} };
@@ -46,11 +46,10 @@ async function startDaemon(accountStatus: AccountStatusHub | undefined): Promise
         ],
         ...(accountStatus && { accountStatus }),
     });
-    const deadline = Date.now() + WAIT_TIMEOUT_MS;
-    while (daemon.phase() !== "ready" || !captured) {
-        if (Date.now() > deadline) throw new Error("timed out waiting for the daemon to be ready");
-        await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
-    }
+    await until("the daemon to be ready", () => daemon.phase() === "ready" && captured !== undefined, {
+        timeoutMs: WAIT_TIMEOUT_MS,
+    });
+    assert.ok(captured, "the daemon has started");
     return {
         context: captured,
         daemon,

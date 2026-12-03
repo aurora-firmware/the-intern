@@ -40,12 +40,11 @@ import { deferCleanup } from "../support/cleanup.ts";
 import { createFakeModel } from "../support/fake_model.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 import { withoutTime } from "../support/without_time.ts";
 
 const SETTLE_TIMEOUT_MS = scaled(20_000);
 const BUSY_DELAY_MS = 400;
-const POLL_ATTEMPTS = 200;
-const POLL_PAUSE_MS = 25;
 const caller: Caller = { actor: { kind: "team_member" } };
 const actor: SeatActor = { kind: "team_member", wayIn: "cli" };
 
@@ -155,11 +154,7 @@ async function openFixture(options: FixtureOptions = {}): Promise<Fixture> {
 }
 
 async function pollUntil(isDone: () => Promise<boolean>): Promise<void> {
-    for (let attempt = 0; attempt < POLL_ATTEMPTS; attempt++) {
-        if (await isDone()) return;
-        await new Promise((resolve) => setTimeout(resolve, POLL_PAUSE_MS));
-    }
-    assert.fail("the expected condition never held");
+    await until("the expected condition to hold", async () => await isDone(), { timeoutMs: scaled(5_000) });
 }
 
 type EntriesResult = { entries: { id: string; kind: string }[]; next?: string };

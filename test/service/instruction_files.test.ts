@@ -20,7 +20,6 @@ import { scaled } from "../support/time_scale.ts";
 import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
 const caller: Caller = { actor: { kind: "team_member", wayIn: "command line" } };
 const FILE = "instructions/roles/reviewer.md";
 
@@ -122,11 +121,7 @@ async function start(leadCall?: { tool: string; args: JsonObject }) {
             return runtime.models;
         },
     });
-    const deadline = Date.now() + WAIT_MS;
-    while (daemon.phase() !== "ready") {
-        if (Date.now() > deadline) throw new Error("the daemon did not become ready");
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
+    await until("the daemon to become ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_MS });
     const ctx = captured as ServiceContext;
     const invoke = (name: string, input: unknown) => daemon.catalogue.invoke(name, input, caller);
     await invoke("roles.create", { name: "reviewer", instructions: "Review the work.", tools: ["read"], skills: [] });

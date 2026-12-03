@@ -20,9 +20,9 @@ import { deferCleanup } from "../support/cleanup.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
 const SHUTDOWN_SETTLE_MS = 300;
 const SCRIPT_INPUT = "script";
 const WRITE_REFUSED = "job store write refused";
@@ -203,11 +203,7 @@ async function start(options: StartOptions = {}) {
         wrapCount: () => wrapped,
         ctx: () => captured as ServiceContext,
         async ready() {
-            const deadline = Date.now() + WAIT_MS;
-            while (daemon.phase() !== "ready") {
-                if (Date.now() > deadline) throw new Error("the daemon did not become ready");
-                await sleep(POLL_MS);
-            }
+            await until("the daemon to become ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_MS });
         },
         async seat(jobId: string): Promise<string> {
             const seat = { ...agents.runtime().catalog.seatFor("gp"), tools: JOB_TOOLS };

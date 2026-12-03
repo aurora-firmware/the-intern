@@ -24,10 +24,10 @@ import {
 import { deferCleanup } from "../support/cleanup.ts";
 import { createFakeModel } from "../support/fake_model.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
+import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const BUSY_DELAY_MS = 400;
-const POLL_LIMIT = 200;
-const POLL_PAUSE_MS = 25;
 const MARKER_KIND = "test.marker";
 const markerEntry = defineEntry<Record<string, never>>(MARKER_KIND);
 
@@ -65,14 +65,6 @@ async function openFixture(delayMs = 0, harnessSettings: Record<string, unknown>
     return { host, agentModel: `${fake.getModel().provider}/${fake.getModel().id}` };
 }
 
-async function until(condition: () => boolean | Promise<boolean>, what: string): Promise<void> {
-    for (let attempt = 0; attempt < POLL_LIMIT; attempt++) {
-        if (await condition()) return;
-        await new Promise((resolve) => setTimeout(resolve, POLL_PAUSE_MS));
-    }
-    assert.fail(`timed out waiting for ${what}`);
-}
-
 /**
  * Commits a marker entry to the conversation and waits for its frame. A watch delivers frames in commit order, so every
  * frame of an earlier commit has been delivered by then, and none comes later.
@@ -83,8 +75,9 @@ async function deliveredUpToMarker(host: HarnessHost, conversationId: string, fr
         BACKGROUND_CONTEXT,
     );
     await until(
-        () => frames.some((frame) => frame.entries.some((entry) => entry.kind === MARKER_KIND)),
         "the marker's frame",
+        () => frames.some((frame) => frame.entries.some((entry) => entry.kind === MARKER_KIND)),
+        { timeoutMs: scaled(5_000) },
     );
 }
 
@@ -157,7 +150,9 @@ describe("watchConversation", () => {
         assert.equal(watch.snapshot.busy, false);
 
         await sendAndSettle(host, conversationId, "second");
-        await until(() => JSON.stringify(frames.map((frame) => frame.entries)).includes("second"), "new frames");
+        await until("new frames", () => JSON.stringify(frames.map((frame) => frame.entries)).includes("second"), {
+            timeoutMs: scaled(5_000),
+        });
         await watch.stop();
 
         assert.ok(
@@ -221,13 +216,16 @@ describe("watchConversation", () => {
         const { host, agentModel } = await openFixture(BUSY_DELAY_MS);
         const conversationId = await host.createConversation({ agent: { model: agentModel } });
         await submitInput(host, conversationId, { content: "slow", requestId: "slow-1", busyMode: "followUp" });
-        await until(async () => (await host.conversationInfo(conversationId))?.busy === true, "the run to start");
+        await until("the run to start", async () => (await host.conversationInfo(conversationId))?.busy === true, {
+            timeoutMs: scaled(5_000),
+        });
         const frames: ConversationFrame[] = [];
 
         const watch = await watchConversation(host, conversationId, (frame) => frames.push(frame));
         await until(
-            async () => (await host.conversationInfo(conversationId))?.busy === false && frames.length > 0,
             "the run to finish",
+            async () => (await host.conversationInfo(conversationId))?.busy === false && frames.length > 0,
+            { timeoutMs: scaled(5_000) },
         );
         await deliveredUpToMarker(host, conversationId, frames);
         await watch.stop();
@@ -273,7 +271,9 @@ describe("watchInstance", () => {
 
         const conversationId = await host.createConversation({ agent: { model: agentModel } });
         await sendAndSettle(host, conversationId, "work");
-        await until(() => events.some((event) => event.type === "run_finished"), "run_finished");
+        await until("run_finished", () => events.some((event) => event.type === "run_finished"), {
+            timeoutMs: scaled(5_000),
+        });
         watch.stop();
 
         assert.deepEqual(events, [
@@ -288,7 +288,9 @@ describe("watchInstance", () => {
         const idleId = await host.createConversation({ agent: { model: agentModel } });
         const busyId = await host.createConversation({ agent: { model: agentModel } });
         await submitInput(host, busyId, { content: "slow", requestId: "slow-1", busyMode: "followUp" });
-        await until(async () => (await host.conversationInfo(busyId))?.busy === true, "the run to start");
+        await until("the run to start", async () => (await host.conversationInfo(busyId))?.busy === true, {
+            timeoutMs: scaled(5_000),
+        });
 
         const watch = await watchInstance(host, () => {});
         watch.stop();
@@ -313,7 +315,9 @@ describe("watchInstance", () => {
 
         watch.stop();
         await host.createConversation({ agent: { model: agentModel } });
-        await until(() => witnessEvents.length > 0, "the second watch to hear the conversation created");
+        await until("the second watch to hear the conversation created", () => witnessEvents.length > 0, {
+            timeoutMs: scaled(5_000),
+        });
         witness.stop();
 
         assert.equal(events.length, 0);

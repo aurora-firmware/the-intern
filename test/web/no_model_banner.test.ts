@@ -14,6 +14,7 @@ import { deferCleanup } from "../support/cleanup.ts";
 import { type DaemonProcess, SHORT_READ_PERIOD_MS, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(30_000);
 const TEST_TIMEOUT_MS = scaled(180_000);
@@ -63,11 +64,11 @@ const readStatus = async (daemon: DaemonProcess) => (await daemon.invoke("daemon
 /** Rewrites the folder's settings, then waits until `daemon.status` shows that the daemon noticed. */
 async function setDefault(rig: Rig, settings: string, hasModel: boolean): Promise<void> {
     await writeFile(join(rig.env.piAgentDir, "settings.json"), settings);
-    const deadline = Date.now() + WAIT_MS;
-    while (((await readStatus(rig.daemon)).noDefaultModel === null) !== hasModel) {
-        if (Date.now() > deadline) throw new Error("the daemon did not notice the change of the default model");
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
+    await until(
+        "the daemon did not notice the change of the default model",
+        async () => ((await readStatus(rig.daemon)).noDefaultModel === null) === hasModel,
+        { timeoutMs: WAIT_MS, pollMs: POLL_MS },
+    );
 }
 
 const waitForCount = (page: Page, selector: string, count: number) =>

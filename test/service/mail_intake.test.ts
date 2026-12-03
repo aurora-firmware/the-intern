@@ -19,10 +19,10 @@ import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { type MailRig, startMailRig } from "../support/mail_rig.ts";
 import { createTestClock, type TestClock } from "../support/schedule_rig.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const TEST_TIMEOUT_MS = scaled(60_000);
 const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
 const ADDRESS = "bob@example.test";
 const SENDER = "ann@example.test";
 const PASSWORD = "s3cret";
@@ -38,16 +38,6 @@ type Job = { id: string; leadConversation?: string; number: string; status: stri
 };
 
 const scenario = (name: string, run: () => Promise<void>) => it(name, { timeout: TEST_TIMEOUT_MS }, run);
-
-async function until<T>(what: string, attempt: () => Promise<T | undefined> | T | undefined): Promise<T> {
-    const deadline = Date.now() + WAIT_MS;
-    for (;;) {
-        const found = await attempt();
-        if (found !== undefined) return found;
-        assert.ok(Date.now() < deadline, `timed out waiting for ${what}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
-}
 
 const jobsOf = async (rig: MailRig) =>
     ((await rig.process().invoke("jobs.list", {})) as { jobs: Job[] }).jobs.toSorted((a, b) =>
@@ -68,15 +58,19 @@ async function startWatching(existing: (server: FakeMailServer) => void = () => 
 }
 
 const logged = (rig: MailRig) => rig.process().stderr().includes("mail intake watching") || undefined;
-const watching = (rig: MailRig) => until("intake to watch the inbox", () => logged(rig));
+const watching = (rig: MailRig) => until("intake to watch the inbox", () => logged(rig), { timeoutMs: WAIT_MS });
 
 const jobOf = async (rig: MailRig, job?: Job) => (await rig.process().invoke("jobs.get", { job: job?.id })) as Job;
 
 const untilBlocked = (rig: MailRig, job?: Job) =>
-    until("the job to block", async () => ((await jobOf(rig, job)).status === "blocked" ? true : undefined));
+    until("the job to block", async () => ((await jobOf(rig, job)).status === "blocked" ? true : undefined), {
+        timeoutMs: WAIT_MS,
+    });
 
 const untilJobs = (rig: MailRig, count: number) =>
-    until(`${count} jobs`, async () => ((await jobsOf(rig)).length >= count ? await jobsOf(rig) : undefined));
+    until(`${count} jobs`, async () => ((await jobsOf(rig)).length >= count ? await jobsOf(rig) : undefined), {
+        timeoutMs: WAIT_MS,
+    });
 
 const rawMail = (subject: string, text: string, headers: string[] = []): string =>
     `From: ${SENDER}\r\nTo: ${ADDRESS}\r\nSubject: ${subject}\r\nMessage-ID: <${subject.replaceAll(" ", "-")}@example.test>\r\n` +
@@ -127,7 +121,9 @@ async function runMail(env: HermeticEnv, clock: TestClock, points: string[] = []
         operations: mail.operations,
         accountStatus: mail.accountStatus,
     });
-    await until("intake to watch the inbox", () => (log.join("").includes("mail intake watching") ? true : undefined));
+    await until("intake to watch the inbox", () => (log.join("").includes("mail intake watching") ? true : undefined), {
+        timeoutMs: WAIT_MS,
+    });
     return { mail, statuses, daemon, ctx: contexts[0] as ServiceContext };
 }
 
@@ -171,6 +167,7 @@ describe("intake", () => {
             const lastError = await until(
                 "the last error",
                 () => second.mail.accountStatus.get("mail", "work")?.lastError,
+                { timeoutMs: WAIT_MS },
             );
             assert.match(lastError.message, /could no longer tell old mail from new/);
             assert.deepEqual(new Set(second.statuses.slice(second.statuses.indexOf("ready"))), new Set(["ready"]));
@@ -189,15 +186,17 @@ describe("intake", () => {
         const waits: Date[] = [];
         const spy = {
             ...clock,
-            wait: (until: Date, signal: AbortSignal) => {
-                waits.push(until);
-                return clock.wait(until, signal);
+            wait: (moment: Date, signal: AbortSignal) => {
+                waits.push(moment);
+                return clock.wait(moment, signal);
             },
         };
         await runMail(env, spy);
         assert.equal((waits[0]?.getTime() ?? 0) - Date.parse(AFTER_RETRY_PAUSE), CHECK_INTERVAL_MS);
         clock.advance(CHECK_INTERVAL_MS);
-        await until("the check after the interval to end", () => (waits.length === 2 ? true : undefined));
+        await until("the check after the interval to end", () => (waits.length === 2 ? true : undefined), {
+            timeoutMs: WAIT_MS,
+        });
     });
 
     scenario("saves the message and its attachments and leaves the message in INBOX unflagged (AC-3)", async () => {
@@ -254,10 +253,14 @@ describe("intake", () => {
         rig.deliver(ADDRESS, rawMail("Re: question", "use the staging one", ["In-Reply-To: <question@example.test>"]));
         const history = () =>
             rig.process().invoke("jobs.history.list", { job: job?.id, limit: 100 }) as Promise<{ entries: Entry[] }>;
-        const { entries } = await until("the reply to be recorded", async () => {
-            const page = await history();
-            return page.entries.filter((entry) => entry.field === "mail").length === 2 ? page : undefined;
-        });
+        const { entries } = await until(
+            "the reply to be recorded",
+            async () => {
+                const page = await history();
+                return page.entries.filter((entry) => entry.field === "mail").length === 2 ? page : undefined;
+            },
+            { timeoutMs: WAIT_MS },
+        );
         const resumed = entries.some((e) => e.field === "status" && e.old === "blocked" && e.new === "in_progress");
         assert.ok(resumed, "the job resumed");
         const read = await rig.process().invoke("conversations.entries", { conversationId: lead, limit: 500 });

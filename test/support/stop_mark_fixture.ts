@@ -16,6 +16,7 @@ import type { Seat } from "../../src/roles/role_model.ts";
 import { deferCleanup } from "./cleanup.ts";
 import { createFakeModel } from "./fake_model.ts";
 import { createHermeticEnv } from "./hermetic_env.ts";
+import { until } from "./wait.ts";
 
 export const POLL_ATTEMPTS = 400;
 export const POLL_PAUSE_MS = 25;
@@ -123,11 +124,7 @@ export async function openFixture(status: JobStatus | undefined = "in_progress")
             parked: { waitingFor: "reports" as const, continueOn: "each" as const },
         });
     const waitUntil = async (what: string, condition: () => Promise<boolean>) => {
-        for (let attempt = 0; attempt < POLL_ATTEMPTS; attempt++) {
-            if (await condition()) return;
-            await pause(POLL_PAUSE_MS);
-        }
-        assert.fail(`${what} did not happen`);
+        await until(`${what} did not happen`, async () => await condition());
     };
     const waitUntilBusy = (id: string) =>
         waitUntil(`${id} busy`, async () => (await host.conversationInfo(id))?.busy === true);

@@ -9,13 +9,13 @@ import { runBob, spawnBob } from "../support/bob_process.ts";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const ESC = String.fromCharCode(27);
 const BEL = String.fromCharCode(7);
 const CLIPBOARD_WRITE = `${ESC}]52;c;ZXZpbA==${BEL}`;
 const FORGED_DONE = "C-1 done (complete): all good";
 const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
 
 type Fixture = { env: HermeticEnv; daemon: DaemonProcess };
 type JobView = { id: string; number: string; status: string };
@@ -35,11 +35,11 @@ async function inProgressJob(daemon: DaemonProcess): Promise<JobView> {
         text: `request${CLIPBOARD_WRITE}`,
         title: `title${CLIPBOARD_WRITE}\n${FORGED_DONE}`,
     })) as JobView;
-    const deadline = Date.now() + WAIT_MS;
-    while (((await daemon.invoke("jobs.get", { job: created.id })) as JobView).status !== "in_progress") {
-        assert.ok(Date.now() < deadline, `timed out waiting for ${created.number} to start`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
+    await until(
+        `${created.number} to start`,
+        async () => ((await daemon.invoke("jobs.get", { job: created.id })) as JobView).status === "in_progress",
+        { timeoutMs: WAIT_MS },
+    );
     return created;
 }
 

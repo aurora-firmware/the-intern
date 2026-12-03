@@ -26,9 +26,9 @@ import { createFakeModel } from "../support/fake_model.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
 const TEST_TIMEOUT_MS = scaled(60_000);
 const LOOPBACK = "127.0.0.1";
 const quietLogger = createLogger({ stream: { write: () => true } });
@@ -45,10 +45,6 @@ type Started = {
     options: JobsComponentOptions;
     post(listener: Listener, input: unknown): Promise<Answer>;
 };
-
-function sleep(ms: number): Promise<void> {
-    return new Promise((resolve) => setTimeout(resolve, ms));
-}
 
 function postJson(target: object, input: unknown): Promise<Answer> {
     return new Promise((resolve, reject) => {
@@ -108,11 +104,7 @@ async function start(): Promise<Started> {
             return runtime.models;
         },
     });
-    const deadline = Date.now() + WAIT_MS;
-    while (daemon.phase() !== "ready") {
-        if (Date.now() > deadline) throw new Error("the daemon did not become ready");
-        await sleep(POLL_MS);
-    }
+    await until("the daemon to become ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_MS });
     const socketPath = localSocketPath(env.runtimeDir);
     const post = (listener: Listener, input: unknown) => {
         const address = network.address();

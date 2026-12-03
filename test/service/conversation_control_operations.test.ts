@@ -14,11 +14,10 @@ import { deferCleanup } from "../support/cleanup.ts";
 import { createFakeModel, type FakeReply } from "../support/fake_model.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const SETTLE_TIMEOUT_MS = scaled(20_000);
 const BUSY_DELAY_MS = 400;
-const POLL_ATTEMPTS = 200;
-const POLL_PAUSE_MS = 25;
 const UNKNOWN_ID = "9999";
 const caller: Caller = { actor: { kind: "team_member" } };
 
@@ -127,11 +126,11 @@ async function allEntries(host: HarnessHost, id: string): Promise<HostEntry[]> {
 }
 
 async function waitForEntryKind(host: HarnessHost, conversationId: string, kind: string): Promise<void> {
-    for (let attempt = 0; attempt < POLL_ATTEMPTS; attempt++) {
-        if ((await allEntries(host, conversationId)).some((entry) => entry.kind === kind)) return;
-        await new Promise((resolve) => setTimeout(resolve, POLL_PAUSE_MS));
-    }
-    assert.fail(`no ${kind} entry appeared in conversation ${conversationId}`);
+    await until(
+        `no ${kind} entry appeared in conversation ${conversationId}`,
+        async () => (await allEntries(host, conversationId)).some((entry) => entry.kind === kind),
+        { timeoutMs: scaled(5_000) },
+    );
 }
 
 async function rejectionCode(promise: Promise<unknown>): Promise<string> {

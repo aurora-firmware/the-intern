@@ -20,6 +20,7 @@ import {
 } from "../support/fake_oauth_provider.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const OWNER = "mail";
 const NAME = "work";
@@ -30,7 +31,6 @@ const SECOND_MS = 1000;
 const TEN_MINUTES_MS = 600 * SECOND_MS;
 const LOOPBACK = "127.0.0.1";
 const WAIT_LIMIT_MS = scaled(10_000);
-const STEP_MS = 5;
 
 const microsoftAuth: AccountAuth = {
     key: KEY,
@@ -67,14 +67,17 @@ function manualClock(): ManualClock {
     };
 }
 
-async function until(condition: () => boolean, what: string, onTick: () => void = () => {}): Promise<void> {
-    const deadline = Date.now() + WAIT_LIMIT_MS;
-    while (!condition()) {
-        if (Date.now() > deadline) throw new Error(`Timed out waiting for ${what}.`);
-        onTick();
-        await new Promise((resolve) => setTimeout(resolve, STEP_MS));
-    }
-}
+/** Waits for `isDone`, calling `tick` after each attempt that finds it false, such as to advance the test clock. */
+const untilAdvancing = (what: string, isDone: () => boolean, tick: () => void) =>
+    until(
+        what,
+        () => {
+            if (isDone()) return true;
+            tick();
+            return false;
+        },
+        { timeoutMs: WAIT_LIMIT_MS },
+    );
 
 /** A provider that answers a device code request and then refuses the sign-in. */
 async function startRefusingProvider(): Promise<{ endpoints: ProviderEndpoints; stop(): Promise<void> }> {
@@ -162,9 +165,9 @@ describe("Signing in with a device code or a loopback answer", () => {
             assert.equal((await secrets.read(KEY))?.refreshToken, undefined);
 
             fake.enterCode(start.code);
-            await until(
+            await untilAdvancing(
+                "the sign-in to finish",
                 () => signedIn > 0,
-                "onSignedIn",
                 () => clock.advance(SECOND_MS),
             );
 
@@ -181,9 +184,9 @@ describe("Signing in with a device code or a loopback answer", () => {
             await layer.startSignIn(microsoftAuth, SCOPES, () => {
                 signedIn += 1;
             });
-            await until(
-                () => failures.length > 0,
+            await untilAdvancing(
                 "the failure",
+                () => failures.length > 0,
                 () => clock.advance(901 * SECOND_MS),
             );
             assert.equal(failures[0]?.status, "needs_sign_in");
@@ -199,9 +202,9 @@ describe("Signing in with a device code or a loopback answer", () => {
                 await own.startSignIn(microsoftAuth, SCOPES, () => {
                     signedIn += 1;
                 });
-                await until(
-                    () => failures.length > 0,
+                await untilAdvancing(
                     "the failure",
+                    () => failures.length > 0,
                     () => clock.advance(SECOND_MS),
                 );
                 assert.equal(failures[0]?.status, "needs_sign_in");
@@ -226,9 +229,9 @@ describe("Signing in with a device code or a loopback answer", () => {
 
             fake.enterCode(first.code);
             fake.enterCode(second.code);
-            await until(
+            await untilAdvancing(
+                "the sign-in to finish",
                 () => signedIn.length > 0,
-                "onSignedIn",
                 () => clock.advance(SECOND_MS),
             );
 
@@ -303,9 +306,9 @@ describe("Signing in with a device code or a loopback answer", () => {
 
         it("closes the listener, writes nothing and leaves the account needing sign-in after 10 minutes", async () => {
             const { port } = await startGoogle();
-            await until(
-                () => failures.length > 0,
+            await untilAdvancing(
                 "the failure",
+                () => failures.length > 0,
                 () => clock.advance(TEN_MINUTES_MS),
             );
             assert.equal(failures[0]?.status, "needs_sign_in");
@@ -319,7 +322,7 @@ describe("Signing in with a device code or a loopback answer", () => {
             const state = new URL(address).searchParams.get("state");
             const answer = await fetch(`http://${LOOPBACK}:${port}/?error=access_denied&state=${state}`);
             assert.equal(answer.status, 400);
-            await until(() => failures.length > 0, "the failure");
+            await until("the failure", () => failures.length > 0, { timeoutMs: WAIT_LIMIT_MS });
             assert.equal(failures[0]?.status, "needs_sign_in");
             assert.match(failures[0]?.lastError?.message ?? "", /access_denied/);
             assert.equal(await isRefused(LOOPBACK, port), true, "the listener is closed");
@@ -332,7 +335,7 @@ describe("Signing in with a device code or a loopback answer", () => {
             await layer.setSecret(KEY, { clientSecret: "wrong-secret" });
             const { address, port } = await startGoogle();
             await fake.answerGoogle(address);
-            await until(() => failures.length > 0, "the failure");
+            await until("the failure", () => failures.length > 0, { timeoutMs: WAIT_LIMIT_MS });
             assert.equal(failures[0]?.status, "needs_sign_in");
             assert.equal(await isRefused(LOOPBACK, port), true, "the listener is closed");
             assert.equal((await secrets.read(KEY))?.refreshToken, undefined);

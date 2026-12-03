@@ -30,10 +30,10 @@ import { type FakeMailServer, startFakeMailServer, TEST_CA_FILE } from "../suppo
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const TEST_TIMEOUT_MS = scaled(60_000);
 const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
 const quietLogger = createLogger({ stream: { write: () => true } });
 const lead: JobAuthor = { kind: "agent", conversationId: "c-1", role: "lead" };
 const teamMember: JobAuthor = { kind: "team_member", wayIn: "web interface" };
@@ -46,11 +46,7 @@ const RAW_EMAIL = `From: ${SENDER}\r\nSubject: ${SUBJECT}\r\n\r\nhello`;
 const address = (name: string): string => `${name}@example.test`;
 
 async function untilTrue(description: string, isWanted: () => boolean | Promise<boolean>): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await isWanted())) {
-        if (Date.now() > deadline) assert.fail(`timed out waiting for ${description}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
+    await until(`${description}`, async () => await isWanted(), { timeoutMs: WAIT_MS });
 }
 
 type Rig = { env: HermeticEnv; server: FakeMailServer; fake: FauxProviderRegistration };

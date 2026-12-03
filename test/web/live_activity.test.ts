@@ -4,6 +4,7 @@ import { launchBrowser, pageUrl } from "../support/browser.ts";
 import { type DaemonProcess, type FakeScript, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(30_000);
 const POLL_MS = 100;
@@ -45,11 +46,11 @@ async function entriesOf(daemon: DaemonProcess, conversationId: string): Promise
 }
 
 async function waitForEntry(daemon: DaemonProcess, conversationId: string, kind: string): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await entriesOf(daemon, conversationId)).some((entry) => entry.kind === kind)) {
-        if (Date.now() > deadline) throw new Error(`no ${kind} entry in ${conversationId}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
+    await until(
+        `no ${kind} entry in ${conversationId}`,
+        async () => (await entriesOf(daemon, conversationId)).some((entry) => entry.kind === kind),
+        { timeoutMs: WAIT_MS, pollMs: POLL_MS },
+    );
 }
 
 type Tree = { status: string; invoked: Tree[] };

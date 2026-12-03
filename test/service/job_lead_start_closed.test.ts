@@ -24,6 +24,7 @@ import { deferCleanup } from "../support/cleanup.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(20_000);
 const POLL_MS = 10;
@@ -59,11 +60,7 @@ function newFake(): FauxProviderRegistration {
 }
 
 async function waitForDaemon(daemon: RunningDaemon): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (daemon.phase() !== "ready") {
-        if (Date.now() > deadline) throw new Error("the daemon did not become ready");
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
+    await until("the daemon to become ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_MS });
 }
 
 /** Starts a daemon whose jobs component cancels each job as a team member at the write point, when one is named. */
@@ -231,14 +228,15 @@ describe("a lead start that isn't interrupted", () => {
         await waitForInputs(started, job.leadConversation, 1);
         // A second input would be queued or taken by a run, so an idle lead with an empty inbox has seen all of them.
         const lead = job.leadConversation;
-        const deadline = Date.now() + WAIT_MS;
-        while (
-            (await started.ctx.host.conversationInfo(lead))?.busy !== false ||
-            (await hasQueuedUserInput(started.ctx.host, lead))
-        ) {
-            assert.ok(Date.now() < deadline, "timed out waiting for the lead to be idle with nothing queued");
-            await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-        }
+        await until(
+            "the lead to be idle with nothing queued",
+            async () =>
+                !(
+                    (await started.ctx.host.conversationInfo(lead))?.busy !== false ||
+                    (await hasQueuedUserInput(started.ctx.host, lead))
+                ),
+            { timeoutMs: WAIT_MS },
+        );
         const inputs = await started.userInputs(job.leadConversation);
         assert.equal(inputs.length, 1);
         assert.match(inputs[0] ?? "", /plan the release/);

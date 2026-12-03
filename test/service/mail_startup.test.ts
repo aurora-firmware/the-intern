@@ -17,9 +17,9 @@ import { type FakeMailServer, startFakeMailServer } from "../support/fake_mail_s
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_TIMEOUT_MS = scaled(10_000);
-const POLL_INTERVAL_MS = 10;
 const OWNER_ONLY_DIR_MODE = 0o700;
 const ADDRESS = "bob@example.test";
 const PASSWORD = "s3cret";
@@ -94,12 +94,14 @@ async function startRig(configToml: (env: HermeticEnv) => string, before?: (env:
         operations: [...agents.operations, ...jobs.operations, ...mail.operations],
         accountStatus: mail.accountStatus,
     });
-    const until: Rig["until"] = async (description, condition) => {
-        const deadline = Date.now() + WAIT_TIMEOUT_MS;
-        while (!(await condition())) {
-            if (Date.now() > deadline) throw new Error(`timed out waiting for ${description}; logs: ${logs}`);
-            await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
-        }
+    const untilWithLogs: Rig["until"] = async (description, condition) => {
+        await until(
+            () => `${description}; logs: ${logs}`,
+            async () => await condition(),
+            {
+                timeoutMs: WAIT_TIMEOUT_MS,
+            },
+        );
     };
     const rig: Rig = {
         env,
@@ -118,7 +120,7 @@ async function startRig(configToml: (env: HermeticEnv) => string, before?: (env:
                     actor: { kind: "team_member", wayIn: "command line" },
                 },
             )) as Awaited<ReturnType<Rig["status"]>>,
-        until,
+        until: untilWithLogs,
     };
     return rig;
 }

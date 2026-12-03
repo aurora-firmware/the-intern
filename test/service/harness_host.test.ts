@@ -25,6 +25,7 @@ import {
 import { deferCleanup } from "../support/cleanup.ts";
 import { createFakeModel, type FakeReply, type FakeTranscript } from "../support/fake_model.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { until } from "../support/wait.ts";
 
 const ctx = BACKGROUND_CONTEXT;
 const OWNER_ONLY_FILE_MODE = 0o600;
@@ -120,14 +121,6 @@ async function allEntries(host: HarnessHost, id: string, limit = 100) {
         after = page.next;
     } while (after !== undefined);
     return entries;
-}
-
-async function waitFor(condition: () => Promise<boolean>): Promise<void> {
-    for (let attempt = 0; attempt < 200; attempt++) {
-        if (await condition()) return;
-        await new Promise((resolve) => setTimeout(resolve, 25));
-    }
-    assert.fail("condition was not met in time");
 }
 
 describe("resolveHarnessSettings", () => {
@@ -260,7 +253,9 @@ describe("openHarnessHost", () => {
             }
 
             host.resume();
-            await waitFor(async () => (await harness.inspect(ctx)).tasks.some((task) => task.state.kind === "running"));
+            await until("a task to run", async () =>
+                (await harness.inspect(ctx)).tasks.some((task) => task.state.kind === "running"),
+            );
 
             failing.isFailing = true;
             await host.createConversation({ agent: { model: "faux/faux-1" } }).catch(() => undefined);
@@ -406,7 +401,7 @@ describe("conversations", () => {
 
         await conversation?.submit({ type: "input", content: "hi" }, ctx);
 
-        await waitFor(async () => (await host.conversationInfo(id))?.busy === true);
+        await until("the conversation to be busy", async () => (await host.conversationInfo(id))?.busy === true);
         assert.deepEqual(await host.listConversations(), [{ id, busy: true }]);
     });
 

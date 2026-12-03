@@ -503,11 +503,11 @@ describe("a scheduled job at each due time", () => {
         await symlink(workspace, workspace, "dir");
         await assert.rejects(stat(workspace), { code: "ELOOP" });
         rig.clock.set(at(2));
-        const deadline = Date.now() + WAIT_TIMEOUT_MS;
-        while (!rig.logs().includes("A schedule fire failed")) {
-            if (Date.now() > deadline) throw new Error(`the access error was not logged in: ${rig.logs()}`);
-            await sleep(POLL_INTERVAL_MS);
-        }
+        await until(
+            `the access error was not logged in: ${rig.logs()}`,
+            () => rig.logs().includes("A schedule fire failed"),
+            { timeoutMs: WAIT_TIMEOUT_MS },
+        );
         assert.match(rig.logs(), /ELOOP/);
         assert.ok(rig.logs().includes(workspace));
         assert.ok(!rig.logs().includes(`The workspace folder ${workspace} does not exist.`));
@@ -892,11 +892,7 @@ const nextDay = (time: Date): Date =>
     new Date(time.getFullYear(), time.getMonth(), time.getDate() + 1, time.getHours());
 
 const untilState = async (check: () => Promise<boolean>, description: string): Promise<void> => {
-    const deadline = Date.now() + NO_MODEL_TIMEOUT_MS;
-    while (!(await check())) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${description}`);
-        await sleep(POLL_INTERVAL_MS);
-    }
+    await until(`${description}`, async () => await check(), { timeoutMs: NO_MODEL_TIMEOUT_MS });
 };
 
 const reportsNoDefault = async (rig: ScheduleRig): Promise<boolean> =>

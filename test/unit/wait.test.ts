@@ -32,6 +32,18 @@ describe("until", () => {
         );
     });
 
+    it("builds the name from a function only when the time is up", async () => {
+        let calls = 0;
+        const what = () => `the state at call ${++calls}`;
+
+        assert.equal(await until(what, () => "now"), "now");
+        assert.equal(calls, 0);
+        await assert.rejects(
+            until(what, () => false, { timeoutMs: 20, pollMs: 5 }),
+            /waiting for the state at call 1/,
+        );
+    });
+
     it("surfaces the last error its attempt threw, and keeps trying after an error", async () => {
         let attempts = 0;
         const flaky = await until("a flaky read", () => {

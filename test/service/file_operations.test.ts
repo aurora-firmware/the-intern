@@ -28,9 +28,9 @@ import { createSkillsComponent } from "../../src/skills/skills_component.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_TIMEOUT_MS = scaled(10_000);
-const POLL_INTERVAL_MS = 10;
 const ONE_MIB = 1024 * 1024;
 const TEAM_MEMBER: Caller = { actor: { kind: "team_member", wayIn: "command line" } };
 
@@ -74,11 +74,7 @@ async function createFixture(): Promise<Fixture> {
         ],
         operations: skills.operations,
     });
-    const deadline = Date.now() + WAIT_TIMEOUT_MS;
-    while (daemon.phase() !== "ready") {
-        if (Date.now() > deadline) throw new Error("timed out waiting for the daemon to be ready");
-        await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
-    }
+    await until("the daemon to be ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_TIMEOUT_MS });
     return {
         env,
         workspace,

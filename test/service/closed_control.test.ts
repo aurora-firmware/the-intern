@@ -22,23 +22,15 @@ import { deferCleanup } from "../support/cleanup.ts";
 import { createFakeModel, type FakeReply } from "../support/fake_model.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
 const BUSY_DELAY_MS = 400;
 const caller: Caller = { actor: { kind: "team_member" } };
 const actor: SeatActor = { kind: "agent", conversationId: "1", role: "lead" };
 const BUSY_MODES = ["followUp", "steer", "reject"];
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-async function waitFor(check: () => Promise<boolean>, what: string): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await check())) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-        await pause(POLL_MS);
-    }
-}
 
 function gate() {
     let open!: () => void;
@@ -237,7 +229,9 @@ describe("control operations on an open conversation", () => {
         await call("submissions.withdraw", { submissionId: queued.submissionId });
         assert.equal((await submissionState(host, queued.submissionId)).state, "unanswered");
         await call("conversations.abort", { conversationId: id });
-        await waitFor(async () => (await host.conversationInfo(id))?.busy === false, "the aborted run");
+        await until("the aborted run", async () => (await host.conversationInfo(id))?.busy === false, {
+            timeoutMs: WAIT_MS,
+        });
         await call("conversations.reset", { conversationId: id });
         await call("conversations.compact", { conversationId: id });
 

@@ -29,10 +29,10 @@ import { deferCleanup } from "../support/cleanup.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 import { withoutTime } from "../support/without_time.ts";
 
 const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
 const quietLogger = createLogger({ stream: { write: () => true } });
 const DEFAULTS = ["alpha", "beta"];
 const defaultsOf = () => [...DEFAULTS];
@@ -85,11 +85,7 @@ async function start() {
             return runtime.models;
         },
     });
-    const deadline = Date.now() + WAIT_MS;
-    while (daemon.phase() !== "ready") {
-        if (Date.now() > deadline) throw new Error("the daemon did not become ready");
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
+    await until("the daemon to become ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_MS });
     const host = (captured as ServiceContext).host;
     let count = 0;
     const seatConversation = async (jobId: string | null) => {
@@ -248,11 +244,7 @@ describe("setEnabledSkill", () => {
         await setEnabledSkill(started.host, id, { name: NEW_SKILL, enable: true, actor: teamMember }, defaultsOf);
 
         await submitInput(started.host, id, { content: "hello", requestId: "r1", busyMode: "followUp" });
-        const deadline = Date.now() + WAIT_MS;
-        while (started.requests.length === 0) {
-            if (Date.now() > deadline) throw new Error("the model was not asked");
-            await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-        }
+        await until("the model to be asked", () => !(started.requests.length === 0), { timeoutMs: WAIT_MS });
 
         const texts = JSON.stringify(started.requests[0]);
         assert.match(texts, /hello/);

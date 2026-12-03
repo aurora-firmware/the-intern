@@ -14,13 +14,13 @@ import { type FeedDelta, type FeedWatch, watchFeed } from "../support/feed_watch
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { type MailRig, startMailRig } from "../support/mail_rig.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const TEST_TIMEOUT_MS = scaled(60_000);
 // A server that holds a connection fails a check once the connection timeout has passed, in real time.
 const SHORT_CONNECTION_TIMEOUT_MS = 5_000;
 const FAILURE_BOUND_MS = scaled(30_000);
 const WAIT_BOUND_MS = scaled(20_000);
-const POLL_INTERVAL_MS = 10;
 const CLOCK_START = Date.parse("2026-03-02T09:00:00.000Z");
 const CHECK_INTERVAL_SECONDS = 600;
 const SECOND_MS = 1000;
@@ -36,20 +36,6 @@ const COMMAND_OUTPUT = "top-secret-output";
 
 type AccountStatus = { name: string; status: string; lastError?: { message: string; at: string }; lastCheck?: string };
 type Job = { request: { text: string } };
-
-async function until<T>(
-    description: string,
-    attempt: () => Promise<T | undefined> | T | undefined,
-    boundMs = WAIT_BOUND_MS,
-): Promise<T> {
-    const deadline = Date.now() + boundMs;
-    for (;;) {
-        const found = await attempt();
-        if (found !== undefined) return found;
-        if (Date.now() > deadline) assert.fail(`timed out waiting for ${description}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
-    }
-}
 
 type Invoker = { invoke(op: string, input: unknown): Promise<unknown> };
 
@@ -69,7 +55,7 @@ const waitForStatus = (daemon: Invoker, name: string, status: string, boundMs = 
             const found = await statusOf(daemon, name);
             return found.status === status ? found : undefined;
         },
-        boundMs,
+        { timeoutMs: boundMs },
     );
 
 function ownedInput(server: FakeMailServer, name: string, address: string, extra: Record<string, unknown> = {}) {
@@ -103,15 +89,21 @@ const rawMail = (to: string, subject: string): string =>
     `From: ${SENDER}\r\nTo: ${to}\r\nSubject: ${subject}\r\nMessage-ID: <${subject.replaceAll(" ", "-")}@example.test>\r\n\r\nbody\r\n`;
 
 async function waitForJobAbout(daemon: Invoker, subject: string): Promise<void> {
-    await until(`a job about ${subject}`, async () => {
-        const { jobs } = (await daemon.invoke("jobs.list", {})) as { jobs: Job[] };
-        return jobs.find((job) => job.request.text.includes(subject)) ? true : undefined;
-    });
+    await until(
+        `a job about ${subject}`,
+        async () => {
+            const { jobs } = (await daemon.invoke("jobs.list", {})) as { jobs: Job[] };
+            return jobs.find((job) => job.request.text.includes(subject)) ? true : undefined;
+        },
+        { timeoutMs: WAIT_BOUND_MS },
+    );
 }
 
 const intakeWatching = (daemon: { stderr(): string }, name: string) =>
-    until(`intake of ${name} to watch the inbox`, () =>
-        new RegExp(`mail intake watching.*account=${name}`).test(daemon.stderr()) ? true : undefined,
+    until(
+        `intake of ${name} to watch the inbox`,
+        () => (new RegExp(`mail intake watching.*account=${name}`).test(daemon.stderr()) ? true : undefined),
+        { timeoutMs: WAIT_BOUND_MS },
     );
 
 describe("an account whose server stops answering for an hour of test time (S-009 AC-005.1)", () => {
@@ -167,7 +159,7 @@ describe("an account whose server stops answering for an hour of test time (S-00
                     const found = await statusOf(daemon, "first");
                     return found.lastCheck !== lastCheck ? found : undefined;
                 },
-                FAILURE_BOUND_MS,
+                { timeoutMs: FAILURE_BOUND_MS },
             );
             assert.equal(next.status, "failing");
             assert.equal(next.lastCheck, new Date(dueAt).toISOString(), "the retry ran at the time it was due");

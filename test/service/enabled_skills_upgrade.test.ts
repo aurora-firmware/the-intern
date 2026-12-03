@@ -24,9 +24,9 @@ import { deferCleanup } from "../support/cleanup.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
 const context = BACKGROUND_CONTEXT;
 const quietLogger = createLogger({ stream: { write: () => true } });
 const UPGRADE_NAME = "enabled-skills";
@@ -77,11 +77,7 @@ async function boot(env: HermeticEnv, fake: FauxProviderRegistration) {
             return runtime.models;
         },
     });
-    const deadline = Date.now() + WAIT_MS;
-    while (daemon.phase() !== "ready") {
-        if (Date.now() > deadline) throw new Error("the daemon did not become ready");
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
+    await until("the daemon to become ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_MS });
     return { agents, daemon, host: (captured as ServiceContext).host };
 }
 

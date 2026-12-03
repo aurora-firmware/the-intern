@@ -35,23 +35,13 @@ import { createFakeModel } from "../support/fake_model.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
 const quietLogger = createLogger({ stream: { write: () => true } });
 const webCaller: Caller = { actor: { kind: "team_member", wayIn: "web interface" } };
 const author: JobAuthor = { kind: "team_member", wayIn: "web interface" };
 const steerActor: SeatActor = { kind: "team_member", wayIn: "web interface" };
-
-const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-async function waitFor(check: () => Promise<boolean>, what: string): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await check())) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-        await pause(POLL_MS);
-    }
-}
 
 function gate() {
     let open!: () => void;
@@ -198,7 +188,9 @@ describe("input to the front desk after every job is Done", () => {
 
         const { submissionId } = await submitInput(host, id, { content: "hi", requestId: "r1", busyMode: "followUp" });
 
-        await waitFor(async () => (await submissionState(host, submissionId)).state === "done", "the desk's run");
+        await until("the desk's run", async () => (await submissionState(host, submissionId)).state === "done", {
+            timeoutMs: WAIT_MS,
+        });
     });
 });
 
@@ -258,15 +250,16 @@ describe("a submit held in the section while the job is cancelled", () => {
                 return runtime.models;
             },
         });
-        await waitFor(async () => daemon.phase() === "ready", "the daemon");
+        await until("the daemon", async () => daemon.phase() === "ready", { timeoutMs: WAIT_MS });
         const running = ctx as ServiceContext;
         const job = (await daemon.catalogue.invoke("jobs.create", { text: "do it" }, webCaller)) as {
             id: string;
             leadConversation: string;
         };
-        await waitFor(
-            async () => (await running.host.conversationInfo(job.leadConversation))?.busy === false,
+        await until(
             "idle lead",
+            async () => (await running.host.conversationInfo(job.leadConversation))?.busy === false,
+            { timeoutMs: WAIT_MS },
         );
         const callsBeforeSubmit = modelCalls;
         const reached = gate();
@@ -318,18 +311,20 @@ describe("a submit held in the section while the job is cancelled", () => {
         } else {
             // A model turn for the input would come before the submission settles.
             const { submissionId } = outcome as { submissionId: string };
-            await waitFor(
-                async () => ["done", "unanswered"].includes((await submissionState(running.host, submissionId)).state),
+            await until(
                 "the submission to settle",
+                async () => ["done", "unanswered"].includes((await submissionState(running.host, submissionId)).state),
+                { timeoutMs: WAIT_MS },
             );
             assert.equal((await submissionState(running.host, submissionId)).state, "unanswered");
         }
         // An idle lead with nothing queued has run every model turn it was going to run.
-        await waitFor(
+        await until(
+            "the lead to be idle with nothing queued",
             async () =>
                 (await running.host.conversationInfo(job.leadConversation))?.busy === false &&
                 !(await hasQueuedInput(running.host, job.leadConversation)),
-            "the lead to be idle with nothing queued",
+            { timeoutMs: WAIT_MS },
         );
         assert.equal(modelCalls, callsBeforeSubmit, "the lead ran no model turn after the cancel");
     });

@@ -9,11 +9,11 @@ import { runBob, spawnBob } from "../support/bob_process.ts";
 import { type DaemonProcess, SHORT_READ_PERIOD_MS, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 import { withoutTime } from "../support/without_time.ts";
 
 const QUESTION = "what's blocked?";
 const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
 const BLOCKED_REASON = "which build is failing?";
 const ESCAPE = String.fromCharCode(27);
 
@@ -80,20 +80,17 @@ async function deskEntries(daemon: DaemonProcess): Promise<DeskEntry[]> {
 }
 
 async function untilState(check: () => Promise<boolean>, description: string): Promise<void> {
-    const deadline = Date.now() + scaled(30_000);
-    while (!(await check())) {
-        assert.ok(Date.now() < deadline, `timed out waiting for ${description}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
+    await until(`${description}`, async () => await check(), { timeoutMs: scaled(30_000) });
 }
 
 async function blockedJob(daemon: DaemonProcess, text: string): Promise<void> {
     const created = (await daemon.invoke("jobs.create", { text })) as { id: string };
-    const deadline = Date.now() + WAIT_MS;
-    while (((await daemon.invoke("jobs.get", { job: created.id })) as { status: string }).status !== "in_progress") {
-        assert.ok(Date.now() < deadline, `timed out waiting for ${created.id} to start`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
+    await until(
+        `${created.id} to start`,
+        async () =>
+            ((await daemon.invoke("jobs.get", { job: created.id })) as { status: string }).status === "in_progress",
+        { timeoutMs: WAIT_MS },
+    );
     await daemon.invoke("test.blockJob", { job: created.id, reason: BLOCKED_REASON });
 }
 

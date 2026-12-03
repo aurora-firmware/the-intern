@@ -10,6 +10,7 @@ import { startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { guardProcess } from "../support/process_guard.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const BOB_ENTRY = join(import.meta.dirname, "..", "..", "src", "cli", "bob.ts");
 const WAIT_TIMEOUT_MS = scaled(20_000);
@@ -45,11 +46,7 @@ function run(args: string[], hermeticEnv: HermeticEnv): Running {
         signal: (name) => child.kill(name),
         exit,
         async untilStderr(text) {
-            const deadline = Date.now() + WAIT_TIMEOUT_MS;
-            while (!stderr.includes(text)) {
-                if (Date.now() > deadline) throw new Error(`timed out waiting for "${text}" in: ${stderr}`);
-                await new Promise((resolve) => setTimeout(resolve, 20));
-            }
+            await until(`"${text}" in: ${stderr}`, () => stderr.includes(text), { timeoutMs: WAIT_TIMEOUT_MS });
         },
     };
 }

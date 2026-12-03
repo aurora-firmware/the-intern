@@ -23,6 +23,7 @@ import { deferCleanup } from "../support/cleanup.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(20_000);
 const POLL_MS = 10;
@@ -116,11 +117,7 @@ async function start(afterWrite?: (started: Started) => AfterWrite): Promise<Sta
             return runtime.models;
         },
     });
-    const deadline = Date.now() + WAIT_MS;
-    while (daemon.phase() !== "ready") {
-        if (Date.now() > deadline) throw new Error("the daemon did not become ready");
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
+    await until("the daemon to become ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_MS });
     const ctx = captured as ServiceContext;
     started = {
         ctx,
@@ -191,14 +188,15 @@ async function waitForInputs(started: Started, conversationId: string, count: nu
 // Returns the answer count once it reaches `count` or the wait ends.
 async function waitForIdleAndEmpty(started: Started, conversationId: string): Promise<void> {
     const { host } = started.ctx;
-    const deadline = Date.now() + WAIT_MS;
-    while (
-        (await host.conversationInfo(conversationId))?.busy !== false ||
-        (await hasQueuedInput(host, conversationId))
-    ) {
-        assert.ok(Date.now() < deadline, "timed out waiting for the conversation to be idle with nothing queued");
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
+    await until(
+        "the conversation to be idle with nothing queued",
+        async () =>
+            !(
+                (await host.conversationInfo(conversationId))?.busy !== false ||
+                (await hasQueuedInput(host, conversationId))
+            ),
+        { timeoutMs: WAIT_MS },
+    );
 }
 
 async function waitForAnswers(started: Started, conversationId: string, count: number) {

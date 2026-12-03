@@ -12,6 +12,7 @@ import { launchBrowser } from "../support/browser.ts";
 import { type DaemonProcess, freeLoopbackPort, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 import { type SeededJobs, type World, walkJourneys } from "./journeys.ts";
 
 const USABILITY_FOLDER = resolve(import.meta.dirname, "../../.tmp/usability");
@@ -46,11 +47,7 @@ async function hermeticEnvIn(parent: string): Promise<HermeticEnv> {
 }
 
 async function waitUntil(description: string, check: () => Promise<boolean>): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await check())) {
-        if (Date.now() > deadline) throw new Error(`Timed out waiting for ${description}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
+    await until(`${description}`, async () => await check(), { timeoutMs: WAIT_MS, pollMs: POLL_MS });
 }
 
 async function statusesOf(daemon: DaemonProcess): Promise<Map<string, string>> {

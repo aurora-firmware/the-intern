@@ -32,10 +32,12 @@ function sleep(ms: number): Promise<void> {
  * Calls `attempt` until it answers a truthy value, and returns that value, so one helper serves a wait for a
  * condition (`attempt` answers a boolean) and a wait for a value (it answers the value or `undefined`). `attempt` may
  * be async. An `attempt` that throws is tried again, so a wait can start before the thing it reads exists; when the
- * time is up, the error names `what` and carries the last error `attempt` threw, if it threw one.
+ * time is up, the error names `what` and carries the last error `attempt` threw, if it threw one. `what` may be a
+ * function, which is called only then, so that the message can show the state the wait ended in, such as the output
+ * a child process had written.
  */
 export async function until<T>(
-    what: string,
+    what: string | (() => string),
     attempt: () => T | Promise<T>,
     options: UntilOptions = {},
 ): Promise<Found<T>> {
@@ -55,7 +57,8 @@ export async function until<T>(
         }
         if (Date.now() >= deadline) {
             const reason = hasFailed ? `; the last attempt threw: ${describeError(lastError)}` : "";
-            throw new Error(`timed out after ${timeoutMs} ms waiting for ${what}${reason}`, {
+            const name = typeof what === "function" ? what() : what;
+            throw new Error(`timed out after ${timeoutMs} ms waiting for ${name}${reason}`, {
                 cause: hasFailed ? lastError : undefined,
             });
         }

@@ -13,6 +13,7 @@ import { type Client, UnreachableError } from "../../src/client/client.ts";
 import type { DeskNotice } from "../../src/client/desk_notices.ts";
 import { renderTerminal } from "../support/screen_renderer.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const DESK_ID = "desk-1";
 const SCREEN_COLUMNS = 40;
@@ -59,11 +60,7 @@ describe("runTerminalChat", () => {
         const io = terminalIo();
         const script = clientWithFailingCatchUp(1);
         const finished = runTerminalChat(() => script.client, io, { reset: false, json: false });
-        const deadline = Date.now() + scaled(5000);
-        while (script.entriesReads() < 2) {
-            assert.ok(Date.now() < deadline, "timed out waiting for the failing catch-up read");
-            await new Promise((resolve) => setTimeout(resolve, 5));
-        }
+        await until("the failing catch-up read", () => !(script.entriesReads() < 2), { timeoutMs: scaled(5000) });
         // The failed read ends the chat through promises only, so it has done so before the next turn of the event loop.
         const outcome = await Promise.race([finished, flush().then(() => "running")]);
         assert.equal(outcome, "running");
@@ -175,11 +172,11 @@ function chatOnScriptedFeed(reportedColumns = SCREEN_COLUMNS) {
             (io.stdin as PassThrough).write(keys);
         },
         async seeRow(text: string) {
-            const deadline = Date.now() + scaled(5000);
-            while (!renderTerminal(screen, { columns: SCREEN_COLUMNS, height: SCREEN_ROWS }).rows.includes(text)) {
-                assert.ok(Date.now() < deadline, `timed out waiting for the row ${JSON.stringify(text)} in ${screen}`);
-                await new Promise((resolve) => setTimeout(resolve, 5));
-            }
+            await until(
+                `the row ${JSON.stringify(text)} in ${screen}`,
+                () => renderTerminal(screen, { columns: SCREEN_COLUMNS, height: SCREEN_ROWS }).rows.includes(text),
+                { timeoutMs: scaled(5000) },
+            );
         },
         feed(item: unknown) {
             feedQueue.push(item);
@@ -189,11 +186,9 @@ function chatOnScriptedFeed(reportedColumns = SCREEN_COLUMNS) {
         /** Resolves when the chat has handled the keys typed so far and drawn the result. */
         settled: flush,
         async see(text: string) {
-            const deadline = Date.now() + scaled(5000);
-            while (!screen.includes(text)) {
-                assert.ok(Date.now() < deadline, `timed out waiting for ${JSON.stringify(text)} in ${screen}`);
-                await new Promise((resolve) => setTimeout(resolve, 5));
-            }
+            await until(`${JSON.stringify(text)} in ${screen}`, () => screen.includes(text), {
+                timeoutMs: scaled(5000),
+            });
         },
         async leave() {
             (io.stdin as PassThrough).end();
@@ -709,11 +704,9 @@ function chatWithDeskJobs(entries: Entry[], jobs: DeskJob[]) {
         },
         drained: () => instanceQueue.drained(),
         async see(text: string) {
-            const deadline = Date.now() + scaled(5000);
-            while (!screen.includes(text)) {
-                assert.ok(Date.now() < deadline, `timed out waiting for ${JSON.stringify(text)} in ${screen}`);
-                await new Promise((resolve) => setTimeout(resolve, 5));
-            }
+            await until(`${JSON.stringify(text)} in ${screen}`, () => screen.includes(text), {
+                timeoutMs: scaled(5000),
+            });
         },
         async leave() {
             (io.stdin as PassThrough).end();

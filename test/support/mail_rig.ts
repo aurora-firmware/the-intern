@@ -12,10 +12,10 @@ import { type FakeMailServer, startFakeMailServer, TEST_CA_FILE } from "./fake_m
 import { FAKE_OAUTH_CLIENT_SECRET, type FakeOAuthProvider, startFakeOAuthProvider } from "./fake_oauth_provider.ts";
 import { createHermeticEnv, type HermeticEnv } from "./hermetic_env.ts";
 import { scaled } from "./time_scale.ts";
+import { until } from "./wait.ts";
 
 const WAIT_TIMEOUT_MS = scaled(20_000);
 const STOP_TIMEOUT_MS = scaled(20_000);
-const POLL_INTERVAL_MS = 10;
 const OWNER_ONLY_DIR_MODE = 0o700;
 const OWNER_ONLY_FILE_MODE = 0o600;
 const ACCESS_TOKEN_SECONDS = 3600;
@@ -103,16 +103,6 @@ async function writeClientSecret(env: HermeticEnv, name: string): Promise<void> 
     });
 }
 
-async function until<T>(description: string, timeoutMs: number, attempt: () => Promise<T | undefined>): Promise<T> {
-    const deadline = Date.now() + timeoutMs;
-    for (;;) {
-        const found = await attempt();
-        if (found !== undefined) return found;
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${description}`);
-        await sleep(POLL_INTERVAL_MS);
-    }
-}
-
 export async function startMailRig(options: MailRigOptions): Promise<MailRig> {
     const server = await startFakeMailServer();
     const oauth = await startFakeOAuthProvider({ accessTokenSeconds: ACCESS_TOKEN_SECONDS });
@@ -181,14 +171,20 @@ export async function startMailRig(options: MailRigOptions): Promise<MailRig> {
         oauth,
         process: requireProcess,
         waitForStatus: (name, status) =>
-            until(`account ${name} to be ${status}`, WAIT_TIMEOUT_MS, async () =>
-                (await statusOf(name)) === status ? true : undefined,
+            until(
+                `account ${name} to be ${status}`,
+                async () => ((await statusOf(name)) === status ? true : undefined),
+                { timeoutMs: WAIT_TIMEOUT_MS },
             ).then(() => undefined),
         waitForJob: (predicate, waitOptions) =>
-            until("a matching job", waitOptions?.timeoutMs ?? WAIT_TIMEOUT_MS, async () => {
-                const { jobs } = (await requireProcess().invoke("jobs.list", {})) as { jobs: JobRecord[] };
-                return jobs.find(predicate);
-            }),
+            until(
+                "a matching job",
+                async () => {
+                    const { jobs } = (await requireProcess().invoke("jobs.list", {})) as { jobs: JobRecord[] };
+                    return jobs.find(predicate);
+                },
+                { timeoutMs: waitOptions?.timeoutMs ?? WAIT_TIMEOUT_MS },
+            ),
         deliver: (address, raw) => server.deliver(address, raw),
         setClock: async (time) => {
             await requireProcess().invoke("test.mail.clock.set", { time: time.toISOString() });

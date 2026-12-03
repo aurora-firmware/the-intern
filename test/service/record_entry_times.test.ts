@@ -23,9 +23,9 @@ import { deferCleanup } from "../support/cleanup.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
 const quietLogger = createLogger({ stream: { write: () => true } });
 const caller: Caller = { actor: { kind: "team_member", wayIn: "cli" } };
 
@@ -86,11 +86,7 @@ async function start(): Promise<Started> {
             return runtime.models;
         },
     });
-    const deadline = Date.now() + WAIT_MS;
-    while (daemon.phase() !== "ready") {
-        if (Date.now() > deadline) throw new Error("the daemon did not become ready");
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
+    await until("the daemon to become ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_MS });
     const ctx = captured as ServiceContext;
     deliveries.push(await startReportDelivery(ctx.host, { logger: quietLogger }));
     return {
@@ -144,11 +140,11 @@ describe("the time on a seat change and on the no-model notice", () => {
             busyMode: "reject",
         });
         await waitForSubmission(started.ctx.host, submissionId, WAIT_MS);
-        const deadline = Date.now() + WAIT_MS;
-        while ((await entriesOfKind(started.ctx.host, conversationId, NOTICE_KIND)).length === 0) {
-            if (Date.now() > deadline) assert.fail("timed out waiting for the notice");
-            await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-        }
+        await until(
+            "the notice",
+            async () => !((await entriesOfKind(started.ctx.host, conversationId, NOTICE_KIND)).length === 0),
+            { timeoutMs: WAIT_MS },
+        );
         const after = Date.now();
 
         const [notice] = await entriesOfKind(started.ctx.host, conversationId, NOTICE_KIND);

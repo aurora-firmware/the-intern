@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import { type BobChild, runBob, spawnBob } from "../support/bob_process.ts";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { until } from "../support/wait.ts";
 
 const BLOCKED_REASON = "which build is failing?";
 const JUSTIFICATION = "the build is green";
@@ -39,11 +40,11 @@ async function waitUntilFollowing(daemon: DaemonProcess, child: BobChild): Promi
 }
 
 async function waitForStatus(daemon: DaemonProcess, job: string, status: string): Promise<void> {
-    const deadline = Date.now() + 20_000;
-    while (((await daemon.invoke("jobs.get", { job })) as JobView).status !== status) {
-        assert.ok(Date.now() < deadline, `timed out waiting for ${job} to be ${status}`);
-        await new Promise((resolve) => setTimeout(resolve, 10));
-    }
+    await until(
+        `${job} to be ${status}`,
+        async () => ((await daemon.invoke("jobs.get", { job })) as JobView).status === status,
+        { timeoutMs: 20_000 },
+    );
 }
 
 async function createJob(daemon: DaemonProcess): Promise<JobView> {

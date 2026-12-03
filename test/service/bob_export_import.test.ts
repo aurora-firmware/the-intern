@@ -6,9 +6,9 @@ import { runBob } from "../support/bob_process.ts";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
 
 type JobView = { id: string; number: string; status: string };
 
@@ -27,11 +27,11 @@ const getJob = async (daemon: DaemonProcess, job: string) => (await daemon.invok
 
 async function runningJob(daemon: DaemonProcess): Promise<JobView> {
     const created = (await daemon.invoke("jobs.create", { text: "do it" })) as JobView;
-    const deadline = Date.now() + WAIT_MS;
-    while ((await getJob(daemon, created.id)).status !== "in_progress") {
-        assert.ok(Date.now() < deadline, `timed out waiting for ${created.id} to be in progress`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
+    await until(
+        `${created.id} to be in progress`,
+        async () => (await getJob(daemon, created.id)).status === "in_progress",
+        { timeoutMs: WAIT_MS },
+    );
     return getJob(daemon, created.id);
 }
 

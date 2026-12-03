@@ -11,6 +11,7 @@ import type { DaemonStatus } from "../../src/service/status_operation.ts";
 import { type DaemonProcess, SHORT_READ_PERIOD_MS, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(30_000);
 const POLL_MS = 50;
@@ -32,11 +33,7 @@ const statusOf = async (daemon: DaemonProcess): Promise<DaemonStatus> =>
     (await daemon.invoke("daemon.status", {})) as DaemonStatus;
 
 async function untilStatus(daemon: DaemonProcess, what: string, isReached: (status: DaemonStatus) => boolean) {
-    const deadline = Date.now() + WAIT_MS;
-    while (!isReached(await statusOf(daemon))) {
-        if (Date.now() > deadline) assert.fail(`timed out waiting for ${what}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
+    await until(`${what}`, async () => isReached(await statusOf(daemon)), { timeoutMs: WAIT_MS, pollMs: POLL_MS });
 }
 
 describe("daemon.status noDefaultModel", () => {

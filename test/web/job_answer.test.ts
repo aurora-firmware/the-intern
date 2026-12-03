@@ -8,7 +8,6 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import { setTimeout as sleep } from "node:timers/promises";
 import {
     type FauxProviderRegistration,
     type FauxResponseFactory,
@@ -30,9 +29,9 @@ import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts"
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { waitForJobStatus } from "../support/job_status.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(30_000);
-const POLL_MS = 20;
 const TEST_TIMEOUT_MS = scaled(120_000);
 const UNUSED_CONFIGURED_PORT = 1;
 const ANSWER_MARKER = "answer with files";
@@ -129,12 +128,8 @@ async function startWorld(): Promise<World> {
             return runtime.models;
         },
     });
-    const deadline = Date.now() + WAIT_MS;
     // The listener binds before the daemon is ready, and the operations of the ready phase refuse until then.
-    while (daemon.phase() !== "ready") {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for the daemon to be ready (${daemon.phase()})`);
-        await sleep(POLL_MS);
-    }
+    await until(`the daemon to be ready (${daemon.phase()})`, () => daemon.phase() === "ready", { timeoutMs: WAIT_MS });
     const port = network.address()?.port;
     if (port === undefined) throw new Error("the daemon is ready but the network listener has no port");
     return { daemon, port, first, second, releaseLead: gate.resolve };
