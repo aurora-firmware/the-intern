@@ -145,8 +145,12 @@ export async function startMailRig(options: MailRigOptions): Promise<MailRig> {
         const daemon = current;
         if (!daemon) return;
         daemon.signal("SIGTERM");
-        const outcome = await Promise.race([daemon.exited, sleep(STOP_TIMEOUT_MS).then(() => "timeout" as const)]);
-        if (outcome === "timeout") {
+        // The safety net's timer is ended once the race is decided, so it never keeps the test process alive.
+        const safetyNet = new AbortController();
+        const timedOut = sleep(STOP_TIMEOUT_MS, true, { signal: safetyNet.signal }).catch(() => false);
+        const isTimedOut = await Promise.race([daemon.exited.then(() => false), timedOut]);
+        safetyNet.abort();
+        if (isTimedOut) {
             daemon.kill9();
             await daemon.exited;
         }
