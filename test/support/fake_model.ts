@@ -48,6 +48,11 @@ export type FakeModelOptions = {
      * streams the rest, so a test can look at a partial answer while the turn is still running.
      */
     streamGate?: Promise<void>;
+    /**
+     * The size of the pieces an answer streams in, in tokens of four characters; pi-ai's default is 3 to 5. Larger
+     * pieces let an answer of megabytes stream in few events.
+     */
+    tokenSize?: { min: number; max: number };
 };
 
 function textOf(content: unknown): string {
@@ -176,7 +181,7 @@ export function createFakeModel(
     reply: (transcript: FakeTranscript) => FakeReply,
     options: FakeModelOptions = {},
 ): FauxProviderRegistration {
-    const registration = registerFauxProvider();
+    const registration = registerFauxProvider(options.tokenSize ? { tokenSize: options.tokenSize } : {});
     const answerFromTranscript: FauxResponseFactory = async (context, streamOptions) => {
         registration.appendResponses([answerFromTranscript]);
         const transcript = toFakeTranscript(context);
