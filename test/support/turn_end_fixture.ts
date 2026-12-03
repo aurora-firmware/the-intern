@@ -19,7 +19,6 @@ import { withoutTime } from "./without_time.ts";
 
 export const WAIT_MS = scaled(20_000);
 export const POLL_MS = 10;
-export const SETTLE_MS = 250;
 export const TEAM_TEXT = "please also check the staging copy";
 export const webCaller: Caller = { actor: { kind: "team_member", wayIn: "web interface" } };
 export const DAEMON = { kind: "daemon" };
