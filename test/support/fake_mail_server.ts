@@ -21,6 +21,11 @@ export type FakeMailOptions = {
     idle?: boolean;
     /** Leave MOVE out of the IMAP capabilities when false. */
     move?: boolean;
+    /**
+     * Send each write at once, with TCP_NODELAY. Without it a reply the server writes in pieces (LIST, EXAMINE) waits
+     * about 40 ms for the client's delayed ACK, which makes each IMAP command take about 90 ms.
+     */
+    noDelay?: boolean;
 };
 
 export type FakeMailAccount = { address: string; login: string; password: string };
@@ -183,6 +188,7 @@ export async function startFakeMailServer(options: FakeMailOptions = {}): Promis
         held.add(socket);
     }
     function track(socket: net.Socket): void {
+        if (options.noDelay === true) socket.setNoDelay(true);
         accepted.add(socket);
         socket.once("close", () => accepted.delete(socket));
     }
