@@ -9,6 +9,7 @@ import type { Logger } from "../../src/daemon/logger.ts";
 import { type CloseReason, createSubscription, type Subscription } from "../../src/feed/observation_feed.ts";
 import { createHttpFront } from "../../src/listeners/http_front.ts";
 import { type Caller, createCatalogue, defineOperation, ServiceError } from "../../src/service/operations.ts";
+import { scaled } from "../support/time_scale.ts";
 
 const SILENT_LOGGER: Logger = { error: () => {}, info: () => {}, debug: () => {} };
 
@@ -333,7 +334,7 @@ describe("feed stream: a client that doesn't read", () => {
         assert.ok(request);
         const outcome = await Promise.race([
             request.responseClosed.then(() => "closed"),
-            new Promise((resolve) => setTimeout(() => resolve("still open"), 3000)),
+            new Promise((resolve) => setTimeout(() => resolve("still open"), scaled(3000))),
         ]);
         assert.equal(outcome, "closed");
     });
@@ -422,7 +423,7 @@ describe("feed stream: a quiet stream", () => {
 
         // Waiting past the server's idle timer is the claim. That timer was set first and timers never fire early, so
         // the wait can't end before it; a stream that stays open has no event to wait for.
-        await new Promise((resolve) => setTimeout(resolve, 300));
+        await new Promise((resolve) => setTimeout(resolve, scaled(300)));
         harness.feed.push({ seq: 1, text: "late" });
 
         assert.deepEqual(await events.next(), { event: "delta", id: "1", data: '{"seq":1,"text":"late"}' });

@@ -3,6 +3,7 @@ import { once } from "node:events";
 import { createServer, type IncomingMessage, request, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, it } from "node:test";
+import { scaled } from "../support/time_scale.ts";
 import { startWebProxy, type WebProxy } from "../support/web_proxy.ts";
 
 const LOOPBACK_ADDRESS = "127.0.0.1";
@@ -70,7 +71,7 @@ async function openFeed(proxy: WebProxy, upstream: Upstream) {
 }
 
 async function until(condition: () => boolean): Promise<void> {
-    const deadline = Date.now() + 5_000;
+    const deadline = Date.now() + scaled(5_000);
     while (!condition()) {
         assert.ok(Date.now() < deadline, "condition was not met in time");
         await new Promise((resolve) => setTimeout(resolve, 5));

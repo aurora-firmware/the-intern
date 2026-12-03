@@ -174,7 +174,8 @@ describe("the file store", () => {
             const order: string[] = [];
             const first = store.enqueue(async () => {
                 order.push("first start");
-                await new Promise((resolve) => setTimeout(resolve, 20));
+                // Yields the event loop for a whole turn: a second write that was not held back would start in it.
+                await new Promise((resolve) => setImmediate(resolve));
                 order.push("first end");
             });
             const second = store.enqueue(async () => {
