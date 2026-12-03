@@ -7,6 +7,7 @@ import { launchBrowser, pageUrl } from "../support/browser.ts";
 import { type DaemonProcess, freeLoopbackPort, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { holdNextRead, refuseOperations, trackOperations } from "../support/hold_read.ts";
+import { pageUntil } from "../support/page_wait.ts";
 import { scaled } from "../support/time_scale.ts";
 import { until } from "../support/wait.ts";
 
@@ -43,9 +44,6 @@ async function startServer(): Promise<{ daemon: DaemonProcess; port: number }> {
     await daemon.ready;
     return { daemon, port: await daemon.networkPort() };
 }
-
-const waitFor = (page: Page, condition: string) =>
-    page.waitForFunction(condition, undefined, { timeout: WAIT_MS, polling: POLL_MS });
 
 const itemsOf = async (daemon: DaemonProcess, name = ENTRY): Promise<RunItem[]> =>
     ((await daemon.invoke("schedules.runs", { name })) as { items: RunItem[] }).items;
@@ -104,7 +102,7 @@ describe("the Schedules page in chrome", () => {
         const number = await untilRun(daemon);
 
         await page.waitForSelector(`${RUN_LINKS}[href="#/jobs/${number}"]`, { timeout: WAIT_MS });
-        await waitFor(
+        await pageUntil(
             page,
             `document.querySelector('${entryCard} .schedule-next')?.textContent !== ${JSON.stringify(nextBefore)}`,
         );
@@ -198,7 +196,7 @@ describe("the Schedules page in chrome", () => {
 
         const nextBefore = await page.locator(`${entryCard} .schedule-next`).textContent();
         await daemon.invoke("schedules.change", { name: ENTRY, cron: "0 5 * * *" });
-        await waitFor(
+        await pageUntil(
             page,
             `document.querySelector('${entryCard} .schedule-next')?.textContent !== ${JSON.stringify(nextBefore)}`,
         );
@@ -221,13 +219,13 @@ describe("the Schedules page in chrome", () => {
         const nextBefore = await page.locator(`${added} .schedule-next`).textContent();
 
         await daemon.invoke("schedules.change", { name: "weekly", cron: "0 5 * * *" });
-        await waitFor(
+        await pageUntil(
             page,
             `document.querySelector('${added} .schedule-next')?.textContent !== ${JSON.stringify(nextBefore)}`,
         );
 
         await daemon.invoke("schedules.remove", { name: "weekly" });
-        await waitFor(page, `document.querySelector('${added}') === null`);
+        await pageUntil(page, `document.querySelector('${added}') === null`);
         t.assert.equal(await page.locator(entryCard).count(), 1);
     });
 
@@ -262,13 +260,13 @@ describe("the Schedules page in chrome", () => {
 
         await page.fill(`${added} input[name="cron"]`, "0 5 * * *");
         await page.click(`${added} .schedule-save`);
-        await waitFor(
+        await pageUntil(
             other,
             `document.querySelector('${added} .schedule-next')?.textContent !== ${JSON.stringify(nextBefore)}`,
         );
 
         await page.click(`${added} .schedule-remove`);
-        for (const each of [page, other]) await waitFor(each, `document.querySelector('${added}') === null`);
+        for (const each of [page, other]) await pageUntil(each, `document.querySelector('${added}') === null`);
         t.assert.equal(await page.locator(entryCard).count(), 1);
     });
 
@@ -308,7 +306,7 @@ describe("the Schedules page in chrome", () => {
         const page = await browser.newPage();
         await page.goto(pageUrl(port, "/ui/#/schedules"));
         const card = cardOf("seated");
-        await waitFor(page, `document.querySelector('${card} select[name="role"]')?.value === "gp"`);
+        await pageUntil(page, `document.querySelector('${card} select[name="role"]')?.value === "gp"`);
 
         await page.selectOption(`${card} select[name="role"]`, "");
         await page.click(`${card} .schedule-save`);
@@ -462,13 +460,13 @@ describe("the Schedules page when the connection is lost, in chrome", () => {
         first.kill9();
         await first.exited;
 
-        await waitFor(page, `document.querySelector(${JSON.stringify(BANNER)}) !== null`);
+        await pageUntil(page, `document.querySelector(${JSON.stringify(BANNER)}) !== null`);
         for (const selector of actions) t.assert.equal(await page.locator(selector).isDisabled(), true, selector);
         t.assert.equal(await page.inputValue(`${CREATE_FORM} input[name="name"]`), "typed-name");
 
         const second = await start();
         await second.invoke("schedules.create", { name: "while-away", cron: "0 4 * * *", request: "Back." });
-        await waitFor(page, `document.querySelector(${JSON.stringify(BANNER)}) === null`);
+        await pageUntil(page, `document.querySelector(${JSON.stringify(BANNER)}) === null`);
         await page.waitForSelector(cardOf("while-away"), { timeout: WAIT_MS });
         for (const selector of actions) t.assert.equal(await page.locator(selector).isDisabled(), false, selector);
         t.assert.equal(await page.inputValue(`${CREATE_FORM} input[name="name"]`), "typed-name");

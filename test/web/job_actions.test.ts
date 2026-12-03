@@ -3,11 +3,11 @@ import type { Page } from "playwright-core";
 import { launchBrowser, pageUrl } from "../support/browser.ts";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
+import { pageUntil } from "../support/page_wait.ts";
 import { scaled } from "../support/time_scale.ts";
 import { startWebProxy } from "../support/web_proxy.ts";
 
 const WAIT_MS = scaled(30_000);
-const POLL_MS = 100;
 const TEST_TIMEOUT_MS = scaled(120_000);
 const ACTIONS = "main .job-actions";
 const JUSTIFICATION = `${ACTIONS} .job-finish textarea`;
@@ -30,13 +30,10 @@ async function startJobs(count: number): Promise<{ daemon: DaemonProcess; port: 
     return { daemon, port: await daemon.networkPort(), jobs };
 }
 
-const waitFor = (page: Page, condition: string, argument?: unknown) =>
-    page.waitForFunction(condition, argument, { timeout: WAIT_MS, polling: POLL_MS });
-
 const fieldText = (page: Page, name: string) => page.locator(`main .job-field[data-field="${name}"] .job-value`);
 
 const waitForField = (page: Page, name: string, text: string) =>
-    waitFor(
+    pageUntil(
         page,
         `document.querySelector('main .job-field[data-field="${name}"] .job-value')?.textContent === ${JSON.stringify(text)}`,
     );
@@ -100,7 +97,7 @@ describe("editing, finishing and relating a job from its page in chrome", () => 
 
         await waitForField(page, "title", "Paint the shed");
         await waitForField(page, "definition-of-done", "The shed is green");
-        await waitFor(board, "document.querySelector('main .board-card')?.textContent?.includes('Paint the shed')");
+        await pageUntil(board, "document.querySelector('main .board-card')?.textContent?.includes('Paint the shed')");
         t.assert.equal(await page.evaluate(() => "notReloaded" in globalThis), true);
     });
 
@@ -297,8 +294,8 @@ describe("editing, finishing and relating a job from its page in chrome", () => 
 
         await page.click("main .job-unrelate");
 
-        await waitFor(page, `document.querySelector("main [data-section='related'] a") === null`);
-        await waitFor(other, `document.querySelector("main [data-section='related'] a") === null`);
+        await pageUntil(page, `document.querySelector("main [data-section='related'] a") === null`);
+        await pageUntil(other, `document.querySelector("main [data-section='related'] a") === null`);
     });
 
     it("disables editing, finishing and relating while the service can't be reached", {
@@ -318,8 +315,8 @@ describe("editing, finishing and relating a job from its page in chrome", () => 
 
         await page.waitForSelector(BANNER, { timeout: WAIT_MS });
         const actionButtons = JSON.stringify(`${ACTIONS} button:not(dialog button)`);
-        await waitFor(page, `document.querySelectorAll(${actionButtons}).length > 0`);
-        await waitFor(page, `[...document.querySelectorAll(${actionButtons})].every((button) => button.disabled)`);
+        await pageUntil(page, `document.querySelectorAll(${actionButtons}).length > 0`);
+        await pageUntil(page, `[...document.querySelectorAll(${actionButtons})].every((button) => button.disabled)`);
         t.assert.equal(await page.locator(".refusal").count(), 0);
         release();
     });

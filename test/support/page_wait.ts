@@ -1,0 +1,24 @@
+/**
+ * The wait of a browser test for a state of the page. It is the page-side counterpart of `until` in
+ * `test/support/wait.ts`: Playwright's `waitForFunction`, run in the page, with the timeout of the other waits.
+ */
+import type { Page } from "playwright-core";
+import { scaled } from "./time_scale.ts";
+import type { UntilOptions } from "./wait.ts";
+
+/** How often the page runs the condition when the caller gives no `pollMs`. A page's work costs more than a poll of the service. */
+export const DEFAULT_PAGE_POLL_MS = 100;
+
+/** What the page runs: a function, which `test/AGENTS.md` rule 6 asks for, or a string, which Playwright evaluates. */
+export type PageCondition = Parameters<Page["waitForFunction"]>[0];
+
+/**
+ * Waits until `condition` answers a truthy value in the page, and answers its handle. `argument` is passed to the
+ * condition. `timeoutMs` is already scaled by the caller, as for `until`; without it, `scaled(30_000)`.
+ */
+export function pageUntil(page: Page, condition: PageCondition, argument?: unknown, options: UntilOptions = {}) {
+    return page.waitForFunction(condition, argument, {
+        timeout: options.timeoutMs ?? scaled(30_000),
+        polling: options.pollMs ?? DEFAULT_PAGE_POLL_MS,
+    });
+}

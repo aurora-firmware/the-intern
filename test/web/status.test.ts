@@ -5,6 +5,7 @@ import { launchBrowser, pageUrl } from "../support/browser.ts";
 import { type DaemonProcess, type FakeScript, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { holdNextRead, refuseOperations, trackOperations } from "../support/hold_read.ts";
+import { pageUntil } from "../support/page_wait.ts";
 import { scaled } from "../support/time_scale.ts";
 import { until } from "../support/wait.ts";
 import { startWebProxy, type WebProxy } from "../support/web_proxy.ts";
@@ -103,9 +104,6 @@ async function say(daemon: DaemonProcess, desk: string, content: string): Promis
     });
 }
 
-const waitFor = (page: Page, condition: string, argument?: unknown) =>
-    page.waitForFunction(condition, argument, { timeout: WAIT_MS, polling: POLL_MS });
-
 const totalUsage = async (daemon: DaemonProcess) => (await daemon.invoke("usage.get", {})) as UsageReport;
 
 const tokensOf = (report: UsageReport): number =>
@@ -188,7 +186,7 @@ describe("the Status page in chrome", () => {
         const page = await browser.newPage();
 
         await openStatus(page, port);
-        await waitFor(page, `document.querySelectorAll(${JSON.stringify(TOTAL_TOKENS)}).length > 0`);
+        await pageUntil(page, `document.querySelectorAll(${JSON.stringify(TOTAL_TOKENS)}).length > 0`);
 
         const status = (await daemon.invoke("daemon.status", {})) as Status;
         const field = (name: string) => page.locator(`${STATUS} [data-field="${name}"]`).textContent();
@@ -241,7 +239,7 @@ describe("the Status page in chrome", () => {
         const before = await waitForUsage(daemon, 0);
         const page = await browser.newPage();
         await openStatus(page, port);
-        await waitFor(page, `document.querySelectorAll(${JSON.stringify(TOTAL_TOKENS)}).length > 0`);
+        await pageUntil(page, `document.querySelectorAll(${JSON.stringify(TOTAL_TOKENS)}).length > 0`);
 
         await say(daemon, desk, "second");
         const after = await waitForUsage(daemon, before);
@@ -258,7 +256,7 @@ describe("the Status page in chrome", () => {
         const before = await waitForUsage(daemon, 0);
         const page = await browser.newPage();
         await openStatus(page, port);
-        await waitFor(page, `document.querySelectorAll(${JSON.stringify(TOTAL_TOKENS)}).length > 0`);
+        await pageUntil(page, `document.querySelectorAll(${JSON.stringify(TOTAL_TOKENS)}).length > 0`);
 
         proxy.dropFeedEvents();
         await say(daemon, desk, "missed");

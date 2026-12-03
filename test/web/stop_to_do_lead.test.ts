@@ -1,9 +1,9 @@
 /** The Job page offers no Stop on the lead of a To do job, and offers it with no reload once the job is In progress (S-006 AC-006.6). */
 import { describe, it } from "node:test";
-import type { Page } from "playwright-core";
 import { launchBrowser, pageUrl } from "../support/browser.ts";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
+import { pageUntil } from "../support/page_wait.ts";
 import { scaled } from "../support/time_scale.ts";
 import { until } from "../support/wait.ts";
 
@@ -25,9 +25,6 @@ async function leadOf(daemon: DaemonProcess, job: Job): Promise<string> {
     if (detail.leadConversation === undefined) throw new Error(`job ${job.number} has no lead conversation`);
     return detail.leadConversation;
 }
-
-const waitFor = (page: Page, condition: string) =>
-    page.waitForFunction(condition, undefined, { timeout: WAIT_MS, polling: POLL_MS });
 
 /** One worker thread, held by the first job's lead, so the second job's lead waits for a thread. */
 async function startWaitingLead() {
@@ -67,7 +64,7 @@ describe("the Stop on the lead of a To do job in chrome", () => {
         await page.goto(pageUrl(rig.port, `/ui/#/jobs/${rig.job.number}`));
 
         await page.waitForSelector(`main details.activity[data-conversation="${rig.lead}"]`, { timeout: WAIT_MS });
-        await waitFor(
+        await pageUntil(
             page,
             `document.querySelector('main .job-field[data-field="status"] .job-value')?.textContent === "To do"`,
         );
@@ -84,7 +81,7 @@ describe("the Stop on the lead of a To do job in chrome", () => {
         t.assert.equal(await page.locator("main .job-cancel:not([disabled])").count(), 1);
 
         await rig.daemon.invoke("conversations.abort", { conversationId: rig.heldLead });
-        await waitFor(page, `document.querySelectorAll("main .stop-open").length === 1`);
+        await pageUntil(page, `document.querySelectorAll("main .stop-open").length === 1`);
         t.assert.equal(
             await page.locator(`main details.activity[data-conversation="${rig.lead}"] .stop-open`).count(),
             1,

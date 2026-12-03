@@ -4,6 +4,7 @@ import { REMINDER_TEXT } from "../../src/jobs/turn_end_rule.ts";
 import { launchBrowser, pageUrl } from "../support/browser.ts";
 import { type DaemonProcess, type FakeScript, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
+import { pageUntil } from "../support/page_wait.ts";
 import { scaled } from "../support/time_scale.ts";
 import { until } from "../support/wait.ts";
 import { startWebProxy } from "../support/web_proxy.ts";
@@ -37,9 +38,6 @@ async function startRig(script: FakeScript, options: { delayMs?: number; turnEnd
     return { daemon, port: await daemon.networkPort(), job, lead: detail.leadConversation };
 }
 
-const waitFor = (page: Page, condition: string, argument?: unknown) =>
-    page.waitForFunction(condition, argument, { timeout: WAIT_MS, polling: POLL_MS });
-
 const statusOf = async (daemon: DaemonProcess, conversationId: string) =>
     ((await daemon.invoke("conversations.get", { conversationId })) as Listing).status;
 
@@ -55,7 +53,7 @@ const waitForStatus = (daemon: DaemonProcess, conversationId: string, status: st
 const jobField = (page: Page, name: string) => page.locator(`main .job-field[data-field="${name}"] .job-value`);
 
 const waitForField = (page: Page, name: string, text: string) =>
-    waitFor(
+    pageUntil(
         page,
         `document.querySelector('main .job-field[data-field="${name}"] .job-value')?.textContent === ${JSON.stringify(text)}`,
     );
@@ -114,10 +112,10 @@ describe("stopping and redirecting a conversation from the Job page in chrome", 
 
         await page.fill(`main ${REDIRECT_BOX}`, WORDS);
         await page.click(`main ${REDIRECT_SEND}`);
-        await waitFor(page, `document.querySelector('main .redirect textarea')?.value === ""`);
+        await pageUntil(page, `document.querySelector('main .redirect textarea')?.value === ""`);
         rig.daemon.releaseRuns();
 
-        await waitFor(
+        await pageUntil(
             page,
             `document.querySelector('main .activity-steer')?.textContent?.includes(${JSON.stringify(WORDS)})`,
         );
@@ -174,7 +172,7 @@ describe("stopping and redirecting a conversation from the Job page in chrome", 
 
         await controls.locator(STOP_OPEN).click();
         rig.daemon.releaseRuns();
-        await waitFor(page, `document.querySelector('.conversation-controls')?.dataset.busy === "false"`);
+        await pageUntil(page, `document.querySelector('.conversation-controls')?.dataset.busy === "false"`);
         await controls.locator(STOP_CONFIRM).click();
 
         await controls.locator(".control-message").waitFor({ timeout: WAIT_MS });
@@ -232,7 +230,7 @@ describe("stopping and redirecting a conversation from the Job page in chrome", 
             async () => (await entriesOf(rig.daemon, rig.lead)).some((entry) => entry.data.content === WORDS),
             { timeoutMs: WAIT_MS, pollMs: POLL_MS },
         );
-        await waitFor(
+        await pageUntil(
             page,
             `document.querySelector('main details.activity[data-conversation="${rig.lead}"]')?.textContent?.includes(${JSON.stringify(WORDS)})`,
         );
@@ -288,7 +286,7 @@ describe("stopping and redirecting a conversation from the Job page in chrome", 
         );
         await page.goto(pageUrl(rig.port, `/ui/#/jobs/${rig.job.number}`));
 
-        await waitFor(page, `document.querySelectorAll("main details.activity").length === 3`);
+        await pageUntil(page, `document.querySelectorAll("main details.activity").length === 3`);
         await statusesRead();
         t.assert.equal(await page.locator("main .conversation-controls").count(), 0);
     });

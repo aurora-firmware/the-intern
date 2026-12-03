@@ -6,6 +6,7 @@ import { launchBrowser, pageUrl } from "../support/browser.ts";
 import { type DaemonProcess, type FakeScript, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { holdNextRead, trackOperations } from "../support/hold_read.ts";
+import { pageUntil } from "../support/page_wait.ts";
 import { scaled } from "../support/time_scale.ts";
 import { until } from "../support/wait.ts";
 import { startWebProxy } from "../support/web_proxy.ts";
@@ -64,9 +65,6 @@ async function startDesk(script: FakeScript): Promise<{ daemon: DaemonProcess; p
     return { daemon, port: await daemon.networkPort(), desk: conversationId };
 }
 
-const waitFor = (page: Page, condition: string, argument?: unknown) =>
-    page.waitForFunction(condition, argument, { timeout: WAIT_MS, polling: POLL_MS });
-
 const answers = (page: Page) => page.locator("main .activity-assistant").allTextContents();
 
 const waitForAnswer = (page: Page, text: string) =>
@@ -88,7 +86,7 @@ async function openDesk(page: Page, port: number): Promise<void> {
 async function sendMessage(page: Page, text: string): Promise<void> {
     await page.fill(BOX, text);
     await page.click(SEND);
-    await waitFor(page, "document.querySelector('main .desk textarea')?.value === ''");
+    await pageUntil(page, "document.querySelector('main .desk textarea')?.value === ''");
 }
 
 const jobsOf = async (daemon: DaemonProcess): Promise<Job[]> =>
@@ -164,7 +162,7 @@ describe("the Front desk page in chrome", () => {
         await page.waitForSelector(DROPPED, { timeout: WAIT_MS });
         t.assert.deepEqual(await page.locator(DROPPED).allTextContents(), ["second question"]);
         t.assert.equal(await page.locator("dialog[open]").count(), 0);
-        await waitFor(page, "document.querySelector('main .desk .desk-stop') === null");
+        await pageUntil(page, "document.querySelector('main .desk .desk-stop') === null");
         daemon.releaseRuns();
         await sendMessage(page, "third question");
         await waitForAnswer(page, "echo: third question");
@@ -238,7 +236,7 @@ describe("the Front desk page in chrome", () => {
         daemon.kill9();
         await daemon.exited;
 
-        await waitFor(page, `document.querySelector(${JSON.stringify(BANNER)}) !== null`);
+        await pageUntil(page, `document.querySelector(${JSON.stringify(BANNER)}) !== null`);
         t.assert.equal(await page.locator(SEND).isDisabled(), true);
         t.assert.equal(await page.locator(STOP).isDisabled(), true);
     });

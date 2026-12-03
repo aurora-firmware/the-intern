@@ -3,6 +3,7 @@ import type { Page } from "playwright-core";
 import { launchBrowser, pageUrl } from "../support/browser.ts";
 import { type DaemonProcess, type FakeScript, freeLoopbackPort, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
+import { pageUntil } from "../support/page_wait.ts";
 import { scaled } from "../support/time_scale.ts";
 import { until } from "../support/wait.ts";
 import { startWebProxy } from "../support/web_proxy.ts";
@@ -64,17 +65,25 @@ const SHOWN_KINDS = ["pi.user", "pi.assistant"];
 const shownEntries = async (daemon: DaemonProcess, conversationId: string): Promise<Entry[]> =>
     (await entriesOf(daemon, conversationId)).filter((entry) => SHOWN_KINDS.includes(entry.kind));
 
-const waitFor = (page: Page, condition: string) =>
-    page.waitForFunction(condition, undefined, { timeout: WAIT_MS, polling: POLL_MS });
-
 const waitForBanner = (page: Page, isShown: boolean) =>
-    waitFor(page, `(document.querySelector(${JSON.stringify(BANNER)}) !== null) === ${isShown}`);
+    pageUntil(page, `(document.querySelector(${JSON.stringify(BANNER)}) !== null) === ${isShown}`, undefined, {
+        timeoutMs: WAIT_MS,
+    });
 
 const waitForSendEnabled = (page: Page, isEnabled: boolean) =>
-    waitFor(page, `document.querySelector(${JSON.stringify(SEND)})?.disabled === ${!isEnabled}`);
+    pageUntil(page, `document.querySelector(${JSON.stringify(SEND)})?.disabled === ${!isEnabled}`, undefined, {
+        timeoutMs: WAIT_MS,
+    });
 
 const waitForStatus = (page: Page, label: string) =>
-    waitFor(page, `document.querySelector(${JSON.stringify(STATUS)})?.textContent === ${JSON.stringify(label)}`);
+    pageUntil(
+        page,
+        `document.querySelector(${JSON.stringify(STATUS)})?.textContent === ${JSON.stringify(label)}`,
+        undefined,
+        {
+            timeoutMs: WAIT_MS,
+        },
+    );
 
 /** A blocked job whose page has a typed answer that is not yet sent. */
 async function openBlockedJobWithAnswer(page: Page, rig: Rig, answer: string): Promise<{ job: Job; lead: string }> {

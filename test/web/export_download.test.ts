@@ -6,6 +6,7 @@ import { runBob } from "../support/bob_process.ts";
 import { launchBrowser, pageUrl } from "../support/browser.ts";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { pageUntil } from "../support/page_wait.ts";
 import { scaled } from "../support/time_scale.ts";
 import { until } from "../support/wait.ts";
 import { startWebProxy } from "../support/web_proxy.ts";
@@ -47,9 +48,6 @@ async function runningJob(daemon: DaemonProcess): Promise<Job> {
     );
     return getJob(daemon, created.id);
 }
-
-const waitFor = (page: Page, condition: string) =>
-    page.waitForFunction(condition, undefined, { timeout: WAIT_MS, polling: POLL_MS });
 
 async function openStatus(page: Page, port: number): Promise<void> {
     await page.goto(pageUrl(port, "/ui/#/status"));
@@ -208,6 +206,6 @@ describe("the export download in chrome", () => {
         await daemon.exited;
 
         await page.waitForSelector(BANNER, { timeout: WAIT_MS });
-        await waitFor(page, `document.querySelector(${JSON.stringify(OPEN)})?.disabled === true`);
+        await pageUntil(page, `document.querySelector(${JSON.stringify(OPEN)})?.disabled === true`);
     });
 });

@@ -3,11 +3,11 @@ import type { Page } from "playwright-core";
 import { launchBrowser, pageUrl } from "../support/browser.ts";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
+import { pageUntil } from "../support/page_wait.ts";
 import { scaled } from "../support/time_scale.ts";
 import { startWebProxy } from "../support/web_proxy.ts";
 
 const WAIT_MS = scaled(30_000);
-const POLL_MS = 100;
 const TEST_TIMEOUT_MS = scaled(120_000);
 const BOX = "main .answer textarea";
 const SEND = "main .answer button";
@@ -37,11 +37,8 @@ async function leadEntriesText(daemon: DaemonProcess, lead: string): Promise<str
     return JSON.stringify(page);
 }
 
-const waitFor = (page: Page, condition: string, argument?: unknown) =>
-    page.waitForFunction(condition, argument, { timeout: WAIT_MS, polling: POLL_MS });
-
 const waitForStatus = (page: Page, label: string) =>
-    waitFor(
+    pageUntil(
         page,
         `document.querySelector('main .job-field[data-field="status"] .job-value')?.textContent === ${JSON.stringify(label)}`,
     );
@@ -67,7 +64,7 @@ describe("answering a Blocked job from its page in chrome", () => {
         await page.click(SEND);
 
         await waitForStatus(page, "In progress");
-        await waitFor(page, "document.querySelector('main .job-field[data-field=\"blocked-reason\"]') === null");
+        await pageUntil(page, "document.querySelector('main .job-field[data-field=\"blocked-reason\"]') === null");
         t.assert.match(await leadEntriesText(daemon, lead), /blue/);
         t.assert.equal(await page.locator(BOX).count(), 0);
         t.assert.equal(await page.evaluate(() => "notReloaded" in globalThis), true);
@@ -163,7 +160,7 @@ describe("answering a Blocked job from its page in chrome", () => {
         const release = proxy.holdUnavailable("daemon.status");
 
         await page.waitForSelector(BANNER, { timeout: WAIT_MS });
-        await waitFor(page, `document.querySelector(${JSON.stringify(SEND)})?.disabled === true`);
+        await pageUntil(page, `document.querySelector(${JSON.stringify(SEND)})?.disabled === true`);
         t.assert.equal(await page.locator(".refusal").count(), 0);
         t.assert.equal(await page.inputValue(BOX), "blue");
         t.assert.doesNotMatch(await leadEntriesText(daemon, lead), /blue/);

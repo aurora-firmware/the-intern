@@ -3,11 +3,10 @@ import type { BrowserContext, Page } from "playwright-core";
 import { type BrowserName, launchBrowser, pageUrl } from "../support/browser.ts";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
+import { pageUntil } from "../support/page_wait.ts";
 import { scaled } from "../support/time_scale.ts";
 import { pause } from "../support/wait.ts";
 
-const WAIT_MS = scaled(30_000);
-const POLL_MS = 100;
 const TEST_TIMEOUT_MS = scaled(180_000);
 const INVOKED_COUNT = 8;
 const TAB_COUNT = 3;
@@ -31,9 +30,6 @@ async function startManyAgentsJob(): Promise<{ daemon: DaemonProcess; port: numb
     return { daemon, port: await daemon.networkPort(), job, lead: detail.leadConversation };
 }
 
-const waitFor = (page: Page, condition: string) =>
-    page.waitForFunction(condition, undefined, { timeout: WAIT_MS, polling: POLL_MS });
-
 const SECTIONS = "main details.activity";
 const ALL_SHOWN = `document.querySelectorAll("${SECTIONS}").length === ${INVOKED_COUNT + 1}`;
 
@@ -44,7 +40,7 @@ async function openTabs(context: BrowserContext, port: number, job: Job): Promis
         await page.goto(pageUrl(port, `/ui/#/jobs/${job.number}`));
         pages.push(page);
     }
-    for (const page of pages) await waitFor(page, ALL_SHOWN);
+    for (const page of pages) await pageUntil(page, ALL_SHOWN);
     return pages;
 }
 
@@ -75,7 +71,7 @@ async function runInThreeTabs(t: TestContext, name: BrowserName): Promise<void> 
     await controls.locator(".stop-confirm").click();
 
     for (const page of pages) {
-        await waitFor(
+        await pageUntil(
             page,
             `document.querySelector('main .job-field[data-field="status"] .job-value')?.textContent === "Blocked"`,
         );

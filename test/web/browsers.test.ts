@@ -1,13 +1,12 @@
 import { describe, it } from "node:test";
-import type { Page } from "playwright-core";
 import { type BrowserName, launchBrowser, pageUrl } from "../support/browser.ts";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
+import { pageUntil } from "../support/page_wait.ts";
 import { scaled } from "../support/time_scale.ts";
 
 const BROWSERS: BrowserName[] = ["chrome", "msedge", "firefox"];
 const WAIT_MS = scaled(30_000);
-const POLL_MS = 100;
 const TEST_TIMEOUT_MS = scaled(120_000);
 const BOX = "main .answer textarea";
 const SEND = "main .answer button";
@@ -31,9 +30,6 @@ async function startBlockedJob(): Promise<{ daemon: DaemonProcess; port: number;
     return { daemon, port: await daemon.networkPort(), job, lead };
 }
 
-const waitFor = (page: Page, condition: string) =>
-    page.waitForFunction(condition, undefined, { timeout: WAIT_MS, polling: POLL_MS });
-
 for (const name of BROWSERS) {
     describe(`answering a Blocked job from its page in ${name}`, () => {
         it("delivers the answer to the lead, moves the job to In progress and clears the reason", {
@@ -50,11 +46,11 @@ for (const name of BROWSERS) {
             await page.fill(BOX, "blue");
             await page.click(SEND);
 
-            await waitFor(
+            await pageUntil(
                 page,
                 `document.querySelector('main .job-field[data-field="status"] .job-value')?.textContent === "In progress"`,
             );
-            await waitFor(page, `document.querySelector(${JSON.stringify(REASON)}) === null`);
+            await pageUntil(page, `document.querySelector(${JSON.stringify(REASON)}) === null`);
             const entries = await daemon.invoke("conversations.entries", { conversationId: lead, limit: 500 });
             t.assert.match(JSON.stringify(entries), /blue/);
             t.assert.equal(await page.locator(BOX).count(), 0);
