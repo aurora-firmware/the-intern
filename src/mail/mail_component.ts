@@ -16,6 +16,7 @@ import { createSecretsStore, type SecretsStore } from "../accounts/secrets_store
 import { type AccountsLayer, CredentialFailure, createAccountsLayer } from "../accounts/sign_in.ts";
 import type { AgentsComponent } from "../agents/agents_component.ts";
 import { ConfigError, type ConfigSection } from "../config/config_file.ts";
+import { MAIL_CONNECTION_TIMEOUT_MS } from "../daemon/constants.ts";
 import type { DaemonComponent, ServiceContext } from "../daemon/daemon.ts";
 import type { Logger } from "../daemon/logger.ts";
 import type { JobsComponent } from "../jobs/jobs_component.ts";
@@ -193,11 +194,14 @@ export async function createMailComponent(options: MailComponentOptions): Promis
     let removeMailPolicy: (() => void) | undefined;
     // The senders run only while the component is started: they write through the job store of the context.
     let outbox: Outbox | undefined;
+    // The daemon is started with the timeout, so it is known once the component has started.
+    const connectionTimeoutMs = (): number => context?.timings.mailConnectionTimeoutMs ?? MAIL_CONNECTION_TIMEOUT_MS;
 
     const toolConnections = createToolConnections({
         account: (name) => context?.config.current(mailAccountSection).find((entry) => entry.name === name),
         status: (name) => accountStatus.get(MAIL_OWNER, name)?.status,
         credential: (account) => accounts.credentialFor(authOf(account), SCOPES[account.auth] ?? []),
+        connectionTimeoutMs,
     });
 
     const intake = createIntake({
@@ -230,6 +234,7 @@ export async function createMailComponent(options: MailComponentOptions): Promis
                 credential,
                 idleSeconds: account.checkIntervalSeconds,
                 signal,
+                timeoutMs: connectionTimeoutMs(),
             });
             await imap.logout();
             if (account.kind === "owned" && account.smtpHost !== undefined && account.smtpPort !== undefined) {
@@ -239,6 +244,7 @@ export async function createMailComponent(options: MailComponentOptions): Promis
                     security: account.smtpSecurity,
                     credential,
                     signal,
+                    timeoutMs: connectionTimeoutMs(),
                 });
                 if (!smtp.ok) return { kind: "failing", message: smtp.message };
             }
@@ -363,6 +369,8 @@ export async function createMailComponent(options: MailComponentOptions): Promis
                 logger,
                 ...(options.afterWrite && { afterWrite: options.afterWrite }),
                 ...(options.maxStoredMailBytes !== undefined && { maxStoredMailBytes: options.maxStoredMailBytes }),
+                connectionTimeoutMs: ctx.timings.mailConnectionTimeoutMs,
+                stopBoundMs: ctx.timings.stopBoundMs,
             });
             const configured = ctx.config.current(mailAccountSection);
             await accounts.removeUnknownAccounts(configured.map((account) => accountKey(account.name)));

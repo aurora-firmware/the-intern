@@ -191,7 +191,8 @@ describe("bob chat used during a daemon outage", {
 
         chat.write(`${TYPED_DURING_OUTAGE}\r`);
         chat.write(`${SECOND_DURING_OUTAGE}\r`);
-        await new Promise((resolve) => setTimeout(resolve, 1500));
+        // The line editor echoes a line as it reads it, and takes the Enter written with it in the same read.
+        await chat.waitFor("output", SECOND_DURING_OUTAGE);
         assert.equal(await Promise.race([chat.exited, Promise.resolve("running")]), "running", chat.stderr());
         const restarted = await readyDaemon(env);
         restarted.releaseRuns();
@@ -208,6 +209,8 @@ describe("bob chat used during a daemon outage", {
 
         chat.write(`${TYPED_DURING_OUTAGE}\r`);
         chat.write(CTRL_C);
+        // Not an event: the chat shows nothing when it takes Ctrl-C during an outage, so its retries of the abort are
+        // hidden.
         await new Promise((resolve) => setTimeout(resolve, 1500));
         assert.equal(await Promise.race([chat.exited, Promise.resolve("running")]), "running", chat.stderr());
         await readyDaemon(env);
@@ -240,6 +243,7 @@ describe("bob chat used during a daemon outage", {
         const { chat } = await chatInOutage();
 
         chat.write(CTRL_C);
+        // Not an event: the chat shows nothing when it takes Ctrl-C during an outage.
         await new Promise((resolve) => setTimeout(resolve, 300));
         chat.write(CTRL_D);
 
@@ -266,6 +270,7 @@ describe("bob chat waiting for an answer after Ctrl-D", {
             await until(async () => (await entriesText(daemon)).includes(line), `${line} to reach the front desk`);
         }
         chat.write(CTRL_D);
+        // Not an event: nothing shows that the chat has taken Ctrl-D and begun to wait for the answers.
         await new Promise((resolve) => setTimeout(resolve, 500));
         assert.equal(await Promise.race([chat.exited, Promise.resolve("running")]), "running", chat.stderr());
         return { chat, daemon };
@@ -288,7 +293,12 @@ describe("bob chat waiting for an answer after Ctrl-D", {
         assert.equal(await ptyExitedWithin(chat), 0, chat.stderr());
         assert.ok(chat.stderr().includes(`Dropped, not answered: ${LINE}`), chat.stderr());
         daemon.releaseRuns();
-        await new Promise((resolve) => setTimeout(resolve, 500));
+        // A turn the abort missed would answer now and then go idle, so idle comes after any answer it gives.
+        const { conversationId } = (await daemon.invoke("desk.get", {})) as { conversationId: string };
+        await until(async () => {
+            const { status } = (await daemon.invoke("conversations.get", { conversationId })) as { status: string };
+            return status === "idle";
+        }, "the front desk to be idle");
         assert.equal((await entriesText(daemon)).includes(`echo: ${LINE}`), false, "the aborted turn didn't answer");
     });
 });
@@ -306,12 +316,15 @@ describe("bob chat dropping several lines on Ctrl-C during the Ctrl-D wait", {
         await chat.waitFor("output", PROMPT);
         chat.write(`${lines[0]}\r`);
         await until(async () => (await entriesText(daemon)).includes(lines[0] as string), "the first line to run");
-        // The others queue behind the running turn: they are not entries until it ends, so give each time to be sent.
+        // The others queue behind the running turn and are not entries until it ends. The chat sends lines one at a
+        // time in the order it read them, and the line editor echoes each as it reads it.
         for (const line of lines.slice(1)) {
             chat.write(`${line}\r`);
-            await new Promise((resolve) => setTimeout(resolve, 300));
+            await chat.waitFor("output", line);
         }
         chat.write(CTRL_D);
+        // Not an event: nothing shows that the chat has sent the lines and begun to wait for the answers, which is
+        // when it starts to take Ctrl-C as the signal.
         await new Promise((resolve) => setTimeout(resolve, 600));
 
         chat.write(CTRL_C);
@@ -342,6 +355,7 @@ describe("bob chat restarted in the middle of an answer", {
         const restarted = await readyDaemon(env, "streaming-gated");
         restarted.releaseRuns();
         await chat.waitFor("output", `echo: ${LONG_LINE}`);
+        // Not an event: nothing shows that the chat has drawn every live delta the daemon sent.
         await new Promise((resolve) => setTimeout(resolve, 300));
         chat.write(CTRL_D);
 
@@ -363,12 +377,10 @@ describe("bob chat and bob follow across a daemon restart", {
 
         assert.ok(chat.stderr().includes(UNREACHABLE_NOTICE), chat.stderr());
         assert.ok(follow.stderr().includes(UNREACHABLE_NOTICE), follow.stderr());
-        const stillRunning = await Promise.race([
-            chat.exited.then(() => false),
-            follow.exited.then(() => false),
-            new Promise<boolean>((resolve) => setTimeout(() => resolve(true), 300)),
-        ]);
-        assert.ok(stillRunning, "neither command exits");
+        // The follow printing a job created now shows it outlived the restart; the chat printed the answer after it.
+        await waitUntilFollowing(restarted, follow);
+        assert.equal(await isStillRunning(follow), true, "bob follow exits");
+        assert.equal(await Promise.race([chat.exited, Promise.resolve("running")]), "running", "bob chat exits");
         chat.write(CTRL_D);
         assert.equal(await chat.exited, 0, chat.stderr());
     });
@@ -380,6 +392,7 @@ describe("bob chat and bob follow across a daemon restart", {
         restarted.releaseRuns();
         await chat.waitFor("output", `echo: ${LINE}`);
         await until(async () => occurrences(await entriesText(restarted), `echo: ${LINE}`) > 0, "the answer entry");
+        // Not an event: nothing shows that the chat has drawn every live delta the daemon sent.
         await new Promise((resolve) => setTimeout(resolve, 500));
         chat.write(CTRL_D);
 
@@ -487,7 +500,9 @@ describe("the following commands started while the daemon is starting", () => {
 
         held.kill9();
         await held.exited;
-        await new Promise((resolve) => setTimeout(resolve, 1500));
+        // A follow that kept trying prints the events of the next daemon; one that gave up prints nothing more.
+        const next = await readyDaemon(env);
+        await waitUntilFollowing(next, follow);
 
         assert.equal(await isStillRunning(follow), true, follow.stderr());
     });

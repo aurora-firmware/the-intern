@@ -301,7 +301,7 @@ export function mailOperations({ agents, accounts, secrets, accountStatus, contr
             }),
     });
 
-    const checkImap = async (account: MailAccount, credential: Credential): Promise<ServerCheck> => {
+    const checkImap = async (account: MailAccount, credential: Credential, timeoutMs: number): Promise<ServerCheck> => {
         try {
             const imap = await openImap({
                 host: account.imapHost,
@@ -309,6 +309,7 @@ export function mailOperations({ agents, accounts, secrets, accountStatus, contr
                 security: account.imapSecurity,
                 credential,
                 idleSeconds: CHECK_IDLE_SECONDS,
+                timeoutMs,
             });
             await imap.logout();
             return { ok: true };
@@ -317,13 +318,18 @@ export function mailOperations({ agents, accounts, secrets, accountStatus, contr
         }
     };
 
-    const checkSmtp = async (account: MailAccount, credential: Credential): Promise<ServerCheck | undefined> => {
+    const checkSmtp = async (
+        account: MailAccount,
+        credential: Credential,
+        timeoutMs: number,
+    ): Promise<ServerCheck | undefined> => {
         if (!hasSmtp(account)) return undefined;
         return checkSmtpLogin({
             host: account.smtpHost as string,
             port: account.smtpPort as number,
             security: account.smtpSecurity,
             credential,
+            timeoutMs,
         });
     };
 
@@ -331,9 +337,10 @@ export function mailOperations({ agents, accounts, secrets, accountStatus, contr
         name: "mail.accounts.test",
         kind: "control",
         parse: parseName,
-        run: async ({ config }, { name }) => {
+        run: async ({ config, timings }, { name }) => {
             const account = config.current(mailAccountSection).find((candidate) => candidate.name === name);
             if (account === undefined) throw missing(name);
+            const timeoutMs = timings.mailConnectionTimeoutMs;
             let credential: Credential;
             try {
                 credential = await accounts.credentialFor(authOf(account), SCOPES[account.auth] ?? []);
@@ -341,8 +348,8 @@ export function mailOperations({ agents, accounts, secrets, accountStatus, contr
                 const failed = { ok: false, message: failureMessage(error) };
                 return { imap: failed, ...(hasSmtp(account) && { smtp: failed }) };
             }
-            const smtp = await checkSmtp(account, credential);
-            return { imap: await checkImap(account, credential), ...(smtp !== undefined && { smtp }) };
+            const smtp = await checkSmtp(account, credential, timeoutMs);
+            return { imap: await checkImap(account, credential, timeoutMs), ...(smtp !== undefined && { smtp }) };
         },
     });
 

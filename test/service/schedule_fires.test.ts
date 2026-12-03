@@ -21,7 +21,7 @@ import { createSchedulesComponent } from "../../src/schedules/schedules_componen
 import { leadStartFor } from "../../src/service/job_operations.ts";
 import { ServiceError } from "../../src/service/operations.ts";
 import { roleInstructionPath } from "../../src/skills/internal_folder.ts";
-import { startDaemon } from "../support/daemon_process.ts";
+import { SHORT_READ_PERIOD_MS, startDaemon } from "../support/daemon_process.ts";
 import { createFakeModel, type FakeModelOptions, type FakeTranscript } from "../support/fake_model.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { waitForJobStatus } from "../support/job_status.ts";
@@ -385,7 +385,8 @@ describe("a scheduled job at each due time", () => {
         const jobs = await waitForJobs(rig, 1);
         assert.equal(jobs.length, 1);
         const [job] = jobs;
-        await sleep(100);
+        // Stopping the daemon waits for the fires in flight, so a second fire for the due time has ended by then.
+        await rig.restart();
         assert.equal((await jobsOf(rig)).length, 1);
         assert.ok(job);
         assert.equal(job.request.text, "Run nightly.");
@@ -686,9 +687,10 @@ describe("missed due times and job endings", { timeout: TEST_TIMEOUT_MS }, () =>
 
     it("does not catch up after the clock jumps to 02:30 (AC-007.2)", async (t) => {
         const rig = await rigWith(entryToml("nightly", "0 2 * * *"));
-        rig.clock.set(at(1, 59));
-        await sleep(20);
         const wait = t.mock.method(rig.clock, "wait");
+        rig.clock.set(at(1, 59));
+        await waitFor(async () => wait.mock.callCount() > 0, "the check at 01:59");
+        wait.mock.resetCalls();
         rig.clock.set(at(2, 30));
         await waitFor(async () => wait.mock.callCount() > 0, "the scheduler's next check");
         await rig.restart();
@@ -728,6 +730,7 @@ describe("missed due times and job endings", { timeout: TEST_TIMEOUT_MS }, () =>
         const wait = t.mock.method(rig.clock, "wait");
         rig.clock.set(at(1, 3));
         await waitFor(async () => wait.mock.callCount() > 0, "the check with the entry removed");
+        // Not an event: a fire the check started may still be in flight, and the scheduler shows no fires in flight.
         await sleep(100);
         assert.equal((await rig.ctx.jobStore.listJobs({})).jobs.length, 2);
         assert.deepEqual(await numbers(), ["S-1", "S-2"]);
@@ -750,11 +753,13 @@ describe("missed due times and job endings", { timeout: TEST_TIMEOUT_MS }, () =>
         await untilInProgress(rig, "S-1");
         await rig.invoke("jobs.update", { job: "S-1", definitionOfDone: "The work is done." });
         await rig.invoke("jobs.complete", { job: "S-1", justification: "Finished." });
+        // Not an event: nothing shows that the work a completion sets off has ended.
         await sleep(100);
         assert.equal((await rig.ctx.jobStore.listJobs({})).jobs.length, 1);
         rig.clock.set(at(1, 2));
         await waitFor(async () => (await rig.history()).items.length === 2, "the second run");
         await rig.invoke("jobs.cancel", { job: "S-2", justification: "No longer needed." });
+        // Not an event: nothing shows that the work a cancellation sets off has ended.
         await sleep(100);
         assert.equal((await rig.ctx.jobStore.listJobs({})).jobs.length, 2);
         await rig.invoke("jobs.create", { text: "A team member's job." });
@@ -868,9 +873,13 @@ const MODELS_JSON = {
     },
 };
 
-/** A rig whose pi agent folder names no default model but defines `LOCAL_MODEL`, once the daemon has noticed. */
+/**
+ * A rig whose pi agent folder names no default model but defines `LOCAL_MODEL`, once the daemon has noticed. The daemon
+ * reads the folder with a short period, as the tests change it while the daemon runs.
+ */
 async function noDefaultRig(configToml: string): Promise<ScheduleRig> {
-    const rig = await rigWith(configToml);
+    const rig = await startScheduleRig({ configToml, timings: { piAgentReadPeriodMs: SHORT_READ_PERIOD_MS } });
+    rigs.push(rig);
     await writeFile(join(rig.env.piAgentDir, "models.json"), JSON.stringify(MODELS_JSON));
     await writeFile(join(rig.env.piAgentDir, "settings.json"), "{}");
     await rig.restart();

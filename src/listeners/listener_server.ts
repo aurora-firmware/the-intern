@@ -15,7 +15,10 @@ export type ListenerServer = { server: Server; address: ListenTarget; stop(): Pr
 export const LISTENER_TIMEOUT_MS = 330_000;
 
 /** How long `stop()` lets the answers to aborted calls flush before it closes the remaining connections. */
-const FLUSH_GRACE_MS = 1_000;
+export const FLUSH_GRACE_MS = 1_000;
+
+/** `flushGraceMs` replaces `FLUSH_GRACE_MS`, so a test can tell the grace's work from the abort's. */
+export type ListenerServerOptions = { flushGraceMs?: number };
 
 function describeTarget(target: ListenTarget): string {
     return "path" in target ? target.path : `${target.host}:${target.port}`;
@@ -61,10 +64,10 @@ function addressOf(server: Server, target: ListenTarget): ListenTarget {
  * Stops accepting connections and aborts the signal, so the front answers running calls and ends its streams. The
  * connections still open after the grace are closed, whatever they are doing.
  */
-async function stopServer(server: Server, abort: AbortController): Promise<void> {
+async function stopServer(server: Server, abort: AbortController, flushGraceMs: number): Promise<void> {
     const closed = new Promise<void>((resolve) => server.close(() => resolve()));
     abort.abort();
-    const graceTimer = setTimeout(() => server.closeAllConnections(), FLUSH_GRACE_MS);
+    const graceTimer = setTimeout(() => server.closeAllConnections(), flushGraceMs);
     try {
         await closed;
     } finally {
@@ -72,7 +75,12 @@ async function stopServer(server: Server, abort: AbortController): Promise<void>
     }
 }
 
-export async function startListenerServer(front: HttpFront, target: ListenTarget): Promise<ListenerServer> {
+export async function startListenerServer(
+    front: HttpFront,
+    target: ListenTarget,
+    options: ListenerServerOptions = {},
+): Promise<ListenerServer> {
+    const flushGraceMs = options.flushGraceMs ?? FLUSH_GRACE_MS;
     const abort = new AbortController();
     const server = createServer({ requestTimeout: LISTENER_TIMEOUT_MS }, (req, res) => {
         // An answer finished after stop() leaves its connection idle; close it rather than wait for the grace.
@@ -88,7 +96,7 @@ export async function startListenerServer(front: HttpFront, target: ListenTarget
         server,
         address: addressOf(server, target),
         stop() {
-            stopping ??= stopServer(server, abort);
+            stopping ??= stopServer(server, abort, flushGraceMs);
             return stopping;
         },
     };

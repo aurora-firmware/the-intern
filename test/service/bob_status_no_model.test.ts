@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
 import type { DaemonStatus } from "../../src/service/status_operation.ts";
 import { runBob } from "../support/bob_process.ts";
-import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
+import { type DaemonProcess, SHORT_READ_PERIOD_MS, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
 
@@ -32,7 +32,11 @@ async function startWith(settings: string) {
     const env = await createHermeticEnv();
     envs.push(env);
     await writeFile(join(env.piAgentDir, "settings.json"), settings);
-    const daemon = startDaemon({ hermetic: env, turnEndRule: false });
+    const daemon = startDaemon({
+        hermetic: env,
+        turnEndRule: false,
+        timings: { piAgentReadPeriodMs: SHORT_READ_PERIOD_MS },
+    });
     daemons.push(daemon);
     await daemon.ready;
     return { env, daemon };

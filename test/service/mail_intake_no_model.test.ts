@@ -1,7 +1,8 @@
 /**
  * Intake when the triage role's seat has no model (S-009 REQ-007 as amended by CR-002, AC-007.2): the email is saved
  * and its triage job is created as usual; the lead holds the first input and one notice and waits, then runs once the
- * pi agent folder names a default model. The daemon runs on the fake model and the fake mail server.
+ * pi agent folder names a default model. The daemon runs on the fake model and the fake mail server, and reads the
+ * folder with a short period.
  */
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
@@ -9,6 +10,7 @@ import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
 import { NOTICE_KIND } from "../../src/host/model_wait.ts";
 import type { DaemonStatus } from "../../src/service/status_operation.ts";
+import { SHORT_READ_PERIOD_MS } from "../support/daemon_process.ts";
 import { type MailRig, startMailRig } from "../support/mail_rig.ts";
 import { scaled } from "../support/time_scale.ts";
 
@@ -45,7 +47,10 @@ const rawMail = (): string =>
 
 /** A rig whose pi agent folder names no default model, with the account's inbox watched. */
 async function startWithNoDefault(): Promise<MailRig> {
-    const rig = await startMailRig({ accounts: [{ name: "work", address: ADDRESS, password: PASSWORD }] });
+    const rig = await startMailRig({
+        accounts: [{ name: "work", address: ADDRESS, password: PASSWORD }],
+        timings: { piAgentReadPeriodMs: SHORT_READ_PERIOD_MS },
+    });
     rigs.push(rig);
     await writeFile(join(rig.env.piAgentDir, "settings.json"), "{}");
     await rig.restart();

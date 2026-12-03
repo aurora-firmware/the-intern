@@ -51,6 +51,35 @@ function createManualTimer() {
     return timer;
 }
 
+/**
+ * A timer the test moves (S-001 AC-027.8): `advance` moves its time and runs the tick, to its end, once for each
+ * period the move completes. It runs nothing once stopped.
+ */
+function createMovingTimer() {
+    let tick: (() => Promise<void>) | undefined;
+    let periodMs = 0;
+    let elapsedMs = 0;
+    let isStopped = false;
+    return {
+        schedule: (callback: () => Promise<void>, period: number) => {
+            tick = callback;
+            periodMs = period;
+            return () => {
+                isStopped = true;
+            };
+        },
+        advance: async (ms: number) => {
+            if (!tick) throw new Error("No timer was scheduled");
+            const targetMs = elapsedMs + ms;
+            while (!isStopped && Math.floor(targetMs / periodMs) > Math.floor(elapsedMs / periodMs)) {
+                elapsedMs = (Math.floor(elapsedMs / periodMs) + 1) * periodMs;
+                await tick();
+            }
+            elapsedMs = targetMs;
+        },
+    };
+}
+
 async function snapshotFolder(dir: string): Promise<Record<string, string>> {
     const snapshot: Record<string, string> = {};
     for (const name of (await readdir(dir)).sort()) {
@@ -199,6 +228,15 @@ describe("model runtime re-read", () => {
         assert.equal(timer.periodMs, 10_000);
     });
 
+    it("reads_the_folder_with_the_period_it_is_started_with", async () => {
+        runtime = await createModelRuntime({
+            piAgentDir: hermetic.piAgentDir,
+            readPeriodMs: 250,
+            schedule: timer.schedule,
+        });
+        assert.equal(timer.periodMs, 250);
+    });
+
     it("reports_no_default_model_while_the_settings_name_none", async () => {
         const models = await open();
         assert.equal(models.noDefaultModel(), true);
@@ -307,6 +345,92 @@ describe("model runtime re-read", () => {
         await timer.fire();
         assert.equal(models.noDefaultModel(), true);
         assert.equal(calls, 0);
+    });
+});
+
+describe("model runtime reading period (S-001 AC-027.8)", () => {
+    const PERIOD_MS = 10_000;
+    let hermetic: HermeticEnv;
+    let runtime: InternModels | undefined;
+    let timer: ReturnType<typeof createMovingTimer>;
+    let errors: Error[];
+
+    async function open(): Promise<InternModels> {
+        runtime = await createModelRuntime({
+            piAgentDir: hermetic.piAgentDir,
+            schedule: timer.schedule,
+            onReadError: (error) => errors.push(error),
+        });
+        return runtime;
+    }
+
+    const writeSettings = (settings: object | string) =>
+        writeFile(
+            join(hermetic.piAgentDir, "settings.json"),
+            typeof settings === "string" ? settings : JSON.stringify(settings),
+        );
+
+    beforeEach(async () => {
+        hermetic = await createHermeticEnv();
+        timer = createMovingTimer();
+        errors = [];
+        await writeFile(join(hermetic.piAgentDir, "models.json"), JSON.stringify(MODELS_JSON));
+        await writeSettings({});
+    });
+
+    afterEach(async () => {
+        await runtime?.close();
+        runtime = undefined;
+        await hermetic.dispose();
+    });
+
+    it("notices_nothing_while_the_timer_has_moved_by_less_than_10_seconds_and_the_default_model_at_10", async () => {
+        const models = await open();
+        let appeared = 0;
+        models.onDefaultAppeared(() => appeared++);
+        await writeSettings(SETTINGS_JSON);
+
+        await timer.advance(PERIOD_MS - 1);
+        assert.equal(models.noDefaultModel(), true, "nothing is noticed before the 10 seconds");
+        assert.equal(appeared, 0);
+
+        await timer.advance(1);
+        assert.equal(models.noDefaultModel(), false, "the default model is noticed at 10 seconds");
+        assert.deepEqual(models.defaultChoice(), { model: "fixture/thinking-model", thinkingLevel: "high" });
+        assert.equal(appeared, 1);
+    });
+
+    it("reads_a_folder_that_has_not_changed_each_period_and_changes_nothing", async () => {
+        const models = await open();
+        const before = models.current();
+        let appeared = 0;
+        models.onDefaultAppeared(() => appeared++);
+
+        await timer.advance(3 * PERIOD_MS);
+        assert.equal(models.current(), before, "an unchanged folder opens no new registry");
+        assert.equal(models.noDefaultModel(), true);
+        assert.equal(appeared, 0);
+
+        // The change made after the third reading is noticed at the fourth, not before.
+        await writeSettings(SETTINGS_JSON);
+        await timer.advance(PERIOD_MS - 1);
+        assert.equal(models.noDefaultModel(), true);
+        await timer.advance(1);
+        assert.equal(models.noDefaultModel(), false);
+        assert.equal(appeared, 1);
+    });
+
+    it("reads_the_folder_once_each_period", async () => {
+        await open();
+        // Settings that can't be read report one error at each reading and change nothing.
+        await writeSettings("{not json");
+
+        await timer.advance(PERIOD_MS - 1);
+        assert.equal(errors.length, 0);
+        await timer.advance(1);
+        assert.equal(errors.length, 1);
+        await timer.advance(2 * PERIOD_MS);
+        assert.equal(errors.length, 3);
     });
 });
 

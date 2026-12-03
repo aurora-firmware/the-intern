@@ -27,6 +27,8 @@ export type ToolConnectionDeps = {
     open?(options: ImapOptions): Promise<ImapConnection>;
     /** How long a connection may sit unused before it is closed. */
     idleMs?: number;
+    /** The mail clients' connection timeout, read as each connection opens; `MAIL_CONNECTION_TIMEOUT_MS` by default. */
+    connectionTimeoutMs?(): number;
 };
 
 export type ToolConnections = {
@@ -47,9 +49,9 @@ type Held = {
 
 /**
  * Leaves a folder open with EXAMINE, so the connection lasts its idle minutes. With a folder open the client idles,
- * and it answers its own quiet-socket timeout with a NOOP; with none open, the timeout closes the connection after
- * 30 quiet seconds. The search asks for messages received from tomorrow on, so the answer stays empty however large
- * the INBOX is.
+ * and it answers its own quiet-socket timeout with a NOOP; with none open, the timeout closes the connection once it
+ * has been quiet for the connection timeout. The search asks for messages received from tomorrow on, so the answer
+ * stays empty however large the INBOX is.
  */
 async function openInboxReadOnly(imap: ImapConnection): Promise<void> {
     const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000);
@@ -88,6 +90,7 @@ export function createToolConnections(deps: ToolConnectionDeps): ToolConnections
                 security: account.imapSecurity,
                 credential,
                 idleSeconds: account.checkIntervalSeconds,
+                ...(deps.connectionTimeoutMs && { timeoutMs: deps.connectionTimeoutMs() }),
             });
             try {
                 await openInboxReadOnly(connection);

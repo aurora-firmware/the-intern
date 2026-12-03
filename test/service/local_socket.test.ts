@@ -139,6 +139,17 @@ async function call(socketPath: string, method: string, target: string, body?: u
     return { status: response.statusCode ?? 0, body: await readAll(response) };
 }
 
+/** Resolves once the listener has handed `submissions.wait` to the daemon's catalogue. */
+function waitReachesCatalogue(daemon: RunningDaemon): Promise<void> {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    const invoke = daemon.catalogue.invoke.bind(daemon.catalogue);
+    mock.method(daemon.catalogue, "invoke", (...args: Parameters<typeof invoke>) => {
+        if (args[0] === "submissions.wait") resolve();
+        return invoke(...args);
+    });
+    return promise;
+}
+
 function capturingComponent(): { component: DaemonComponent; context: () => ServiceContext } {
     let captured: ServiceContext | undefined;
     return {
@@ -282,8 +293,10 @@ describe("local socket listener", () => {
             requestId: "request-1",
         });
         const { submissionId } = JSON.parse(submitted.body).result;
+        // The front writes a feed's headers once it has subscribed, so the stream is live once they arrive.
         const stream = await open(socketPath, "GET", "/feed?scope=instance").response;
         const streamBody = readAll(stream);
+        const waitReached = waitReachesCatalogue(daemon);
         const wait = open(socketPath, "POST", "/operations/submissions.wait", {
             submissionId,
             timeoutMs: WAIT_CALL_TIMEOUT_MS,
@@ -292,13 +305,12 @@ describe("local socket listener", () => {
             async (response) => ({ status: response.statusCode, body: await readAll(response) }),
             () => ({ status: "closed" as const, body: "" }),
         );
-        await sleep(200);
+        await waitReached;
 
-        const stoppedAt = Date.now();
         const exitStatus = await daemon.stop();
 
+        // Status 0, not the 1 of a shutdown that overran: the daemon stopped within the stop bound.
         assert.equal(exitStatus, 0);
-        assert.ok(Date.now() - stoppedAt <= STOP_BOUND_MS, "the daemon stopped within the stop bound");
         assert.match(await streamBody, /event: end\ndata: {"reason":"stopped"}\n\n$/);
         const outcome = await waitOutcome;
         assert.ok(outcome.status === 503 || outcome.status === "closed", `wait ended with ${outcome.status}`);

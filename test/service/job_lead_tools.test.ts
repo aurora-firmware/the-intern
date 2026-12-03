@@ -71,6 +71,16 @@ async function waitFor(check: () => Promise<boolean> | boolean, what: string): P
     }
 }
 
+const SETTLED_STATES: ReadonlySet<string> = new Set(["done", "unanswered"]);
+
+/** Waits until a submission is done or unanswered: a state it never leaves, and the last thing a run of it does. */
+async function untilSettled(started: { invoke(name: string, input: unknown): Promise<unknown> }, submissionId: string) {
+    await waitFor(async () => {
+        const { state } = (await started.invoke("submissions.get", { submissionId })) as { state: string };
+        return SETTLED_STATES.has(state);
+    }, `submission ${submissionId} to settle`);
+}
+
 /**
  * A daemon whose conversations follow scripts. A conversation follows the script whose key its first user message
  * contains, one step per model reply; any other conversation answers "done".
@@ -287,7 +297,8 @@ describe("complete_job as the only call of its turn", () => {
         await waitFor(() => isWorkerRunning, "the invoked agent to run");
         await waitFor(async () => (await started.status(job.id)) === "done", "the job to be Done");
         await waitFor(() => started.isIdle(job.leadConversation), "the lead's run to end");
-        await new Promise((resolve) => setTimeout(resolve, 300));
+        // A late question the lead wrongly took would settle only after a run of its own, with a model request.
+        await untilSettled(started, (followUp as { submissionId: string }).submissionId);
 
         const lines = await linesOf(started, job.leadConversation);
         assert.ok(lines.includes("tool complete_job returned"), lines.join("\n"));
@@ -402,15 +413,15 @@ describe("a step after the lead's closed mark landed that fails", () => {
             const job = await started.createJob("failing hook");
             await waitFor(async () => (await started.status(job.id)) === "done", "the job to be Done");
             await waitFor(() => started.isIdle(job.leadConversation), "the lead's run to end");
-            await new Promise((resolve) => setTimeout(resolve, 300));
+            // The lead takes no input after its run, so a further model request could only have come within it.
+            await waitFor(
+                () => started.logLines.some((line) => line.includes(`hook failed at ${point}`)),
+                "the failure to be logged",
+            );
 
             const lines = await linesOf(started, job.leadConversation);
             assert.ok(lines.includes("tool complete_job returned"), lines.join("\n"));
             assert.equal(started.replies["failing hook"], 2, "no model request follows the complete call");
-            assert.ok(
-                started.logLines.some((line) => line.includes(`hook failed at ${point}`)),
-                "the failure is logged",
-            );
         });
     }
 });
@@ -444,19 +455,19 @@ describe("a step that fails after the lead's closed mark landed, with an invoked
         await waitFor(() => isWorkerRunning, "the invoked agent to run");
         await waitFor(async () => (await started.status(job.id)) === "done", "the job to be Done");
         await waitFor(() => started.isIdle(job.leadConversation), "the lead's run to end");
-        await new Promise((resolve) => setTimeout(resolve, 300));
-
         const invoked = (await started.ctx.host.listConversations())
             .map(({ id }) => id)
             .find((id) => id !== job.leadConversation) as string;
+        // The invoked agent's model call is held until the test ends, so only an abort ends its run.
+        await waitFor(() => started.isIdle(invoked), "the invoked agent to be aborted");
+        await waitFor(
+            () => started.logLines.some((line) => line.includes("the step after the marks failed")),
+            "the failure to be logged",
+        );
+
         const lines = await linesOf(started, job.leadConversation);
         assert.ok(lines.includes("tool complete_job returned"), lines.join("\n"));
         assert.equal(started.replies["lead with worker"], 3, "no model request follows the complete call");
-        assert.ok(
-            started.logLines.some((line) => line.includes("the step after the marks failed")),
-            "the failure is logged",
-        );
-        assert.equal(await started.isIdle(invoked), true, "the invoked agent is aborted");
         gate.release();
     });
 });
@@ -504,17 +515,20 @@ describe("a closed-mark commit that fails after the complete write", () => {
         await waitFor(() => isWorkerRunning, "the invoked agent to run");
         await waitFor(async () => (await started.status(job.id)) === "done", "the job to be Done");
         await waitFor(() => started.isIdle(lead), "the lead's run to end");
-        await new Promise((resolve) => setTimeout(resolve, 300));
+        // A late question the lead wrongly took would settle only after a run of its own, with a model request.
+        await untilSettled(started, (followUp as { submissionId: string }).submissionId);
 
         const conversationIds = (await started.ctx.host.listConversations()).map(({ id }) => id);
         const invoked = conversationIds.find((id) => id !== lead) as string;
+        // The invoked agent's model call is held until the test ends, so only an abort ends its run.
+        await waitFor(() => started.isIdle(invoked), "the invoked agent to be aborted");
+        await waitFor(
+            () => started.logLines.some((line) => line.includes("the closed-mark commit failed")),
+            "the failure to be logged",
+        );
         const lines = await linesOf(started, lead);
         assert.equal(lines.at(-1), "tool complete_job failed", lines.join("\n"));
         assert.equal(started.replies["lead with worker"], 3, "no model request follows the complete call");
-        assert.ok(
-            started.logLines.some((line) => line.includes("the closed-mark commit failed")),
-            "the failure is logged",
-        );
         const submissionIds = [
             (followUp as { submissionId: string }).submissionId,
             await submissionIdFor(started.ctx.host, lead, `lead:${job.id}`),
@@ -525,7 +539,6 @@ describe("a closed-mark commit that fails after the complete write", () => {
                 reason: "aborted",
             });
         }
-        assert.equal(await started.isIdle(invoked), true, "the invoked agent is aborted");
         for (const id of [lead, invoked]) {
             assert.notEqual(await statusOf(started, job.id, id), "closed");
             await assert.rejects(

@@ -1,7 +1,7 @@
 ---
 id: S-005
 title: Command line
-version: '0.13'
+version: '0.14'
 status: approved  # draft | review | approved | superseded
 created: '2026-11-03'
 author: planner
@@ -462,7 +462,7 @@ pi, and it SHALL print neither once the status stops reporting it.
 
 - **Given:** a ready test daemon whose isolated pi agent folder names no default model
 - **When:** a team member runs `bob status` and `bob status --json`, then the folder comes to name the fake model as
-  the default and, 30 seconds after the change, they run `bob status` again
+  the default and, after the daemon's next reading of the folder (S-001 REQ-027), they run `bob status` again
 - **Then:** the first text says that there is no default model and how to sign in to pi, and exits 0; the JSON equals
   the `daemon.status` answer; the last text, with no restart of the daemon, holds no such notice
 
@@ -935,3 +935,4 @@ whose seat's model is `null` (Interfaces, the `bob chat` row).
 | 2026-11-26 | v0.12. Interfaces command table, the installation commands' row: `daemon.status` is also read by the ready wait of `bob service install`, `bob upgrade` and `bob rollback`, for the phase and the version. | S-010 v0.4, from the spec-truth reconciliation of 2026-11-26 (finding F2); the built work was right. | none |
 | 2026-12-01 | v0.13. A job's answer and the front desk notices (CR-004). REQ-004 changed: `bob jobs show` prints a job's answer and each attached file's original path and size; `bob jobs complete --answer` passes `jobs.complete`'s `answer`, replacing `--mail-text` with no alias. AC-004.2 changed (`--answer`); new AC-004.3. REQ-006 and AC-006.1 changed: `bob jobs follow` prints the answer when the job is Done. REQ-009 changed: `bob chat` shows a notice when a job the front desk created is Done, with how it ended and its answer and files, or Blocked, with its Blocked reason, for every block; it rebuilds them at start in their place by time; a job created directly and a schedule run get none; nothing reaches the front desk's transcript. New AC-009.5 and AC-009.6. REQ-010 changed: without a terminal the notices go to standard error, none rebuilt; new AC-010.5. REQ-015 changed: after a reconnect `bob chat` shows the notices it missed, once; new AC-015.4. Definitions (Front desk notice), journeys 1 to 3, Interfaces (the rows of `bob jobs show`, `bob jobs complete`, `bob jobs follow` and `bob chat`), Workflow, Assumptions (S-004 v0.21), Success Criterion 6 and Implementation Order (phase 7) follow. No identifier retired. | CR-004, approved by the product owner on 2026-12-01 (no alias for `--mail-text`, the same day), with the Architect's consistency review (corrections C1, C3, C4, C8, C17). | CR-004's tasks |
 | 2026-12-01 | v0.13, same version, revised on the planning branch with CR-004's Feature Architecture (ADR-016). Interfaces, the `bob chat` row: the front desk notices are read with `jobs.list` with `frontDesk` `true` and `jobs.get`. Definitions: new Job's answer; journeys 1 and 3, Workflow, REQ-004, AC-004.2, AC-004.3 (retitled), REQ-006, AC-006.1, REQ-009, AC-009.5, AC-009.6, AC-015.4 and Success Criterion 6 write "the job's answer" for CR-004's answer, apart from the front desk's answers and answering a Blocked job. No behaviour change; no identifier added, changed or retired. | CR-004 Feature Architecture, ADR-016 decision 6, Spec findings 5 and 6, 2026-12-01. | CR-004's tasks |
+| 2026-12-03 | v0.14. AC-008.2: the last `bob status` runs after the daemon's next reading of the pi agent folder (S-001 REQ-027), in place of "30 seconds after the change". No behaviour changes. | Product owner, 2026-12-03, after the test review of 2026-12-02: a requirement that names a duration says whether it is a period the product keeps, an order of events or a speed budget, so that no test measures or waits out wall-clock time. | The test rewrite on `chore/testable-timing-requirements` |

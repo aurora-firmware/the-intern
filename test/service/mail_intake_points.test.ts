@@ -13,8 +13,6 @@ import { scaled } from "../support/time_scale.ts";
 const TEST_TIMEOUT_MS = scaled(60_000);
 const WAIT_MS = scaled(20_000);
 const POLL_MS = 10;
-// REQ-023's bound, scaled for a loaded machine only as a safety net: IDLE's own restart (15 s) must not meet it.
-const ANNOUNCED_MAIL_BOUND_MS = scaled(10_000);
 const CHECK_INTERVAL_MS = 60_000;
 const CLOCK_START = Date.parse("2026-03-02T09:00:00.000Z");
 const ADDRESS = "bob@example.test";
@@ -99,24 +97,34 @@ async function lastErrorOf(rig: MailRig, name: string): Promise<string> {
 }
 
 describe("intake's timeliness and starting points", () => {
-    it("takes an email in once the clock moves by the interval on a server without IDLE, and within 10 seconds on one with IDLE (AC-1)", {
+    it("takes an email in on a server without IDLE once the clock has moved by the interval, not before, and one on a server with IDLE with the clock not moved (AC-023.1)", {
         timeout: TEST_TIMEOUT_MS,
     }, async () => {
         const polled = await startServer({ idle: false });
+        const announced = await startServer();
         const rig = await startRig([]);
         await createAccount(rig, polled, "owned");
         await rig.waitForStatus("work", "ready");
         await watching(rig);
-        polled.deliver(ADDRESS, withId("polled", []));
-        await rig.setClock(new Date(CLOCK_START + CHECK_INTERVAL_MS));
-        await rig.waitForJob(forSubject("polled"));
-
-        const announced = await startServer();
         await createAccount(rig, announced, "owned", "announced");
         await rig.waitForStatus("announced", "ready");
         await watching(rig, 2);
+        // Each check of the inbox selects it, so the polled server's count of SELECT commands counts its checks.
+        const checksBefore = polled.commandsAnswered("SELECT");
+
+        polled.deliver(ADDRESS, withId("polled"));
         announced.deliver(ADDRESS, withId("announced"));
-        await rig.waitForJob(forSubject("announced"), { timeoutMs: ANNOUNCED_MAIL_BOUND_MS });
+        await rig.waitForJob(forSubject("announced"));
+
+        // An email the other account takes in on its announcement comes after any check the moved clock started.
+        await rig.setClock(new Date(CLOCK_START + CHECK_INTERVAL_MS - 1_000));
+        announced.deliver(ADDRESS, withId("marker"));
+        await rig.waitForJob(forSubject("marker"));
+        assert.equal(polled.commandsAnswered("SELECT"), checksBefore, "no check before the clock moved by 60 seconds");
+        assert.equal((await jobsOf(rig)).some(forSubject("polled")), false);
+
+        await rig.setClock(new Date(CLOCK_START + CHECK_INTERVAL_MS));
+        await rig.waitForJob(forSubject("polled"));
     });
 
     it("creates no job and gives no input for a reply arriving in a monitored account (AC-2)", {

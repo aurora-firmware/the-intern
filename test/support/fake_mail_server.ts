@@ -40,6 +40,8 @@ export type FakeMailServer = {
     resume(): void;
     /** The number of IMAP and SMTP connections the server holds open. */
     openConnections(): number;
+    /** How many IMAP commands of this name, such as `NOOP`, the server has answered so far. */
+    commandsAnswered(name: string): number;
     setSlow(ms: number): void;
     refuseRecipient(address: string, answer: string): void;
     dropAfterData(on: boolean): void;
@@ -99,6 +101,11 @@ export async function startFakeMailServer(options: FakeMailOptions = {}): Promis
         },
     });
     const imapPort = await imap.start(0, LOOPBACK);
+    const answered = new Map<string, number>();
+    imap.on("command", (event: { command: string }) => {
+        const name = event.command.toUpperCase();
+        answered.set(name, (answered.get(name) ?? 0) + 1);
+    });
 
     const smtp = new SMTPServer({
         logger: false,
@@ -230,6 +237,7 @@ export async function startFakeMailServer(options: FakeMailOptions = {}): Promis
             held.clear();
         },
         openConnections: () => accepted.size,
+        commandsAnswered: (name) => answered.get(name.toUpperCase()) ?? 0,
         setSlow(ms) {
             slowMs = ms;
             for (const rule of slowRules) rule.remove();

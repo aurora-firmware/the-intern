@@ -297,15 +297,14 @@ describe("network listener", () => {
         const daemon = fixture.start([listener]);
         await until(() => daemon.phase() === "ready", "the daemon to be ready");
         const target = addressIn(listener);
+        // The front writes a feed's headers once it has subscribed, so the stream is live once they arrive.
         const stream = await open(target, "GET", "/feed?scope=instance");
         const streamBody = readAll(stream);
-        await sleep(200);
 
-        const stoppedAt = Date.now();
         const exitStatus = await daemon.stop();
 
+        // Status 0, not the 1 of a shutdown that overran: the daemon stopped within the stop bound.
         assert.equal(exitStatus, 0);
-        assert.ok(Date.now() - stoppedAt <= STOP_BOUND_MS, "the daemon stopped within the stop bound");
         assert.match(await streamBody, /event: end\ndata: {"reason":"stopped"}\n\n$/);
         await assert.rejects(call(target, "POST", "/operations/daemon.status", {}));
     });

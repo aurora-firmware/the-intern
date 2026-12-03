@@ -8,6 +8,7 @@ import { createProvider } from "@earendil-works/pi-ai/models";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
 import { type DaemonComponent, type RunningDaemon, runDaemon, type ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
+import { hasQueuedInput } from "../../src/host/conversation_control.ts";
 import { createSeatedConversation, readConversationMeta, SEAT_RECORD_KIND } from "../../src/host/seating.ts";
 import { createJobsComponent, type WritePoint } from "../../src/jobs/jobs_component.ts";
 import { LEAD_DUTY } from "../../src/prompt/role_prompt.ts";
@@ -23,7 +24,6 @@ import { scaled } from "../support/time_scale.ts";
 
 const WAIT_MS = scaled(20_000);
 const POLL_MS = 10;
-const SETTLE_MS = 400;
 const quietLogger = createLogger({ stream: { write: () => true } });
 const caller: Caller = { actor: { kind: "team_member", wayIn: "cli" } };
 const cliCaller: Caller = { actor: { kind: "team_member", wayIn: "command line" } };
@@ -199,8 +199,20 @@ async function waitForInputs(started: Started, conversationId: string, count: nu
 }
 
 // Returns the answer count once it reaches `count` or the wait ends.
-async function waitForAnswers(started: Started, conversationId: string, count: number, waitMs = WAIT_MS) {
-    const deadline = Date.now() + waitMs;
+async function waitForIdleAndEmpty(started: Started, conversationId: string): Promise<void> {
+    const { host } = started.ctx;
+    const deadline = Date.now() + WAIT_MS;
+    while (
+        (await host.conversationInfo(conversationId))?.busy !== false ||
+        (await hasQueuedInput(host, conversationId))
+    ) {
+        assert.ok(Date.now() < deadline, "timed out waiting for the conversation to be idle with nothing queued");
+        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+    }
+}
+
+async function waitForAnswers(started: Started, conversationId: string, count: number) {
+    const deadline = Date.now() + WAIT_MS;
     for (;;) {
         const answers = await started.answerCount(conversationId);
         if (answers >= count || Date.now() > deadline) return answers;
@@ -292,8 +304,10 @@ describe("startLeadConversation", () => {
         await waitForAnswers(started, first.conversationId, 1);
 
         const repeat = await started.startLead({ jobId: "job-3", firstInput: "only once" });
-        // A second submission would start another turn; give it time to show before counting.
-        const duplicateAnswers = await waitForAnswers(started, first.conversationId, 2, SETTLE_MS);
+        // A second submission would be queued or start another turn, so an idle conversation with an empty inbox has
+        // answered every submission it got.
+        await waitForIdleAndEmpty(started, first.conversationId);
+        const duplicateAnswers = await started.answerCount(first.conversationId);
 
         assert.deepEqual(repeat, { conversationId: first.conversationId, created: false });
         assert.equal(await started.conversationCount(), before);

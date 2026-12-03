@@ -726,6 +726,7 @@ async function main(): Promise<void> {
         ],
         accountStatus: mail.accountStatus,
         ...(switches.workerThreads !== undefined && { workerThreadCount: switches.workerThreads }),
+        ...(switches.timings && { timings: switches.timings }),
         ...(fake && { prepareModels: (runtime: InternModels) => modelsWithFake(runtime, fake) }),
         openStorage: async (database) => {
             const storage = failingOnDemand(await SqliteStorage.open(database), storageSwitch);

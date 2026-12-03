@@ -41,8 +41,11 @@ async function until(describeWait: string, check: () => Promise<boolean>): Promi
 const statusOf = async (daemon: DaemonProcess, conversationId: string) =>
     ((await daemon.invoke("conversations.get", { conversationId })) as { status: string }).status;
 
-const threadsInUse = async (daemon: DaemonProcess) =>
-    ((await daemon.invoke("daemon.status", {})) as { workerThreads: { inUse: number } }).workerThreads.inUse;
+const workerThreadsOf = async (daemon: DaemonProcess) =>
+    ((await daemon.invoke("daemon.status", {})) as { workerThreads: { inUse: number; waiting: unknown[] } })
+        .workerThreads;
+
+const threadsInUse = async (daemon: DaemonProcess) => (await workerThreadsOf(daemon)).inUse;
 
 const jobOf = async (daemon: DaemonProcess, job: Job) =>
     (await daemon.invoke("jobs.get", { job: job.id })) as {
@@ -89,7 +92,13 @@ describe("the lead of a To do job after a team member's abort", () => {
         const rig = await startWaitingLead();
 
         const historyBefore = await abortWaitingLead(rig);
-        await new Promise((resolve) => setTimeout(resolve, 1000));
+        // A lead still waiting would take the thread when the first lead's run ends. Let that run end and wait until no
+        // thread is in use or waited for, which comes after the second lead's run if it had one.
+        rig.daemon.releaseRuns();
+        await until("every worker thread to be free with none waited for", async () => {
+            const threads = await workerThreadsOf(rig.daemon);
+            return threads.inUse === 0 && threads.waiting.length === 0;
+        });
 
         assert.equal((await jobOf(rig.daemon, rig.job)).status, "to_do");
         assert.equal(await statusOf(rig.daemon, rig.lead), "idle");

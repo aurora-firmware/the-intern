@@ -16,6 +16,8 @@ const ACCOUNT = { address: ADDRESS, login: "ada", password: "ada-password-s3cret
 const TOKEN = "ya29.token-s3cret";
 const MESSAGE = "From: Grace <grace@example.test>\r\nTo: Ada <ada@example.test>\r\nSubject: Hello\r\n\r\nHi Ada.\r\n";
 const WAIT_MS = scaled(10_000);
+// A server that holds the greeting never answers, so a short connection timeout races with nothing.
+const SHORT_CONNECTION_TIMEOUT_MS = 1_000;
 const PASSWORD_CREDENTIAL = { user: ACCOUNT.login, password: ACCOUNT.password };
 const TOKEN_CREDENTIAL = { user: ACCOUNT.login, accessToken: TOKEN };
 
@@ -133,14 +135,15 @@ describe("imap client", () => {
             assert.equal(failure.kind, "unreachable");
         });
 
-        // The 30 second limit is the product's own and imapflow enforces it on the socket, so no clock can be
-        // moved: the test waits it out.
-        it("fails with kind unreachable when the server does not answer within 30 seconds", async () => {
+        // imapflow enforces the timeout on the socket, so no clock can be moved: the client is opened with a short one.
+        it("fails with kind unreachable when the server does not answer within the connection timeout", async () => {
             const server = await start();
             server.pause();
             cleanups.push(() => server.resume());
 
-            const failure = await failureOf(openImap(optionsFor(server, "none")));
+            const failure = await failureOf(
+                openImap(optionsFor(server, "none", { timeoutMs: SHORT_CONNECTION_TIMEOUT_MS })),
+            );
 
             assert.equal(failure.kind, "unreachable");
         });
