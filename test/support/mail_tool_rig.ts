@@ -36,7 +36,7 @@ export type ToolApi = { conversationId?: string; callId?: string; env?: { cwd?: 
 
 export async function startMailServer(address: string): Promise<FakeMailServer> {
     // Each IMAP command would otherwise wait about 40 ms for a delayed ACK, and a tool call sends several.
-    const server = await startFakeMailServer({ noDelay: true });
+    const server = await startFakeMailServer();
     server.addAccount({ address, login: address, password: MAIL_PASSWORD });
     return server;
 }
