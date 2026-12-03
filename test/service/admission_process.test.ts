@@ -20,10 +20,14 @@ async function hermetic(): Promise<HermeticEnv> {
     return env;
 }
 
-function start(env: HermeticEnv, workerThreads?: number): DaemonProcess {
+/**
+ * `slow` holds every answer for `SLOW_DELAY_MS`, so the settled times of runs that follow one another differ. `gated`
+ * holds every answer until the test calls `releaseRuns()`, in each child started anew.
+ */
+function start(env: HermeticEnv, workerThreads?: number, script: "slow" | "gated" = "slow"): DaemonProcess {
     const daemon = startDaemon({
         hermetic: env,
-        script: "slow",
+        script,
         delayMs: SLOW_DELAY_MS,
         ...(workerThreads !== undefined && { workerThreads }),
     });
@@ -103,7 +107,7 @@ describe("one worker thread", () => {
 describe("kill -9 with one run active and two waiting", () => {
     it("finishes the active run, then the waiting ones in stored order", { timeout: TEST_TIMEOUT_MS }, async () => {
         const env = await hermetic();
-        const first = start(env, 1);
+        const first = start(env, 1, "gated");
         await first.ready;
         const runs = await submitInOrder(first, ["a", "b", "c"]);
         const before = await untilStatus(first, (s) => s.workerThreads.waiting.length === 2, "two waiting runs");
@@ -127,20 +131,21 @@ describe("kill -9 with one run active and two waiting", () => {
 describe("a lower worker-thread count after a stop", () => {
     it("keeps the extra run waiting at the head of the queue", { timeout: TEST_TIMEOUT_MS }, async () => {
         const env = await hermetic();
-        const first = start(env, 2);
+        const first = start(env, 2, "gated");
         await first.ready;
         const runs = await submitInOrder(first, ["a", "b"]);
         await untilStatus(first, (s) => s.workerThreads.inUse === 2, "two active runs");
         first.signal("SIGTERM");
         await first.exited;
 
-        const second = start(env, 1);
+        const second = start(env, 1, "gated");
         await second.ready;
         const resumed = await untilStatus(second, (s) => s.workerThreads.waiting.length === 1, "one waiting run");
 
         assert.equal(resumed.workerThreads.count, 1);
         assert.equal(resumed.workerThreads.inUse, 1);
         assert.equal(resumed.workerThreads.waiting[0].position, 1);
+        second.releaseRuns();
         await Promise.all(runs.map((run) => settledAt(second, run.submissionId)));
     });
 });
@@ -149,7 +154,7 @@ describe("runs waiting for a worker thread", () => {
     it("are reported with their positions by daemon.status and conversations.get", {
         timeout: TEST_TIMEOUT_MS,
     }, async () => {
-        const daemon = start(await hermetic(), 1);
+        const daemon = start(await hermetic(), 1, "gated");
         await daemon.ready;
         const runs = await submitInOrder(daemon, ["a", "b", "c"]);
 

@@ -15,7 +15,6 @@ const WAIT_BOUND_MS = scaled(30_000);
 const TEST_TIMEOUT_MS = scaled(90_000);
 const SETTLE_TIMEOUT_MS = scaled(30_000);
 const LIMIT = 200;
-const SLOW_DELAY_MS = 3_000;
 const LEAD_MESSAGE = "from-desk";
 const DESK_INPUT = "what is the status";
 
@@ -37,7 +36,8 @@ function start(
         killOnSteer?: boolean;
     } = {},
 ): DaemonProcess {
-    const daemon = startDaemon({ hermetic: env, script, delayMs: SLOW_DELAY_MS, turnEndRule: false, ...options });
+    // `desk-steer`'s answer after its tool result waits for `releaseRuns()`, so a run lasts until the test lets it end.
+    const daemon = startDaemon({ hermetic: env, script, holdSlowAnswers: true, turnEndRule: false, ...options });
     return daemon;
 }
 
@@ -163,6 +163,13 @@ describe("kill -9 during the front desk's send_to_conversation call", () => {
 
         const second = start(env, "desk-steer");
         await second.ready;
+        // The desk's answer after its tool result waits until the lead has answered the steer it placed.
+        await until(
+            "the lead to answer the desk's message",
+            async () => (await countOf(second, leadId, ofKind("pi.assistant", `echo: ${LEAD_MESSAGE}`))) > 0,
+            { timeoutMs: WAIT_BOUND_MS },
+        );
+        second.releaseRuns();
 
         assert.deepEqual(await second.invoke("submissions.wait", { submissionId, timeoutMs: SETTLE_TIMEOUT_MS }), {
             state: "done",

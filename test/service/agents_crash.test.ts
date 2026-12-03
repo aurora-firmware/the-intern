@@ -11,7 +11,6 @@ const POLL_INTERVAL_MS = 50;
 const WAIT_BOUND_MS = scaled(30_000);
 const TEST_TIMEOUT_MS = scaled(90_000);
 const ENTRIES_LIMIT = 200;
-const SLOW_DELAY_MS = 4_000;
 const SEAT_RECORD_KIND = "intern.seat";
 const FAKE_PROVIDER = "faux";
 const FAKE_MODEL = "faux-1";
@@ -45,8 +44,9 @@ async function hermetic(): Promise<HermeticEnv> {
     return env;
 }
 
+/** Starts a daemon whose slow answers wait for `releaseRuns()`, so a kill lands before them. */
 function start(env: HermeticEnv, script: FakeScript): DaemonProcess {
-    const daemon = startDaemon({ hermetic: env, script, delayMs: SLOW_DELAY_MS, turnEndRule: false });
+    const daemon = startDaemon({ hermetic: env, script, holdSlowAnswers: true, turnEndRule: false });
     return daemon;
 }
 
@@ -197,6 +197,7 @@ describe("kill -9 during a Clean handoff", () => {
         const seatRole = (await listingOf(second, leadId)).seat?.role;
         assert.deepEqual([seatRole, records.length], ["gp", 2], "the handoff is applied with its record");
         assert.equal(records[1]?.previous?.role, "bob");
+        second.releaseRuns();
         await untilAnswered(second, leadId, "CLEAN-NOTE");
         await untilIdle(second, [leadId]);
         const entries = await entriesOf(second, leadId);
@@ -238,6 +239,7 @@ describe("kill -9 during an agent invocation", () => {
             tree.invoked.map((node) => node.id).toSorted(),
             invoked.map((conversation) => conversation.id).toSorted(),
         );
+        second.releaseRuns();
         for (const conversation of invoked) {
             await until(
                 `the answer of invoked conversation ${conversation.id}`,
