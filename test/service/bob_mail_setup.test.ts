@@ -18,6 +18,8 @@ const TEST_TIMEOUT_MS = scaled(60_000);
 const ADDRESS = "intern@example.test";
 const PASSWORD = "s3cret-pw";
 const CLOCK_START = Date.parse("2026-03-02T09:00:00.000Z");
+// Shorter than the fake provider's token life, so a step never expires the token the test just accepted.
+const SIGN_IN_STEP_MS = 30 * 60 * 1000;
 const CLOCK_STEP_MS = 2 * 60 * 60 * 1000;
 const DEVICE_POLL_STEP_MS = 10_000;
 const POLL_MS = 20;
@@ -342,7 +344,7 @@ async function driveSignInToReady(rig: MailRig, child: BobChild, clockStart: num
             if (token !== undefined) {
                 // The login check retries after a pause on the mail clock, so the clock moves once the token is known.
                 rig.server.acceptToken(ADDRESS, token);
-                clock += CLOCK_STEP_MS;
+                clock += SIGN_IN_STEP_MS;
                 await rig.setClock(new Date(clock));
             }
             return false;
