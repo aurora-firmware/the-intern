@@ -27,6 +27,7 @@ import { scaled } from "../support/time_scale.ts";
 
 const WAIT_MS = scaled(20_000);
 const POLL_MS = 10;
+// Only for the one wait that no event can replace; see its comment.
 const SETTLE_MS = 300;
 const HELD_TEXT = "the answer that reached the parked lead";
 const REASON = "which build is failing?";
@@ -268,6 +269,32 @@ const crashAt =
         if (point === target) throw new Error(`crash at ${point}`);
     };
 
+/**
+ * A component whose repair, the last of the daemon's, records whether the host has resumed and how many model requests
+ * were sent. No run starts before the host resumes, so a host not yet resumed shows that no run can send a request
+ * during the repair, whatever the time a run would take to send one.
+ */
+function repairObserver(rig: { modelInputs: unknown[] }) {
+    let isResumed = false;
+    const atEndOfRepair = { isResumed: true, requests: -1 };
+    const observer: DaemonComponent = {
+        name: "observer",
+        start: async () => undefined,
+        checkModels: async (ctx) => {
+            const resume = ctx.host.resume.bind(ctx.host);
+            ctx.host.resume = () => {
+                isResumed = true;
+                resume();
+            };
+        },
+        repair: async () => {
+            atEndOfRepair.isResumed = isResumed;
+            atEndOfRepair.requests = rig.modelInputs.length;
+        },
+    };
+    return { observer, atEndOfRepair };
+}
+
 describe("rule 1: a job with no lead conversation", () => {
     it("starts the lead once, writes one repair entry and changes nothing at a second start", async () => {
         const rig = await createRig();
@@ -440,19 +467,15 @@ describe("rule 1: the cancel after a refused start of a lead that exists", () =>
         });
         await first.stop();
         const requestsBeforeRestart = rig.modelInputs.length;
-        let requestsAtEndOfRepair = -1;
-        const observer: DaemonComponent = {
-            name: "observer",
-            start: async () => undefined,
-            repair: async () => {
-                await new Promise((resolve) => setTimeout(resolve, SETTLE_MS));
-                requestsAtEndOfRepair = rig.modelInputs.length;
-            },
-        };
+        const { observer, atEndOfRepair } = repairObserver(rig);
 
         const second = await rig.boot({ components: [observer] });
 
-        assert.equal(requestsAtEndOfRepair, requestsBeforeRestart, "no run sends a request while the repair runs");
+        assert.deepEqual(
+            atEndOfRepair,
+            { isResumed: false, requests: requestsBeforeRestart },
+            "no run sends a request while the repair runs",
+        );
         const stored = await second.ctx.jobStore.getJob(job.id);
         assert.equal(stored.status, "done");
         assert.equal(stored.resolution?.kind, "cancelled");
@@ -489,19 +512,15 @@ describe("rule 1: the first input of a lead that exists", () => {
         });
         await first.stop();
         const requestsBeforeRestart = rig.modelInputs.length;
-        let requestsAtEndOfRepair = -1;
-        const observer: DaemonComponent = {
-            name: "observer",
-            start: async () => undefined,
-            repair: async () => {
-                await new Promise((resolve) => setTimeout(resolve, SETTLE_MS));
-                requestsAtEndOfRepair = rig.modelInputs.length;
-            },
-        };
+        const { observer, atEndOfRepair } = repairObserver(rig);
 
         const second = await rig.boot({ components: [observer] });
 
-        assert.equal(requestsAtEndOfRepair, requestsBeforeRestart, "no run sends a request while the repair runs");
+        assert.deepEqual(
+            atEndOfRepair,
+            { isResumed: false, requests: requestsBeforeRestart },
+            "no run sends a request while the repair runs",
+        );
         assert.equal(await hasSubmissionWithRequestId(second.ctx.host, leadId, `lead:${job.id}`), true);
         await waitFor(async () => (await second.ctx.jobStore.getJob(job.id)).status === "in_progress", "In progress");
         const leadInputs = rig.modelInputs.filter((inputs) => /^W-2\n\ndo it\n/.test(inputs[0] ?? ""));
@@ -838,19 +857,15 @@ describe("rule 3: a held message of a parked lead", () => {
         await waitFor(() => rig.modelInputs.length === 2, "the other job's run to be in its model call");
         await first.stop();
         const requestsBeforeRestart = rig.modelInputs.length;
-        let requestsAtEndOfRepair = -1;
-        const observer: DaemonComponent = {
-            name: "observer",
-            start: async () => undefined,
-            repair: async () => {
-                await new Promise((resolve) => setTimeout(resolve, SETTLE_MS));
-                requestsAtEndOfRepair = rig.modelInputs.length;
-            },
-        };
+        const { observer, atEndOfRepair } = repairObserver(rig);
 
         const second = await rig.boot({ components: [observer] });
 
-        assert.equal(requestsAtEndOfRepair, requestsBeforeRestart, "no run sends a request while the repair runs");
+        assert.deepEqual(
+            atEndOfRepair,
+            { isResumed: false, requests: requestsBeforeRestart },
+            "no run sends a request while the repair runs",
+        );
         assert.equal((await second.ctx.jobStore.getJob(job.id)).status, "in_progress");
         const meta = await readConversationMeta(second.ctx.host, job.leadConversation);
         assert.equal(meta?.parked, null);
@@ -1398,19 +1413,15 @@ describe("the turn-end check at startup", () => {
         await waitFor(() => rig.modelInputs.length === 2, "the other job's run to be in its model call");
         await first.stop();
         const requestsBeforeRestart = rig.modelInputs.length;
-        let requestsAtEndOfRepair = -1;
-        const observer: DaemonComponent = {
-            name: "observer",
-            start: async () => undefined,
-            repair: async () => {
-                await new Promise((resolve) => setTimeout(resolve, SETTLE_MS));
-                requestsAtEndOfRepair = rig.modelInputs.length;
-            },
-        };
+        const { observer, atEndOfRepair } = repairObserver(rig);
 
         const second = await rig.boot({ turnEndRule: true, components: [observer] });
 
-        assert.equal(requestsAtEndOfRepair, requestsBeforeRestart, "no run sends a request while the repair runs");
+        assert.deepEqual(
+            atEndOfRepair,
+            { isResumed: false, requests: requestsBeforeRestart },
+            "no run sends a request while the repair runs",
+        );
         assert.equal(await isReminderSubmitted(second, job), true);
         await waitFor(() => rig.modelInputs.some((users) => users.includes(REMINDER_TEXT)), "the reminder to arrive");
         assert.equal(rig.modelInputs.filter((users) => users.includes(REMINDER_TEXT)).length, 1);
@@ -1633,6 +1644,7 @@ describe("rule 4: the wait after the host resumes", () => {
         const second = await rig.boot({ components: [taskComponent], isReadyAwaited: false });
 
         await waitFor(() => heldAborts.entered, "the abort of the marked task to begin");
+        // Not an event: the startup shows no step between the start of the abort and the opening of the listeners.
         await new Promise((resolve) => setTimeout(resolve, SETTLE_MS));
         assert.equal(second.daemon.phase(), "starting", "listeners do not open while the abort is running");
         heldAborts.release.resolve();

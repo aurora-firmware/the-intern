@@ -8,7 +8,6 @@ import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
-import { setTimeout as sleep } from "node:timers/promises";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import type { HermeticEnv } from "../support/hermetic_env.ts";
 import {
@@ -30,7 +29,6 @@ import {
 const ENTRY = "nightly";
 const REQUEST_TEXT = "Run nightly.";
 const MARKER_REQUEST_TEXT = "Run marker.";
-const SETTLE_MS = 200;
 const at = (hour: number, minute = 0, second = 0): string => new Date(2026, 10, 8, hour, minute, second).toISOString();
 
 type RunItem = { kind: "run"; job: JobView } | { kind: "skip"; skip: { dueTime: string; reason: string } };
@@ -83,6 +81,18 @@ const repairRulesOf = async (daemon: DaemonProcess, job: string): Promise<number
         .filter((entry: HistoryEntry) => entry.field === "repair")
         .map((entry) => (entry.new as { rule: number }).rule);
 
+/**
+ * Stops the daemon, whose stop waits for the schedule fires in flight, and starts the next one on the same instance
+ * within the minute after 02:00, whose window reaches no due time. A fire still in flight has ended by then.
+ */
+async function afterTheFiresInFlight(env: HermeticEnv, daemon: DaemonProcess): Promise<DaemonProcess> {
+    daemon.signal("SIGTERM");
+    assert.equal((await daemon.exited).code, 0);
+    const next = start(env, at(2, 0, 30));
+    await next.ready;
+    return next;
+}
+
 /** Starts a daemon whose clock is at 01:59, moves it to 02:00 and waits for the kill at the creation of the job. */
 async function crashAtTheFire(env: HermeticEnv): Promise<void> {
     await writeEntries(env, nightlyEntry);
@@ -129,15 +139,15 @@ describe("kill -9 just after the job of a scheduled fire is created", () => {
         await second.ready;
         await setClock(second, at(2));
         await untilTrue(async () => (await runsOf(second, "marker")).length === 1, "the marker's fire");
-        await sleep(SETTLE_MS);
+        const third = await afterTheFiresInFlight(env, second);
 
-        const jobs = await runsOf(second, ENTRY);
+        const jobs = await runsOf(third, ENTRY);
         assert.equal(jobs.length, 1);
         const [job] = jobs as [JobView];
-        await untilInProgress(second, job.id);
-        assert.equal((await conversationsOf(second, job.id)).filter((conversation) => conversation.isLead).length, 1);
-        assert.deepEqual(await repairRulesOf(second, job.id), [1]);
-        assert.deepEqual(await skipsOf(second, ENTRY), []);
+        await untilInProgress(third, job.id);
+        assert.equal((await conversationsOf(third, job.id)).filter((conversation) => conversation.isLead).length, 1);
+        assert.deepEqual(await repairRulesOf(third, job.id), [1]);
+        assert.deepEqual(await skipsOf(third, ENTRY), []);
     });
 });
 
@@ -160,9 +170,9 @@ describe("kill -9 after a skipped fire", () => {
         await second.ready;
         await setClock(second, at(2));
         await untilTrue(async () => (await runsOf(second, "marker")).length === 1, "the marker's fire");
-        await sleep(SETTLE_MS);
+        const third = await afterTheFiresInFlight(env, second);
 
-        assert.equal((await skipsOf(second, ENTRY)).length, 1);
-        assert.equal((await runsOf(second, ENTRY)).length, 1);
+        assert.equal((await skipsOf(third, ENTRY)).length, 1);
+        assert.equal((await runsOf(third, ENTRY)).length, 1);
     });
 });

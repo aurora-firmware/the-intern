@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
     type FauxProviderRegistration,
     type FauxResponseFactory,
@@ -9,10 +10,14 @@ import {
 } from "@earendil-works/pi-ai";
 import { getApiProvider, registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
+import { LiveDoc } from "@earendil-works/pi-durable";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
 import { conversationEntryLine } from "../../src/cli/feed_text.ts";
 import { type DaemonComponent, type RunningDaemon, runDaemon, type ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
+import { waitForSubmission } from "../../src/host/conversation_control.ts";
+import { toConversationId } from "../../src/host/conversation_id.ts";
+import { internalHarness } from "../../src/host/harness_host.ts";
 import type { JobActionDeps } from "../../src/jobs/job_actions.ts";
 import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
 import { DEFAULT_LEAD_ROLE } from "../../src/roles/shipped_roles.ts";
@@ -26,7 +31,6 @@ export const HOLD_STEP = "hold";
 export const HELD_AGENT_PROMPT = "hold this agent's request";
 export const WAIT_MS = scaled(20_000);
 const POLL_MS = 10;
-export const SETTLE_MS = 300;
 // The model's window is 128000 tokens and a background compaction starts 32768 tokens below the blocking threshold.
 // This reserve puts that start 100 tokens into the context and the blocking threshold far above it, so the
 // compaction starts at the lead's second turn and does not block it.
@@ -223,9 +227,19 @@ export async function start(leadSteps: LeadStep[], restartedEnv?: HermeticEnv) {
     };
 }
 
-/** Lets a released or stray summary finish, then checks that none was placed. */
+/**
+ * Releases the held summary and lets every compaction the conversation still lists end, then checks that none placed
+ * its summary. Only a listed compaction can place one: as it ends, in its own entry or in a write submission, which is
+ * also waited for.
+ */
 export async function assertNoSummaryPlaced(rig: Rig, conversationId: string): Promise<void> {
+    const harness = internalHarness(rig.ctx.host);
+    const live = await harness.snapshot(LiveDoc, toConversationId(conversationId), BACKGROUND_CONTEXT);
     rig.releaseSummary();
-    await new Promise((resolve) => setTimeout(resolve, SETTLE_MS));
+    for (const { taskId } of live?.compactions ?? []) {
+        const { state } = await harness.waitForTask(taskId, BACKGROUND_CONTEXT);
+        const result = state.outcome.status === "completed" ? (state.outcome.result as { submissionId?: string }) : {};
+        if (result?.submissionId !== undefined) await waitForSubmission(rig.ctx.host, result.submissionId, WAIT_MS);
+    }
     assert.ok(!(await rig.kinds(conversationId)).includes("pi.compaction"), "no compaction entry is placed");
 }
