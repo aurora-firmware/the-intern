@@ -1,3 +1,10 @@
+/**
+ * `bob jobs` as a child process against a test daemon (S-005 REQ-004): the tests that need the daemon's own behaviour,
+ * the origin letter and way in the local socket records (AC-003.1), the service resolving a job in any letter case
+ * (AC-004.1), the changes `jobs.get` then shows (AC-004.2) and the parser's own refusal (AC-003.2), and the real
+ * `--json` round trip of `jobs.create`. The text, option mapping and exit codes are unit tests over a fake daemon socket
+ * in `test/unit/jobs_commands.test.ts`.
+ */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { runBob } from "../support/bob_process.ts";
@@ -7,14 +14,12 @@ import { scaled } from "../support/time_scale.ts";
 import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(20_000);
-const BLOCKED_REASON = "which build is failing?";
 
 type JobView = {
     id: string;
     number: string;
     title: string;
     status: string;
-    blockedReason?: string;
     definitionOfDone: string;
     resolution?: { kind: string; justification: string };
     related: string[];
@@ -49,56 +54,7 @@ async function bob(fixture: { env: HermeticEnv }, args: string[]) {
     return runBob(args, { runtimeDir: fixture.env.runtimeDir, env: fixture.env.env });
 }
 
-describe("bob jobs usage", () => {
-    it("prints the jobs usage for bob jobs --help and exits 0", async () => {
-        const result = await runBob(["jobs", "--help"]);
-
-        assert.equal(result.status, 0, result.stderr);
-        assert.match(result.stdout, /Usage: bob jobs <command>/);
-        assert.match(result.stdout, /create/);
-        assert.match(result.stdout, /cancel/);
-    });
-
-    it("prints the usage of bob jobs list for bob jobs list --help and exits 0", async () => {
-        const result = await runBob(["jobs", "list", "--help"]);
-
-        assert.equal(result.status, 0, result.stderr);
-        assert.match(result.stdout, /Usage: bob jobs list/);
-        assert.match(result.stdout, /--status/);
-        assert.match(result.stdout, /--cursor/);
-    });
-
-    it("prints the jobs usage on standard error and exits 2 for an unknown flag, with no daemon to call", async () => {
-        const env = await createHermeticEnv();
-
-        const result = await runBob(["jobs", "list", "--bogus"], { runtimeDir: env.runtimeDir, env: env.env });
-
-        assert.equal(result.status, 2);
-        assert.equal(result.stdout, "");
-        assert.match(result.stderr, /Usage: bob jobs <command>/);
-    });
-
-    it("prints the jobs usage on standard error and exits 2 for bob jobs show with no job", async () => {
-        const env = await createHermeticEnv();
-
-        const result = await runBob(["jobs", "show"], { runtimeDir: env.runtimeDir, env: env.env });
-
-        assert.equal(result.status, 2);
-        assert.equal(result.stdout, "");
-        assert.match(result.stderr, /Usage: bob jobs <command>/);
-    });
-});
-
 describe("bob jobs create", () => {
-    it("prints the new job's number and status and exits 0", async () => {
-        const fixture = await readyDaemon();
-
-        const result = await bob(fixture, ["jobs", "create", "Check why the nightly build is slow"]);
-
-        assert.equal(result.status, 0, result.stderr);
-        assert.match(result.stdout, /^C-\d+ created \(To do\)\n$/);
-    });
-
     it("prints exactly the job jobs.create returns with --json, with origin letter C", async () => {
         const fixture = await readyDaemon();
 
@@ -112,69 +68,9 @@ describe("bob jobs create", () => {
         assert.equal(stored.number, printed.number);
         assert.equal(stored.id, printed.id);
     });
-
-    it("passes the title to jobs.create", async () => {
-        const fixture = await readyDaemon();
-
-        const result = await bob(fixture, ["jobs", "create", "Look into it", "--title", "A named job", "--json"]);
-
-        assert.equal(result.status, 0, result.stderr);
-        assert.equal((JSON.parse(result.stdout) as JobView).title, "A named job");
-    });
 });
 
 describe("bob jobs list and show", () => {
-    it("prints one line per Blocked job with its number, status, title and Blocked reason", async () => {
-        const fixture = await readyDaemon();
-        const blocked = await startedJob(fixture.daemon, "blocked one");
-        await fixture.daemon.invoke("jobs.update", { job: blocked.id, title: "Slow nightly build" });
-        await fixture.daemon.invoke("test.blockJob", { job: blocked.id, reason: BLOCKED_REASON });
-        await startedJob(fixture.daemon, "still running");
-
-        const result = await bob(fixture, ["jobs", "list", "--status", "blocked"]);
-
-        assert.equal(result.status, 0, result.stderr);
-        const lines = result.stdout.trim().split("\n");
-        assert.equal(lines.length, 1, result.stdout);
-        assert.ok(lines[0]?.includes(blocked.number), lines[0]);
-        assert.match(lines[0] ?? "", /Blocked/);
-        assert.ok(lines[0]?.includes("Slow nightly build"), lines[0]);
-        assert.ok(lines[0]?.includes(BLOCKED_REASON), lines[0]);
-    });
-
-    describe("with the schedule filter", () => {
-        async function scheduledRun(daemon: DaemonProcess, name: string): Promise<JobView> {
-            await daemon.invoke("schedules.create", { name, cron: "0 3 * * *", request: `Run ${name}.` });
-            return (await daemon.invoke("schedules.run", { name })) as JobView;
-        }
-
-        it("lists only the scheduled runs of the entry named by --schedule", async () => {
-            const fixture = await readyDaemon();
-            const nightly = await scheduledRun(fixture.daemon, "nightly");
-            const weekly = await scheduledRun(fixture.daemon, "weekly");
-            const plain = (await fixture.daemon.invoke("jobs.create", { text: "plain one" })) as JobView;
-
-            const result = await bob(fixture, ["jobs", "list", "--schedule", "nightly"]);
-
-            assert.equal(result.status, 0, result.stderr);
-            assert.ok(result.stdout.includes(nightly.number), result.stdout);
-            assert.ok(!result.stdout.includes(weekly.number), result.stdout);
-            assert.ok(!result.stdout.includes(plain.number), result.stdout);
-        });
-
-        it("prints the answer of jobs.list unchanged with --json", async () => {
-            const fixture = await readyDaemon();
-            await scheduledRun(fixture.daemon, "nightly");
-            await scheduledRun(fixture.daemon, "weekly");
-
-            const result = await bob(fixture, ["jobs", "list", "--schedule", "nightly", "--json"]);
-
-            assert.equal(result.status, 0, result.stderr);
-            const expected = await fixture.daemon.invoke("jobs.list", { schedule: "nightly" });
-            assert.deepEqual(JSON.parse(result.stdout), expected);
-        });
-    });
-
     it("prints the definition of done, status, worklog and history of a job named in lower case", async () => {
         const fixture = await readyDaemon();
         const job = await startedJob(fixture.daemon, "show me", "The build takes under ten minutes");
@@ -187,37 +83,6 @@ describe("bob jobs list and show", () => {
         assert.match(result.stdout, /In progress/);
         assert.ok(result.stdout.includes("Found the slow step"), result.stdout);
         assert.match(result.stdout, /definitionOfDone/);
-    });
-
-    it("prints the latest worklog entries of a job with more entries than one page", async () => {
-        const fixture = await readyDaemon();
-        const job = await startedJob(fixture.daemon, "long worklog");
-        const entryCount = 501;
-        for (let n = 1; n <= entryCount; n++) {
-            await fixture.daemon.invoke("jobs.worklog.add", { job: job.id, text: `entry number ${n}` });
-        }
-
-        const result = await bob(fixture, ["jobs", "show", job.number]);
-
-        assert.equal(result.status, 0, result.stderr);
-        assert.ok(result.stdout.includes(`entry number ${entryCount}`), "the newest entry is missing");
-        assert.ok(!result.stdout.includes("entry number 491"), "an entry older than the latest ten is shown");
-    });
-
-    it("prints one object keyed by the three operation names with --json", async () => {
-        const fixture = await readyDaemon();
-        const job = await startedJob(fixture.daemon, "show json");
-
-        const result = await bob(fixture, ["jobs", "show", job.number, "--json"]);
-
-        assert.equal(result.status, 0, result.stderr);
-        const printed = JSON.parse(result.stdout) as Record<string, unknown>;
-        assert.deepEqual(Object.keys(printed), ["jobs.get", "jobs.worklog.list", "jobs.history.list"]);
-        assert.deepEqual(printed["jobs.get"], await fixture.daemon.invoke("jobs.get", { job: job.number }));
-        assert.deepEqual(
-            printed["jobs.worklog.list"],
-            await fixture.daemon.invoke("jobs.worklog.list", { job: job.number }),
-        );
     });
 });
 
@@ -245,18 +110,6 @@ describe("bob jobs update, relate, complete and cancel", () => {
         assert.deepEqual(storedFirst.related, [second.number]);
         assert.deepEqual(storedFirst.resolution, { kind: "completed", justification: "Checked and finished" });
         assert.deepEqual(storedSecond.resolution, { kind: "cancelled", justification: "No longer needed" });
-    });
-
-    it("removes the relation with unrelate", async () => {
-        const fixture = await readyDaemon();
-        const first = await startedJob(fixture.daemon, "first");
-        const second = await startedJob(fixture.daemon, "second");
-        await bob(fixture, ["jobs", "relate", first.number, second.number]);
-
-        const result = await bob(fixture, ["jobs", "unrelate", first.number, second.number]);
-
-        assert.equal(result.status, 0, result.stderr);
-        assert.deepEqual((await getJob(fixture.daemon, first.id)).related, []);
     });
 
     it("prints the service's invalid_input on standard error and exits 1 for an empty justification", async () => {
