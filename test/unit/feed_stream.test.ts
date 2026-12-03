@@ -332,10 +332,15 @@ describe("feed stream: a client that doesn't read", () => {
         // The client stays paused: the server must still end the response and release the connection.
         const [request] = harness.handledRequests;
         assert.ok(request);
+        // The timer is a safety net for a hang; it is cleared so it doesn't keep the file's process alive.
+        let safetyNet: NodeJS.Timeout | undefined;
         const outcome = await Promise.race([
             request.responseClosed.then(() => "closed"),
-            new Promise((resolve) => setTimeout(() => resolve("still open"), scaled(3000))),
+            new Promise((resolve) => {
+                safetyNet = setTimeout(() => resolve("still open"), scaled(3000));
+            }),
         ]);
+        clearTimeout(safetyNet);
         assert.equal(outcome, "closed");
     });
 });
@@ -423,7 +428,7 @@ describe("feed stream: a quiet stream", () => {
 
         // Waiting past the server's idle timer is the claim. That timer was set first and timers never fire early, so
         // the wait can't end before it; a stream that stays open has no event to wait for.
-        await new Promise((resolve) => setTimeout(resolve, scaled(300)));
+        await new Promise((resolve) => setTimeout(resolve, 300));
         harness.feed.push({ seq: 1, text: "late" });
 
         assert.deepEqual(await events.next(), { event: "delta", id: "1", data: '{"seq":1,"text":"late"}' });
