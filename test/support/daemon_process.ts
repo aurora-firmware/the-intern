@@ -17,6 +17,7 @@ import { deferCleanup } from "./cleanup.ts";
 import type { HermeticEnv } from "./hermetic_env.ts";
 import { guardProcess } from "./process_guard.ts";
 import { scaled } from "./time_scale.ts";
+import { within } from "./wait.ts";
 
 const CHILD_ENTRY = join(import.meta.dirname, "daemon_child.ts");
 const READY_POLL_TIMEOUT_MS = scaled(30_000);
@@ -265,15 +266,7 @@ export function startDaemon(options: StartDaemonOptions): DaemonProcess {
     }
 
     async function confirmReady(): Promise<void> {
-        const timer = setTimeout(
-            () => readyMessage.reject(new Error("The daemon child did not become ready")),
-            READY_POLL_TIMEOUT_MS,
-        );
-        try {
-            await readyMessage.promise;
-        } finally {
-            clearTimeout(timer);
-        }
+        await within(readyMessage.promise, READY_POLL_TIMEOUT_MS, "the daemon child to become ready");
         const status = (await invoke("daemon.status", {})) as DaemonStatus;
         if (status.phase !== "ready") throw new Error(`daemon.status reported ${status.phase} after the ready message`);
     }

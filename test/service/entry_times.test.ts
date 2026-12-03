@@ -16,6 +16,7 @@ import { deferCleanup } from "../support/cleanup.ts";
 import { createFakeModel } from "../support/fake_model.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
+import { within } from "../support/wait.ts";
 import { withoutTime } from "../support/without_time.ts";
 
 const SUBMISSION_TIMEOUT_MS = scaled(10_000);
@@ -92,17 +93,9 @@ async function deltaEntriesUntil(
     const seen: ConversationDelta[] = [];
     const entries = () => seen.flatMap((delta) => delta.entries);
     while (entries().length < count) {
-        let timer: NodeJS.Timeout | undefined;
-        const timeout = new Promise<never>((_, reject) => {
-            timer = setTimeout(() => reject(new Error("timed out waiting for the next delta")), NEXT_TIMEOUT_MS);
-        });
-        try {
-            const result = await Promise.race([subscription.next(), timeout]);
-            assert.ok("delta" in result, "the subscription stays open");
-            seen.push(result.delta);
-        } finally {
-            clearTimeout(timer);
-        }
+        const result = await within(subscription.next(), NEXT_TIMEOUT_MS, "the next delta");
+        assert.ok("delta" in result, "the subscription stays open");
+        seen.push(result.delta);
     }
     subscription.close();
     return entries();

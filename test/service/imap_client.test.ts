@@ -11,6 +11,7 @@ import {
     TEST_CA_FILE,
 } from "../support/fake_mail_server.ts";
 import { scaled } from "../support/time_scale.ts";
+import { within } from "../support/wait.ts";
 
 const ADDRESS = "ada@example.test";
 const ACCOUNT = { address: ADDRESS, login: "ada", password: "ada-password-s3cret" };
@@ -224,15 +225,14 @@ describe("imap client", () => {
             const server = await start();
             const connection = await connect(server, "none");
             await connection.inboxState();
-            const arrived = new Promise<void>((resolve, reject) => {
+            const arrived = new Promise<void>((resolve) => {
                 connection.onNewMail(resolve);
                 connection.idle();
-                setTimeout(() => reject(new Error("no new mail announced")), WAIT_MS);
             });
 
             server.deliver(ADDRESS, MESSAGE);
 
-            await arrived;
+            await within(arrived, WAIT_MS, "the announcement of new mail");
         });
     });
 });

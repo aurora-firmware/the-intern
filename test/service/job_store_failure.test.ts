@@ -20,7 +20,7 @@ import { deferCleanup } from "../support/cleanup.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
-import { pause, until } from "../support/wait.ts";
+import { pause, until, within } from "../support/wait.ts";
 
 const WAIT_MS = scaled(20_000);
 const SHUTDOWN_SETTLE_MS = 300;
@@ -229,11 +229,7 @@ async function start(options: StartOptions = {}) {
 
 /** Waits for the exit and shows it came within the stop bound: the error line of a bound that passed is not logged. */
 async function exitedWithin(daemon: RunningDaemon, lines: string[]): Promise<number> {
-    let timer: NodeJS.Timeout | undefined;
-    const hang = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error("the daemon did not exit")), scaled(STOP_BOUND_MS));
-    });
-    const status = await Promise.race([daemon.exited, hang]).finally(() => clearTimeout(timer));
+    const status = await within(daemon.exited, scaled(STOP_BOUND_MS), "the daemon to exit");
     assert.equal(logged(lines, BOUND_PASSED_LOG).length, 0, "the daemon exited within the stop bound");
     return status;
 }

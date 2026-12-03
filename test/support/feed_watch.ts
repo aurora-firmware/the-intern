@@ -1,5 +1,6 @@
 import { deferCleanup } from "./cleanup.ts";
 import { scaled } from "./time_scale.ts";
+import { startTimer } from "./wait.ts";
 
 /**
  * A test's own subscriber to the instance feed of a daemon's network listener: it reads `GET /feed?scope=instance`
@@ -56,14 +57,14 @@ export async function watchFeed(port: number): Promise<FeedWatch> {
     return {
         nextDelta(accepts) {
             return new Promise((resolve, reject) => {
-                const timer = setTimeout(
+                const cancelTimer = startTimer(
                     () => reject(new Error("No matching feed event was read in time")),
                     EVENT_WAIT_MS,
                 );
                 waiters.push({
                     accepts,
                     resolve: (read) => {
-                        clearTimeout(timer);
+                        cancelTimer();
                         resolve(read);
                     },
                 });

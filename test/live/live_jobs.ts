@@ -15,6 +15,7 @@ import { resolvePiAgentDir } from "../../src/models/model_runtime.ts";
 import type { JobView } from "../../src/service/job_operations.ts";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import type { HermeticEnv } from "../support/hermetic_env.ts";
+import { until, within } from "../support/wait.ts";
 
 const OWNER_ONLY_MODE = 0o700;
 const POLL_INTERVAL_MS = 500;
@@ -51,8 +52,6 @@ async function createLiveEnv(): Promise<HermeticEnv> {
     };
 }
 
-const sleep = (ms: number) => new Promise((resolveWait) => setTimeout(resolveWait, ms));
-
 async function jobOf(daemon: DaemonProcess, ref: string): Promise<JobView> {
     return (await daemon.invoke("jobs.get", { job: ref })) as JobView;
 }
@@ -66,13 +65,15 @@ function printJob(label: string, job: JobView): void {
 
 /** Polls the job until it is in one of the statuses, and fails with the last one seen when the bound passes. */
 async function untilStatus(daemon: DaemonProcess, ref: string, statuses: JobView["status"][]): Promise<JobView> {
-    const deadline = Date.now() + WAIT_BOUND_MS;
     let job = await jobOf(daemon, ref);
-    while (!statuses.includes(job.status)) {
-        assert.ok(Date.now() < deadline, `Timed out: job ${job.number} is ${job.status}, not ${statuses.join(" or ")}`);
-        await sleep(POLL_INTERVAL_MS);
-        job = await jobOf(daemon, ref);
-    }
+    await until(
+        () => `job ${job.number} to be ${statuses.join(" or ")}; it is ${job.status}`,
+        async () => {
+            job = await jobOf(daemon, ref);
+            return statuses.includes(job.status);
+        },
+        { timeoutMs: WAIT_BOUND_MS, pollMs: POLL_INTERVAL_MS },
+    );
     return job;
 }
 
@@ -116,20 +117,15 @@ const LIVE_TESTS: LiveTest[] = [
 
 /** Waits for the daemon to exit after SIGTERM; a daemon that does not exit in time fails the run, never hangs it. */
 async function expectCleanExit(daemon: DaemonProcess): Promise<void> {
-    let timer: NodeJS.Timeout | undefined;
-    const deadline = new Promise<"timeout">((resolveWait) => {
-        timer = setTimeout(() => resolveWait("timeout"), STOP_BOUND_MS);
+    const outcome = await within(
+        daemon.exited,
+        STOP_BOUND_MS,
+        () => `the daemon to exit within ${STOP_BOUND_MS} ms of SIGTERM: ${daemon.stderr()}`,
+    ).catch((error) => {
+        daemon.kill9();
+        throw error;
     });
-    try {
-        const outcome = await Promise.race([daemon.exited, deadline]);
-        if (outcome === "timeout") {
-            daemon.kill9();
-            assert.fail(`the daemon did not exit within ${STOP_BOUND_MS} ms of SIGTERM: ${daemon.stderr()}`);
-        }
-        assert.equal(outcome.code, 0, `the daemon did not stop cleanly: ${daemon.stderr()}`);
-    } finally {
-        clearTimeout(timer);
-    }
+    assert.equal(outcome.code, 0, `the daemon did not stop cleanly: ${daemon.stderr()}`);
 }
 
 async function runLiveTest(test: LiveTest, model: string): Promise<void> {

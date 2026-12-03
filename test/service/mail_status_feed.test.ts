@@ -13,7 +13,7 @@ import type { Caller } from "../../src/service/operations.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
-import { until } from "../support/wait.ts";
+import { until, within } from "../support/wait.ts";
 
 const WAIT_TIMEOUT_MS = scaled(10_000);
 const TEAM_MEMBER: Caller = { actor: { kind: "team_member", wayIn: "command line" } };
@@ -61,17 +61,9 @@ async function startDaemon(accountStatus: AccountStatusHub | undefined): Promise
 async function nextDelta(
     subscription: ReturnType<ServiceContext["instanceFeed"]["subscribe"]>,
 ): Promise<InstanceDelta> {
-    let timer: NodeJS.Timeout | undefined;
-    const timeout = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error("timed out waiting for the next delta")), WAIT_TIMEOUT_MS);
-    });
-    try {
-        const result = await Promise.race([subscription.next(), timeout]);
-        assert.ok("delta" in result, "the subscription stays open");
-        return result.delta;
-    } finally {
-        clearTimeout(timer);
-    }
+    const result = await within(subscription.next(), WAIT_TIMEOUT_MS, "the next delta");
+    assert.ok("delta" in result, "the subscription stays open");
+    return result.delta;
 }
 
 describe("mail account status on the instance feed", () => {

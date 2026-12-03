@@ -76,6 +76,19 @@ export function pause(ms: number, why: string): Promise<void> {
     return sleep(ms);
 }
 
+/**
+ * Arms a real timer that calls `callback` after `ms` and returns the function that cancels it. It is for a fake that
+ * stands in for a timer of the product, such as the bound a daemon arms on its stop, and for a deadline that a test
+ * hands to something else. It is not a wait of the test: a test waits with `until`, `within` or `pause`. With
+ * `unref`, the timer does not keep the process alive.
+ */
+export function startTimer(callback: () => void, ms: number, options: { unref?: boolean } = {}): () => void {
+    // biome-ignore lint/style/noRestrictedGlobals: this is the helper that every timer of a test goes through
+    const timer = setTimeout(callback, ms);
+    if (options.unref) timer.unref();
+    return () => clearTimeout(timer);
+}
+
 function describeError(error: unknown): string {
     return error instanceof Error ? error.message : String(error);
 }

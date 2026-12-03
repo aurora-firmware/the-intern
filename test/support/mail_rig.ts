@@ -5,14 +5,13 @@
  */
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
 import type { Timings } from "../../src/daemon/constants.ts";
 import { type DaemonProcess, startDaemon } from "./daemon_process.ts";
 import { type FakeMailServer, startFakeMailServer, TEST_CA_FILE } from "./fake_mail_server.ts";
 import { FAKE_OAUTH_CLIENT_SECRET, type FakeOAuthProvider, startFakeOAuthProvider } from "./fake_oauth_provider.ts";
 import { createHermeticEnv, type HermeticEnv } from "./hermetic_env.ts";
 import { scaled } from "./time_scale.ts";
-import { until } from "./wait.ts";
+import { until, within } from "./wait.ts";
 
 const WAIT_TIMEOUT_MS = scaled(20_000);
 const STOP_TIMEOUT_MS = scaled(20_000);
@@ -139,11 +138,10 @@ export async function startMailRig(options: MailRigOptions): Promise<MailRig> {
         const daemon = current;
         if (!daemon) return;
         daemon.signal("SIGTERM");
-        // The safety net's timer is ended once the race is decided, so it never keeps the test process alive.
-        const safetyNet = new AbortController();
-        const timedOut = sleep(STOP_TIMEOUT_MS, true, { signal: safetyNet.signal }).catch(() => false);
-        const isTimedOut = await Promise.race([daemon.exited.then(() => false), timedOut]);
-        safetyNet.abort();
+        const isTimedOut = await within(daemon.exited, STOP_TIMEOUT_MS, "the daemon to stop").then(
+            () => false,
+            () => true,
+        );
         if (isTimedOut) {
             daemon.kill9();
             await daemon.exited;

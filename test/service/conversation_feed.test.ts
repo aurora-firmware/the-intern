@@ -26,6 +26,7 @@ import { deferCleanup } from "../support/cleanup.ts";
 import { createFakeModel } from "../support/fake_model.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
+import { within } from "../support/wait.ts";
 import { withoutTime } from "../support/without_time.ts";
 
 const RUN_DELAY_MS = 150;
@@ -159,15 +160,7 @@ function ownDataOf(entries: readonly HostEntry[], kind: string): unknown {
 }
 
 async function nextWithin(subscription: Subscription<unknown, ConversationDelta>): Promise<Next> {
-    let timer: NodeJS.Timeout | undefined;
-    const timeout = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error("timed out waiting for the next delta")), NEXT_TIMEOUT_MS);
-    });
-    try {
-        return await Promise.race([subscription.next(), timeout]);
-    } finally {
-        clearTimeout(timer);
-    }
+    return within(subscription.next(), NEXT_TIMEOUT_MS, "the next delta");
 }
 
 async function collectUntil(

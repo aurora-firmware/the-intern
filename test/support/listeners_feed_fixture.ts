@@ -25,7 +25,7 @@ import { createHermeticEnv } from "./hermetic_env.ts";
 import { runTestDaemon } from "./in_process_daemon.ts";
 import { waitForJobStatus } from "./job_status.ts";
 import { scaled } from "./time_scale.ts";
-import { until } from "./wait.ts";
+import { startTimer, until } from "./wait.ts";
 
 export const WAIT_TIMEOUT_MS = scaled(20_000);
 export const POLL_INTERVAL_MS = 10;
@@ -153,9 +153,9 @@ export function readFeed(response: IncomingMessage, destroy: () => void): FeedSt
 
     function waitForData(ms: number): Promise<void> {
         return new Promise((resolve) => {
-            const timer = setTimeout(settle, ms);
+            const cancelTimer = startTimer(settle, ms);
             function settle(): void {
-                clearTimeout(timer);
+                cancelTimer();
                 wake = undefined;
                 resolve();
             }

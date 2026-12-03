@@ -15,7 +15,7 @@ import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts"
 import { hasScript, type PtySession, runInPty } from "../support/pty.ts";
 import { renderTerminal } from "../support/screen_renderer.ts";
 import { scaled } from "../support/time_scale.ts";
-import { until } from "../support/wait.ts";
+import { until, within } from "../support/wait.ts";
 import { withoutTime } from "../support/without_time.ts";
 
 const ESC = String.fromCharCode(27);
@@ -79,15 +79,7 @@ async function inboxOf(fixture: Fixture): Promise<string> {
 
 /** The exit status of the session, or a failure when it hasn't ended by the deadline. */
 async function exitStatus(session: PtySession): Promise<number | null> {
-    let timer: NodeJS.Timeout | undefined;
-    const deadline = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error(`bob chat did not exit; output ${session.output()}`)), WAIT_MS);
-    });
-    try {
-        return await Promise.race([session.exited, deadline]);
-    } finally {
-        clearTimeout(timer);
-    }
+    return within(session.exited, WAIT_MS, () => `bob chat to exit; output ${session.output()}`);
 }
 
 const skip = !hasScript() && !process.env.CI ? SKIP_REASON : false;

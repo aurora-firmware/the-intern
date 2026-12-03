@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { scaled } from "../support/time_scale.ts";
+import { until, within } from "../support/wait.ts";
 
 type StartupReport = {
     furthestStep: number;
@@ -112,10 +113,6 @@ function readReport(stateDir: string): StartupReport | undefined {
     }
 }
 
-function sleep(ms: number): Promise<void> {
-    return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
 /** Starts `bin/bob serve` of an extracted bundle on the instance's directories. */
 function startDaemon(bundleRoot: string, target: Instance): { exited: Promise<number | null>; stop: () => void } {
     const child = spawn(
@@ -149,16 +146,8 @@ function startDaemon(bundleRoot: string, target: Instance): { exited: Promise<nu
     return { exited, stop: () => child.kill("SIGTERM") };
 }
 
-async function withinBound<T>(promise: Promise<T>, what: string): Promise<T> {
-    let timer: NodeJS.Timeout | undefined;
-    const bound = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error(`${what} did not happen within ${EXIT_BOUND_MS} ms`)), EXIT_BOUND_MS);
-    });
-    try {
-        return await Promise.race([promise, bound]);
-    } finally {
-        clearTimeout(timer);
-    }
+function withinBound<T>(promise: Promise<T>, what: string): Promise<T> {
+    return within(promise, EXIT_BOUND_MS, what);
 }
 
 async function runToEnd(bundleRoot: string, target: Instance): Promise<StartupReport> {
@@ -172,15 +161,14 @@ async function runToEnd(bundleRoot: string, target: Instance): Promise<StartupRe
 /** Runs the daemon until it has passed step 4, which creates the database, then stops it. */
 async function createDatabaseWith(bundleRoot: string, target: Instance): Promise<void> {
     const daemon = startDaemon(bundleRoot, target);
-    const reachedStepAfterDatabase = (async () => {
-        for (;;) {
+    const reachedStepAfterDatabase = until(
+        "the daemon's report of a step after the database",
+        () => {
             const report = readReport(target.stateDir);
-            if (report !== undefined && (report.furthestStep >= STEP_AFTER_DATABASE || report.failedStep !== null)) {
-                return;
-            }
-            await sleep(POLL_INTERVAL_MS);
-        }
-    })();
+            return report !== undefined && (report.furthestStep >= STEP_AFTER_DATABASE || report.failedStep !== null);
+        },
+        { timeoutMs: EXIT_BOUND_MS, pollMs: POLL_INTERVAL_MS },
+    );
     await withinBound(Promise.race([reachedStepAfterDatabase, daemon.exited]), "the daemon passing step 4");
     daemon.stop();
     await withinBound(daemon.exited, "the daemon stopping");

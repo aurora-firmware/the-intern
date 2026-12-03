@@ -1,5 +1,4 @@
 import { describe, it, type TestContext } from "node:test";
-import { setTimeout as sleep } from "node:timers/promises";
 import type { BrowserContext, Page } from "playwright-core";
 import { composeMessage } from "../../src/mail/mime.ts";
 import { launchBrowser, pageUrl } from "../support/browser.ts";
@@ -8,7 +7,7 @@ import { TEST_CA_FILE } from "../support/fake_mail_server.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { startMailRig } from "../support/mail_rig.ts";
 import { scaled } from "../support/time_scale.ts";
-import { until } from "../support/wait.ts";
+import { until, within } from "../support/wait.ts";
 import { type RecordedRequest, startWebProxy, type WebProxy } from "../support/web_proxy.ts";
 
 const WAIT_MS = scaled(30_000);
@@ -82,7 +81,7 @@ async function startMailJob(): Promise<{ port: number; job: Job }> {
     const rig = await startMailRig({ accounts: [MAIL_ACCOUNT], clockStart: new Date(MAIL_CLOCK) });
     const first = rig.process();
     first.signal("SIGTERM");
-    await Promise.race([first.exited, sleep(STOP_TIMEOUT_MS, undefined, { ref: false })]);
+    await within(first.exited, STOP_TIMEOUT_MS, "the rig's daemon to stop").catch(() => undefined);
     const daemon = startDaemon({
         hermetic: { ...rig.env, env: { ...rig.env.env, NODE_EXTRA_CA_CERTS: TEST_CA_FILE } },
         mailClock: MAIL_CLOCK,

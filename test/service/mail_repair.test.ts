@@ -8,7 +8,6 @@ import assert from "node:assert/strict";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import { setTimeout as sleep } from "node:timers/promises";
 import { type FauxProviderRegistration, fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { getApiProvider, registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
@@ -30,7 +29,7 @@ import { type FakeMailServer, startFakeMailServer, TEST_CA_FILE } from "../suppo
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
-import { until } from "../support/wait.ts";
+import { until, within } from "../support/wait.ts";
 
 const TEST_TIMEOUT_MS = scaled(60_000);
 const WAIT_MS = scaled(20_000);
@@ -236,13 +235,8 @@ async function startChild(rig: Rig, mailCrashAt?: MailWritePoint): Promise<Daemo
 }
 
 async function untilKilled(child: DaemonProcess): Promise<void> {
-    // The timer is cancelled once the child exits, or it would hold the test process open for the whole wait.
-    const timer = new AbortController();
-    const timeout = sleep(WAIT_MS, "timeout" as const, { signal: timer.signal }).catch(() => undefined);
-    const outcome = await Promise.race([child.exited, timeout]);
-    timer.abort();
-    assert.notEqual(outcome, "timeout", "the daemon was never killed");
-    assert.equal((outcome as { signal: string | null }).signal, "SIGKILL");
+    const outcome = await within(child.exited, WAIT_MS, "the daemon to be killed");
+    assert.equal(outcome.signal, "SIGKILL");
 }
 
 const rowsIn = (ctx: ServiceContext, state: OutboxState): Promise<OutboxRow[]> =>

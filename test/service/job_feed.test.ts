@@ -18,7 +18,7 @@ import { deferCleanup } from "../support/cleanup.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
-import { until } from "../support/wait.ts";
+import { until, within } from "../support/wait.ts";
 
 const WAIT_MS = scaled(20_000);
 const BLOCKED_REASON = "which build is failing?";
@@ -98,12 +98,7 @@ async function start(): Promise<Started> {
 }
 
 async function next(subscription: Sub): Promise<InstanceDelta> {
-    const result = await Promise.race([
-        subscription.next(),
-        new Promise<never>((_, reject) =>
-            setTimeout(() => reject(new Error("timed out waiting for a delta")), WAIT_MS),
-        ),
-    ]);
+    const result = await within(subscription.next(), WAIT_MS, "a delta");
     assert.ok("delta" in result, "the subscription stays open");
     return result.delta;
 }

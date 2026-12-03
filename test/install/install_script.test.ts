@@ -7,6 +7,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { after, afterEach, before, beforeEach, describe, test } from "node:test";
 import { scaled } from "../support/time_scale.ts";
+import { within } from "../support/wait.ts";
 import {
     cleanUpInstall,
     installedBob,
@@ -182,18 +183,7 @@ async function startDaemon(runtimeDir: string): Promise<{ stop: () => Promise<vo
     const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
     const stop = async (): Promise<void> => {
         child.kill("SIGTERM");
-        let timer: NodeJS.Timeout | undefined;
-        const bound = new Promise<never>((_, reject) => {
-            timer = setTimeout(
-                () => reject(new Error(`the daemon did not exit within ${EXIT_BOUND_MS} ms: ${stderr}`)),
-                EXIT_BOUND_MS,
-            );
-        });
-        try {
-            await Promise.race([exited, bound]);
-        } finally {
-            clearTimeout(timer);
-        }
+        await within(exited, EXIT_BOUND_MS, () => `the daemon to exit: ${stderr}`);
     };
     return { stop };
 }

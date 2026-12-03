@@ -13,7 +13,6 @@ import assert from "node:assert/strict";
 import { chmod, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import type { HistoryEntry } from "../../src/jobs/job_store.ts";
 import { parseMessage } from "../../src/mail/mime.ts";
@@ -22,7 +21,7 @@ import type { JobView } from "../../src/service/job_operations.ts";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import { type FakeMailServer, startFakeMailServer } from "../support/fake_mail_server.ts";
 import type { HermeticEnv } from "../support/hermetic_env.ts";
-import { until } from "../support/wait.ts";
+import { until, within } from "../support/wait.ts";
 
 const OWNER_ONLY_MODE = 0o700;
 const POLL_INTERVAL_MS = 500;
@@ -344,11 +343,14 @@ async function scanSentMail(world: World, jobs: JobView[]): Promise<void> {
 
 /** Waits for the daemon to exit after SIGTERM; a daemon that does not exit in time fails the run, never hangs it. */
 async function expectCleanExit(daemon: DaemonProcess): Promise<void> {
-    const outcome = await Promise.race([daemon.exited, sleep(STOP_BOUND_MS).then(() => "timeout" as const)]);
-    if (outcome === "timeout") {
+    const outcome = await within(
+        daemon.exited,
+        STOP_BOUND_MS,
+        () => `the daemon to exit within ${STOP_BOUND_MS} ms of SIGTERM: ${daemon.stderr()}`,
+    ).catch((error) => {
         daemon.kill9();
-        assert.fail(`the daemon did not exit within ${STOP_BOUND_MS} ms of SIGTERM: ${daemon.stderr()}`);
-    }
+        throw error;
+    });
     assert.equal(outcome.code, 0, `the daemon did not stop cleanly: ${daemon.stderr()}`);
 }
 

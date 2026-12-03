@@ -17,6 +17,7 @@ import {
     unregisterApiProviders,
 } from "@earendil-works/pi-ai/compat";
 import { deferCleanup } from "./cleanup.ts";
+import { startTimer } from "./wait.ts";
 
 export type FakeTranscript = readonly { role: "user" | "assistant" | "toolResult"; text: string }[];
 
@@ -25,10 +26,7 @@ export type FakeReply = string | { toolCall: { name: string; arguments: Record<s
 /** Starts a timer that calls `callback` after `ms`, and returns the function that stops it. */
 export type FakeTimer = (callback: () => void, ms: number) => () => void;
 
-const realTimer: FakeTimer = (callback, ms) => {
-    const timer = setTimeout(callback, ms);
-    return () => clearTimeout(timer);
-};
+const realTimer: FakeTimer = (callback, ms) => startTimer(callback, ms);
 
 export type FakeModelOptions = {
     delayMs?: (transcript: FakeTranscript) => number;

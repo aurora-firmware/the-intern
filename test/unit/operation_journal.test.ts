@@ -15,6 +15,7 @@ import {
 } from "../../src/install/operation_journal.ts";
 import { type ProgramLayout, programLayout } from "../../src/install/program_layout.ts";
 import { scaled } from "../support/time_scale.ts";
+import { startTimer } from "../support/wait.ts";
 
 const JOURNAL_MODULE = fileURLToPath(new URL("../../src/install/operation_journal.ts", import.meta.url));
 const HOOK_VARIABLE = "BOB_INSTALL_TEST_STOP_AFTER";
@@ -142,7 +143,7 @@ describe("operation journal", () => {
             });
         });
         const exited = new Promise<number | null>((resolve) => child.on("close", resolve));
-        const timer = setTimeout(() => child.kill("SIGKILL"), scaled(20_000));
+        const cancelKill = startTimer(() => child.kill("SIGKILL"), scaled(20_000));
         try {
             await stopped;
             assert.equal((await readJournal(layout))?.lastStep, "copied");
@@ -150,7 +151,7 @@ describe("operation journal", () => {
             assert.equal(await exited, 0, err);
             assert.equal(out, "signalled\nreturned\n", "stepDone returned before the signal arrived");
         } finally {
-            clearTimeout(timer);
+            cancelKill();
             child.kill("SIGKILL");
         }
     });

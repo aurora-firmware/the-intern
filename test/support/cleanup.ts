@@ -75,12 +75,16 @@ export function keepForFile<T>(create: () => Promise<T>): Promise<T> {
 
 /**
  * Settles as `work` does, or rejects when it takes longer than `boundMs`. The bound's timer is cleared as soon as the
- * wait ends, so it never keeps the test process alive.
+ * wait ends, so it never keeps the test process alive. `what` may be a function, which is called only when the bound
+ * passes, so that the message can show the state then, such as the output of a child process.
  */
-export async function within<T>(work: Promise<T>, boundMs: number, what: string): Promise<T> {
+export async function within<T>(work: Promise<T>, boundMs: number, what: string | (() => string)): Promise<T> {
     let timer: NodeJS.Timeout | undefined;
     const bound = new Promise<never>((_resolve, reject) => {
-        timer = setTimeout(() => reject(new Error(`${what} took longer than ${boundMs} ms`)), boundMs);
+        timer = setTimeout(
+            () => reject(new Error(`${typeof what === "function" ? what() : what} took longer than ${boundMs} ms`)),
+            boundMs,
+        );
     });
     try {
         return await Promise.race([work, bound]);

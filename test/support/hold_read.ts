@@ -1,6 +1,6 @@
 import type { Page, Request, Route } from "playwright-core";
 import { scaled } from "./time_scale.ts";
-import { until } from "./wait.ts";
+import { startTimer, until } from "./wait.ts";
 
 const SETTLE_TIMEOUT_MS = scaled(30_000);
 const SETTLE_POLL_MS = 20;
@@ -17,7 +17,9 @@ export async function holdNextRead(page: Page, port: number, operation: string, 
     let release: () => void = () => undefined;
     const isRead = new Promise<void>((resolve, reject) => {
         markRead = resolve;
-        setTimeout(() => reject(new Error(`the page made no call to ${operation}`)), SETTLE_TIMEOUT_MS).unref();
+        startTimer(() => reject(new Error(`the page made no call to ${operation}`)), SETTLE_TIMEOUT_MS, {
+            unref: true,
+        });
     });
     const isReleased = new Promise<void>((resolve) => {
         release = resolve;

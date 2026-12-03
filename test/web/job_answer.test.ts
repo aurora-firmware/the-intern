@@ -269,7 +269,8 @@ describe("the job's answer on the Job page in chrome", () => {
                     const check = () =>
                         input.value.slice(input.selectionStart ?? 0, input.selectionEnd ?? 0) === expected
                             ? resolve()
-                            : setTimeout(check, 10);
+                            : // biome-ignore lint/style/noRestrictedGlobals: this runs in the page, not in the test process
+                              setTimeout(check, 10);
                     check();
                 }),
             world.second,

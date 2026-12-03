@@ -50,6 +50,7 @@ import { deferCleanup } from "../support/cleanup.ts";
 import { createFakeModel } from "../support/fake_model.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
+import { within } from "../support/wait.ts";
 
 const TEAM_MEMBER: Caller = { actor: { kind: "team_member" } };
 const NEXT_TIMEOUT_MS = scaled(5000);
@@ -141,17 +142,9 @@ async function openFixture(capacity = 2): Promise<Fixture> {
 }
 
 async function nextDelta(subscription: Sub): Promise<InstanceDelta> {
-    let timer: NodeJS.Timeout | undefined;
-    const timeout = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error("timed out waiting for the next delta")), NEXT_TIMEOUT_MS);
-    });
-    try {
-        const result = await Promise.race([subscription.next(), timeout]);
-        assert.ok("delta" in result, "the subscription stays open");
-        return result.delta;
-    } finally {
-        clearTimeout(timer);
-    }
+    const result = await within(subscription.next(), NEXT_TIMEOUT_MS, "the next delta");
+    assert.ok("delta" in result, "the subscription stays open");
+    return result.delta;
 }
 
 async function collectUntil(subscription: Sub, isDone: (deltas: InstanceDelta[]) => boolean): Promise<InstanceDelta[]> {

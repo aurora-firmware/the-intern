@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
-import { until } from "../support/wait.ts";
+import { until, within } from "../support/wait.ts";
 
 const EXIT_BOUND_MS = 10_000;
 const LONG_SLEEP_SECONDS = "60";
@@ -27,15 +27,7 @@ function start(env: HermeticEnv): DaemonProcess {
 }
 
 async function exitWithin(daemon: DaemonProcess, boundMs: number) {
-    const timeout = Symbol("timeout");
-    let timer: NodeJS.Timeout | undefined;
-    const bound = new Promise<typeof timeout>((resolve) => {
-        timer = setTimeout(() => resolve(timeout), boundMs);
-    });
-    const outcome = await Promise.race([daemon.exited, bound]);
-    clearTimeout(timer);
-    assert.notEqual(outcome, timeout, `the daemon did not exit within ${boundMs} ms`);
-    return outcome as Awaited<DaemonProcess["exited"]>;
+    return within(daemon.exited, boundMs, "the daemon to exit");
 }
 
 async function entriesOf(daemon: DaemonProcess, conversationId: string): Promise<Entry[]> {

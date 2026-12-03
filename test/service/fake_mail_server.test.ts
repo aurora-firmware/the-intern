@@ -7,6 +7,7 @@ import nodemailer, { type Transporter } from "nodemailer";
 import { deferCleanup } from "../support/cleanup.ts";
 import { type FakeMailServer, startFakeMailServer, TEST_CA_FILE } from "../support/fake_mail_server.ts";
 import { scaled } from "../support/time_scale.ts";
+import { startTimer } from "../support/wait.ts";
 
 const SETTLE_TIMEOUT_MS = scaled(10_000);
 /** A server command answers within a few event loop turns, so the watcher runs well past them. */
@@ -47,7 +48,7 @@ class RawClient {
     /** Resolves with everything received so far once it matches `wanted`; the match is then consumed. */
     async until(wanted: RegExp): Promise<string> {
         let isLate = false;
-        const timer = setTimeout(() => {
+        const cancelTimer = startTimer(() => {
             isLate = true;
             this.wake();
         }, SETTLE_TIMEOUT_MS);
@@ -63,7 +64,7 @@ class RawClient {
                 await new Promise<void>((resolve) => this.waiters.add(resolve));
             }
         } finally {
-            clearTimeout(timer);
+            cancelTimer();
         }
     }
 

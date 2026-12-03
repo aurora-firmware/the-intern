@@ -19,7 +19,7 @@ import { deferCleanup } from "../support/cleanup.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
-import { until } from "../support/wait.ts";
+import { until, within } from "../support/wait.ts";
 
 const WAIT_MS = scaled(20_000);
 const OWNER_ONLY_MODE = 0o700;
@@ -93,10 +93,7 @@ async function startDaemonWithFakeModel(): Promise<Started> {
             caller,
         )) as { leadConversation?: string };
         assert.ok(created.leadConversation, "the job has a lead conversation");
-        await Promise.race([
-            answered,
-            new Promise((_, reject) => setTimeout(() => reject(new Error("the model saw no bash result")), WAIT_MS)),
-        ]);
+        await within(answered, WAIT_MS, "the model's bash result");
         return { output, conversationId: created.leadConversation };
     };
     return { env, daemon, runBash };

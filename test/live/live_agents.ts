@@ -15,7 +15,7 @@ import { resolvePiAgentDir } from "../../src/models/model_runtime.ts";
 import type { JobView } from "../../src/service/job_operations.ts";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import type { HermeticEnv } from "../support/hermetic_env.ts";
-import { until } from "../support/wait.ts";
+import { until, within } from "../support/wait.ts";
 
 const OWNER_ONLY_MODE = 0o700;
 const POLL_INTERVAL_MS = 500;
@@ -70,20 +70,15 @@ async function stopDaemon(daemon: DaemonProcess): Promise<void> {
 
 /** Waits for the daemon to exit after SIGTERM; a daemon that does not exit in time fails the run, never hangs it. */
 async function expectCleanExit(daemon: DaemonProcess): Promise<void> {
-    let timer: NodeJS.Timeout | undefined;
-    const deadline = new Promise<"timeout">((resolveWait) => {
-        timer = setTimeout(() => resolveWait("timeout"), STOP_BOUND_MS);
+    const outcome = await within(
+        daemon.exited,
+        STOP_BOUND_MS,
+        () => `the daemon to exit within ${STOP_BOUND_MS} ms of SIGTERM: ${daemon.stderr()}`,
+    ).catch((error) => {
+        daemon.kill9();
+        throw error;
     });
-    try {
-        const outcome = await Promise.race([daemon.exited, deadline]);
-        if (outcome === "timeout") {
-            daemon.kill9();
-            assert.fail(`the daemon did not exit within ${STOP_BOUND_MS} ms of SIGTERM: ${daemon.stderr()}`);
-        }
-        assert.equal(outcome.code, 0, `the daemon did not stop cleanly: ${daemon.stderr()}`);
-    } finally {
-        clearTimeout(timer);
-    }
+    assert.equal(outcome.code, 0, `the daemon did not stop cleanly: ${daemon.stderr()}`);
 }
 
 async function withDaemon(model: string, run: (daemon: DaemonProcess) => Promise<void>): Promise<void> {

@@ -13,6 +13,7 @@ import { type CommandInput, type CommandIo, EXIT_CODES } from "../../src/cli/com
 import { followCommand } from "../../src/cli/follow_commands.ts";
 import { deferCleanup } from "../support/cleanup.ts";
 import { scaled } from "../support/time_scale.ts";
+import { within } from "../support/wait.ts";
 
 const DEADLINE_MS = scaled(20_000);
 
@@ -46,15 +47,7 @@ function inputOf(io: CommandIo, runtimeDir: string): CommandInput {
 
 /** Runs the command, failing the test instead of hanging when it keeps following. */
 async function runWithin(input: CommandInput): Promise<number> {
-    let timer: NodeJS.Timeout | undefined;
-    const deadline = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error("bob follow did not end")), DEADLINE_MS);
-    });
-    try {
-        return await Promise.race([followCommand.run(input), deadline]);
-    } finally {
-        clearTimeout(timer);
-    }
+    return within(followCommand.run(input), DEADLINE_MS, "bob follow to end");
 }
 
 async function runtimeDirRefusing(code: string, message: string): Promise<string> {

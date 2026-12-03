@@ -7,6 +7,7 @@ import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { scaled } from "../support/time_scale.ts";
+import { startTimer, until } from "../support/wait.ts";
 import {
     cleanUpInstall,
     createJob,
@@ -223,18 +224,20 @@ async function runUpgrade(location: string, options: UpgradeOptions = {}): Promi
     const stops = (): number => stderr.split(`stopped after ${options.stopAfter}`).length - 1;
     /** The hook stops at the step again in the switch-back, which has the step too: each stop is resumed in turn. */
     const resumeStops = async (): Promise<void> => {
-        const deadline = Date.now() + STOP_WAIT_MS;
-        for (let resumed = 0; child.exitCode === null; ) {
-            if (stops() > resumed) {
-                resumed += 1;
-                await options.whileStopped?.(resumed);
-                child.kill("SIGUSR2");
-            } else if (Date.now() > deadline) {
-                throw new Error(`the upgrade did not stop for resumption ${resumed + 1}: ${stderr}`);
-            } else {
-                await new Promise((resolve) => setTimeout(resolve, STOP_POLL_MS));
-            }
-        }
+        let resumed = 0;
+        await until(
+            () => `the upgrade to stop for resumption ${resumed + 1}: ${stderr}`,
+            async () => {
+                if (child.exitCode !== null) return true;
+                if (stops() > resumed) {
+                    resumed += 1;
+                    await options.whileStopped?.(resumed);
+                    child.kill("SIGUSR2");
+                }
+                return false;
+            },
+            { timeoutMs: STOP_WAIT_MS, pollMs: STOP_POLL_MS },
+        );
     };
     try {
         if (options.stopAfter !== undefined) {
@@ -390,16 +393,16 @@ function runUpgradeOnTerminal(location: string, reply: string): Promise<RunResul
         stderr += chunk.toString("utf8");
     });
     return new Promise((resolve, reject) => {
-        const timer = setTimeout(() => {
+        const cancelTimer = startTimer(() => {
             child.kill("SIGKILL");
             reject(new Error(`bob upgrade on a terminal did not end within ${TERMINAL_TIMEOUT_MS} ms: ${stdout}`));
         }, TERMINAL_TIMEOUT_MS);
         child.once("error", (error) => {
-            clearTimeout(timer);
+            cancelTimer();
             reject(error);
         });
         child.once("close", (status) => {
-            clearTimeout(timer);
+            cancelTimer();
             resolve({ status, stdout, stderr });
         });
     });

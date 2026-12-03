@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { pause, until, within } from "../support/wait.ts";
+import { pause, startTimer, until, within } from "../support/wait.ts";
 
 /** Counts the timers a function leaves pending: the active handles of the process before and after. */
 function activeTimers(): number {
@@ -84,6 +84,20 @@ describe("pause", () => {
         await pause(5, "the test needs a moment that no event marks");
 
         assert.throws(() => pause(5, " "), /needs a reason/);
+    });
+});
+
+describe("startTimer", () => {
+    it("calls back after its time, and not after it is cancelled", async () => {
+        let calls = 0;
+        const cancelled = startTimer(() => calls++, 10);
+        startTimer(() => calls++, 10);
+        cancelled();
+
+        await until("the timer to fire", () => calls === 1);
+        await pause(30, "a cancelled timer leaves no event to wait for, so the test gives it time to fire wrongly");
+
+        assert.equal(calls, 1);
     });
 });
 

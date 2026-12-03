@@ -35,6 +35,7 @@ import { summarizeSeat } from "../../src/service/conversation_entries.ts";
 import { deferCleanup } from "../support/cleanup.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
+import { pause } from "../support/wait.ts";
 import { withoutTime } from "../support/without_time.ts";
 
 type FakeModel = FauxProviderRegistration;
@@ -66,7 +67,12 @@ function registerTwoModels(firstDelayMs: number, onFirstRequest: () => void): Fa
     const answer: FauxResponseFactory = async (_context, _options, _state, model) => {
         registration.appendResponses([answer]);
         if (model.id === "model-one") onFirstRequest();
-        if (model.id === "model-one") await new Promise((resolve) => setTimeout(resolve, firstDelayMs));
+        if (model.id === "model-one") {
+            await pause(
+                firstDelayMs,
+                "the fake model-one holds its answer back, so its run stays open while the test looks",
+            );
+        }
         return fauxAssistantMessage(`from-${model.id}`);
     };
     registration.setResponses([answer]);

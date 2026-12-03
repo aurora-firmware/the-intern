@@ -32,7 +32,7 @@ import { deferCleanup } from "../support/cleanup.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
-import { until } from "../support/wait.ts";
+import { until, within } from "../support/wait.ts";
 
 const WAIT_MS = scaled(20_000);
 const quietLogger = createLogger({ stream: { write: () => true } });
@@ -152,20 +152,9 @@ async function nextDelta(
     subscription: { next(): Promise<{ delta: InstanceDelta } | { closed: string }> },
     deadline: number,
 ): Promise<InstanceDelta> {
-    let timer: NodeJS.Timeout | undefined;
-    const timeout = new Promise<never>((_resolve, reject) => {
-        timer = setTimeout(
-            () => reject(new Error("timed out waiting for an instance feed delta")),
-            deadline - Date.now(),
-        );
-    });
-    try {
-        const result = await Promise.race([subscription.next(), timeout]);
-        if ("closed" in result) throw new Error(`the instance feed closed: ${result.closed}`);
-        return result.delta;
-    } finally {
-        clearTimeout(timer);
-    }
+    const result = await within(subscription.next(), deadline - Date.now(), "an instance feed delta");
+    if ("closed" in result) throw new Error(`the instance feed closed: ${result.closed}`);
+    return result.delta;
 }
 
 describe("a closed conversation", () => {

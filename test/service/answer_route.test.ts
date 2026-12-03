@@ -29,7 +29,7 @@ import { deferCleanup } from "../support/cleanup.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
-import { until } from "../support/wait.ts";
+import { startTimer, until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(20_000);
 const LOOPBACK = "127.0.0.1";
@@ -309,11 +309,10 @@ describe("GET /jobs/<job>/answer/<n> on the network listener", () => {
         // with status 1 instead of hanging.
         let hasBoundPassed = false;
         const startStopBound: StopBoundTimer = (onPassed) => {
-            const timer = setTimeout(() => {
+            return startTimer(() => {
                 hasBoundPassed = true;
                 onPassed();
             }, WAIT_MS);
-            return () => clearTimeout(timer);
         };
         const fixture = await readyDaemon([], { startStopBound });
         const chunk = new Uint8Array(BIG_CHUNK_BYTES).fill(7);

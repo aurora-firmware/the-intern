@@ -21,7 +21,7 @@ import { createFakeModel, type FakeReply } from "../support/fake_model.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
-import { until } from "../support/wait.ts";
+import { startTimer, until } from "../support/wait.ts";
 
 const TEAM_MEMBER = { actor: { kind: "team_member" } } as const;
 const WAIT_TIMEOUT_MS = scaled(10_000);
@@ -133,11 +133,10 @@ function observedStopBound(events: string[]): { startStopBound: StopBoundTimer; 
     const armedWith: number[] = [];
     const startStopBound: StopBoundTimer = (onPassed, boundMs) => {
         armedWith.push(boundMs);
-        const timer = setTimeout(() => {
+        return startTimer(() => {
             events.push("bound passed");
             onPassed();
         }, boundMs);
-        return () => clearTimeout(timer);
     };
     return { startStopBound, armedWith };
 }

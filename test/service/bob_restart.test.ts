@@ -8,7 +8,7 @@ import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts"
 import { hasScript, type PtySession, runInPty } from "../support/pty.ts";
 import { renderTerminal } from "../support/screen_renderer.ts";
 import { scaled } from "../support/time_scale.ts";
-import { pause, until } from "../support/wait.ts";
+import { pause, until, within } from "../support/wait.ts";
 
 const CTRL_C = "\x03";
 const CTRL_D = "\x04";
@@ -89,15 +89,7 @@ async function assistantEntryCount(daemon: DaemonProcess): Promise<number> {
 }
 
 async function exitedWithin(child: BobChild, what: string): Promise<number | null> {
-    let timer: NodeJS.Timeout | undefined;
-    const deadline = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error(`${what} did not exit; stderr ${child.stderr()}`)), WAIT_MS);
-    });
-    try {
-        return await Promise.race([child.exited, deadline]);
-    } finally {
-        clearTimeout(timer);
-    }
+    return within(child.exited, WAIT_MS, () => `${what} to exit; stderr ${child.stderr()}`);
 }
 
 describe("piped bob chat across a daemon restart", () => {
@@ -144,15 +136,7 @@ async function chatInOutage(): Promise<{ env: HermeticEnv; chat: PtySession; fir
 }
 
 async function ptyExitedWithin(session: PtySession): Promise<number | null> {
-    let timer: NodeJS.Timeout | undefined;
-    const deadline = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error(`bob chat did not exit; stderr ${session.stderr()}`)), WAIT_MS);
-    });
-    try {
-        return await Promise.race([session.exited, deadline]);
-    } finally {
-        clearTimeout(timer);
-    }
+    return within(session.exited, WAIT_MS, () => `bob chat to exit; stderr ${session.stderr()}`);
 }
 
 describe("bob chat used during a daemon outage", {

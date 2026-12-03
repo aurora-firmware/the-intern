@@ -5,13 +5,12 @@
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { setTimeout as sleep } from "node:timers/promises";
 import type { MailWritePoint } from "../../src/mail/mail_component.ts";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import { TEST_CA_FILE } from "../support/fake_mail_server.ts";
 import { type MailRig, startMailRig } from "../support/mail_rig.ts";
 import { scaled } from "../support/time_scale.ts";
-import { pause, until } from "../support/wait.ts";
+import { pause, until, within } from "../support/wait.ts";
 
 const TEST_TIMEOUT_MS = scaled(180_000);
 const WAIT_MS = scaled(30_000);
@@ -61,9 +60,8 @@ const untilWatching = (daemon: DaemonProcess) =>
     );
 
 async function untilKilled(daemon: DaemonProcess): Promise<void> {
-    const outcome = await Promise.race([daemon.exited, sleep(WAIT_MS).then(() => "timeout" as const)]);
-    assert.notEqual(outcome, "timeout", "the daemon was never killed");
-    assert.equal((outcome as { signal: string | null }).signal, "SIGKILL");
+    const outcome = await within(daemon.exited, WAIT_MS, "the daemon to be killed");
+    assert.equal(outcome.signal, "SIGKILL");
 }
 
 const jobsOf = async (daemon: DaemonProcess) => ((await daemon.invoke("jobs.list", {})) as { jobs: Job[] }).jobs;

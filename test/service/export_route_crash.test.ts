@@ -6,7 +6,7 @@ import { describe, it } from "node:test";
 import { type DaemonProcess, type StartDaemonOptions, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
-import { until } from "../support/wait.ts";
+import { until, within } from "../support/wait.ts";
 
 const NOTE_BYTES = 1_000_000;
 const NOTE_COUNT = 24;
@@ -83,11 +83,7 @@ describe("the export route when the daemon stops", () => {
 
         daemon.signal("SIGTERM");
 
-        const timeout = Symbol("timeout");
-        const outcome = await Promise.race([
-            daemon.exited,
-            new Promise((resolve) => setTimeout(() => resolve(timeout), EXIT_BOUND_MS)),
-        ]);
+        const outcome = await within(daemon.exited, EXIT_BOUND_MS, "the daemon to exit");
         assert.deepEqual(outcome, { code: 0, signal: null });
         response.resume();
         assert.equal(await ended.promise, false, "the response completed");
