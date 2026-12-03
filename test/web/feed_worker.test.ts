@@ -9,7 +9,7 @@ import { startWebProxy, type WebProxy } from "../support/web_proxy.ts";
 const BROWSERS: BrowserName[] = ["chrome", "msedge", "firefox"];
 const WORKER_URL = "./feed_worker.ts?v=test";
 const PAGE_PATH = "/ui/index.html";
-const SETTLE_MS = 400;
+const SETTLE_MS = scaled(400);
 const WAIT_MS = scaled(15_000);
 
 const envs: HermeticEnv[] = [];
@@ -95,6 +95,8 @@ for (const name of BROWSERS) {
             for (const page of pages) {
                 await waitForMessage(page, "connection");
             }
+            // Kept: a stream the worker should not open leaves no event the test could wait for, and the proxy
+            // records its request at an unobservable moment after the tab's connection message.
             await new Promise((resolve) => setTimeout(resolve, SETTLE_MS));
             t.assert.equal(feedRequests(proxy, "scope=instance").length, 1);
             t.assert.equal(feedRequests(proxy, "scope=conversations").length, 1);
@@ -116,6 +118,8 @@ for (const name of BROWSERS) {
             await pages[1].close();
             const reloaded = await connectTab(context, port, conversationId);
             await waitForMessage(reloaded, "connection");
+            // Kept: a stream the worker should not open leaves no event the test could wait for, and the proxy
+            // records its request at an unobservable moment after the tab's connection message.
             await new Promise((resolve) => setTimeout(resolve, SETTLE_MS));
             t.assert.equal(feedRequests(proxy, "scope=instance").length, 1);
             t.assert.equal(feedRequests(proxy, "scope=conversations").length, 1);

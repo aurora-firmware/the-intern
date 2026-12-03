@@ -160,8 +160,9 @@ describe("the Job page's record in chrome", () => {
         await waitUntilQuiet(proxy);
 
         proxy.dropFeedEvents();
+        const dropped = proxy.nextFeedEvent((event) => event.includes('"type":"job_worklog_added"'));
         await daemon.invoke("jobs.worklog.add", { job: job.id, text: "written while deaf" });
-        await new Promise((resolve) => setTimeout(resolve, 500));
+        await dropped;
         t.assert.deepEqual(await worklogTexts(page), []);
 
         proxy.forceFeedEnd("lagging");
