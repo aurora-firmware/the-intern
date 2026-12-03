@@ -1,7 +1,7 @@
 ---
 id: S-009
 title: Email
-version: '0.7'
+version: '0.8'
 status: approved  # draft | review | approved | superseded
 created: '2026-11-17'
 author: planner
@@ -501,7 +501,8 @@ or slow another's.
 - **Then:** the first shows `failing` with the error, its retries are spaced by growing pauses no longer than 30
   minutes, the second keeps taking in mail, and the first returns to `ready`
 
-**Verification:** test — a service test against the fake mail server under the test clock.
+**Verification:** test — a service test against the fake mail server under the test clock, with the mail clients'
+connection timeout shortened so that no step waits for a length of time.
 
 #### AC-005.2 — A new account connects
 
@@ -573,8 +574,8 @@ reply that reaches an open job's lead (REQ-009) waits the same way when that lea
   model
 - **When:** an email arrives, and later the settings name the fake model as the default while the daemon runs
 - **Then:** the email is saved and the triage job `E-n` is created, To do, with its lead holding the first input
-  followed by the no-model notice and making no model request; after the change, within 30 seconds and without a
-  restart, the lead runs on that input
+  followed by the no-model notice and making no model request; after the change, at the daemon's next reading of the
+  pi agent folder (S-001 REQ-027) and without a restart, the lead runs on that input
 
 **Verification:** test — a service test against the fake mail server on the fake model, changing the isolated pi agent
 folder while the daemon runs.
@@ -1039,13 +1040,15 @@ address. A server that only fails for now, or can't be reached, is retried as RE
 ### REQ-023 — Timeliness
 
 While the daemon is ready and an owned account is `ready`, a new email SHALL become a job or thread input within the
-account's check interval of its arrival, or within 10 seconds when the server announces new mail at once.
+account's check interval of its arrival. When the server announces new mail at once, the daemon SHALL take the email
+in on that announcement, without waiting for the check interval.
 
 #### AC-023.1 — Within the interval
 
 - **Given:** an owned account with a 60-second interval on a server that doesn't announce new mail, and one that does
 - **When:** an email arrives in each
-- **Then:** the first is taken in within 60 seconds and the second within 10 seconds
+- **Then:** the first is not taken in while the test clock has moved by less than 60 seconds and is taken in once it
+  has moved by 60; the second is taken in with the clock not moved
 
 **Verification:** test — a service test against the fake mail server under the test clock.
 
@@ -1208,3 +1211,4 @@ and the request id of an email follow-up in ADR-004 decisions 3 and 5.
 | 2026-11-24 | v0.6, same version, revised on the planning branch after the Architect's consistency review (corrections C2, C13). AC-007.2: the lead runs within 30 seconds of the default model appearing. Implementation Order: new phase 6. No identifier added or retired. | Architect's consistency review of 2026-11-24; product owner, CR-002 settled details, 2026-11-24. | CR-002's tasks |
 | 2026-12-01 | v0.7. A job's answer (CR-004). REQ-015 changed: the result reply sends the job's answer (S-004 REQ-025), with the kept copy of each file it attaches, each under its file name only, so a request that asks for a file gets one email; a team member's `jobs.complete` gives the answer as text through `bob jobs complete --answer`, and without one the history records "result reply not sent: no answer". AC-015.1 changed (an answer in place of a mail text); new AC-015.2 (one email with the attached file, after the workspace file is deleted). REQ-016 changed: the no-internals rule covers every answer, mailed or not, and an answer shows no file path either, and an attached file carries its file name only; AC-016.1 and AC-016.2 changed. REQ-019 and AC-019.1 changed: the triage lead writes an answer whenever it completes, a discarded or information-only email included, which no one is mailed. REQ-022 changed: an owed result reply sent after a restart carries the kept files; AC-022.2 and AC-022.3 changed. Definitions (Mail text kept for the blocked question; the result reply's text is the job's answer), journey 2, Interfaces (the service operations paragraph, `jobs.complete`'s `answer`; the feed events paragraph, the `not_sent` wording; the complete job tool row; the result reply row and the sentence under the mail table), Workflow, Success Criterion 2 and Implementation Order (phase 7) follow. No identifier retired. | CR-004, approved by the product owner on 2026-12-01, with the Architect's consistency review (corrections C5, C12, C19). | CR-004's tasks |
 | 2026-12-01 | v0.7, same version, revised on the planning branch with CR-004's Feature Architecture (ADR-016 decision 5). REQ-015: a stored email holds at most 1,000,000,000 bytes, so a result reply whose message would be larger is refused by the daemon itself, never stored or sent, with a `refused` history entry carrying its own reason and one refused-mail notice, as REQ-022 handles a server's permanent refusal; the answer and its kept files stay, downloadable from the Job page. This is a boundary on the stored email, not on attached files. New AC-015.3. The Refused-mail notice row, REQ-013's notice list and the job scope's `mail` entries name the daemon's refusal too, and REQ-015 sends its notice only when a notice address is set (consistency review). No identifier retired. | CR-004 Feature Architecture, ADR-016 decision 5, Spec finding 4, 2026-12-01; Architect consistency review, 2026-12-01. | CR-004's tasks |
+| 2026-12-03 | v0.8. REQ-023 and AC-023.1: announced mail is taken in on the announcement, without waiting for the check interval, in place of "within 10 seconds"; the criterion is stated in test clock time. AC-005.1: verified with the mail clients' connection timeout shortened. AC-007.2: the lead runs at the daemon's next reading of the pi agent folder (S-001 REQ-027). No behaviour changes. | Product owner, 2026-12-03, after the test review of 2026-12-02: a requirement that names a duration says whether it is a period the product keeps, an order of events or a speed budget, so that no test measures or waits out wall-clock time. | The test rewrite on `chore/testable-timing-requirements` |

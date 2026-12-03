@@ -1,7 +1,7 @@
 ---
 id: S-006
 title: Web interface
-version: '0.12'
+version: '0.13'
 status: approved  # draft | review | approved | superseded
 created: '2026-11-06'
 author: planner
@@ -1037,29 +1037,43 @@ not yet sent, whose loss costs nothing else. Every read and action SHALL go thro
 
 ### REQ-018 — Timeliness
 
-A change SHALL appear on the Board and the Job page within 2 seconds of the service reporting it, on the team's network
-with the daemon under normal work.
+A change the service reports SHALL appear on the Board and the Job page from the feed event alone: with no reload, no
+action by the team member and no wait for a timer. On the team's network with the daemon under normal work, it SHALL
+appear within 2 seconds of the service reporting it. The 2 seconds are a speed budget: a machine that does other work
+can't hold them, so a demonstration shows them and no test in `npm test` measures them.
 
-#### AC-018.1 — Within 2 seconds
+#### AC-018.1 — From the feed event
 
 - **Given:** the Board and a Job page open, with a test daemon on loopback
 - **When:** a job's status changes
+- **Then:** both pages show the change after the feed event, with no reload and nothing done in the page
+
+**Verification:** test — a browser test that waits for the feed event, then for the change on both pages.
+
+#### AC-018.2 — Within 2 seconds
+
+- **Given:** the Board and a Job page open, with a test daemon on loopback on a machine doing no other work
+- **When:** a job's status changes
 - **Then:** both pages show it within 2 seconds of the feed event
 
-**Verification:** test — a browser test measuring the time from the event to the page.
+**Verification:** demonstration — `npm run test:perf`, run before a release on a machine doing no other work and
+recorded in the release form (`docs/development/releasing.md`).
 
 ### REQ-019 — Scale
 
 The Board SHALL stay usable with 500 jobs, and a Job page SHALL stay responsive with long activity. Usable and
 responsive here mean that the page opens within 3 seconds on loopback, and that an interaction, such as opening a job
-or expanding an output, answers within 500 milliseconds. What the service sends a page for a new activity entry SHALL be
+or expanding an output, answers within 500 milliseconds. These times are speed budgets, shown by a demonstration
+(AC-019.4). What keeps a page within them is tested as bounds on its work: a Job page SHALL open on the newest activity
+entries, reading no more than one page of 500 entries before it shows them, and SHALL show a long output collapsed
+until a team member expands it (REQ-005). What the service sends a page for a new activity entry SHALL be
 bounded by what the entry adds, not by the length of the conversation.
 
 #### AC-019.1 — A full board
 
 - **Given:** a daemon with 500 jobs
 - **When:** a team member opens the Board and opens a job from it
-- **Then:** both meet the times above
+- **Then:** the Board shows all 500 jobs, and the click opens that job's page
 
 **Verification:** test — a browser test.
 
@@ -1067,9 +1081,10 @@ bounded by what the entry adds, not by the length of the conversation.
 
 - **Given:** a job with 2,000 activity entries, some with long output
 - **When:** a team member opens its page and expands one output
-- **Then:** both meet the times above
+- **Then:** the page shows the newest entries after reading no more than 500 of the 2,000; the long output is
+  collapsed, the page holding a small part of it; expanding it shows the whole output
 
-**Verification:** test — a browser test.
+**Verification:** test — a browser test counting the entries the page reads and the text it holds.
 
 #### AC-019.3 — Long activity with a run writing
 
@@ -1080,6 +1095,16 @@ bounded by what the entry adds, not by the length of the conversation.
   from what the entry adds
 
 **Verification:** test — a browser test measuring the data received on the feed connection.
+
+#### AC-019.4 — The times
+
+- **Given:** a daemon with 500 jobs, and a job with 2,000 activity entries, some with long output, on a machine doing
+  no other work
+- **When:** a team member opens the Board, opens a job from it, opens the long job's page and expands one output
+- **Then:** each page opens within 3 seconds, and the click and the expanding each answer within 500 milliseconds
+
+**Verification:** demonstration — `npm run test:perf`, run before a release on a machine doing no other work and
+recorded in the release form (`docs/development/releasing.md`).
 
 ### REQ-020 — Readable and keyboard-usable
 
@@ -1301,3 +1326,4 @@ Both were for the Architect, and Feature Architecture resolved them. Neither cha
 | 2026-11-27 | v0.11, same version, revised on the planning branch with CR-003's Feature Architecture (Spec finding SF1). Interfaces, Service calls consumed, the "Every page" row: every page also relies on `conversations.get`, to learn a new conversation's job, lead flag and seat for the instance view the pages share (ADR-007 decision 11). No behaviour change; no identifier added, changed or retired. | CR-003 Feature Architecture, ADR-007 decision 11, 2026-11-27. | CR-003's tasks |
 | 2026-12-01 | v0.12. A job's answer and the front desk notices (CR-004). REQ-003 changed: the Job page lets a team member read a Done job's answer, and reach its attached files, before the justification, the worklog and the history; each file shows its original path and size with Download, through S-003's answer file route, and Copy path; a Done job without an answer shows none. New AC-003.2 and AC-003.3. REQ-004 and AC-004.3 changed: the complete action takes an optional job's answer, text with no files, as `jobs.complete`'s `answer`, in place of a mail text. REQ-008 changed: the Front desk page shows a notice when a job the front desk created is Done, with how it ended and the job's answer and files, or Blocked, with its Blocked reason, for every block; it rebuilds them after a reload in their place by time; a job created directly and a schedule run get none; nothing reaches the front desk's transcript. New AC-008.4 and AC-008.5. REQ-014 changed: after a reconnect or a lagging feed the Front desk page shows the notices it missed, once; new AC-014.4. Definitions (Answer refined, new Job's answer and Front desk notice), journey 10, Exclusions (no "show in folder" action), Interfaces (Service calls consumed: the sentence on calls outside the operations, the Job page and Front desk rows; new The answer file route), Workflow, Assumptions (CR-004's sources, Copy path outside a secure context), Success Criterion 8 and Implementation Order (phase 8) follow. No identifier retired. | CR-004, approved by the product owner on 2026-12-01 (Download and Copy path, the same day), with the Architect's consistency review (corrections C1, C2, C3, C8, C9, C18, C20, C22). | CR-004's tasks |
 | 2026-12-01 | v0.12, same version, revised on the planning branch with CR-004's Feature Architecture (ADR-016). Interfaces, Service calls consumed, the Front desk row: the front desk notices are read with `jobs.list` with `frontDesk` `true` and `jobs.get`. No behaviour change; no identifier added, changed or retired. | CR-004 Feature Architecture, ADR-016 decision 6, Spec finding 5, 2026-12-01. | CR-004's tasks |
+| 2026-12-03 | v0.13. REQ-018: a change appears from the feed event alone, which AC-018.1 tests; the 2 seconds are a speed budget that the new AC-018.2 shows by demonstration. REQ-019: the 3 seconds and the 500 milliseconds are speed budgets that the new AC-019.4 shows by demonstration; AC-019.1 and AC-019.2 test the bounds that keep a page within them (all 500 jobs shown, at most 500 entries read before the page shows them, long output collapsed until expanded). No behaviour changes. | Product owner, 2026-12-03, after the test review of 2026-12-02: a requirement that names a duration says whether it is a period the product keeps, an order of events or a speed budget, so that no test measures or waits out wall-clock time. | The test rewrite on `chore/testable-timing-requirements` |

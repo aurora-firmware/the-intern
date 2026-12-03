@@ -1,6 +1,6 @@
 ---
 title: Daemon and host runtime
-version: '0.21'
+version: '0.22'
 status: approved  # draft | review | approved | superseded
 created: '2026-10-16'
 author: planner
@@ -188,8 +188,8 @@ the same sequence (S-004 REQ-015). The conversation scope carries its live view 
 
 - The pi agent folder: login, `settings.json` and model registry, at pi agent's default location or
   `PI_CODING_AGENT_DIR` (**Contract**: pi agent's variable name) (REQ-018, REQ-019). A default model that appears in it
-  or disappears while the daemon runs is noticed within 30 seconds of the change, without a restart (REQ-003; S-001
-  REQ-027).
+  or disappears while the daemon runs is noticed at the daemon's next reading of the folder, without a restart
+  (REQ-003; S-001 REQ-027).
 - The XDG base directories `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `XDG_DATA_HOME` and `XDG_RUNTIME_DIR` (REQ-006).
 - The configuration file `config.toml` in the config directory. Its keys are documented in the user manual
   (`docs/manual/running_the_intern.md`, `docs/manual/roles_and_agents.md`) (REQ-021).
@@ -342,9 +342,9 @@ so they can receive calls before the daemon is ready; until then every call but 
 While pi agent's settings name no default model, the status operation SHALL report that there is no default model and
 how to sign in to pi, which includes choosing a default model with pi's `/model` when pi asks for one (S-001
 Assumptions) (product owner, 2026-11-24, CR-002 and its settled details). Once the settings name one, the status
-operation SHALL stop reporting it within 30 seconds of the change, without a restart (S-001 REQ-027). When the
-settings stop naming a default model while the daemon runs, the status operation SHALL report it again within 30
-seconds of the change. Reading the pi agent folder for this writes nothing into it (REQ-018).
+operation SHALL stop reporting it at the daemon's next reading of the pi agent folder, without a restart (S-001
+REQ-027). When the settings stop naming a default model while the daemon runs, the status operation SHALL report it
+again at the next reading. Reading the pi agent folder for this writes nothing into it (REQ-018).
 
 #### AC-003.1 — Starting until ready
 
@@ -370,8 +370,9 @@ versions and the worker-thread count"), `test/service/bob_serve.test.ts`.
 - **Given:** a ready daemon whose isolated pi agent folder names no default model
 - **When:** `daemon.status` is called, then the folder comes to name the fake model as the default while the daemon
   runs, and `daemon.status` is called again
-- **Then:** the first answer reports that there is no default model and how to sign in to pi; within 30 seconds of the
-  change, with no restart, an answer no longer reports it; the pi agent folder holds only what the test wrote
+- **Then:** the first answer reports that there is no default model and how to sign in to pi; after the daemon's next
+  reading of the folder, with no restart, an answer no longer reports it; the pi agent folder holds only what the
+  test wrote
 
 **Verification:** test — `test/unit/status_operation.test.ts`, a service test changing the isolated pi agent folder
 while the daemon runs.
@@ -411,9 +412,10 @@ On SIGTERM or SIGINT the daemon SHALL:
 4. exit with status 0
 
 Work running at that moment is not recorded as a team member's abort. It resumes on the next start, where calls that
-aren't replay-safe come back as interrupted results. The stop bound is 10 seconds: if shutdown hasn't
-finished by then, because some code doesn't honour its abort signal, the daemon exits with a non-zero status. No
-queued input, waiting work or parked conversation is lost either way.
+aren't replay-safe come back as interrupted results. The stop bound is 10 seconds, a value the daemon is
+started with so that a test can start it with a shorter one: if shutdown hasn't finished by then, because some code
+doesn't honour its abort signal, the daemon exits with a non-zero status. No queued input, waiting work or parked
+conversation is lost either way.
 
 #### AC-005.1 — The shutdown sequence
 
@@ -428,7 +430,7 @@ queued input, waiting work or parked conversation is lost either way.
 
 - **Given:** a run in the middle of a `bash` tool call
 - **When:** the daemon receives SIGTERM, and is started again
-- **Then:** it exits 0 within 10 seconds, records no abort, and the restarted run resumes with an interrupted result
+- **Then:** it exits 0 within the stop bound, records no abort, and the restarted run resumes with an interrupted result
   and settles once
 
 **Verification:** test — `test/service/daemon_shutdown_process.test.ts`, `test/service/daemon_shutdown.test.ts`.
@@ -437,9 +439,10 @@ queued input, waiting work or parked conversation is lost either way.
 
 - **Given:** a component that doesn't stop when asked
 - **When:** the daemon shuts down
-- **Then:** it exits non-zero after 10 seconds and logs an error
+- **Then:** it exits non-zero once the stop bound has passed, not before, and logs an error
 
-**Verification:** test — `test/service/daemon_shutdown.test.ts`, `test/unit/constants.test.ts`.
+**Verification:** test — `test/service/daemon_shutdown.test.ts` on a daemon started with a shorter stop bound, which
+shows the order: the bound passes, then the daemon exits. `test/unit/constants.test.ts` holds the bound at 10 seconds.
 
 ### REQ-006 — Instance directories
 
@@ -946,7 +949,7 @@ the database itself. After the supervisor restarts it, unfinished work resumes f
 
 - **Given:** a run in progress
 - **When:** a database write fails with a storage error, and the daemon is started again
-- **Then:** it exits non-zero within 10 seconds without reopening the database, and the run resumes from its last
+- **Then:** it exits non-zero within the stop bound without reopening the database, and the run resumes from its last
   checkpoint and settles once
 
 **Verification:** test — `test/service/daemon_shutdown_process.test.ts`, `test/service/daemon_shutdown.test.ts`,
@@ -1037,9 +1040,10 @@ credential is kept in the database or anywhere else.
   - **Missing:** a missing login, or settings that name no default model, doesn't stop the daemon. A role with no
     configured model then has no model, its work waits for one with the no-model notice, and the status operation says
     that there is no default model and how to sign in to pi (REQ-003; S-001 REQ-003, REQ-027). Once the folder names a
-    default model, the running daemon notices it within 30 seconds of the change, without a restart. When it stops
-    naming one while the daemon runs, the daemon notices that within 30 seconds too: a role with no configured model has
-    no model again, and the status operation reports that there is no default model again. A model configured for a role
+    default model, the running daemon notices it at its next reading of the folder, without a restart (S-001 REQ-027).
+    When it stops naming one while the daemon runs, the daemon notices that at its next reading too: a role with no
+    configured model has no model again, and the status operation reports that there is no default model again. A
+    model configured for a role
     that can't be resolved still stops startup at step 5 (S-001 Configuration Requirements). With a login that names a
     model but fails, model requests fail with an error the agent run shows.
 - **Fake model (test only).**
@@ -1150,3 +1154,4 @@ The two design questions CR-002 left to its Feature Architecture are resolved:
 | 2026-11-27 | v0.20. Interfaces, the operation catalogue: the read operations `jobs.counts` and `jobs.changes.list` of S-004 v0.20 (S-004 REQ-024) join the job rows. REQ-012 already takes every `jobs.*` operation of S-004. No identifier added, changed or retired. | Cross-spec amendment carried by CR-003, approved by the product owner on 2026-11-27; the Architect's consistency review of CR-003. S-002 owns the catalogue. | CR-003's tasks |
 | 2026-12-01 | v0.21. Interfaces, the operation catalogue: the read operation that returns the kept copy of one file of a job's answer, which the network listener's answer file route calls (S-004 v0.21 REQ-025; S-003 v0.10 REQ-017), joins the job rows; Feature Architecture names it (Open Questions). REQ-012 takes the `jobs.*` operations of S-004; a name outside `jobs.*` would need REQ-012 to name it as well. No identifier added, changed or retired. | Cross-spec amendment carried by CR-004, approved by the product owner on 2026-12-01; the Architect's consistency review (correction C21): a listener reaches the daemon's state only through the catalogue (ADR-001 decision 2). S-002 owns the catalogue. | CR-004's tasks |
 | 2026-12-01 | v0.21, same version, revised on the planning branch with CR-004's Feature Architecture (ADR-016). Interfaces, the operation catalogue: the answer file read is `jobs.answer.read`, a read whose result is a stream, like `feed.subscribe`, served only at S-003's answer file route; it is a `jobs.*` operation, so REQ-012 takes it unchanged. Open Questions: resolved. No identifier added, changed or retired. | CR-004 Feature Architecture, ADR-016, Spec finding 2, 2026-12-01. | CR-004's tasks |
+| 2026-12-03 | v0.22. Interfaces, REQ-003, AC-003.3 and Configuration Requirements: a default model that appears or disappears is noticed at the daemon's next reading of the pi agent folder (S-001 REQ-027), in place of "within 30 seconds". REQ-005, AC-005.2, AC-005.3 and AC-007.1: the criteria name the stop bound, a value the daemon is started with, in place of 10 seconds; AC-005.3 is verified on a shorter bound by the order of events. No behaviour changes. | Product owner, 2026-12-03, after the test review of 2026-12-02: a requirement that names a duration says whether it is a period the product keeps, an order of events or a speed budget, so that no test measures or waits out wall-clock time. | The test rewrite on `chore/testable-timing-requirements` |
