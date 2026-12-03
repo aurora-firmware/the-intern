@@ -33,7 +33,7 @@ export const SETTLE_WAIT_MS = scaled(30_000);
 export const EVENT_TIMEOUT_MS = scaled(10_000);
 /**
  * How many times the loop may run before a client that stops reading must have been ended. The stream closes after
- * about 6 runs; the margin is wide because the bound counts runs, which never depend on how fast the machine is.
+ * one or two runs; the margin is wide because the bound counts runs, which never depend on how fast the machine is.
  */
 export const MAX_STALL_RUNS = 40;
 
@@ -46,6 +46,21 @@ export const quietLogger = createLogger({ stream: { write: () => true } });
 export const LISTENERS = ["local socket", "network listener"] as const;
 /** About three commits per step, so a run of this many steps produces more deltas than the 1000 of the bound. */
 export const LOOP_STEPS = 450;
+/**
+ * A stalled client's connection takes deltas until its socket buffers are full, and only the deltas after that count
+ * against the bound. So a run that should end such a client first fills the buffers with `FILLING_STEPS` calls of
+ * `FILLING_BYTES` each, then makes `LOOP_STEPS` small calls, whose deltas alone are more than the bound. The 6 MiB are
+ * twice what a stalled loopback connection was measured to hold (about 2.7 MB; 0.3 MB over the local socket). On a
+ * system whose buffers hold more, the client is ended in a later run. Every padded call stays in the conversation and
+ * the fake model reads it again at each later request, so more padding makes every run slower.
+ */
+export const FILLING_STEPS = 6;
+export const FILLING_BYTES = 1024 * 1024;
+export const STALLING_STEPS = FILLING_STEPS + LOOP_STEPS;
+/** pi settings for a run longer than the model's context window, which a compaction would cut short. */
+export const NO_COMPACTION = { compaction: { enabled: false } };
+/** A fake model that streams a padded call in a few pieces of 256 KiB, not in tens of thousands of small ones. */
+export const FILLING_MODEL: FakeModelOptions = { tokenSize: { min: 65_536, max: 65_536 } };
 export const LOOP_INPUT = "loop";
 
 export const LAGGING_END: FeedEvent = { name: "end", data: { reason: "lagging" } };
@@ -180,32 +195,42 @@ export function readFeed(response: IncomingMessage, destroy: () => void): FeedSt
     };
 }
 
-/** Where a model request stands in a run of `LOOP_INPUT`: the run's number in the conversation and the steps taken. */
-export type LoopProgress = { run: number; step: number };
+/**
+ * Where a model request stands in a run of `LOOP_INPUT`: the conversation's first input, which holds the label
+ * `idleConversation` was given, the run's number in the conversation and the steps taken.
+ */
+export type LoopProgress = { firstInput: string; run: number; step: number };
 
 /**
  * Answers `LOOP_INPUT` with calls to a tool that does not exist, each answered by an error result, and then with
  * text; any other input is answered with text at once. `stepsOf` says how many calls run number `run` makes, and is
- * asked at every request, with the steps taken so far. Each call carries `padBytes` of text, so a delta can be made
+ * asked at every request, with the steps taken so far.
+ *
+ * The first `paddedSteps` calls of a run, all of them by default, carry `padBytes` of text, so a delta can be made
  * large.
  */
 export function loopingReplyOf(
     stepsOf: (progress: LoopProgress) => number,
-    padBytes = 0,
+    { padBytes = 0, paddedSteps = Number.POSITIVE_INFINITY }: { padBytes?: number; paddedSteps?: number } = {},
 ): (transcript: FakeTranscript) => FakeReply {
+    const pad = "x".repeat(padBytes);
     return (transcript) => {
         const userIndex = transcript.findLastIndex((message) => message.role === "user");
         if (transcript[userIndex]?.text !== LOOP_INPUT) return "ok";
         const run = transcript.filter((message) => message.role === "user" && message.text === LOOP_INPUT).length;
         const step = transcript.slice(userIndex).filter((message) => message.role === "toolResult").length;
-        if (step >= stepsOf({ run, step })) return "ok";
-        const pad = padBytes > 0 ? { pad: "x".repeat(padBytes) } : {};
-        return { toolCall: { name: "no_such_tool", arguments: { step, ...pad } } };
+        const firstInput = transcript.find((message) => message.role === "user")?.text ?? "";
+        if (step >= stepsOf({ firstInput, run, step })) return "ok";
+        const isPadded = padBytes > 0 && step < paddedSteps;
+        return { toolCall: { name: "no_such_tool", arguments: isPadded ? { step, pad } : { step } } };
     };
 }
 
-/** `LOOP_STEPS` calls in every run. */
-export const loopingReply = loopingReplyOf(() => LOOP_STEPS);
+/** `STALLING_STEPS` calls in every run, the first `FILLING_STEPS` of them padded. */
+export const stallingReply = loopingReplyOf(() => STALLING_STEPS, {
+    padBytes: FILLING_BYTES,
+    paddedSteps: FILLING_STEPS,
+});
 
 export type Fixture = {
     /** Stops the daemon. */
