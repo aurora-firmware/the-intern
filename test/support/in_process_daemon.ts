@@ -5,8 +5,9 @@
  */
 import { STOP_BOUND_MS } from "../../src/daemon/constants.ts";
 import { type DaemonOptions, type RunningDaemon, runDaemon } from "../../src/daemon/daemon.ts";
-import { deferCleanup, within } from "./cleanup.ts";
+import { deferCleanup } from "./cleanup.ts";
 import { scaled } from "./time_scale.ts";
+import { within } from "./wait.ts";
 
 /**
  * The daemon bounds its own stop at `STOP_BOUND_MS`; this bound only catches a stop that hangs past it, as one can when

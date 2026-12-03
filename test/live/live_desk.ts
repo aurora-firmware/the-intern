@@ -93,15 +93,11 @@ async function liveBobChatCreatesJobAndFollowRunsToDone(daemon: DaemonProcess, e
     assert.equal(chat.status, 0, `bob chat exited ${chat.status}: ${chat.stderr}`);
     const number = jobNumberIn(chat.stdout, "bob chat's output");
 
-    const follow = await Promise.race([
+    const follow = await within(
         runBob(["jobs", "follow", number], options),
-        new Promise<never>((_resolve, reject) => {
-            setTimeout(
-                () => reject(new Error(`bob jobs follow ${number} did not end in ${FOLLOW_BOUND_MS} ms`)),
-                FOLLOW_BOUND_MS,
-            ).unref();
-        }),
-    ]);
+        FOLLOW_BOUND_MS,
+        `bob jobs follow ${number} to end`,
+    );
     console.log(`  bob jobs follow ${number} exit ${follow.status}, stdout:\n${follow.stdout}`);
     assert.equal(follow.status, 0, `bob jobs follow exited ${follow.status}: ${follow.stderr}`);
     const job = (await daemon.invoke("jobs.get", { job: number })) as JobView;

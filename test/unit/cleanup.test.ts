@@ -6,8 +6,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, afterEach, describe, it } from "node:test";
 import { pathToFileURL } from "node:url";
-import { deferCleanup, keepForFile, within } from "../support/cleanup.ts";
+import { deferCleanup, keepForFile } from "../support/cleanup.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
+import { within } from "../support/wait.ts";
 
 const CLEANUP_MODULE = pathToFileURL(join(import.meta.dirname, "..", "support", "cleanup.ts")).href;
 

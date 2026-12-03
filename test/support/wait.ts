@@ -5,8 +5,6 @@
  */
 import { scaled } from "./time_scale.ts";
 
-export { within } from "./cleanup.ts";
-
 /** How often `until` tries again when the caller gives no `pollMs`. Not scaled: a poll is cheap and the wait is not. */
 export const DEFAULT_POLL_MS = 10;
 
@@ -83,10 +81,29 @@ export function pause(ms: number, why: string): Promise<void> {
  * `unref`, the timer does not keep the process alive.
  */
 export function startTimer(callback: () => void, ms: number, options: { unref?: boolean } = {}): () => void {
-    // biome-ignore lint/style/noRestrictedGlobals: this is the helper that every timer of a test goes through
     const timer = setTimeout(callback, ms);
     if (options.unref) timer.unref();
     return () => clearTimeout(timer);
+}
+
+/**
+ * Settles as `work` does, or rejects when it takes longer than `boundMs`. The bound's timer is cleared as soon as the
+ * wait ends, so it never keeps the test process alive. `what` may be a function, which is called only when the bound
+ * passes, so that the message can show the state then, such as the output of a child process.
+ */
+export async function within<T>(work: Promise<T>, boundMs: number, what: string | (() => string)): Promise<T> {
+    let timer: NodeJS.Timeout | undefined;
+    const bound = new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(
+            () => reject(new Error(`${typeof what === "function" ? what() : what} took longer than ${boundMs} ms`)),
+            boundMs,
+        );
+    });
+    try {
+        return await Promise.race([work, bound]);
+    } finally {
+        clearTimeout(timer);
+    }
 }
 
 function describeError(error: unknown): string {
