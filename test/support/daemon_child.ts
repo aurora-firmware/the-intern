@@ -230,22 +230,37 @@ function replyFor(script: Script, transcript: FakeTranscript): FakeReply {
 }
 
 /**
- * Holds back the answers a kill is meant to interrupt: all of `slow`, the answer after the tool of `desk-steer`, the
- * summary answer of `long-output-failing-summary`, the lead's answers to reports for `invoke-parked-slow-lead`, and the
- * answers after the call of the others.
+ * The answers a kill is meant to interrupt: all of `slow`, the answer after the tool of `desk-steer`, the lead's answers
+ * to reports for `invoke-parked-slow-lead`, and the answers after the call of the others.
+ */
+function isSlowAnswer(script: Script, transcript: FakeTranscript): boolean {
+    const lastText = lastUserText(transcript);
+    if (script === "slow") return true;
+    if (script === "desk-steer") return hasToolResult(transcript);
+    if (script === "handoff-clean") return lastText === HANDOFF_NOTE;
+    if (script === "invoke-parked") return lastText.startsWith(INVOKED_JOB_PROMPT_PREFIX);
+    if (script === "invoke-parked-slow-lead") return lastText.includes(`echo: ${INVOKED_JOB_PROMPT_PREFIX}`);
+    return false;
+}
+
+/**
+ * Holds back the slow answers by `delayMs`, unless `holdSlowAnswers` holds them by the gate, and the summary answer of
+ * `long-output-failing-summary`.
  */
 function delayFor(switches: Switches, transcript: FakeTranscript): number {
-    const delayMs = switches.delayMs ?? DEFAULT_SLOW_DELAY_MS;
-    const lastText = lastUserText(transcript);
-    if (switches.script === "slow") return delayMs;
-    if (switches.script === "long-output-failing-summary")
-        return lastText.includes(SUMMARY_REQUEST_TAG) ? FAILING_SUMMARY_DELAY_MS : 0;
-    if (switches.script === "desk-steer") return hasToolResult(transcript) ? delayMs : 0;
-    if (switches.script === "handoff-clean") return lastText === HANDOFF_NOTE ? delayMs : 0;
-    if (switches.script === "invoke-parked") return lastText.startsWith(INVOKED_JOB_PROMPT_PREFIX) ? delayMs : 0;
-    if (switches.script === "invoke-parked-slow-lead")
-        return lastText.includes(`echo: ${INVOKED_JOB_PROMPT_PREFIX}`) ? delayMs : 0;
-    return 0;
+    const script = switches.script ?? "echo";
+    if (script === "long-output-failing-summary")
+        return lastUserText(transcript).includes(SUMMARY_REQUEST_TAG) ? FAILING_SUMMARY_DELAY_MS : 0;
+    if (switches.holdSlowAnswers || !isSlowAnswer(script, transcript)) return 0;
+    return switches.delayMs ?? DEFAULT_SLOW_DELAY_MS;
+}
+
+/** The answers that wait for `releaseRuns()`: those of the gated scripts, and the slow answers with `holdSlowAnswers`. */
+function gatedAnswers(switches: Switches): ((transcript: FakeTranscript) => boolean) | undefined {
+    const script = switches.script ?? "echo";
+    const isGated = GATED_ANSWERS[script];
+    if (!switches.holdSlowAnswers) return isGated;
+    return (transcript) => isSlowAnswer(script, transcript) || (isGated?.(transcript) ?? false);
 }
 
 /**
@@ -622,7 +637,7 @@ async function main(): Promise<void> {
     if (!send) throw new Error("daemon_child.ts must be started with an IPC channel");
 
     const runGate = Promise.withResolvers<void>();
-    const isGated = GATED_ANSWERS[switches.script ?? "echo"];
+    const isGated = gatedAnswers(switches);
     const modelRequests: { firstUserText: string; phase: string }[] = [];
     let currentPhase: () => string = () => "none";
     const fake = switches.realModels

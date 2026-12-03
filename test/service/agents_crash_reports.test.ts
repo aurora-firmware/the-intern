@@ -10,9 +10,6 @@ import { until } from "../support/wait.ts";
 const WAIT_BOUND_MS = scaled(30_000);
 const TEST_TIMEOUT_MS = scaled(90_000);
 const ENTRIES_LIMIT = 200;
-const SLOW_DELAY_MS = 4_000;
-const LONG_DELAY_MS = 15_000;
-const QUEUE_DELAY_MS = 6_000;
 const FAKE_PROVIDER = "faux";
 const FAKE_MODEL = "faux-1";
 const WAITING_STATUS = "waiting for a worker thread";
@@ -34,12 +31,9 @@ async function hermetic(): Promise<HermeticEnv> {
     return env;
 }
 
-function start(
-    env: HermeticEnv,
-    script: FakeScript,
-    options: { workerThreads?: number; delayMs?: number } = {},
-): DaemonProcess {
-    const daemon = startDaemon({ hermetic: env, script, delayMs: SLOW_DELAY_MS, turnEndRule: false, ...options });
+/** Starts a daemon whose slow answers wait for `releaseRuns()`, so a run lasts until the test has seen what it needs. */
+function start(env: HermeticEnv, script: FakeScript, options: { workerThreads?: number } = {}): DaemonProcess {
+    const daemon = startDaemon({ hermetic: env, script, holdSlowAnswers: true, turnEndRule: false, ...options });
     return daemon;
 }
 
@@ -81,7 +75,7 @@ const mentions = (text: string) => (entry: Entry) =>
 const answers = (requestText: string) => (entry: Entry) =>
     entry.kind === "pi.assistant" && JSON.stringify(entry.data).includes("echo: ") && mentions(requestText)(entry);
 
-/** Creates a job whose lead parks on two invoked agents whose slow answers are not yet reported. */
+/** Creates a job whose lead parks on two invoked agents whose held answers are not yet reported. */
 async function startParkedLead(daemon: DaemonProcess): Promise<{ jobId: string; leadId: string }> {
     const created = await createJob(daemon, "lead work");
     await until("the lead to park", async () => (await listingOf(daemon, created.leadId)).status === "parked", {
@@ -133,7 +127,7 @@ describe("kill -9 while a conversation is parked", () => {
         const { jobId, leadId } = await startParkedLead(first);
         await crash(first);
 
-        const second = start(env, "invoke-parked", { delayMs: LONG_DELAY_MS });
+        const second = start(env, "invoke-parked");
         await second.ready;
 
         assert.equal((await listingOf(second, leadId)).status, "parked");
@@ -154,6 +148,7 @@ describe("kill -9 while a conversation is parked", () => {
             },
             { timeoutMs: WAIT_BOUND_MS },
         );
+        second.releaseRuns();
         await assertEachReportReachedLeadOnce(second, leadId);
     });
 });
@@ -180,6 +175,7 @@ describe("kill -9 while a report is being delivered", () => {
 
         const second = start(env, "invoke-parked-slow-lead");
         await second.ready;
+        second.releaseRuns();
 
         await assertEachReportReachedLeadOnce(second, leadId);
         assert.deepEqual((await invokedOf(second, jobId, leadId)).toSorted(), invokedIds.toSorted());
@@ -191,7 +187,7 @@ describe("kill -9 while work waits for a worker thread", () => {
         timeout: TEST_TIMEOUT_MS,
     }, async () => {
         const env = await hermetic();
-        const first = start(env, "slow", { workerThreads: 1, delayMs: QUEUE_DELAY_MS });
+        const first = start(env, "slow", { workerThreads: 1 });
         await first.ready;
         const leadIds: string[] = [];
         for (const name of ["one", "two", "three"]) leadIds.push((await createJob(first, `work ${name}`)).leadId);
@@ -201,7 +197,7 @@ describe("kill -9 while work waits for a worker thread", () => {
         const before = (await statusOf(first)).workerThreads.waiting;
         await crash(first);
 
-        const second = start(env, "slow", { workerThreads: 1, delayMs: QUEUE_DELAY_MS });
+        const second = start(env, "slow", { workerThreads: 1 });
         await second.ready;
 
         const after = (await statusOf(second)).workerThreads;
@@ -212,6 +208,7 @@ describe("kill -9 while work waits for a worker thread", () => {
             statuses.map((listing) => listing.status),
             [WAITING_STATUS, WAITING_STATUS],
         );
+        second.releaseRuns();
         await untilIdle(second, leadIds);
         for (const [index, name] of ["one", "two", "three"].entries()) {
             const entries = await entriesOf(second, leadIds[index] as string);
@@ -235,11 +232,12 @@ describe("kill -9 while a message to a parked conversation is held", () => {
         assert.deepEqual(submitted, { held: true });
         await crash(first);
 
-        const second = start(env, "invoke-parked", { delayMs: LONG_DELAY_MS });
+        const second = start(env, "invoke-parked");
         await second.ready;
 
         assert.equal((await listingOf(second, leadId)).status, "parked");
         assert.equal((await entriesOf(second, leadId)).filter(takesSteer("held note")).length, 0, "still held");
+        second.releaseRuns();
         await until(
             "the held message to be answered",
             async () => (await entriesOf(second, leadId)).some(mentions("echo: held note")),

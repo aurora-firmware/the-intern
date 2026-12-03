@@ -4,7 +4,8 @@
  * another account goes on; a slow server keeps an account `connecting`; a certificate that doesn't verify and a failing
  * password command turn an account `failing` with the reason. The mail component runs on a clock the test moves, so the
  * retry times are read from the account's last check, and the outage test starts the daemon with a short connection
- * timeout of the mail clients, so a check of a server that holds a connection fails without a long wait.
+ * timeout of the mail clients, so a check of a server that holds a connection fails without a long wait. The slow
+ * server holds its answers until the test has seen `connecting`, then answers, well within the connection timeout.
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
@@ -30,8 +31,6 @@ const PASSWORD = "s3cret-pw";
 const FIRST_ADDRESS = "first@example.test";
 const SECOND_ADDRESS = "second@example.test";
 const SENDER = "ann@example.test";
-// Every command of a slow server waits this long, so a check takes several of them.
-const SLOW_ANSWER_MS = 1500;
 const COMMAND_OUTPUT = "top-secret-output";
 
 type AccountStatus = { name: string; status: string; lastError?: { message: string; at: string }; lastCheck?: string };
@@ -210,7 +209,7 @@ describe("an account checked against a slow server (S-009 AC-005.2)", () => {
         timeout: TEST_TIMEOUT_MS,
     }, async () => {
         const { server, daemon } = await startFixture({ trustAuthority: false });
-        server.setSlow(SLOW_ANSWER_MS);
+        server.pause();
         const feed = await watchStatusFeed(daemon);
         const connecting = feed.nextDelta(isStatusDelta("slow", "connecting"));
         const ready = feed.nextDelta(isStatusDelta("slow", "ready"));
@@ -219,6 +218,7 @@ describe("an account checked against a slow server (S-009 AC-005.2)", () => {
 
         assert.equal((await statusOf(daemon, "slow")).status, "connecting");
         const first = await connecting;
+        server.resume();
         const second = await ready;
         assert.ok(first.delta.seq < second.delta.seq, "connecting reached the feed before ready");
         assert.equal((await statusOf(daemon, "slow")).status, "ready");
@@ -232,7 +232,7 @@ describe("an account checked against a slow server (S-009 AC-005.2)", () => {
         await waitForStatus(daemon, "slow", "ready");
         daemon.signal("SIGTERM");
         await daemon.exited;
-        server.setSlow(SLOW_ANSWER_MS);
+        server.pause();
 
         const restarted = launch(env, false);
         await restarted.ready;
@@ -240,6 +240,7 @@ describe("an account checked against a slow server (S-009 AC-005.2)", () => {
         const ready = feed.nextDelta(isStatusDelta("slow", "ready"));
 
         assert.equal((await statusOf(restarted, "slow")).status, "connecting");
+        server.resume();
         await ready;
         assert.equal((await statusOf(restarted, "slow")).status, "ready");
     });
@@ -255,18 +256,22 @@ it("sends connecting and then ready to the feed after a restart", {
     await waitForStatus(daemon, "slow", "ready");
     daemon.signal("SIGTERM");
     await daemon.exited;
-    server.setSlow(SLOW_ANSWER_MS);
+    server.pause();
 
     const restarted = launch(env, false);
     await restarted.ready;
     const feed = await watchStatusFeed(restarted);
     const seen: string[] = [];
-    await feed.nextDelta((delta) => {
+    // The first waiter notes every status delta of the account and takes only `ready`, so the second sees `connecting`.
+    const ready = feed.nextDelta((delta) => {
         const change = delta as FeedDelta & { name?: string; status?: string };
         if (change.type !== "mail_account_status" || change.name !== "slow") return false;
         seen.push(change.status ?? "");
         return change.status === "ready";
     });
+    await feed.nextDelta(isStatusDelta("slow", "connecting"));
+    server.resume();
+    await ready;
 
     assert.deepEqual(seen, ["connecting", "ready"]);
 });

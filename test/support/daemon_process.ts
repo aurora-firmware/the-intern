@@ -108,6 +108,11 @@ export type StartDaemonOptions = {
      * `desk-steer` scripts is held back.
      */
     delayMs?: number;
+    /**
+     * Those slow answers wait until the test calls `releaseRuns()` instead of `delayMs`. Each child starts with its gate
+     * closed, so a child started again on the same instance holds them again until its own `releaseRuns()`.
+     */
+    holdSlowAnswers?: boolean;
     realModels?: boolean;
     /** Live tests only: the model new conversations use with `realModels`, instead of the pi agent folder's default. */
     model?: string;
@@ -166,7 +171,7 @@ export type DaemonProcess = {
     ready: Promise<void>;
     invoke(op: string, input: unknown): Promise<unknown>;
     release(): void;
-    /** Lets the answers of the `gated` script through, now and from then on. */
+    /** Lets the held answers through, now and from then on: those of the gated scripts and of `holdSlowAnswers`. */
     releaseRuns(): void;
     /** The port the network listener is in use on; rejects when it listens on none. */
     networkPort(): Promise<number>;

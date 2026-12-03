@@ -10,7 +10,6 @@ const WAIT_BOUND_MS = scaled(30_000);
 const SETTLE_TIMEOUT_MS = scaled(30_000);
 const TEST_TIMEOUT_MS = scaled(90_000);
 const ENTRIES_LIMIT = 200;
-const SLOW_DELAY_MS = 3_000;
 const LONG_SLEEP_SECONDS = "60";
 
 type Entry = { kind: string; data: unknown };
@@ -22,13 +21,9 @@ async function hermetic(): Promise<HermeticEnv> {
     return env;
 }
 
+/** With the `gated` script, every answer waits until the test calls `releaseRuns()`, in each child started anew. */
 function start(env: HermeticEnv, script: FakeScript, workerThreads?: number): DaemonProcess {
-    const daemon = startDaemon({
-        hermetic: env,
-        script,
-        delayMs: SLOW_DELAY_MS,
-        ...(workerThreads !== undefined && { workerThreads }),
-    });
+    const daemon = startDaemon({ hermetic: env, script, ...(workerThreads !== undefined && { workerThreads }) });
     return daemon;
 }
 
@@ -119,15 +114,16 @@ async function submissionState(daemon: DaemonProcess, submissionId: string): Pro
 describe("kill -9 during a model request", () => {
     it("resumes the run and settles its submission once", { timeout: TEST_TIMEOUT_MS }, async () => {
         const env = await hermetic();
-        const first = start(env, "slow");
+        const first = start(env, "gated");
         await first.ready;
         const conversationId = await createConversation(first, "one");
         const submissionId = await submit(first, conversationId, "alpha");
         await untilModelRequestInFlight(first, conversationId);
         await crash(first);
 
-        const second = start(env, "slow");
+        const second = start(env, "gated");
         await second.ready;
+        second.releaseRuns();
 
         assert.deepEqual(await settle(second, submissionId), { state: "done" });
         assert.deepEqual(await settle(second, submissionId), { state: "done" });
@@ -161,7 +157,7 @@ describe("kill -9 during a bash tool call", () => {
 describe("kill -9 with follow-up inputs queued", () => {
     it("answers every queued input once", { timeout: TEST_TIMEOUT_MS }, async () => {
         const env = await hermetic();
-        const first = start(env, "slow");
+        const first = start(env, "gated");
         await first.ready;
         const conversationId = await createConversation(first, "one");
         const contents = ["alpha", "beta", "gamma"];
@@ -172,8 +168,9 @@ describe("kill -9 with follow-up inputs queued", () => {
         for (const queued of submissionIds.slice(1)) assert.notEqual(await submissionState(first, queued), "done");
         await crash(first);
 
-        const second = start(env, "slow");
+        const second = start(env, "gated");
         await second.ready;
+        second.releaseRuns();
 
         for (const submissionId of submissionIds)
             assert.deepEqual(await settle(second, submissionId), { state: "done" });
@@ -185,7 +182,7 @@ describe("kill -9 with follow-up inputs queued", () => {
 describe("kill -9 during an admission change", () => {
     it("keeps every run active or waiting and finishes them all", { timeout: TEST_TIMEOUT_MS }, async () => {
         const env = await hermetic();
-        const first = start(env, "slow", 1);
+        const first = start(env, "gated", 1);
         await first.ready;
         const conversationIds = [await createConversation(first, "one"), await createConversation(first, "two")];
         const submissionIds = [
@@ -195,12 +192,13 @@ describe("kill -9 during an admission change", () => {
         await untilAdmitted(first, "before the kill");
         await crash(first);
 
-        const second = start(env, "slow", 1);
+        const second = start(env, "gated", 1);
         await second.ready;
 
         await untilAdmitted(second, "after the restart");
         const statuses = (await conversationsOf(second)).map((conversation) => conversation.status);
         assert.deepEqual(statuses.toSorted(), ["running", "waiting for a worker thread"]);
+        second.releaseRuns();
         for (const submissionId of submissionIds)
             assert.deepEqual(await settle(second, submissionId), { state: "done" });
     });
