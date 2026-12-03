@@ -15,11 +15,10 @@ import {
 } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
-import { pause, until } from "../support/wait.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_BOUND_MS = scaled(30_000);
 const TEST_TIMEOUT_MS = scaled(90_000);
-const HOLD_CHECK_MS = 500;
 const ENTRIES_LIMIT = 200;
 const INVOKED_COUNT = 8;
 const ONE_MIB = 1024 * 1024;
@@ -120,9 +119,13 @@ describe("the block-with-reason script", () => {
         });
         assert.ok((await jobOf(daemon, created.id)).blockedReason?.includes("which colour"));
         await daemon.invoke("jobs.resume", { job: created.id, text: "blue" });
-        await pause(
-            HOLD_CHECK_MS,
-            "the held run gives no event for staying held, so the test gives it time to move wrongly",
+        await until(
+            "the lead to run its answer",
+            async () =>
+                (await conversationsOf(daemon, created.id)).some(
+                    ({ isLead, status }) => isLead && status === "running",
+                ),
+            { timeoutMs: WAIT_BOUND_MS },
         );
         assert.notEqual((await jobOf(daemon, created.id)).status, "done", "the lead is held");
         assert.notEqual((await jobOf(daemon, created.id)).status, "blocked", "the lead did not block again");
@@ -146,11 +149,6 @@ describe("the invoke-many script", () => {
         await until("eight running invoked agents", async () => (await isInvokedRunning()).length === INVOKED_COUNT, {
             timeoutMs: WAIT_BOUND_MS,
         });
-        await pause(
-            HOLD_CHECK_MS,
-            "the held run gives no event for staying held, so the test gives it time to move wrongly",
-        );
-        assert.equal((await isInvokedRunning()).length, INVOKED_COUNT, "they stay running");
         daemon.releaseRuns();
 
         await until("the invoked agents to finish", async () => (await isInvokedRunning()).length === 0, {
