@@ -6,7 +6,7 @@ import { NOTICE_KIND } from "../../src/host/model_wait.ts";
 import type { DaemonStatus } from "../../src/service/status_operation.ts";
 import { type FakeModelServer, MODEL_ID, startFakeModelServer } from "../install/fake_model_server.ts";
 import { runBob, spawnBob } from "../support/bob_process.ts";
-import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
+import { type DaemonProcess, SHORT_READ_PERIOD_MS, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
 import { withoutTime } from "../support/without_time.ts";
@@ -66,7 +66,13 @@ async function noModelDaemon(): Promise<Fixture> {
     };
     await writeFile(join(env.piAgentDir, "models.json"), JSON.stringify(models));
     await writeFile(join(env.piAgentDir, "settings.json"), "{}");
-    const daemon = startDaemon({ hermetic: env, realModels: true, turnEndRule: false });
+    // The tests name a default model while the daemon runs, so it reads the pi agent folder with a short period.
+    const daemon = startDaemon({
+        hermetic: env,
+        realModels: true,
+        turnEndRule: false,
+        timings: { piAgentReadPeriodMs: SHORT_READ_PERIOD_MS },
+    });
     daemons.push(daemon);
     await daemon.ready;
     return { env, daemon };

@@ -2,7 +2,8 @@
  * Compaction, handoffs and invocations with no model (ADR-014 decision 3; S-001 REQ-006, REQ-008, REQ-027): a
  * compaction asked for in a conversation whose seat has no model creates no compaction task and is kept in the
  * `waitingForModel` fact, to run before the conversation's next run once pi agent's folder names a default model. The
- * tests run the daemon in this process on a fake model and rewrite `settings.json` in its isolated pi agent folder.
+ * tests run the daemon in this process on a fake model with a short reading period of its isolated pi agent folder,
+ * and rewrite `settings.json` in that folder.
  */
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
@@ -24,6 +25,7 @@ import { NOTICE_KIND } from "../../src/host/model_wait.ts";
 import { readConversationMeta } from "../../src/host/seating.ts";
 import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
 import type { Caller } from "../../src/service/operations.ts";
+import { SHORT_READ_PERIOD_MS } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
 
@@ -126,6 +128,7 @@ async function start(options: { leadCall?: { name: string; args: JsonObject }; w
         components: [agents.component, jobs.component, probe],
         operations: [...agents.operations, ...jobs.operations],
         ...(options.workerThreadCount !== undefined && { workerThreadCount: options.workerThreadCount }),
+        timings: { piAgentReadPeriodMs: SHORT_READ_PERIOD_MS },
         prepareModels: (runtime) => {
             const implementation = getApiProvider(fake.api);
             if (!implementation) throw new Error("the fake model's api is not registered");

@@ -2,7 +2,7 @@
  * An abort and a close end the wait for a model (ADR-014 decision 7, ADR-001 decision 4; S-001 REQ-008, REQ-026,
  * REQ-027; S-004 REQ-023). The input stays in the transcript, its submission keeps reason `no_model`, and no run
  * answers it when the folder comes to name a default model. The tests run a daemon on the fake model with one worker
- * thread and rewrite `settings.json` in its isolated pi agent folder.
+ * thread and a short reading period of its isolated pi agent folder, and rewrite `settings.json` in that folder.
  */
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
@@ -18,7 +18,7 @@ import { NOTICE_KIND } from "../../src/host/model_wait.ts";
 import { conversationMetaDoc } from "../../src/host/seating.ts";
 import { REMINDER_TEXT } from "../../src/jobs/turn_end_rule.ts";
 import { leadStartRequestId } from "../../src/service/job_operations.ts";
-import { type DaemonProcess, type FakeScript, startDaemon } from "../support/daemon_process.ts";
+import { type DaemonProcess, type FakeScript, SHORT_READ_PERIOD_MS, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { waitForJobStatus } from "../support/job_status.ts";
 import {
@@ -58,7 +58,13 @@ async function hermeticWithNoDefault(): Promise<HermeticEnv> {
 }
 
 function boot(env: HermeticEnv, script: FakeScript = "echo"): DaemonProcess {
-    const daemon = startDaemon({ hermetic: env, script, turnEndRule: true, workerThreads: 1 });
+    const daemon = startDaemon({
+        hermetic: env,
+        script,
+        turnEndRule: true,
+        workerThreads: 1,
+        timings: { piAgentReadPeriodMs: SHORT_READ_PERIOD_MS },
+    });
     daemons.push(daemon);
     return daemon;
 }

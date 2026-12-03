@@ -21,7 +21,7 @@ import { createSchedulesComponent } from "../../src/schedules/schedules_componen
 import { leadStartFor } from "../../src/service/job_operations.ts";
 import { ServiceError } from "../../src/service/operations.ts";
 import { roleInstructionPath } from "../../src/skills/internal_folder.ts";
-import { startDaemon } from "../support/daemon_process.ts";
+import { SHORT_READ_PERIOD_MS, startDaemon } from "../support/daemon_process.ts";
 import { createFakeModel, type FakeModelOptions, type FakeTranscript } from "../support/fake_model.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { waitForJobStatus } from "../support/job_status.ts";
@@ -868,9 +868,13 @@ const MODELS_JSON = {
     },
 };
 
-/** A rig whose pi agent folder names no default model but defines `LOCAL_MODEL`, once the daemon has noticed. */
+/**
+ * A rig whose pi agent folder names no default model but defines `LOCAL_MODEL`, once the daemon has noticed. The daemon
+ * reads the folder with a short period, as the tests change it while the daemon runs.
+ */
 async function noDefaultRig(configToml: string): Promise<ScheduleRig> {
-    const rig = await rigWith(configToml);
+    const rig = await startScheduleRig({ configToml, timings: { piAgentReadPeriodMs: SHORT_READ_PERIOD_MS } });
+    rigs.push(rig);
     await writeFile(join(rig.env.piAgentDir, "models.json"), JSON.stringify(MODELS_JSON));
     await writeFile(join(rig.env.piAgentDir, "settings.json"), "{}");
     await rig.restart();

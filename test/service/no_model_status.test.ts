@@ -1,14 +1,14 @@
 /**
  * `daemon.status` and the default model (S-002 REQ-003, AC-003.3; ADR-014): the daemon reports `noDefaultModel` while
  * pi agent's settings name no default, and follows `settings.json` in its isolated pi agent folder both ways without a
- * restart. The model runtime reads the folder again every 10 seconds, so each test waits for the state it expects.
+ * restart. The daemon starts with a short reading period of the folder, and each test waits for the state it expects.
  */
 import assert from "node:assert/strict";
 import { readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
 import type { DaemonStatus } from "../../src/service/status_operation.ts";
-import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
+import { type DaemonProcess, SHORT_READ_PERIOD_MS, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
 
@@ -31,7 +31,11 @@ async function startWith(settings: string) {
     const env = await createHermeticEnv();
     envs.push(env);
     await writeFile(join(env.piAgentDir, "settings.json"), settings);
-    const daemon = startDaemon({ hermetic: env, turnEndRule: false });
+    const daemon = startDaemon({
+        hermetic: env,
+        turnEndRule: false,
+        timings: { piAgentReadPeriodMs: SHORT_READ_PERIOD_MS },
+    });
     daemons.push(daemon);
     await daemon.ready;
     return { env, daemon };
