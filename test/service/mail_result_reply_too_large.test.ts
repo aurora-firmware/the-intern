@@ -2,8 +2,8 @@
  * A result reply too large to store (S-009 REQ-015, AC-015.3): the lead of a marked email job completes it with an
  * answer that attaches a file, the stored email would be over the lowered bound, and the daemon refuses it: nothing
  * reaches the fake mail server, the history says so, the notice address hears of it once, and the kept file reads back.
- * The lead follows a script of the fake model. The outbox's decision itself (nothing sent, the refused entry, the one
- * notice, the reply under the bound) is held in test/unit/outbox.test.ts.
+ * The lead follows a script of the fake model. The outbox's decision is also held, with the reply under the bound, in
+ * test/unit/outbox.test.ts.
  */
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -17,6 +17,7 @@ import type { DaemonComponent, ServiceContext } from "../../src/daemon/daemon.ts
 import { createLogger } from "../../src/daemon/logger.ts";
 import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
 import { createMailComponent } from "../../src/mail/mail_component.ts";
+import { parseMessage } from "../../src/mail/mime.ts";
 import type { Caller } from "../../src/service/operations.ts";
 import { deferCleanup } from "../support/cleanup.ts";
 import { startFakeMailServer } from "../support/fake_mail_server.ts";
@@ -191,7 +192,57 @@ const mailEntries = async (world: World, job: JobView) => {
     return entries.filter((entry) => entry.field === "mail").map((entry) => entry.new as Record<string, unknown>);
 };
 
+/**
+ * Waits until the daemon's outbox has settled: no row is owed or sending, so no second mail can follow. The decision
+ * is recorded in the store, so this replaces a fixed wait.
+ */
+const untilOutboxSettled = (world: World) =>
+    until(
+        "no outbox row owed or sending",
+        async () => {
+            const owed = await world.ctx.jobStore.readMail((tx) => tx.rowsInState("owed"));
+            const sending = await world.ctx.jobStore.readMail((tx) => tx.rowsInState("sending"));
+            return owed.length === 0 && sending.length === 0 ? true : undefined;
+        },
+        { timeoutMs: WAIT_MS },
+    );
+
 describe("a result reply too large to store", { timeout: TEST_TIMEOUT_MS }, () => {
+    it("sends nothing and writes a refused entry with the daemon's reason, mailing no notice without an address (AC-1, AC-2, AC-3)", async () => {
+        const { world, job } = await completeWithReport({ bound: LOWERED_BOUND, hasNotice: false });
+        const [refused] = await until(
+            "the refused entry",
+            async () => {
+                const found = (await mailEntries(world, job)).filter((entry) => entry.mail === "refused");
+                return found.length > 0 ? found : undefined;
+            },
+            { timeoutMs: WAIT_MS },
+        );
+        await untilOutboxSettled(world);
+        assert.equal(world.server.received().length, 0, "nothing reaches the server");
+        assert.equal(refused?.text, "refused by The Intern: too large to store");
+        assert.equal(refused?.serverAnswer, undefined);
+        assert.match(String(refused?.daemonReason), /too large to store/);
+    });
+
+    it("sends the notice address one refused-mail notice giving the daemon's reason (AC-3)", async () => {
+        const { world, job } = await completeWithReport({ bound: LOWERED_BOUND, hasNotice: true });
+        const [notice] = await until(
+            "the notice",
+            () => (world.server.received().length > 0 ? world.server.received() : undefined),
+            { timeoutMs: WAIT_MS },
+        );
+        await untilOutboxSettled(world);
+        assert.equal(world.server.received().length, 1, "only the notice");
+        assert.deepEqual(notice?.envelope.to, [OPS]);
+        const parsed = await parseMessage((notice as { raw: Buffer }).raw);
+        assert.match(parsed.text, /The Intern refused/);
+        assert.match(parsed.text, /too large to store/);
+        assert.doesNotMatch(parsed.text, /Server answer/);
+        const entries = (await mailEntries(world, job)).filter((entry) => entry.mail === "refused");
+        assert.equal(entries.length, 1);
+    });
+
     it("still returns the kept file from jobs.answer.read (AC-4)", async () => {
         const { world, job } = await completeWithReport({ bound: LOWERED_BOUND, hasNotice: false });
         await until(
