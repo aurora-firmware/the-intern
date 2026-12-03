@@ -1,5 +1,6 @@
 import type { Page, Request, Route } from "playwright-core";
 import { scaled } from "./time_scale.ts";
+import { startTimer, until } from "./wait.ts";
 
 const SETTLE_TIMEOUT_MS = scaled(30_000);
 const SETTLE_POLL_MS = 20;
@@ -16,7 +17,9 @@ export async function holdNextRead(page: Page, port: number, operation: string, 
     let release: () => void = () => undefined;
     const isRead = new Promise<void>((resolve, reject) => {
         markRead = resolve;
-        setTimeout(() => reject(new Error(`the page made no call to ${operation}`)), SETTLE_TIMEOUT_MS).unref();
+        startTimer(() => reject(new Error(`the page made no call to ${operation}`)), SETTLE_TIMEOUT_MS, {
+            unref: true,
+        });
     });
     const isReleased = new Promise<void>((resolve) => {
         release = resolve;
@@ -59,12 +62,11 @@ export function trackOperations(page: Page): { settled: (heldCalls?: number) => 
     page.on("requestfinished", finish);
     page.on("requestfailed", finish);
     const settled = async (heldCalls = 0): Promise<void> => {
-        const deadline = Date.now() + SETTLE_TIMEOUT_MS;
         for (;;) {
-            while (underWay.size > heldCalls) {
-                if (Date.now() > deadline) throw new Error("the page's calls to the service did not finish");
-                await new Promise((resolve) => setTimeout(resolve, SETTLE_POLL_MS));
-            }
+            await until("the page's calls to the service to finish", () => underWay.size <= heldCalls, {
+                timeoutMs: SETTLE_TIMEOUT_MS,
+                pollMs: SETTLE_POLL_MS,
+            });
             await page.evaluate(
                 () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
             );

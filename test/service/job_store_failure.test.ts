@@ -1,18 +1,13 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
-import {
-    type FauxProviderRegistration,
-    type FauxResponseFactory,
-    fauxAssistantMessage,
-    fauxToolCall,
-} from "@earendil-works/pi-ai";
+import { describe, it } from "node:test";
+import { type FauxResponseFactory, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { getApiProvider, registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
 import { STOP_BOUND_MS } from "../../src/daemon/constants.ts";
-import { type DaemonComponent, type RunningDaemon, runDaemon, type ServiceContext } from "../../src/daemon/daemon.ts";
+import type { DaemonComponent, RunningDaemon, ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { submitInput, waitForSubmission } from "../../src/host/conversation_control.ts";
 import { type HostDatabase, type HostSqlExecutor, openHostDatabase } from "../../src/host/harness_host.ts";
@@ -21,11 +16,13 @@ import { JOB_TOOL_NAMES } from "../../src/jobs/job_model.ts";
 import { createJobStore, JobNotFoundError, JobRefusedError, migrateJobStore } from "../../src/jobs/job_store.ts";
 import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
 import { ServiceError } from "../../src/service/operations.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { deferCleanup } from "../support/cleanup.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
+import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { pause, until, within } from "../support/wait.ts";
 
 const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
 const SHUTDOWN_SETTLE_MS = 300;
 const SCRIPT_INPUT = "script";
 const WRITE_REFUSED = "job store write refused";
@@ -34,20 +31,6 @@ const WRITE_FAILED_LOG = "job store write failed; the daemon exits";
 const BOUND_PASSED_LOG = "shutdown did not finish within the bound";
 const cliCaller = { actor: { kind: "team_member", wayIn: "command line" } } as const;
 const JOB_TOOLS = [...JOB_TOOL_NAMES];
-
-const envs: HermeticEnv[] = [];
-const daemons: RunningDaemon[] = [];
-const fakes: FauxProviderRegistration[] = [];
-const databases: { close(): Promise<void> }[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) await Promise.race([daemon.stop(), sleep(STOP_BOUND_MS + 1_000)]);
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const database of databases.splice(0)) await database.close();
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
-const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 /** Makes the statements the predicate names fail, in whatever transaction they run; the earlier ones roll back. */
 type FailureSwitch = { shouldFail: (sql: string) => boolean };
@@ -85,9 +68,8 @@ const newJob = (requestText: string) => ({
 describe("the job store reports a failed write", () => {
     async function openStore(failure: FailureSwitch, onWriteFailure: (error: unknown) => void) {
         const env = await createHermeticEnv();
-        envs.push(env);
         const db = await openHostDatabase(join(env.dataDir, "bob.sqlite"));
-        databases.push(db);
+        deferCleanup(() => db.close());
         await migrateJobStore(db);
         const store = createJobStore(failingDatabase(db, failure), { onWriteFailure });
         const { job } = await store.insertJob(newJob("renew the certificate"));
@@ -153,7 +135,6 @@ type StartOptions = { components?: DaemonComponent[]; failure?: FailureSwitch };
 
 async function start(options: StartOptions = {}) {
     const env = await createHermeticEnv();
-    envs.push(env);
     const lines: string[] = [];
     const logger = createLogger({ verbose: true, stream: { write: (chunk) => lines.push(String(chunk)) } });
     const fake = registerFauxProvider({ models: [{ id: "model-one", reasoning: true }] });
@@ -168,7 +149,7 @@ async function start(options: StartOptions = {}) {
         return fauxAssistantMessage([fauxToolCall(call.name, call.arguments as never)], { stopReason: "toolUse" });
     };
     fake.setResponses([respond]);
-    fakes.push(fake);
+    deferCleanup(() => fake.unregister());
     const provider = fake.getModel().provider;
     await writeFile(
         join(env.piAgentDir, "settings.json"),
@@ -185,7 +166,7 @@ async function start(options: StartOptions = {}) {
     };
     const failure = options.failure ?? { shouldFail: isNoWrite };
     let wrapped = 0;
-    const daemon = runDaemon({
+    const daemon = runTestDaemon({
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,
@@ -211,7 +192,6 @@ async function start(options: StartOptions = {}) {
             return runtime.models;
         },
     });
-    daemons.push(daemon);
     const host = () => (captured as ServiceContext).host;
     return {
         daemon,
@@ -221,11 +201,7 @@ async function start(options: StartOptions = {}) {
         wrapCount: () => wrapped,
         ctx: () => captured as ServiceContext,
         async ready() {
-            const deadline = Date.now() + WAIT_MS;
-            while (daemon.phase() !== "ready") {
-                if (Date.now() > deadline) throw new Error("the daemon did not become ready");
-                await sleep(POLL_MS);
-            }
+            await until("the daemon to become ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_MS });
         },
         async seat(jobId: string): Promise<string> {
             const seat = { ...agents.runtime().catalog.seatFor("gp"), tools: JOB_TOOLS };
@@ -253,11 +229,7 @@ async function start(options: StartOptions = {}) {
 
 /** Waits for the exit and shows it came within the stop bound: the error line of a bound that passed is not logged. */
 async function exitedWithin(daemon: RunningDaemon, lines: string[]): Promise<number> {
-    let timer: NodeJS.Timeout | undefined;
-    const hang = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error("the daemon did not exit")), scaled(STOP_BOUND_MS));
-    });
-    const status = await Promise.race([daemon.exited, hang]).finally(() => clearTimeout(timer));
+    const status = await within(daemon.exited, scaled(STOP_BOUND_MS), "the daemon to exit");
     assert.equal(logged(lines, BOUND_PASSED_LOG).length, 0, "the daemon exited within the stop bound");
     return status;
 }
@@ -288,7 +260,7 @@ describe("a failed job store write in the daemon", () => {
             (error: unknown) => error instanceof ServiceError && error.code === "unavailable",
         );
         const reopened = await openHostDatabase(started.ctx().dirs.databaseFile, { readOnly: true });
-        databases.push(reopened);
+        deferCleanup(() => reopened.close());
         const store = createJobStore(reopened);
         assert.equal((await store.getJob(job.id)).title, job.title);
         assert.equal((await store.listHistory(job.id, {})).entries.length, before);
@@ -340,7 +312,10 @@ describe("a failed job store write in the daemon", () => {
 
         assert.notEqual(await exitedWithin(started.daemon, started.lines), 0);
         // Not an event: nothing shows that the startup has given up once the failing component's start returns.
-        await sleep(SHUTDOWN_SETTLE_MS);
+        await pause(
+            SHUTDOWN_SETTLE_MS,
+            "nothing shows that the startup has given up once the failing component's start returns",
+        );
 
         assert.notEqual(started.daemon.phase(), "ready");
         assert.equal(logged(started.lines, "ready").filter((line) => line.endsWith("ready")).length, 0);

@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { appendFile, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { type MailRig, startMailRig } from "../support/mail_rig.ts";
 import { scaled } from "../support/time_scale.ts";
 
@@ -13,15 +13,8 @@ const TEST_TIMEOUT_MS = scaled(60_000);
 const OWNED_ADDRESS = "intern@example.test";
 const PASSWORD = "s3cret-pw";
 
-const rigs: MailRig[] = [];
-
-afterEach(async () => {
-    for (const rig of rigs.splice(0)) await rig.stop();
-});
-
 async function start(): Promise<MailRig> {
     const rig = await startMailRig({ accounts: [{ name: "intern", address: OWNED_ADDRESS, password: "pw" }] });
-    rigs.push(rig);
     return rig;
 }
 

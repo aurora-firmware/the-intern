@@ -2,11 +2,12 @@ import assert from "node:assert/strict";
 import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
-import { setTimeout as sleep } from "node:timers/promises";
+import { describe, it } from "node:test";
 import { DEFAULT_SHIPPED_ROOT } from "../../src/skills/internal_folder.ts";
+import { deferCleanup } from "../support/cleanup.ts";
 import type { HermeticEnv } from "../support/hermetic_env.ts";
 import { type SkillsRig, startSkillsRig } from "../support/skills_rig.ts";
+import { until } from "../support/wait.ts";
 
 const OWNER_ONLY_MODE = 0o700;
 
@@ -29,17 +30,8 @@ type Listing = {
     seat?: { role: string; workspace: string };
 };
 
-const rigs: SkillsRig[] = [];
-const shippedRoots: string[] = [];
-
-afterEach(async () => {
-    for (const root of shippedRoots.splice(0)) rmSync(root, { recursive: true, force: true });
-    for (const rig of rigs.splice(0)) await rig.stop();
-});
-
 async function start(options: Parameters<typeof startSkillsRig>[0] = {}): Promise<SkillsRig> {
     const rig = await startSkillsRig(options);
-    rigs.push(rig);
     return rig;
 }
 
@@ -110,13 +102,15 @@ async function seatGp(rig: SkillsRig): Promise<string> {
 }
 
 async function firstPrompt(rig: SkillsRig, conversation: string): Promise<string> {
-    const deadline = Date.now() + 20_000;
-    for (;;) {
-        const [prompt] = await rig.systemPrompts(conversation);
-        if (prompt !== undefined) return prompt;
-        if (Date.now() > deadline) throw new Error("the conversation made no model request in time");
-        await sleep(10);
-    }
+    return until(
+        "the conversation to make a model request",
+        async () => {
+            const [prompt] = await rig.systemPrompts(conversation);
+            if (prompt !== undefined) return prompt;
+            return undefined;
+        },
+        { timeoutMs: 20_000 },
+    );
 }
 
 const enabledOf = async (rig: SkillsRig, input: object): Promise<string[]> =>
@@ -314,7 +308,7 @@ describe("skills.paths", () => {
 /** A copy of the installed shipped text that also holds the two shipped skills `bob` enables by default. */
 function shippedRootWithSkills(): string {
     const root = mkdtempSync(join(tmpdir(), "intern-shipped-"));
-    shippedRoots.push(root);
+    deferCleanup(() => rmSync(root, { recursive: true, force: true }));
     cpSync(DEFAULT_SHIPPED_ROOT, root, { recursive: true });
     for (const name of ["about-the-intern", "bob-command-line"]) {
         mkdirSync(join(root, "skills", name), { recursive: true });

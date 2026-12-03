@@ -6,29 +6,26 @@
 import assert from "node:assert/strict";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
-import {
-    type FauxProviderRegistration,
-    type FauxResponseFactory,
-    fauxAssistantMessage,
-    fauxToolCall,
-} from "@earendil-works/pi-ai";
+import { describe, it } from "node:test";
+import { type FauxResponseFactory, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { getApiProvider, registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
-import { type DaemonComponent, type RunningDaemon, runDaemon, type ServiceContext } from "../../src/daemon/daemon.ts";
+import type { DaemonComponent, ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
 import { createMailComponent } from "../../src/mail/mail_component.ts";
 import { parseMessage } from "../../src/mail/mime.ts";
 import type { Caller } from "../../src/service/operations.ts";
-import { type FakeMailServer, startFakeMailServer } from "../support/fake_mail_server.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { deferCleanup } from "../support/cleanup.ts";
+import { startFakeMailServer } from "../support/fake_mail_server.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
+import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { pause, until } from "../support/wait.ts";
 
 const TEST_TIMEOUT_MS = scaled(60_000);
 const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
 const OWNED = "bob@example.test";
 const PASSWORD = "pw";
 const ANA = "ana@example.com";
@@ -41,27 +38,6 @@ type Step = { calls: { name: string; arguments: Record<string, unknown> }[] } | 
 type JobView = { id: string; status: string };
 
 const calls = (...named: { name: string; arguments: Record<string, unknown> }[]): Step => ({ calls: named });
-const envs: HermeticEnv[] = [];
-const daemons: RunningDaemon[] = [];
-const fakes: FauxProviderRegistration[] = [];
-const servers: FakeMailServer[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) await daemon.stop();
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const server of servers.splice(0)) await server.stop();
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
-async function until<T>(what: string, attempt: () => Promise<T | undefined> | T | undefined): Promise<T> {
-    const deadline = Date.now() + WAIT_MS;
-    for (;;) {
-        const found = await attempt();
-        if (found !== undefined) return found;
-        assert.ok(Date.now() < deadline, `timed out waiting for ${what}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
-}
 
 const textOf = (content: unknown): string =>
     typeof content === "string"
@@ -71,10 +47,8 @@ const textOf = (content: unknown): string =>
 /** A daemon with the agents, jobs and mail components over a fake mail server that serves the owned account. */
 async function start(scriptsFor: (root: string) => Record<string, Step[]>) {
     const env = await createHermeticEnv();
-    envs.push(env);
     const scripts = scriptsFor(env.root);
     const server = await startFakeMailServer();
-    servers.push(server);
     server.addAccount({ address: OWNED, login: OWNED, password: PASSWORD });
     await writeFile(
         join(env.configDir, "config.toml"),
@@ -84,7 +58,7 @@ async function start(scriptsFor: (root: string) => Record<string, Step[]>) {
             `auth = "password_command"\npassword_command = ["printf", "%s", "${PASSWORD}"]\n`,
     );
     const fake = registerFauxProvider({ models: [{ id: "model-one", reasoning: true }] });
-    fakes.push(fake);
+    deferCleanup(() => fake.unregister());
     const respond: FauxResponseFactory = async (context, streamOptions) => {
         fake.appendResponses([respond]);
         const first = context.messages.find((message) => message.role === "user");
@@ -124,7 +98,7 @@ async function start(scriptsFor: (root: string) => Record<string, Step[]>) {
             captured = ctx;
         },
     };
-    const daemon = runDaemon({
+    const daemon = runTestDaemon({
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,
@@ -147,8 +121,9 @@ async function start(scriptsFor: (root: string) => Record<string, Step[]>) {
             return runtime.models;
         },
     });
-    daemons.push(daemon);
-    await until("intake to watch the inbox", () => (log.join("").includes("mail intake watching") ? true : undefined));
+    await until("intake to watch the inbox", () => (log.join("").includes("mail intake watching") ? true : undefined), {
+        timeoutMs: WAIT_MS,
+    });
     const invoke = (op: string, input: unknown) => daemon.catalogue.invoke(op, input, webCaller);
     return { env, server, ctx: captured as ServiceContext, invoke };
 }
@@ -159,10 +134,14 @@ const rawMail = (subject: string): string =>
     `From: ${ANA}\r\nTo: ${OWNED}\r\nSubject: ${subject}\r\nMessage-ID: <${subject.replaceAll(" ", "-")}@example.test>\r\n\r\nplease look\r\n`;
 
 const jobOf = async (world: World, status: string): Promise<JobView> =>
-    until(`a ${status} job`, async () => {
-        const { jobs } = (await world.invoke("jobs.list", {})) as { jobs: JobView[] };
-        return jobs.find((job) => job.status === status);
-    });
+    until(
+        `a ${status} job`,
+        async () => {
+            const { jobs } = (await world.invoke("jobs.list", {})) as { jobs: JobView[] };
+            return jobs.find((job) => job.status === status);
+        },
+        { timeoutMs: WAIT_MS },
+    );
 
 describe("the result reply with the answer's files", { timeout: TEST_TIMEOUT_MS }, () => {
     it("sends one email in the thread with the answer and the kept copy of the file, though the file is gone (AC-015.1, AC-015.2)", async () => {
@@ -190,18 +169,24 @@ describe("the result reply with the answer's files", { timeout: TEST_TIMEOUT_MS 
         const job = await jobOf(world, "in_progress");
         world.server.pause();
         release();
-        await until("the job to be Done", async () => {
-            const shown = (await world.invoke("jobs.get", { job: job.id })) as JobView;
-            return shown.status === "done" ? shown : undefined;
-        });
+        await until(
+            "the job to be Done",
+            async () => {
+                const shown = (await world.invoke("jobs.get", { job: job.id })) as JobView;
+                return shown.status === "done" ? shown : undefined;
+            },
+            { timeoutMs: WAIT_MS },
+        );
         await rm(reportPath(world.env.root));
         world.server.resume();
 
-        const [mail] = await until("the reply to be received", () =>
-            world.server.received().length > 0 ? world.server.received() : undefined,
+        const [mail] = await until(
+            "the reply to be received",
+            () => (world.server.received().length > 0 ? world.server.received() : undefined),
+            { timeoutMs: WAIT_MS },
         );
         assert.ok(mail !== undefined);
-        await new Promise((resolve) => setTimeout(resolve, scaled(300)));
+        await pause(scaled(300), "a second mail would come after the first, and no event says that none follows");
         assert.equal(world.server.received().length, 1, "exactly one email from the job");
         const parsed = await parseMessage(mail.raw);
         assert.equal(parsed.text.trim(), ANSWER);

@@ -5,18 +5,12 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
-import {
-    type FauxProviderRegistration,
-    type FauxResponseFactory,
-    fauxAssistantMessage,
-    fauxToolCall,
-} from "@earendil-works/pi-ai";
+import { describe, it } from "node:test";
+import { type FauxResponseFactory, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { getApiProvider, registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
-import { STOP_BOUND_MS } from "../../src/daemon/constants.ts";
-import { type RunningDaemon, runDaemon, type ServiceContext } from "../../src/daemon/daemon.ts";
+import type { ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { createDeskComponent } from "../../src/desk/desk_component.ts";
 import { FRONT_DESK_TOOL_NAMES } from "../../src/desk/desk_model.ts";
@@ -28,11 +22,13 @@ import { blockJob, startJob } from "../../src/jobs/job_actions.ts";
 import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
 import { SKILL_TOOL_NAME } from "../../src/roles/role_model.ts";
 import type { Caller } from "../../src/service/operations.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { deferCleanup } from "../support/cleanup.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
+import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
 const TEST_TIMEOUT_MS = scaled(60_000);
 const SCRIPT_INPUT = "script";
 const HANG_PROMPT = "hang until aborted";
@@ -46,26 +42,6 @@ type Call = { name: string; arguments: Record<string, unknown>; id?: string };
 type Seen = { text: string; isError: boolean };
 type ModelContext = Parameters<FauxResponseFactory>[0];
 type CreatedJob = { id: string; number: string; leadConversation: string };
-
-const envs: HermeticEnv[] = [];
-const daemons: RunningDaemon[] = [];
-const fakes: FauxProviderRegistration[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) await Promise.race([daemon.stop(), sleep(STOP_BOUND_MS)]);
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
-const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-
-async function until(condition: () => Promise<boolean> | boolean, what: string): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await condition())) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-        await sleep(POLL_MS);
-    }
-}
 
 const textOf = (content: unknown): string =>
     typeof content === "string"
@@ -88,9 +64,8 @@ const isHangPrompt = (context: ModelContext) =>
 
 async function start() {
     const env = await createHermeticEnv();
-    envs.push(env);
     const fake = registerFauxProvider({ models: [{ id: "model-one", reasoning: true }] });
-    fakes.push(fake);
+    deferCleanup(() => fake.unregister());
     let script: Call[] = [];
     let step = 0;
     let seen: Seen[] = [];
@@ -133,7 +108,7 @@ async function start() {
     const jobs = await createJobsComponent({ agents, logger: quietLogger, turnEndRule: false });
     const desk = await createDeskComponent({ agents, jobs, logger: quietLogger });
     let captured: ServiceContext | undefined;
-    const daemon = runDaemon({
+    const daemon = runTestDaemon({
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,
@@ -165,8 +140,7 @@ async function start() {
             return runtime.models;
         },
     });
-    daemons.push(daemon);
-    await until(() => daemon.phase() === "ready", "the daemon to be ready");
+    await until("the daemon to be ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_MS });
     const ctx = captured as ServiceContext;
     const invoke = (name: string, input: unknown, caller: Caller = commandLine) =>
         daemon.catalogue.invoke(name, input, caller);
@@ -186,7 +160,7 @@ async function start() {
     const isIdle = async (id: string) => (await ctx.host.conversationInfo(id))?.busy === false;
     async function createJob(): Promise<CreatedJob> {
         const job = (await invoke("jobs.create", { text: "do it" }, email)) as CreatedJob;
-        await until(() => isIdle(job.leadConversation), "the lead's first run to end");
+        await until("the lead's first run to end", () => isIdle(job.leadConversation), { timeoutMs: WAIT_MS });
         return job;
     }
     return {
@@ -243,8 +217,9 @@ describe("the front-desk state and steering tools", { timeout: TEST_TIMEOUT_MS }
 
         assert.equal(results[0]?.isError, false);
         await until(
-            async () => (await fixture.ctx.jobStore.getJob(job.id)).status === "in_progress",
             "the job to resume",
+            async () => (await fixture.ctx.jobStore.getJob(job.id)).status === "in_progress",
+            { timeoutMs: WAIT_MS },
         );
         const requestId = `steer:${fixture.deskId}:call-answer`;
         assert.ok(await submissionIdFor(fixture.ctx.host, job.leadConversation, requestId), "the input is placed");
@@ -269,14 +244,14 @@ describe("the front-desk state and steering tools", { timeout: TEST_TIMEOUT_MS }
             actor: { kind: "agent", conversationId: job.leadConversation, role: lead.role },
         });
         assert.ok(child);
-        await until(async () => !(await fixture.isIdle(child)), "the invoked agent to run");
+        await until("the invoked agent to run", async () => !(await fixture.isIdle(child)), { timeoutMs: WAIT_MS });
 
         const results = await fixture.run([
             { name: "stop_conversation", arguments: { conversationId: job.leadConversation } },
         ]);
 
         assert.equal(results[0]?.isError, false);
-        await until(() => fixture.isIdle(child), "the invoked agent to stop");
+        await until("the invoked agent to stop", () => fixture.isIdle(child), { timeoutMs: WAIT_MS });
         const meta = await readConversationMeta(fixture.ctx.host, job.leadConversation);
         assert.deepEqual(meta?.awaiting, []);
         assert.equal((await fixture.ctx.host.conversationInfo(fixture.deskId))?.busy, false);

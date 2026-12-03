@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { type Models, Type } from "@earendil-works/pi-ai";
 import { getApiProvider } from "@earendil-works/pi-ai/compat";
@@ -10,24 +10,15 @@ import { createLogger } from "../../src/daemon/logger.ts";
 import { abortConversation, HostNotFoundError, submitInput } from "../../src/host/conversation_control.ts";
 import { type HarnessHost, internalHarness, openHarnessHost } from "../../src/host/harness_host.ts";
 import { conversationUsage, liveTasks, totalUsage } from "../../src/host/host_inspection.ts";
+import { deferCleanup } from "../support/cleanup.ts";
 import { createFakeModel, type FakeReply } from "../support/fake_model.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
+import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const ctx = BACKGROUND_CONTEXT;
-const POLL_ATTEMPTS = 200;
-const POLL_PAUSE_MS = 25;
 
 type FakeModel = ReturnType<typeof createFakeModel>;
-
-const fakes: FakeModel[] = [];
-const envs: HermeticEnv[] = [];
-const hosts: HarnessHost[] = [];
-
-afterEach(async () => {
-    for (const host of hosts.splice(0)) await host.close();
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const env of envs.splice(0)) await env.dispose();
-});
 
 function modelsFor(fake: FakeModel): Models {
     const implementation = getApiProvider(fake.api);
@@ -63,9 +54,7 @@ type Fixture = { host: HarnessHost; modelId: string; newConversation(): Promise<
 
 async function openFixture(reply: FakeReply = "ok"): Promise<Fixture> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const fake = createFakeModel(() => reply);
-    fakes.push(fake);
     const host = await openHarnessHost({
         databaseFile: join(env.root, "state.sqlite"),
         models: modelsFor(fake),
@@ -74,7 +63,7 @@ async function openFixture(reply: FakeReply = "ok"): Promise<Fixture> {
         defaultCwd: process.cwd(),
         logger: createLogger({ stream: { write: () => true } }),
     });
-    hosts.push(host);
+    deferCleanup(() => host.close());
     const modelId = `${fake.getModel().provider}/${fake.getModel().id}`;
     return { host, modelId, newConversation: () => host.createConversation({ agent: { model: modelId } }) };
 }
@@ -91,12 +80,15 @@ async function answer(host: HarnessHost, conversationId: string, requestId: stri
 }
 
 async function pollUntil<T>(read: () => Promise<T>, isDone: (value: T) => boolean): Promise<T> {
-    for (let attempt = 0; attempt < POLL_ATTEMPTS; attempt++) {
-        const value = await read();
-        if (isDone(value)) return value;
-        await new Promise((resolve) => setTimeout(resolve, POLL_PAUSE_MS));
-    }
-    return assert.fail("the expected condition never held");
+    return until(
+        "the expected condition to hold",
+        async () => {
+            const value = await read();
+            if (isDone(value)) return value;
+            return undefined;
+        },
+        { timeoutMs: scaled(5_000) },
+    );
 }
 
 describe("conversationUsage and totalUsage", () => {
@@ -187,9 +179,7 @@ const parkedExtension = defineExtension({ name: "parked", tasks: [parkedTask] })
 describe("liveTasks of a task that cannot run", () => {
     it("names the missing definition as the blocked reason after a restart without the task's extension", async () => {
         const env = await createHermeticEnv();
-        envs.push(env);
         const fake = createFakeModel(() => "ok");
-        fakes.push(fake);
         const open = (extensions: Parameters<typeof openHarnessHost>[0]["extensions"]) =>
             openHarnessHost({
                 databaseFile: join(env.root, "state.sqlite"),
@@ -216,7 +206,7 @@ describe("liveTasks of a task that cannot run", () => {
         await first.close();
 
         const second = await open([]);
-        hosts.push(second);
+        deferCleanup(() => second.close());
         const tasks = await liveTasks(second, id);
 
         assert.equal(tasks.length, 1);

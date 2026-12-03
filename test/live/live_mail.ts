@@ -13,7 +13,6 @@ import assert from "node:assert/strict";
 import { chmod, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import type { HistoryEntry } from "../../src/jobs/job_store.ts";
 import { parseMessage } from "../../src/mail/mime.ts";
@@ -22,6 +21,7 @@ import type { JobView } from "../../src/service/job_operations.ts";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import { type FakeMailServer, startFakeMailServer } from "../support/fake_mail_server.ts";
 import type { HermeticEnv } from "../support/hermetic_env.ts";
+import { until, within } from "../support/wait.ts";
 
 const OWNER_ONLY_MODE = 0o700;
 const POLL_INTERVAL_MS = 500;
@@ -117,17 +117,6 @@ const rawMail = (mail: Mail, extra: string[] = []): string =>
         "",
     ].join("\r\n");
 
-/** Polls until the attempt returns a value, and fails with the description when the bound passes. */
-async function until<T>(description: string, attempt: () => Promise<T | undefined> | T | undefined): Promise<T> {
-    const deadline = Date.now() + WAIT_BOUND_MS;
-    for (;;) {
-        const found = await attempt();
-        if (found !== undefined) return found;
-        assert.ok(Date.now() < deadline, `Timed out waiting for ${description}`);
-        await sleep(POLL_INTERVAL_MS);
-    }
-}
-
 type World = { daemon: DaemonProcess; server: FakeMailServer };
 
 const jobOf = async (world: World, ref: string) => (await world.daemon.invoke("jobs.get", { job: ref })) as JobView;
@@ -156,10 +145,14 @@ function print(label: string, job: JobView): void {
 }
 
 async function untilJobEnds(world: World, subject: string, statuses: string[]): Promise<JobView> {
-    const found = await until(`the job of "${subject}" to be ${statuses.join(" or ")}`, async () => {
-        const job = await jobsAbout(world, subject);
-        return job && statuses.includes(job.status) ? job : undefined;
-    });
+    const found = await until(
+        `the job of "${subject}" to be ${statuses.join(" or ")}`,
+        async () => {
+            const job = await jobsAbout(world, subject);
+            return job && statuses.includes(job.status) ? job : undefined;
+        },
+        { timeoutMs: WAIT_BOUND_MS, pollMs: POLL_INTERVAL_MS },
+    );
     return found;
 }
 
@@ -193,8 +186,10 @@ async function checkTriage(world: World): Promise<void> {
     assert.ok(requestDefinitions.length >= 2, "the request's definition of done was not rewritten");
     assert.ok(await hasAcceptedHandoff(world, request), "the request was not handed off: no handoff tool result");
 
-    const replies = await until("the reply to the request", () =>
-        world.server.received().length > 0 ? world.server.received() : undefined,
+    const replies = await until(
+        "the reply to the request",
+        () => (world.server.received().length > 0 ? world.server.received() : undefined),
+        { timeoutMs: WAIT_BOUND_MS, pollMs: POLL_INTERVAL_MS },
     );
     assert.equal(replies.length, 1, `${replies.length} emails were sent, not one`);
     assert.deepEqual(replies[0]?.envelope.to, [SENDER], "the reply did not go to the request's sender");
@@ -279,7 +274,10 @@ async function checkQuestionAndSendTool(world: World): Promise<void> {
     const blocked = await untilJobEnds(world, QUESTION_FIRST.subject, ["blocked", "done"]);
     print("request with a question", blocked);
     assert.equal(blocked.status, "blocked", `the job ended ${blocked.status}, not blocked with a question`);
-    const question = await until("the question to be mailed", () => world.server.received()[before]);
+    const question = await until("the question to be mailed", () => world.server.received()[before], {
+        timeoutMs: WAIT_BOUND_MS,
+        pollMs: POLL_INTERVAL_MS,
+    });
     const asked = await parseMessage(question.raw);
     assert.ok(asked.messageId, "the question has no Message-ID");
     world.server.deliver(
@@ -345,11 +343,14 @@ async function scanSentMail(world: World, jobs: JobView[]): Promise<void> {
 
 /** Waits for the daemon to exit after SIGTERM; a daemon that does not exit in time fails the run, never hangs it. */
 async function expectCleanExit(daemon: DaemonProcess): Promise<void> {
-    const outcome = await Promise.race([daemon.exited, sleep(STOP_BOUND_MS).then(() => "timeout" as const)]);
-    if (outcome === "timeout") {
+    const outcome = await within(
+        daemon.exited,
+        STOP_BOUND_MS,
+        () => `the daemon to exit within ${STOP_BOUND_MS} ms of SIGTERM: ${daemon.stderr()}`,
+    ).catch((error) => {
         daemon.kill9();
-        assert.fail(`the daemon did not exit within ${STOP_BOUND_MS} ms of SIGTERM: ${daemon.stderr()}`);
-    }
+        throw error;
+    });
     assert.equal(outcome.code, 0, `the daemon did not stop cleanly: ${daemon.stderr()}`);
 }
 
@@ -362,13 +363,19 @@ async function run(model: string): Promise<void> {
     const world = { daemon, server };
     try {
         await daemon.ready;
-        await until("the account to be ready", async () => {
-            const status = (await daemon.invoke("daemon.status", {})) as { mailAccounts: { status: string }[] };
-            return status.mailAccounts[0]?.status === "ready" ? true : undefined;
-        });
+        await until(
+            "the account to be ready",
+            async () => {
+                const status = (await daemon.invoke("daemon.status", {})) as { mailAccounts: { status: string }[] };
+                return status.mailAccounts[0]?.status === "ready" ? true : undefined;
+            },
+            { timeoutMs: WAIT_BOUND_MS, pollMs: POLL_INTERVAL_MS },
+        );
         // Intake takes only mail that arrives after its first check; wait for it before delivering any.
-        await until("intake of the account to watch the inbox", () =>
-            /mail intake watching.*account=work/.test(daemon.stderr()) ? true : undefined,
+        await until(
+            "intake of the account to watch the inbox",
+            () => (/mail intake watching.*account=work/.test(daemon.stderr()) ? true : undefined),
+            { timeoutMs: WAIT_BOUND_MS, pollMs: POLL_INTERVAL_MS },
         );
         await checkTriage(world);
         await checkQuestionAndSendTool(world);

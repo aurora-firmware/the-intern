@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const POLL_INTERVAL_MS = 50;
 const WAIT_BOUND_MS = scaled(30_000);
@@ -14,20 +15,8 @@ const DEFAULT_WORKER_THREADS = 32;
 type Waiting = { conversationId: string; position: number };
 type Status = { workerThreads: { count: number; inUse: number; waiting: Waiting[] } };
 
-const envs: HermeticEnv[] = [];
-const daemons: DaemonProcess[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
 async function hermetic(): Promise<HermeticEnv> {
     const env = await createHermeticEnv();
-    envs.push(env);
     return env;
 }
 
@@ -38,7 +27,6 @@ function start(env: HermeticEnv, workerThreads?: number): DaemonProcess {
         delayMs: SLOW_DELAY_MS,
         ...(workerThreads !== undefined && { workerThreads }),
     });
-    daemons.push(daemon);
     return daemon;
 }
 
@@ -67,13 +55,15 @@ async function conversationStatus(daemon: DaemonProcess, conversationId: string)
 }
 
 async function untilStatus(daemon: DaemonProcess, isWanted: (status: Status) => boolean, description: string) {
-    const deadline = Date.now() + WAIT_BOUND_MS;
-    while (Date.now() < deadline) {
-        const status = await statusOf(daemon);
-        if (isWanted(status)) return status;
-        await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
-    }
-    return assert.fail(`Timed out waiting for ${description}`);
+    return until(
+        `${description}`,
+        async () => {
+            const status = await statusOf(daemon);
+            if (isWanted(status)) return status;
+            return undefined;
+        },
+        { timeoutMs: WAIT_BOUND_MS, pollMs: POLL_INTERVAL_MS },
+    );
 }
 
 /** Resolves with the time at which the submission settled as done. */

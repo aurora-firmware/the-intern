@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { chmod, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
-import { type FauxProviderRegistration, fauxAssistantMessage } from "@earendil-works/pi-ai";
+import { describe, it } from "node:test";
+import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { getApiProvider, registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
-import { type DaemonComponent, type RunningDaemon, runDaemon, type ServiceContext } from "../../src/daemon/daemon.ts";
+import type { DaemonComponent, ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { hasQueuedInput } from "../../src/host/conversation_control.ts";
 import { createSeatedConversation, readConversationMeta, SEAT_RECORD_KIND } from "../../src/host/seating.ts";
@@ -19,26 +19,18 @@ import {
     startLeadConversation,
 } from "../../src/service/job_operations.ts";
 import { type Caller, ServiceError } from "../../src/service/operations.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { deferCleanup } from "../support/cleanup.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
+import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
 const quietLogger = createLogger({ stream: { write: () => true } });
 const caller: Caller = { actor: { kind: "team_member", wayIn: "cli" } };
 const cliCaller: Caller = { actor: { kind: "team_member", wayIn: "command line" } };
 const scheduleOrigin = { kind: "schedule", entry: "nightly", fireTime: "2026-10-31T02:00:00Z" } as const;
 const requestOrigin = { kind: "request", wayIn: "cli" } as const;
-
-const envs: HermeticEnv[] = [];
-const daemons: RunningDaemon[] = [];
-const fakes: FauxProviderRegistration[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) await daemon.stop();
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const env of envs.splice(0)) await env.dispose();
-});
 
 type JobResult = {
     id: string;
@@ -70,7 +62,6 @@ type Started = {
 
 async function start(afterWrite?: (started: Started) => AfterWrite): Promise<Started> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const fake = registerFauxProvider({
         models: [
             { id: "model-one", reasoning: true },
@@ -82,7 +73,7 @@ async function start(afterWrite?: (started: Started) => AfterWrite): Promise<Sta
         return fauxAssistantMessage("done");
     };
     fake.setResponses([answer]);
-    fakes.push(fake);
+    deferCleanup(() => fake.unregister());
     const provider = fake.getModel().provider;
     await writeFile(
         join(env.piAgentDir, "settings.json"),
@@ -103,7 +94,7 @@ async function start(afterWrite?: (started: Started) => AfterWrite): Promise<Sta
             captured = ctx;
         },
     };
-    const daemon = runDaemon({
+    const daemon = runTestDaemon({
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,
@@ -125,12 +116,7 @@ async function start(afterWrite?: (started: Started) => AfterWrite): Promise<Sta
             return runtime.models;
         },
     });
-    daemons.push(daemon);
-    const deadline = Date.now() + WAIT_MS;
-    while (daemon.phase() !== "ready") {
-        if (Date.now() > deadline) throw new Error("the daemon did not become ready");
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
+    await until("the daemon to become ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_MS });
     const ctx = captured as ServiceContext;
     started = {
         ctx,
@@ -190,34 +176,39 @@ async function refusalCode(action: Promise<unknown>): Promise<string> {
 }
 
 async function waitForInputs(started: Started, conversationId: string, count: number): Promise<string[]> {
-    const deadline = Date.now() + WAIT_MS;
-    for (;;) {
-        const inputs = await started.userInputs(conversationId);
-        if (inputs.length >= count || Date.now() > deadline) return inputs;
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
+    return until(
+        `${count} inputs of ${conversationId}`,
+        async () => {
+            const inputs = await started.userInputs(conversationId);
+            return inputs.length >= count ? inputs : undefined;
+        },
+        { timeoutMs: WAIT_MS },
+    );
 }
 
 // Returns the answer count once it reaches `count` or the wait ends.
 async function waitForIdleAndEmpty(started: Started, conversationId: string): Promise<void> {
     const { host } = started.ctx;
-    const deadline = Date.now() + WAIT_MS;
-    while (
-        (await host.conversationInfo(conversationId))?.busy !== false ||
-        (await hasQueuedInput(host, conversationId))
-    ) {
-        assert.ok(Date.now() < deadline, "timed out waiting for the conversation to be idle with nothing queued");
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
+    await until(
+        "the conversation to be idle with nothing queued",
+        async () =>
+            !(
+                (await host.conversationInfo(conversationId))?.busy !== false ||
+                (await hasQueuedInput(host, conversationId))
+            ),
+        { timeoutMs: WAIT_MS },
+    );
 }
 
 async function waitForAnswers(started: Started, conversationId: string, count: number) {
-    const deadline = Date.now() + WAIT_MS;
-    for (;;) {
-        const answers = await started.answerCount(conversationId);
-        if (answers >= count || Date.now() > deadline) return answers;
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
+    return until(
+        `${count} answers of ${conversationId}`,
+        async () => {
+            const answers = await started.answerCount(conversationId);
+            return answers >= count ? answers : undefined;
+        },
+        { timeoutMs: WAIT_MS },
+    );
 }
 
 describe("startLeadConversation", () => {

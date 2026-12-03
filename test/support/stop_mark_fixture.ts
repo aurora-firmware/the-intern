@@ -7,30 +7,21 @@ import { createModels, createProvider } from "@earendil-works/pi-ai/models";
 import { defineExtension, defineTool, InboxDoc } from "@earendil-works/pi-durable";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { submitInput } from "../../src/host/conversation_control.ts";
-import { type HarnessHost, internalHarness, openHarnessHost } from "../../src/host/harness_host.ts";
+import { internalHarness, openHarnessHost } from "../../src/host/harness_host.ts";
 import { createInvokedConversations } from "../../src/host/invocation.ts";
 import { setJobStatusCheck } from "../../src/host/job_section.ts";
 import { createSeatedConversation, readConversationMeta, type SeatActor } from "../../src/host/seating.ts";
 import type { JobStatus } from "../../src/jobs/job_model.ts";
 import type { Seat } from "../../src/roles/role_model.ts";
+import { deferCleanup } from "./cleanup.ts";
 import { createFakeModel } from "./fake_model.ts";
-import { createHermeticEnv, type HermeticEnv } from "./hermetic_env.ts";
+import { createHermeticEnv } from "./hermetic_env.ts";
+import { pause, until } from "./wait.ts";
 
 export const POLL_ATTEMPTS = 400;
 export const POLL_PAUSE_MS = 25;
 
 type FakeModel = ReturnType<typeof createFakeModel>;
-
-const envs: HermeticEnv[] = [];
-const hosts: HarnessHost[] = [];
-const fakes: FakeModel[] = [];
-
-/** Closes every host and removes every fixture opened since the last call. */
-export async function disposeFixtures(): Promise<void> {
-    for (const host of hosts.splice(0)) await host.close();
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const env of envs.splice(0)) await env.dispose();
-}
 
 function modelsFor(fake: FakeModel): Models {
     const implementation = getApiProvider(fake.api);
@@ -61,19 +52,15 @@ const waitTool = defineTool({
     },
 });
 
-export const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
 // A prompt starting "idle" is answered at once; every other prompt calls the wait tool and keeps its conversation busy.
 export async function openFixture(status: JobStatus | undefined = "in_progress") {
     const env = await createHermeticEnv();
-    envs.push(env);
     const fake = createFakeModel((transcript) => {
         const hasToolResult = transcript.some((message) => message.role === "toolResult");
         const last = transcript.filter((message) => message.role === "user").at(-1)?.text ?? "";
         if (last.startsWith("idle") || hasToolResult) return "ok";
         return { toolCall: { name: "wait", arguments: {} } };
     });
-    fakes.push(fake);
     const host = await openHarnessHost({
         databaseFile: join(env.root, "state.sqlite"),
         models: modelsFor(fake),
@@ -82,7 +69,7 @@ export async function openFixture(status: JobStatus | undefined = "in_progress")
         defaultCwd: process.cwd(),
         logger: createLogger({ stream: { write: () => true } }),
     });
-    hosts.push(host);
+    deferCleanup(() => host.close());
     if (status !== undefined) setJobStatusCheck(host, async () => status);
     const seat: Seat = {
         role: "developer",
@@ -135,11 +122,7 @@ export async function openFixture(status: JobStatus | undefined = "in_progress")
             parked: { waitingFor: "reports" as const, continueOn: "each" as const },
         });
     const waitUntil = async (what: string, condition: () => Promise<boolean>) => {
-        for (let attempt = 0; attempt < POLL_ATTEMPTS; attempt++) {
-            if (await condition()) return;
-            await pause(POLL_PAUSE_MS);
-        }
-        assert.fail(`${what} did not happen`);
+        await until(what, async () => await condition());
     };
     const waitUntilBusy = (id: string) =>
         waitUntil(`${id} busy`, async () => (await host.conversationInfo(id))?.busy === true);
@@ -152,7 +135,10 @@ export async function openFixture(status: JobStatus | undefined = "in_progress")
             const newest = await host.readNewestEntryId(id);
             const isSteady = newest === previous;
             previous = newest;
-            await pause(POLL_PAUSE_MS * 2);
+            await pause(
+                POLL_PAUSE_MS * 2,
+                "the conversation exposes no event for reaching the wait tool, only an entry that stops changing",
+            );
             return isSteady;
         });
     };

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 import { processCommand } from "../support/process_command.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until, within } from "../support/wait.ts";
 
 const FIXTURE = join(import.meta.dirname, "..", "support", "orphan_fixture.ts");
 const START_TIMEOUT_MS = scaled(30_000);
@@ -19,12 +20,10 @@ async function isDaemonAlive(started: Started): Promise<boolean> {
 }
 
 async function waitUntil(condition: () => Promise<boolean>, timeoutMs: number): Promise<boolean> {
-    const deadline = Date.now() + timeoutMs;
-    while (Date.now() < deadline) {
-        if (await condition()) return true;
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
-    return condition();
+    return until("the condition to hold", condition, { timeoutMs, pollMs: POLL_MS }).then(
+        () => true,
+        () => false,
+    );
 }
 
 async function exists(path: string): Promise<boolean> {
@@ -37,17 +36,16 @@ async function exists(path: string): Promise<boolean> {
 /** Starts the fixture, waits for its ready daemon, kills the fixture with SIGKILL, and returns the daemon it reported. */
 async function killTestProcessAfterReady(mode: "serve" | "forked"): Promise<Started> {
     const fixture = spawn(process.execPath, [FIXTURE, mode], { stdio: ["ignore", "pipe", "inherit"] });
-    const started = await new Promise<Started>((resolve, reject) => {
-        const timer = setTimeout(() => {
-            fixture.kill("SIGKILL");
-            reject(new Error(`the ${mode} fixture did not report a ready daemon`));
-        }, START_TIMEOUT_MS);
+    const reported = new Promise<Started>((resolve, reject) => {
         fixture.once("exit", () => reject(new Error(`the ${mode} fixture exited before its daemon was ready`)));
-        fixture.stdout.once("data", (chunk) => {
-            clearTimeout(timer);
-            resolve(JSON.parse(String(chunk)) as Started);
-        });
+        fixture.stdout.once("data", (chunk) => resolve(JSON.parse(String(chunk)) as Started));
     });
+    const started = await within(reported, START_TIMEOUT_MS, `the ${mode} fixture to report a ready daemon`).catch(
+        (error) => {
+            fixture.kill("SIGKILL");
+            throw error;
+        },
+    );
     fixture.kill("SIGKILL");
     await new Promise((resolve) => fixture.once("exit", resolve));
     return started;

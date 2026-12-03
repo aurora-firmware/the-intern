@@ -7,18 +7,12 @@ import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
-import {
-    type FauxProviderRegistration,
-    type FauxResponseFactory,
-    fauxAssistantMessage,
-    fauxToolCall,
-} from "@earendil-works/pi-ai";
+import { describe, it } from "node:test";
+import { type FauxResponseFactory, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { getApiProvider, registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
-import { STOP_BOUND_MS } from "../../src/daemon/constants.ts";
-import { type RunningDaemon, runDaemon, type ServiceContext } from "../../src/daemon/daemon.ts";
+import type { ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { createDeskComponent } from "../../src/desk/desk_component.ts";
 import { readConversationMeta } from "../../src/host/seating.ts";
@@ -28,12 +22,14 @@ import { createNetworkListenerComponent } from "../../src/listeners/network_list
 import { networkSection } from "../../src/listeners/network_section.ts";
 import { localSocketPath } from "../../src/listeners/socket_path.ts";
 import type { Caller } from "../../src/service/operations.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { deferCleanup } from "../support/cleanup.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
+import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { waitForJobStatus } from "../support/job_status.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
 const TEST_TIMEOUT_MS = scaled(60_000);
 const LOOPBACK = "127.0.0.1";
 const SCRIPT_INPUT = "script";
@@ -56,26 +52,6 @@ type JobResult = {
     history: { author: unknown; field?: string }[];
     worklog: { text: string; author: unknown }[];
 };
-
-const envs: HermeticEnv[] = [];
-const daemons: RunningDaemon[] = [];
-const fakes: FauxProviderRegistration[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) await Promise.race([daemon.stop(), sleep(STOP_BOUND_MS)]);
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
-const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-
-async function until(condition: () => Promise<boolean> | boolean, what: string): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await condition())) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-        await sleep(POLL_MS);
-    }
-}
 
 const textOf = (content: unknown): string =>
     typeof content === "string"
@@ -102,9 +78,8 @@ function post(target: object, name: string, input: unknown): Promise<unknown> {
 
 async function start() {
     const env = await createHermeticEnv();
-    envs.push(env);
     const fake = registerFauxProvider({ models: [{ id: "model-one", reasoning: true }] });
-    fakes.push(fake);
+    deferCleanup(() => fake.unregister());
     let script: Call[] = [];
     let step = 0;
     let seen: Seen[] = [];
@@ -139,7 +114,7 @@ async function start() {
     const desk = await createDeskComponent({ agents, jobs, logger: quietLogger });
     const network = createNetworkListenerComponent({ freePort: true });
     let captured: ServiceContext | undefined;
-    const daemon = runDaemon({
+    const daemon = runTestDaemon({
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,
@@ -173,8 +148,7 @@ async function start() {
             return runtime.models;
         },
     });
-    daemons.push(daemon);
-    await until(() => daemon.phase() === "ready", "the daemon to be ready");
+    await until("the daemon to be ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_MS });
     const socketPath = localSocketPath(env.runtimeDir);
     const call = (listener: Listener, name: string, input: unknown) => {
         const address = network.address();

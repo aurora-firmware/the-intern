@@ -6,7 +6,6 @@
 import assert from "node:assert/strict";
 import { type IncomingHttpHeaders, request } from "node:http";
 import { after, before, describe, it } from "node:test";
-import { setTimeout as sleep } from "node:timers/promises";
 import { localSocketPath } from "../../src/listeners/socket_path.ts";
 import type { ServiceErrorCode } from "../../src/service/operations.ts";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
@@ -14,6 +13,7 @@ import { TEST_CA_FILE } from "../support/fake_mail_server.ts";
 import { FAKE_OAUTH_CLIENT_SECRET } from "../support/fake_oauth_provider.ts";
 import { type MailRig, startMailRig } from "../support/mail_rig.ts";
 import { scaled } from "../support/time_scale.ts";
+import { within } from "../support/wait.ts";
 
 const TEST_TIMEOUT_MS = scaled(120_000);
 const STOP_TIMEOUT_MS = scaled(20_000);
@@ -179,7 +179,7 @@ async function startWithListeners(): Promise<void> {
     });
     const first = rig.process();
     first.signal("SIGTERM");
-    await Promise.race([first.exited, sleep(STOP_TIMEOUT_MS, undefined, { ref: false })]);
+    await within(first.exited, STOP_TIMEOUT_MS, "the rig's daemon to stop").catch(() => undefined);
     daemon = startDaemon({
         hermetic: { ...rig.env, env: { ...rig.env.env, NODE_EXTRA_CA_CERTS: TEST_CA_FILE } },
         mailClock: CLOCK_START,
@@ -203,7 +203,7 @@ describe("the mail operations through both listeners", () => {
         async () => {
             if (daemon) {
                 daemon.signal("SIGTERM");
-                await Promise.race([daemon.exited, sleep(STOP_TIMEOUT_MS, undefined, { ref: false })]);
+                await within(daemon.exited, STOP_TIMEOUT_MS, "the daemon to stop").catch(() => undefined);
                 daemon.kill9();
             }
             if (rig) await rig.stop();

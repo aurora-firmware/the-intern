@@ -6,13 +6,12 @@ import assert from "node:assert/strict";
 import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { type IncomingHttpHeaders, type OutgoingHttpHeaders, request } from "node:http";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { getApiProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { SqliteStorage } from "@earendil-works/pi-durable/storage/sqlite";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
-import { STOP_BOUND_MS } from "../../src/daemon/constants.ts";
-import { type DaemonComponent, type RunningDaemon, runDaemon, type ServiceContext } from "../../src/daemon/daemon.ts";
+import type { DaemonComponent, RunningDaemon, ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import type { Storage } from "../../src/host/harness_host.ts";
 import { blockJob, startJob } from "../../src/jobs/job_actions.ts";
@@ -26,11 +25,12 @@ import { createSchedulesComponent } from "../../src/schedules/schedules_componen
 import { type Caller, ServiceError, type ServiceErrorCode } from "../../src/service/operations.ts";
 import { createFakeModel, type FakeTranscript } from "../support/fake_model.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { createTestOperations, type StorageSwitch } from "../support/test_operations.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_TIMEOUT_MS = scaled(20_000);
-const POLL_INTERVAL_MS = 10;
 const HOLD_DELAY_MS = scaled(60_000);
 const SETTLE_WAIT_MS = scaled(20_000);
 const TEST_TIMEOUT_MS = scaled(120_000);
@@ -88,28 +88,6 @@ type CreatedJob = { id: string; number: string; leadConversation: string };
 const AUTHOR: JobAuthor = { kind: "team_member", wayIn: "command line" };
 const BLOCKED_REASON = "which build is failing?";
 const DONE_WHEN = "the build is green";
-
-const envs: HermeticEnv[] = [];
-const daemons: RunningDaemon[] = [];
-const fakes: { unregister(): void }[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) await Promise.race([daemon.stop(), sleep(STOP_BOUND_MS)]);
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
-function sleep(ms: number): Promise<void> {
-    return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-async function until(condition: () => boolean | Promise<boolean>, what: string): Promise<void> {
-    const deadline = Date.now() + WAIT_TIMEOUT_MS;
-    while (!(await condition())) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-        await sleep(POLL_INTERVAL_MS);
-    }
-}
 
 function lastUserText(transcript: FakeTranscript): string {
     return transcript.findLast((turn) => turn.role === "user")?.text ?? "";
@@ -182,11 +160,9 @@ type FixtureOptions = { lastComponents?: readonly DaemonComponent[] };
 
 async function startFixture(options: FixtureOptions = {}): Promise<Fixture> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const fake = createFakeModel(() => "ok", {
         delayMs: (transcript) => (isHeld(lastUserText(transcript)) ? HOLD_DELAY_MS : 0),
     });
-    fakes.push(fake);
     const provider = fake.getModel().provider;
     const modelId = `${provider}/${fake.getModel().id}`;
     await writeFile(
@@ -209,7 +185,7 @@ async function startFixture(options: FixtureOptions = {}): Promise<Fixture> {
         },
     };
     const network = createNetworkListenerComponent({ freePort: true });
-    const daemon = runDaemon({
+    const daemon = runTestDaemon({
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,
@@ -245,8 +221,7 @@ async function startFixture(options: FixtureOptions = {}): Promise<Fixture> {
         },
         openStorage: async (database) => failingOnDemand(await SqliteStorage.open(database), storageSwitch),
     });
-    daemons.push(daemon);
-    await until(() => daemon.phase() === "ready", "the daemon to be ready");
+    await until("the daemon to be ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_TIMEOUT_MS });
     assert.ok(captured, "the probe component has started");
     const ctx = captured;
     const socketPath = localSocketPath(env.runtimeDir);
@@ -283,7 +258,9 @@ async function startFixture(options: FixtureOptions = {}): Promise<Fixture> {
 
     async function createJob(): Promise<CreatedJob> {
         const job = (await invoke("jobs.create", { text: "hello" })) as CreatedJob;
-        await until(async () => (await statusOf(job.leadConversation)) === "idle", "the job's lead to be idle");
+        await until("the job's lead to be idle", async () => (await statusOf(job.leadConversation)) === "idle", {
+            timeoutMs: WAIT_TIMEOUT_MS,
+        });
         return job;
     }
 
@@ -304,13 +281,17 @@ async function startFixture(options: FixtureOptions = {}): Promise<Fixture> {
             state: string;
         };
         assert.equal(waited.state, "done", `the settle input of ${jobId} is done`);
-        await until(async () => (await statusOf(conversationId)) === "idle", `${jobId} to be idle`);
+        await until(`${jobId} to be idle`, async () => (await statusOf(conversationId)) === "idle", {
+            timeoutMs: WAIT_TIMEOUT_MS,
+        });
         return conversationId;
     }
 
     async function runningConversation(jobId: string): Promise<string> {
         const { leadConversation: conversationId } = (await invoke("jobs.create", { text: HOLD_WORD })) as CreatedJob;
-        await until(async () => (await statusOf(conversationId)) === "running", `${jobId} to be running`);
+        await until(`${jobId} to be running`, async () => (await statusOf(conversationId)) === "running", {
+            timeoutMs: WAIT_TIMEOUT_MS,
+        });
         return conversationId;
     }
 
@@ -556,9 +537,10 @@ async function seedConversation(fixture: Fixture): Promise<Seed> {
     const { submissionId } = (await fixture.invoke("conversations.submit", submitted)) as { submissionId: string };
     await fixture.invoke("submissions.wait", { submissionId, timeoutMs: SETTLE_WAIT_MS });
     await until(
+        "the seed conversation to be idle",
         async () =>
             ((await fixture.invoke("conversations.get", { conversationId })) as { status: string }).status === "idle",
-        "the seed conversation to be idle",
+        { timeoutMs: WAIT_TIMEOUT_MS },
     );
     return { conversationId, submissionId, jobNumber: job.number };
 }
@@ -630,13 +612,14 @@ describe("catalogue through both listeners", () => {
         const seed = await seedConversation(fixture);
         const run = (await fixture.invoke("schedules.run", { name: SEEDED_SCHEDULE })) as CreatedJob;
         await until(
+            "the scheduled run's lead to be idle",
             async () =>
                 (
                     (await fixture.invoke("conversations.get", { conversationId: run.leadConversation })) as {
                         status: string;
                     }
                 ).status === "idle",
-            "the scheduled run's lead to be idle",
+            { timeoutMs: WAIT_TIMEOUT_MS },
         );
         const called = fixture.daemon.catalogue
             .list()

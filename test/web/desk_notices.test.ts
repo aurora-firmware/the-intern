@@ -6,8 +6,7 @@
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
-import { setTimeout as sleep } from "node:timers/promises";
+import { describe, it } from "node:test";
 import {
     type FauxProviderRegistration,
     type FauxResponseFactory,
@@ -18,17 +17,20 @@ import { getApiProvider, registerFauxProvider } from "@earendil-works/pi-ai/comp
 import { createProvider } from "@earendil-works/pi-ai/models";
 import type { Page } from "playwright-core";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
-import { type RunningDaemon, runDaemon } from "../../src/daemon/daemon.ts";
+import type { RunningDaemon } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { createDeskComponent } from "../../src/desk/desk_component.ts";
 import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
 import { createNetworkListenerComponent } from "../../src/listeners/network_listener.ts";
 import { networkSection } from "../../src/listeners/network_section.ts";
 import { launchBrowser, pageUrl } from "../support/browser.ts";
+import { deferCleanup } from "../support/cleanup.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { trackOperations } from "../support/hold_read.ts";
+import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { waitForJobStatus } from "../support/job_status.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(30_000);
 const POLL_MS = 20;
@@ -49,12 +51,6 @@ type World = {
     desk: string;
     releaseLead(): void;
 };
-
-const cleanups: (() => Promise<unknown>)[] = [];
-
-afterEach(async () => {
-    for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
-});
 
 const textOf = (content: unknown): string =>
     typeof content === "string"
@@ -99,27 +95,23 @@ function modelScript(fake: FauxProviderRegistration, file: string, gate: Promise
 const asTeamMember = { actor: { kind: "team_member", wayIn: "command line" } } as const;
 
 /** The front desk's conversation, asked until the daemon is ready to answer. */
-async function deskConversation(daemon: RunningDaemon, deadline: number): Promise<string> {
-    for (;;) {
-        try {
-            const desk = (await daemon.catalogue.invoke("desk.get", {}, asTeamMember)) as { conversationId: string };
-            return desk.conversationId;
-        } catch (error) {
-            if ((error as { code?: string }).code !== "unavailable" || Date.now() > deadline) throw error;
-            await sleep(POLL_MS);
-        }
-    }
+async function deskConversation(daemon: RunningDaemon): Promise<string> {
+    const desk = await until(
+        "the daemon to answer desk.get",
+        async () => (await daemon.catalogue.invoke("desk.get", {}, asTeamMember)) as { conversationId: string },
+        { timeoutMs: WAIT_MS, pollMs: POLL_MS },
+    );
+    return desk.conversationId;
 }
 
 async function startWorld(): Promise<World> {
     const env: HermeticEnv = await createHermeticEnv();
-    cleanups.push(() => env.dispose());
     const folder = await mkdtemp(join(tmpdir(), "bob-desk-notices-"));
-    cleanups.push(() => rm(folder, { recursive: true, force: true }));
+    deferCleanup(() => rm(folder, { recursive: true, force: true }));
     const file = join(folder, "report.txt");
     await writeFile(file, FILE_CONTENT);
     const fake = registerFauxProvider({ models: [{ id: "model-one", reasoning: true }] });
-    cleanups.push(async () => fake.unregister());
+    deferCleanup(() => fake.unregister());
     const gate = Promise.withResolvers<void>();
     fake.setResponses([modelScript(fake, file, gate.promise)]);
     const provider = fake.getModel().provider;
@@ -136,7 +128,7 @@ async function startWorld(): Promise<World> {
     const jobs = await createJobsComponent({ agents, logger, turnEndRule: false });
     const desk = await createDeskComponent({ agents, jobs, logger });
     const network = createNetworkListenerComponent({ freePort: true });
-    const daemon = runDaemon({
+    const daemon = runTestDaemon({
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,
@@ -158,15 +150,11 @@ async function startWorld(): Promise<World> {
             return runtime.models;
         },
     });
-    cleanups.push(() => daemon.stop());
-    const deadline = Date.now() + WAIT_MS;
-    let port = network.address()?.port;
-    while (port === undefined) {
-        if (Date.now() > deadline) throw new Error("timed out waiting for the network listener");
-        await sleep(POLL_MS);
-        port = network.address()?.port;
-    }
-    return { daemon, port, file, desk: await deskConversation(daemon, deadline), releaseLead: gate.resolve };
+    const port = await until("the network listener", () => network.address()?.port, {
+        timeoutMs: WAIT_MS,
+        pollMs: POLL_MS,
+    });
+    return { daemon, port, file, desk: await deskConversation(daemon), releaseLead: gate.resolve };
 }
 
 const invoke = (world: World, name: string, input: unknown) => world.daemon.catalogue.invoke(name, input, asTeamMember);
@@ -188,7 +176,7 @@ const createDirectly = (world: World, text: string): Promise<Job> =>
 async function passLastChange(world: World, job: Job): Promise<void> {
     const { history } = (await invoke(world, "jobs.get", { job: job.id })) as { history: { at: string }[] };
     const lastChange = Math.max(...history.map((entry) => Date.parse(entry.at)));
-    while (Date.now() <= lastChange) await sleep(1);
+    await until("the clock to pass the job's last change", () => Date.now() > lastChange, { pollMs: 1 });
 }
 
 async function sendToFrontDesk(world: World, content: string): Promise<void> {
@@ -197,23 +185,17 @@ async function sendToFrontDesk(world: World, content: string): Promise<void> {
         content,
         requestId: content,
     })) as { submissionId: string };
-    const deadline = Date.now() + WAIT_MS;
-    for (;;) {
-        const { state } = (await invoke(world, "submissions.get", { submissionId: sent.submissionId })) as {
-            state: string;
-        };
-        if (state === "done") return;
-        if (Date.now() > deadline) throw new Error(`the front desk did not answer ${content}; state ${state}`);
-        await sleep(POLL_MS);
-    }
-}
-
-async function until(wanted: string, isTrue: () => Promise<boolean>): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await isTrue())) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${wanted}`);
-        await sleep(POLL_MS);
-    }
+    let state = "unknown";
+    await until(
+        () => `the front desk to answer ${content}; state ${state}`,
+        async () => {
+            ({ state } = (await invoke(world, "submissions.get", { submissionId: sent.submissionId })) as {
+                state: string;
+            });
+            return state === "done";
+        },
+        { timeoutMs: WAIT_MS },
+    );
 }
 
 async function openDesk(page: Page, port: number): Promise<void> {
@@ -271,7 +253,7 @@ describe("the front desk's notices on the Front desk page in chrome", () => {
         const download = page.waitForEvent("download", { timeout: WAIT_MS });
         await row.getByRole("button", { name: "Download" }).click();
         const saved = join(await mkdtemp(join(tmpdir(), "bob-desk-notice-saved-")), "saved");
-        cleanups.push(() => rm(join(saved, ".."), { recursive: true, force: true }));
+        deferCleanup(() => rm(join(saved, ".."), { recursive: true, force: true }));
         await (await download).saveAs(saved);
         t.assert.deepEqual(await readFile(saved), FILE_CONTENT);
     });
@@ -377,7 +359,7 @@ describe("the front desk's notices on the Front desk page in chrome", () => {
         await noticeOf(page, `${job.number} blocked`).waitFor({ timeout: WAIT_MS });
         t.assert.equal(readsOfJob, 1);
         releaseRebuild();
-        await until("the rebuild's read of the job", async () => readsOfJob >= 2);
+        await until("the rebuild's read of the job", async () => readsOfJob >= 2, { timeoutMs: WAIT_MS });
         await calls.settled();
 
         t.assert.equal(await noticeOf(page, `${job.number} blocked`).count(), 1);

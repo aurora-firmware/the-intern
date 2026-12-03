@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { createLogger } from "../../src/daemon/logger.ts";
@@ -21,41 +21,22 @@ import { leadStartRequestId } from "../../src/service/job_operations.ts";
 import { type DaemonProcess, type FakeScript, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { waitForJobStatus } from "../support/job_status.ts";
-import {
-    entriesOf,
-    historyOf,
-    jobOf,
-    listingOf,
-    steersWith,
-    TEST_TIMEOUT_MS,
-    untilTrue,
-} from "../support/jobs_crash_support.ts";
+import { entriesOf, historyOf, jobOf, listingOf, steersWith, TEST_TIMEOUT_MS } from "../support/jobs_crash_support.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const FAKE_MODEL = "faux/faux-1";
 const WAIT_MS = scaled(30_000);
-const envs: HermeticEnv[] = [];
-const daemons: DaemonProcess[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
-    for (const env of envs.splice(0)) await env.dispose();
-});
 
 // The folder names no default model, so every seat that names no model of its own has none.
 async function hermeticWithNoDefault(): Promise<HermeticEnv> {
     const env = await createHermeticEnv();
-    envs.push(env);
     await writeFile(join(env.piAgentDir, "settings.json"), "{}");
     return env;
 }
 
 function boot(env: HermeticEnv, script: FakeScript = "echo"): DaemonProcess {
     const daemon = startDaemon({ hermetic: env, script, turnEndRule: true });
-    daemons.push(daemon);
     return daemon;
 }
 
@@ -68,7 +49,9 @@ const kindsOf = async (daemon: DaemonProcess, conversationId: string): Promise<s
     (await entriesOf(daemon, conversationId)).map((entry) => entry.kind);
 
 const untilNotice = (daemon: DaemonProcess, conversationId: string) =>
-    untilTrue(async () => (await kindsOf(daemon, conversationId)).includes(NOTICE_KIND), "the notice");
+    until("the notice", async () => (await kindsOf(daemon, conversationId)).includes(NOTICE_KIND), {
+        timeoutMs: scaled(30_000),
+    });
 
 async function createJob(daemon: DaemonProcess, text: string, role?: string) {
     return (await daemon.invoke("jobs.create", { text, ...(role !== undefined && { role }) })) as {

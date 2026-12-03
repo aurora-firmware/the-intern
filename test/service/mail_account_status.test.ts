@@ -7,20 +7,20 @@
  * timeout of the mail clients, so a check of a server that holds a connection fails without a long wait.
  */
 import assert from "node:assert/strict";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { startDaemon } from "../support/daemon_process.ts";
 import { type FakeMailServer, startFakeMailServer, TEST_CA_FILE } from "../support/fake_mail_server.ts";
 import { type FeedDelta, type FeedWatch, watchFeed } from "../support/feed_watch.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { type MailRig, startMailRig } from "../support/mail_rig.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const TEST_TIMEOUT_MS = scaled(60_000);
 // A server that holds a connection fails a check once the connection timeout has passed, in real time.
 const SHORT_CONNECTION_TIMEOUT_MS = 5_000;
 const FAILURE_BOUND_MS = scaled(30_000);
 const WAIT_BOUND_MS = scaled(20_000);
-const POLL_INTERVAL_MS = 10;
 const CLOCK_START = Date.parse("2026-03-02T09:00:00.000Z");
 const CHECK_INTERVAL_SECONDS = 600;
 const SECOND_MS = 1000;
@@ -36,34 +36,6 @@ const COMMAND_OUTPUT = "top-secret-output";
 
 type AccountStatus = { name: string; status: string; lastError?: { message: string; at: string }; lastCheck?: string };
 type Job = { request: { text: string } };
-
-const rigs: MailRig[] = [];
-const servers: FakeMailServer[] = [];
-const envs: HermeticEnv[] = [];
-const stops: (() => Promise<unknown>)[] = [];
-const watches: FeedWatch[] = [];
-
-afterEach(async () => {
-    for (const watch of watches.splice(0)) watch.close();
-    for (const stop of stops.splice(0).reverse()) await stop();
-    for (const rig of rigs.splice(0)) await rig.stop();
-    for (const server of servers.splice(0)) await server.stop();
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
-async function until<T>(
-    description: string,
-    attempt: () => Promise<T | undefined> | T | undefined,
-    boundMs = WAIT_BOUND_MS,
-): Promise<T> {
-    const deadline = Date.now() + boundMs;
-    for (;;) {
-        const found = await attempt();
-        if (found !== undefined) return found;
-        if (Date.now() > deadline) assert.fail(`timed out waiting for ${description}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
-    }
-}
 
 type Invoker = { invoke(op: string, input: unknown): Promise<unknown> };
 
@@ -83,7 +55,7 @@ const waitForStatus = (daemon: Invoker, name: string, status: string, boundMs = 
             const found = await statusOf(daemon, name);
             return found.status === status ? found : undefined;
         },
-        boundMs,
+        { timeoutMs: boundMs },
     );
 
 function ownedInput(server: FakeMailServer, name: string, address: string, extra: Record<string, unknown> = {}) {
@@ -110,7 +82,6 @@ async function startRig(): Promise<MailRig> {
         clockStart: new Date(CLOCK_START),
         timings: { mailConnectionTimeoutMs: SHORT_CONNECTION_TIMEOUT_MS },
     });
-    rigs.push(rig);
     return rig;
 }
 
@@ -118,15 +89,21 @@ const rawMail = (to: string, subject: string): string =>
     `From: ${SENDER}\r\nTo: ${to}\r\nSubject: ${subject}\r\nMessage-ID: <${subject.replaceAll(" ", "-")}@example.test>\r\n\r\nbody\r\n`;
 
 async function waitForJobAbout(daemon: Invoker, subject: string): Promise<void> {
-    await until(`a job about ${subject}`, async () => {
-        const { jobs } = (await daemon.invoke("jobs.list", {})) as { jobs: Job[] };
-        return jobs.find((job) => job.request.text.includes(subject)) ? true : undefined;
-    });
+    await until(
+        `a job about ${subject}`,
+        async () => {
+            const { jobs } = (await daemon.invoke("jobs.list", {})) as { jobs: Job[] };
+            return jobs.find((job) => job.request.text.includes(subject)) ? true : undefined;
+        },
+        { timeoutMs: WAIT_BOUND_MS },
+    );
 }
 
 const intakeWatching = (daemon: { stderr(): string }, name: string) =>
-    until(`intake of ${name} to watch the inbox`, () =>
-        new RegExp(`mail intake watching.*account=${name}`).test(daemon.stderr()) ? true : undefined,
+    until(
+        `intake of ${name} to watch the inbox`,
+        () => (new RegExp(`mail intake watching.*account=${name}`).test(daemon.stderr()) ? true : undefined),
+        { timeoutMs: WAIT_BOUND_MS },
     );
 
 describe("an account whose server stops answering for an hour of test time (S-009 AC-005.1)", () => {
@@ -136,7 +113,6 @@ describe("an account whose server stops answering for an hour of test time (S-00
         const rig = await startRig();
         const daemon = rig.process();
         const secondServer = await startFakeMailServer();
-        servers.push(secondServer);
         rig.server.addAccount({ address: FIRST_ADDRESS, login: FIRST_ADDRESS, password: PASSWORD });
         secondServer.addAccount({ address: SECOND_ADDRESS, login: SECOND_ADDRESS, password: PASSWORD });
         await daemon.invoke("mail.accounts.create", ownedInput(rig.server, "first", FIRST_ADDRESS));
@@ -183,7 +159,7 @@ describe("an account whose server stops answering for an hour of test time (S-00
                     const found = await statusOf(daemon, "first");
                     return found.lastCheck !== lastCheck ? found : undefined;
                 },
-                FAILURE_BOUND_MS,
+                { timeoutMs: FAILURE_BOUND_MS },
             );
             assert.equal(next.status, "failing");
             assert.equal(next.lastCheck, new Date(dueAt).toISOString(), "the retry ran at the time it was due");
@@ -204,10 +180,8 @@ type Fixture = { server: FakeMailServer; env: HermeticEnv; daemon: ReturnType<ty
 
 async function startFixture(options: { security?: "none" | "tls"; trustAuthority: boolean }): Promise<Fixture> {
     const server = await startFakeMailServer(options.security ? { security: options.security } : {});
-    servers.push(server);
     server.addAccount({ address: FIRST_ADDRESS, login: FIRST_ADDRESS, password: PASSWORD });
     const env = await createHermeticEnv();
-    envs.push(env);
     const fixture = { server, env, daemon: launch(env, options.trustAuthority) };
     await fixture.daemon.ready;
     return fixture;
@@ -215,22 +189,15 @@ async function startFixture(options: { security?: "none" | "tls"; trustAuthority
 
 function launch(env: HermeticEnv, trustAuthority: boolean): ReturnType<typeof startDaemon> {
     const hermetic = trustAuthority ? { ...env, env: { ...env.env, NODE_EXTRA_CA_CERTS: TEST_CA_FILE } } : env;
-    const daemon = startDaemon({
+    return startDaemon({
         hermetic,
         mailClock: new Date(CLOCK_START).toISOString(),
         networkListener: true,
     });
-    stops.push(async () => {
-        daemon.signal("SIGTERM");
-        await daemon.exited;
-    });
-    return daemon;
 }
 
 async function watchStatusFeed(daemon: ReturnType<typeof startDaemon>): Promise<FeedWatch> {
-    const watch = await watchFeed(await daemon.networkPort());
-    watches.push(watch);
-    return watch;
+    return watchFeed(await daemon.networkPort());
 }
 
 const isStatusDelta = (name: string, status: string) => (delta: FeedDelta) => {

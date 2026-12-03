@@ -2,12 +2,13 @@ import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { deferCleanup } from "./cleanup.ts";
 import { DEFAULT_EXIT_DEADLINE_MS, exitWithin } from "./exit_deadline.ts";
 import { scaled } from "./time_scale.ts";
+import { until } from "./wait.ts";
 
 const BOB_ENTRY = join(import.meta.dirname, "..", "..", "src", "cli", "bob.ts");
 const DEFAULT_WAIT_FOR_MS = scaled(20_000);
-const POLL_MS = 10;
 
 export type PtySession = {
     /** Everything `bob` wrote to its terminal so far, input echo included. */
@@ -79,18 +80,18 @@ export function runInPty(
     });
     // A test that never awaits `exited` must not turn the deadline into an unhandled rejection.
     exited.catch(() => {});
+    deferCleanup(async () => {
+        if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+        await exited.catch(() => {});
+    });
     return {
         ...streams,
         async waitFor(stream, text, timeoutMs = DEFAULT_WAIT_FOR_MS) {
-            const deadline = Date.now() + timeoutMs;
-            while (!streams[stream]().includes(text)) {
-                if (Date.now() > deadline) {
-                    throw new Error(
-                        `timed out waiting for ${JSON.stringify(text)} on ${stream}; got ${streams[stream]()}`,
-                    );
-                }
-                await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-            }
+            await until(
+                () => `${JSON.stringify(text)} on ${stream}; got ${streams[stream]()}`,
+                () => streams[stream]().includes(text),
+                { timeoutMs },
+            );
         },
         write: (keys) => {
             child.stdin.write(keys);

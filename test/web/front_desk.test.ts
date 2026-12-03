@@ -1,13 +1,15 @@
 import assert from "node:assert/strict";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import type { Page } from "playwright-core";
 import { droppedMessages, type SentMessage, unsettledMessages } from "../../web/ui/model/desk_queue.ts";
 import { launchBrowser, pageUrl } from "../support/browser.ts";
 import { type DaemonProcess, type FakeScript, startDaemon } from "../support/daemon_process.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { holdNextRead, trackOperations } from "../support/hold_read.ts";
+import { pageUntil } from "../support/page_wait.ts";
 import { scaled } from "../support/time_scale.ts";
-import { startWebProxy, type WebProxy } from "../support/web_proxy.ts";
+import { until } from "../support/wait.ts";
+import { startWebProxy } from "../support/web_proxy.ts";
 
 const sent = (submissionId: string, text: string): SentMessage => ({ submissionId, text });
 
@@ -55,38 +57,12 @@ const BANNER = ".connection-banner";
 type Job = { id: string; number: string };
 type Entry = { id: string; kind: string };
 
-const envs: HermeticEnv[] = [];
-const daemons: DaemonProcess[] = [];
-const proxies: WebProxy[] = [];
-
-afterEach(async () => {
-    for (const proxy of proxies.splice(0)) await proxy.stop();
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
 async function startDesk(script: FakeScript): Promise<{ daemon: DaemonProcess; port: number; desk: string }> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const daemon = startDaemon({ hermetic: env, script, turnEndRule: true, networkListener: true });
-    daemons.push(daemon);
     await daemon.ready;
     const { conversationId } = (await daemon.invoke("desk.get", {})) as { conversationId: string };
     return { daemon, port: await daemon.networkPort(), desk: conversationId };
-}
-
-const waitFor = (page: Page, condition: string, argument?: unknown) =>
-    page.waitForFunction(condition, argument, { timeout: WAIT_MS, polling: POLL_MS });
-
-async function until(describeWait: string, check: () => Promise<boolean>): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await check())) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${describeWait}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
 }
 
 const answers = (page: Page) => page.locator("main .activity-assistant").allTextContents();
@@ -110,7 +86,7 @@ async function openDesk(page: Page, port: number): Promise<void> {
 async function sendMessage(page: Page, text: string): Promise<void> {
     await page.fill(BOX, text);
     await page.click(SEND);
-    await waitFor(page, "document.querySelector('main .desk textarea')?.value === ''");
+    await pageUntil(page, "document.querySelector('main .desk textarea')?.value === ''");
 }
 
 const jobsOf = async (daemon: DaemonProcess): Promise<Job[]> =>
@@ -158,7 +134,10 @@ describe("the Front desk page in chrome", () => {
 
         await sendMessage(page, "create job paint the fence");
 
-        await until("the job to be made", async () => (await jobsOf(daemon)).length > 0);
+        await until("the job to be made", async () => (await jobsOf(daemon)).length > 0, {
+            timeoutMs: WAIT_MS,
+            pollMs: POLL_MS,
+        });
         await waitForAnswer(page, "echo: create job paint the fence");
         const [job] = await jobsOf(daemon);
         t.assert.match(job?.number ?? "", /^W-\d+$/);
@@ -183,7 +162,7 @@ describe("the Front desk page in chrome", () => {
         await page.waitForSelector(DROPPED, { timeout: WAIT_MS });
         t.assert.deepEqual(await page.locator(DROPPED).allTextContents(), ["second question"]);
         t.assert.equal(await page.locator("dialog[open]").count(), 0);
-        await waitFor(page, "document.querySelector('main .desk .desk-stop') === null");
+        await pageUntil(page, "document.querySelector('main .desk .desk-stop') === null");
         daemon.releaseRuns();
         await sendMessage(page, "third question");
         await waitForAnswer(page, "echo: third question");
@@ -199,7 +178,6 @@ describe("the Front desk page in chrome", () => {
     }, async (t) => {
         const { daemon, port, desk } = await startDesk("echo");
         const proxy = await startWebProxy();
-        proxies.push(proxy);
         const browser = await launchBrowser(t, "chrome", { proxyPort: proxy.port });
         if (browser === undefined) return;
         const page = await browser.newPage();
@@ -217,7 +195,10 @@ describe("the Front desk page in chrome", () => {
         proxy.forceFeedEnd("lagging");
 
         await waitForAnswer(page, "echo: missed");
-        await until("the desk to be read again", async () => deskReads() > before);
+        await until("the desk to be read again", async () => deskReads() > before, {
+            timeoutMs: WAIT_MS,
+            pollMs: POLL_MS,
+        });
     });
 
     it("keeps showing the desk when an older read is refused after a newer one succeeded", {
@@ -225,7 +206,6 @@ describe("the Front desk page in chrome", () => {
     }, async (t) => {
         const { port } = await startDesk("echo");
         const proxy = await startWebProxy();
-        proxies.push(proxy);
         const browser = await launchBrowser(t, "chrome", { proxyPort: proxy.port });
         if (browser === undefined) return;
         const page = await browser.newPage();
@@ -256,7 +236,7 @@ describe("the Front desk page in chrome", () => {
         daemon.kill9();
         await daemon.exited;
 
-        await waitFor(page, `document.querySelector(${JSON.stringify(BANNER)}) !== null`);
+        await pageUntil(page, `document.querySelector(${JSON.stringify(BANNER)}) !== null`);
         t.assert.equal(await page.locator(SEND).isDisabled(), true);
         t.assert.equal(await page.locator(STOP).isDisabled(), true);
     });

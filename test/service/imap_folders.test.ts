@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import {
     type ImapConnection,
     ImapFailure,
@@ -7,6 +7,7 @@ import {
     openImap,
     pickSpecialFolder,
 } from "../../src/mail/imap_client.ts";
+import { deferCleanup } from "../support/cleanup.ts";
 import { type FakeMailServer, startFakeMailServer } from "../support/fake_mail_server.ts";
 
 const ADDRESS = "ada@example.test";
@@ -18,18 +19,11 @@ function message(from: string, subject: string, body = "Body text."): string {
 }
 
 describe("imap folders, search, move, flags and append", () => {
-    const cleanups: (() => Promise<void> | void)[] = [];
-
-    afterEach(async () => {
-        for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
-    });
-
     async function connect(
         options: { move?: boolean } = {},
     ): Promise<{ server: FakeMailServer; mail: ImapConnection }> {
         const server = await startFakeMailServer(options);
         server.addAccount(ACCOUNT);
-        cleanups.push(() => server.stop());
         const mail = await openImap({
             host: "127.0.0.1",
             port: server.imapPort,
@@ -37,7 +31,7 @@ describe("imap folders, search, move, flags and append", () => {
             credential: { user: ACCOUNT.login, password: ACCOUNT.password },
             idleSeconds: 60,
         });
-        cleanups.push(() => mail.logout());
+        deferCleanup(() => mail.logout());
         return { server, mail };
     }
 

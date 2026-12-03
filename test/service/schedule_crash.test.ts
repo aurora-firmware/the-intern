@@ -7,12 +7,11 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import type { HermeticEnv } from "../support/hermetic_env.ts";
 import {
     conversationsOf,
-    disposeCrashTest,
     type HistoryEntry,
     hermetic,
     historyOf,
@@ -22,9 +21,10 @@ import {
     untilInProgress,
     untilKilled,
     untilStatus,
-    untilTrue,
     userInputsWith,
 } from "../support/jobs_crash_support.ts";
+import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const ENTRY = "nightly";
 const REQUEST_TEXT = "Run nightly.";
@@ -32,16 +32,6 @@ const MARKER_REQUEST_TEXT = "Run marker.";
 const at = (hour: number, minute = 0, second = 0): string => new Date(2026, 10, 8, hour, minute, second).toISOString();
 
 type RunItem = { kind: "run"; job: JobView } | { kind: "skip"; skip: { dueTime: string; reason: string } };
-
-const daemons: DaemonProcess[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
-    await disposeCrashTest();
-});
 
 /** A child daemon whose schedules run on the test clock at `clockAt`, killed at the creation of a job when asked. */
 function start(env: HermeticEnv, clockAt: string, shouldCrash = false): DaemonProcess {
@@ -52,7 +42,6 @@ function start(env: HermeticEnv, clockAt: string, shouldCrash = false): DaemonPr
         scheduleClock: clockAt,
         ...(shouldCrash && { jobCrashAt: "job-created" as const }),
     });
-    daemons.push(daemon);
     return daemon;
 }
 
@@ -121,7 +110,9 @@ describe("kill -9 just after the job of a scheduled fire is created", () => {
         const leads = (await conversationsOf(second, job.id)).filter((conversation) => conversation.isLead);
         assert.equal(leads.length, 1);
         const leadId = (leads[0] as { id: string }).id;
-        await untilTrue(async () => (await userInputsWith(second, leadId, REQUEST_TEXT)) > 0, "the lead's first input");
+        await until("the lead's first input", async () => (await userInputsWith(second, leadId, REQUEST_TEXT)) > 0, {
+            timeoutMs: scaled(30_000),
+        });
         await untilStatus(second, leadId, "idle");
         assert.equal(await userInputsWith(second, leadId, REQUEST_TEXT), 1);
         assert.equal((await listingOf(second, leadId)).jobId, job.id);
@@ -138,7 +129,9 @@ describe("kill -9 just after the job of a scheduled fire is created", () => {
         const second = start(env, at(1, 59));
         await second.ready;
         await setClock(second, at(2));
-        await untilTrue(async () => (await runsOf(second, "marker")).length === 1, "the marker's fire");
+        await until("the marker's fire", async () => (await runsOf(second, "marker")).length === 1, {
+            timeoutMs: scaled(30_000),
+        });
         const third = await afterTheFiresInFlight(env, second);
 
         const jobs = await runsOf(third, ENTRY);
@@ -161,7 +154,9 @@ describe("kill -9 after a skipped fire", () => {
         await first.ready;
         await first.invoke("schedules.run", { name: ENTRY });
         await setClock(first, at(2));
-        await untilTrue(async () => (await skipsOf(first, ENTRY)).length === 1, "the skipped fire");
+        await until("the skipped fire", async () => (await skipsOf(first, ENTRY)).length === 1, {
+            timeoutMs: scaled(30_000),
+        });
         first.kill9();
         await first.exited;
 
@@ -169,7 +164,9 @@ describe("kill -9 after a skipped fire", () => {
         const second = start(env, at(1, 59));
         await second.ready;
         await setClock(second, at(2));
-        await untilTrue(async () => (await runsOf(second, "marker")).length === 1, "the marker's fire");
+        await until("the marker's fire", async () => (await runsOf(second, "marker")).length === 1, {
+            timeoutMs: scaled(30_000),
+        });
         const third = await afterTheFiresInFlight(env, second);
 
         assert.equal((await skipsOf(third, ENTRY)).length, 1);

@@ -13,9 +13,11 @@ import type { WritePoint } from "../../src/jobs/jobs_component.ts";
 import type { MailWritePoint } from "../../src/mail/mail_component.ts";
 import { ServiceError, type ServiceErrorCode } from "../../src/service/operations.ts";
 import type { DaemonStatus } from "../../src/service/status_operation.ts";
+import { deferCleanup } from "./cleanup.ts";
 import type { HermeticEnv } from "./hermetic_env.ts";
 import { guardProcess } from "./process_guard.ts";
 import { scaled } from "./time_scale.ts";
+import { within } from "./wait.ts";
 
 const CHILD_ENTRY = join(import.meta.dirname, "daemon_child.ts");
 const READY_POLL_TIMEOUT_MS = scaled(30_000);
@@ -203,6 +205,10 @@ function childSwitches(options: StartDaemonOptions): string {
     return JSON.stringify(switches);
 }
 
+/**
+ * Starts a daemon child on `options.hermetic`. It is killed when the test that started it ends, or the file when
+ * started outside a test (`cleanup.ts`); a test that stops or kills it itself first is fine.
+ */
 export function startDaemon(options: StartDaemonOptions): DaemonProcess {
     const child = fork(CHILD_ENTRY, [childSwitches(options), ...directoryFlags(options.hermetic)], {
         env: options.hermetic.env,
@@ -260,18 +266,15 @@ export function startDaemon(options: StartDaemonOptions): DaemonProcess {
     }
 
     async function confirmReady(): Promise<void> {
-        const timer = setTimeout(
-            () => readyMessage.reject(new Error("The daemon child did not become ready")),
-            READY_POLL_TIMEOUT_MS,
-        );
-        try {
-            await readyMessage.promise;
-        } finally {
-            clearTimeout(timer);
-        }
+        await within(readyMessage.promise, READY_POLL_TIMEOUT_MS, "the daemon child to become ready");
         const status = (await invoke("daemon.status", {})) as DaemonStatus;
         if (status.phase !== "ready") throw new Error(`daemon.status reported ${status.phase} after the ready message`);
     }
+
+    deferCleanup(async () => {
+        if (!hasExited) child.kill("SIGKILL");
+        await exited;
+    });
 
     const ready = confirmReady();
     // A test that never awaits `ready` must not crash on the rejection of a child that exits early.

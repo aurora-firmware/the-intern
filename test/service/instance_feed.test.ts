@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Models } from "@earendil-works/pi-ai";
 import { getApiProvider } from "@earendil-works/pi-ai/compat";
@@ -46,9 +46,11 @@ import { feedOperations } from "../../src/service/feed_operations.ts";
 import { type Caller, ServiceError } from "../../src/service/operations.ts";
 import { createFileChangeHub, type FileChangeHub } from "../../src/skills/file_store.ts";
 import { createSkillsComponent } from "../../src/skills/skills_component.ts";
+import { deferCleanup } from "../support/cleanup.ts";
 import { createFakeModel } from "../support/fake_model.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
+import { within } from "../support/wait.ts";
 
 const TEAM_MEMBER: Caller = { actor: { kind: "team_member" } };
 const NEXT_TIMEOUT_MS = scaled(5000);
@@ -77,22 +79,6 @@ const labelSection = defineConfigSection<{ label: string }>({
     serialize: (value) => ({ label: value.label }),
 });
 
-const fakes: FakeModel[] = [];
-const envs: HermeticEnv[] = [];
-const hosts: HarnessHost[] = [];
-const admissions: Admission[] = [];
-const feeds: { close(): void }[] = [];
-const directories: string[] = [];
-
-afterEach(async () => {
-    for (const feed of feeds.splice(0)) feed.close();
-    for (const admission of admissions.splice(0)) admission.stop();
-    for (const host of hosts.splice(0)) await host.close();
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const env of envs.splice(0)) await env.dispose();
-    for (const directory of directories.splice(0)) await rm(directory, { recursive: true, force: true });
-});
-
 function modelsFor(fake: FakeModel): Models {
     const implementation = getApiProvider(fake.api);
     assert.ok(implementation, "the fake model's api is registered");
@@ -110,9 +96,7 @@ function modelsFor(fake: FakeModel): Models {
 
 async function openFixture(capacity = 2): Promise<Fixture> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const fake = createFakeModel(() => "ok", { delayMs: () => RUN_DELAY_MS });
-    fakes.push(fake);
     const logger = createLogger({ stream: { write: () => true } });
     const gate = createAdmissionGate();
     const host = await openHarnessHost({
@@ -123,11 +107,11 @@ async function openFixture(capacity = 2): Promise<Fixture> {
         defaultCwd: process.cwd(),
         logger,
     });
-    hosts.push(host);
+    deferCleanup(() => host.close());
     const admission = createAdmission({ host, capacity, logger, gate });
-    admissions.push(admission);
+    deferCleanup(() => admission.stop());
     const directory = await mkdtemp(join(tmpdir(), "instance-feed-"));
-    directories.push(directory);
+    deferCleanup(() => rm(directory, { recursive: true, force: true }));
     const file = join(directory, "config.toml");
     const config = await createConfigStore(file, [labelSection], await loadConfig(file, [labelSection]));
     await migrateJobStore(hostDatabase(host));
@@ -151,24 +135,16 @@ async function openFixture(capacity = 2): Promise<Fixture> {
                 fileChanges,
                 ...(maxPending && { maxPending }),
             });
-            feeds.push(feed);
+            deferCleanup(() => feed.close());
             return feed;
         },
     };
 }
 
 async function nextDelta(subscription: Sub): Promise<InstanceDelta> {
-    let timer: NodeJS.Timeout | undefined;
-    const timeout = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error("timed out waiting for the next delta")), NEXT_TIMEOUT_MS);
-    });
-    try {
-        const result = await Promise.race([subscription.next(), timeout]);
-        assert.ok("delta" in result, "the subscription stays open");
-        return result.delta;
-    } finally {
-        clearTimeout(timer);
-    }
+    const result = await within(subscription.next(), NEXT_TIMEOUT_MS, "the next delta");
+    assert.ok("delta" in result, "the subscription stays open");
+    return result.delta;
 }
 
 async function collectUntil(subscription: Sub, isDone: (deltas: InstanceDelta[]) => boolean): Promise<InstanceDelta[]> {
@@ -572,7 +548,7 @@ describe("the instance feed seats and parked status", () => {
         const fixture = await openFixture();
         const id = await createSeated(fixture, "k1");
         const observation = createObservationFeed({ host: fixture.host });
-        feeds.push(observation);
+        deferCleanup(() => observation.close());
         const subscription = await observation.subscribeConversation(id);
 
         await changeSeat(fixture.host, id, { seat: seatFor(fixture, "reviewer"), actor: ACTOR });
@@ -698,7 +674,7 @@ describe("feed.subscribe", () => {
         host: HarnessHost;
     }> {
         const feed = createObservationFeed({ host: fixture.host });
-        feeds.push(feed);
+        deferCleanup(() => feed.close());
         return { feed, instanceFeed: await fixture.open(), host: fixture.host };
     }
     const subscribe = feedOperations.find((operation) => operation.name === "feed.subscribe");

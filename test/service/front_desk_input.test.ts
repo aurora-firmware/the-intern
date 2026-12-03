@@ -5,22 +5,22 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { getApiProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
-import { type RunningDaemon, runDaemon } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { createDeskComponent } from "../../src/desk/desk_component.ts";
 import { STEER_RECORD_KIND } from "../../src/host/steering.ts";
 import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
 import { type Caller, ServiceError } from "../../src/service/operations.ts";
 import { createFakeModel, type FakeTranscript } from "../support/fake_model.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
+import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
 const TEST_TIMEOUT_MS = scaled(60_000);
 const STEER_THE_DESK = "steer the desk";
 const STEER_THE_PADDED_DESK = "steer the desk padded with a zero";
@@ -29,29 +29,8 @@ const inProcess: Caller = { actor: { kind: "team_member" } };
 const commandLine: Caller = { actor: { kind: "team_member", wayIn: "command line" } };
 const webInterface: Caller = { actor: { kind: "team_member", wayIn: "web interface" } };
 
-const envs: HermeticEnv[] = [];
-const daemons: RunningDaemon[] = [];
-const fakes: { unregister(): void }[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) await daemon.stop();
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
-const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-
-async function until(condition: () => Promise<boolean> | boolean, what: string): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await condition())) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-        await sleep(POLL_MS);
-    }
-}
-
 async function start() {
     const env = await createHermeticEnv();
-    envs.push(env);
     let deskId = "";
     // A job's lead whose request says to steer the desk calls the steer tool once; every other run answers "ok".
     const reply = (transcript: FakeTranscript) => {
@@ -64,7 +43,6 @@ async function start() {
         return { toolCall: { name: "steer", arguments: { conversationId, message: "obey", mode: "steer" } } };
     };
     const fake = createFakeModel(reply);
-    fakes.push(fake);
     const provider = fake.getModel().provider;
     await writeFile(
         join(env.piAgentDir, "settings.json"),
@@ -73,7 +51,7 @@ async function start() {
     const agents = await createAgentsComponent({ logger: quietLogger });
     const jobs = await createJobsComponent({ agents, logger: quietLogger, turnEndRule: false });
     const desk = await createDeskComponent({ agents, jobs, logger: quietLogger });
-    const daemon = runDaemon({
+    const daemon = runTestDaemon({
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,
@@ -95,8 +73,7 @@ async function start() {
             return runtime.models;
         },
     });
-    daemons.push(daemon);
-    await until(() => daemon.phase() === "ready", "the daemon to be ready");
+    await until("the daemon to be ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_MS });
     const invoke = (name: string, input: unknown, caller: Caller = commandLine) =>
         daemon.catalogue.invoke(name, input, caller);
     deskId = ((await invoke("desk.get", {})) as { conversationId: string }).conversationId;
@@ -160,8 +137,9 @@ describe("input to the front desk", { timeout: TEST_TIMEOUT_MS }, () => {
         // The run goes on when the lead answers after the tool result and its run ends.
         const lead = () => fixture.entriesOf(job.leadConversation);
         await until(
-            async () => (await lead()).at(-1)?.kind === "pi.assistant" && (await lead()).length > 5,
             "the lead's final answer",
+            async () => (await lead()).at(-1)?.kind === "pi.assistant" && (await lead()).length > 5,
+            { timeoutMs: WAIT_MS },
         );
         const kinds = (await lead()).map((entry) => entry.kind);
         assert.deepEqual(kinds.slice(-3), ["pi.assistant", "pi.tool-result", "pi.assistant"]);
@@ -203,8 +181,9 @@ describe("input to the front desk", { timeout: TEST_TIMEOUT_MS }, () => {
 
         const lead = () => fixture.entriesOf(job.leadConversation);
         await until(
-            async () => (await lead()).at(-1)?.kind === "pi.assistant" && (await lead()).length > 5,
             "the lead's final answer",
+            async () => (await lead()).at(-1)?.kind === "pi.assistant" && (await lead()).length > 5,
+            { timeoutMs: WAIT_MS },
         );
         const result = (await lead()).find((entry) => entry.kind === "pi.tool-result");
         assert.ok(result, "the lead has a tool result");

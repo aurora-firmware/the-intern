@@ -8,11 +8,12 @@
  * changes them, by one short input to each job per browser, and no test depends on what an earlier one left: each
  * reads the entries it expects from the daemon when it starts.
  */
-import { after, afterEach, describe, it, type TestContext } from "node:test";
+import { describe, it, type TestContext } from "node:test";
 import type { Browser, Page } from "playwright-core";
 import { type BrowserName, launchBrowser, pageUrl } from "../support/browser.ts";
+import { keepForFile } from "../support/cleanup.ts";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
 import {
     buildLongJob,
     ENTRIES_PER_READ,
@@ -40,35 +41,20 @@ const LONG_ENTRY = `${SECTION} .activity-tool-result:has(button.output-more)`;
 
 type Rig = { daemon: DaemonProcess; port: number; long: LongJob; short: LongJob };
 
-const proxies: WebProxy[] = [];
-let env: HermeticEnv | undefined;
-let daemon: DaemonProcess | undefined;
 let rig: Promise<Rig> | undefined;
 
-afterEach(async () => {
-    for (const proxy of proxies.splice(0)) await proxy.stop();
-});
-
-after(async () => {
-    if (daemon !== undefined) {
-        daemon.kill9();
-        await daemon.exited;
-    }
-    await env?.dispose();
-});
-
 async function buildRig(): Promise<Rig> {
-    env = await createHermeticEnv();
-    daemon = startDaemon({ hermetic: env, script: "long-output", turnEndRule: false, networkListener: true });
+    const env = await createHermeticEnv();
+    const daemon = startDaemon({ hermetic: env, script: "long-output", turnEndRule: false, networkListener: true });
     await daemon.ready;
     const long = await buildLongJob(daemon, "long", LONG_ENTRIES);
     const short = await buildLongJob(daemon, "short", SHORT_ENTRIES);
     return { daemon, port: await daemon.networkPort(), long, short };
 }
 
-/** The file's daemon and jobs, built by the first caller. */
+/** The file's daemon and jobs, built by the first caller and kept until the file ends. */
 const sharedRig = (): Promise<Rig> => {
-    rig ??= buildRig();
+    rig ??= keepForFile(buildRig);
     return rig;
 };
 
@@ -81,7 +67,6 @@ const isDeltaOf = (event: string, conversationId: string) =>
 /** A proxy and a browser that sends every request through it; `undefined` when the browser is not installed. */
 async function proxiedBrowser(t: TestContext, name: BrowserName) {
     const proxy = await startWebProxy();
-    proxies.push(proxy);
     const browser = await launchBrowser(t, name, { proxyPort: proxy.port });
     return browser === undefined ? undefined : { browser, proxy };
 }

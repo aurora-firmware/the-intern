@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdir, stat } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { createClient } from "../../src/client/client.ts";
 import { nodeTransport } from "../../src/client/node_transport.ts";
 import { localSocketPath } from "../../src/daemon/state_layout.ts";
@@ -9,11 +9,11 @@ import { type BobChild, type BobResult, runBob, spawnBob } from "../support/bob_
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const EXIT_OK = 0;
 const EXIT_REFUSED = 1;
 const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
 const PAGE_LIMIT = 500;
 const OWNER_ONLY_MODE = 0o700;
 const ESCAPE = String.fromCharCode(27);
@@ -23,27 +23,9 @@ type JobView = { id: string; number: string; status: string; leadConversation?: 
 type Listing = { id: string; status: string };
 type Fixture = { env: HermeticEnv; daemon: DaemonProcess };
 
-const envs: HermeticEnv[] = [];
-const daemons: DaemonProcess[] = [];
-const children: BobChild[] = [];
-
-afterEach(async () => {
-    for (const child of children.splice(0)) {
-        child.signal("SIGKILL");
-        await child.exited;
-    }
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
 async function readyDaemon(): Promise<Fixture> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const daemon = startDaemon({ hermetic: env, script: "echo", turnEndRule: false });
-    daemons.push(daemon);
     await daemon.ready;
     return { env, daemon };
 }
@@ -58,16 +40,7 @@ const bob = (fixture: Fixture, args: string[], stdin?: string): Promise<BobResul
 
 function spawn(fixture: Fixture, args: string[]): BobChild {
     const child = spawnBob(args, { runtimeDir: fixture.env.runtimeDir, env: fixture.env.env });
-    children.push(child);
     return child;
-}
-
-async function until(isWanted: () => Promise<boolean>, what: string): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await isWanted())) {
-        assert.ok(Date.now() < deadline, `timed out waiting for ${what}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
 }
 
 function jsonOf(result: BobResult): unknown {
@@ -90,15 +63,23 @@ async function jobGet(daemon: DaemonProcess, job: string): Promise<JobView> {
 async function startedJob(daemon: DaemonProcess): Promise<JobView> {
     const created = (await daemon.invoke("jobs.create", { text: "Pick the database" })) as JobView;
     let job = created;
-    await until(async () => {
-        job = await jobGet(daemon, created.id);
-        return job.status === "in_progress" && job.leadConversation !== undefined;
-    }, `${created.number} to start`);
+    await until(
+        `${created.number} to start`,
+        async () => {
+            job = await jobGet(daemon, created.id);
+            return job.status === "in_progress" && job.leadConversation !== undefined;
+        },
+        { timeoutMs: WAIT_MS },
+    );
     const id = job.leadConversation as string;
-    await until(async () => {
-        const entries = await daemon.invoke("conversations.entries", { conversationId: id, limit: PAGE_LIMIT });
-        return JSON.stringify(entries).includes("pi.assistant");
-    }, "the lead's first answer");
+    await until(
+        "the lead's first answer",
+        async () => {
+            const entries = await daemon.invoke("conversations.entries", { conversationId: id, limit: PAGE_LIMIT });
+            return JSON.stringify(entries).includes("pi.assistant");
+        },
+        { timeoutMs: WAIT_MS },
+    );
     return job;
 }
 
@@ -108,10 +89,14 @@ async function completedJob(daemon: DaemonProcess): Promise<JobView> {
     await daemon.invoke("jobs.update", { job: job.id, definitionOfDone: "the database is picked" });
     await daemon.invoke("jobs.complete", { job: job.id, justification: JUSTIFICATION });
     const id = job.leadConversation as string;
-    await until(async () => {
-        const listings = (await daemon.invoke("conversations.list", {})) as Listing[];
-        return listings.find((listing) => listing.id === id)?.status === "closed";
-    }, "the lead's conversation to close");
+    await until(
+        "the lead's conversation to close",
+        async () => {
+            const listings = (await daemon.invoke("conversations.list", {})) as Listing[];
+            return listings.find((listing) => listing.id === id)?.status === "closed";
+        },
+        { timeoutMs: WAIT_MS },
+    );
     return jobGet(daemon, job.id);
 }
 

@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { runBob } from "../support/bob_process.ts";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
 const BLOCKED_REASON = "which build is failing?";
 
 type JobView = {
@@ -21,22 +21,9 @@ type JobView = {
     request: { origin: { kind: string; wayIn?: string } };
 };
 
-const envs: HermeticEnv[] = [];
-const daemons: DaemonProcess[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
 async function readyDaemon(): Promise<{ env: HermeticEnv; daemon: DaemonProcess }> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const daemon = startDaemon({ hermetic: env, turnEndRule: false });
-    daemons.push(daemon);
     await daemon.ready;
     return { env, daemon };
 }
@@ -44,11 +31,9 @@ async function readyDaemon(): Promise<{ env: HermeticEnv; daemon: DaemonProcess 
 const getJob = async (daemon: DaemonProcess, job: string) => (await daemon.invoke("jobs.get", { job })) as JobView;
 
 async function waitForStatus(daemon: DaemonProcess, job: string, status: string): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while ((await getJob(daemon, job)).status !== status) {
-        assert.ok(Date.now() < deadline, `timed out waiting for ${job} to be ${status}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
+    await until(`${job} to be ${status}`, async () => (await getJob(daemon, job)).status === status, {
+        timeoutMs: WAIT_MS,
+    });
 }
 
 async function startedJob(daemon: DaemonProcess, text: string, definitionOfDone?: string): Promise<JobView> {
@@ -85,7 +70,6 @@ describe("bob jobs usage", () => {
 
     it("prints the jobs usage on standard error and exits 2 for an unknown flag, with no daemon to call", async () => {
         const env = await createHermeticEnv();
-        envs.push(env);
 
         const result = await runBob(["jobs", "list", "--bogus"], { runtimeDir: env.runtimeDir, env: env.env });
 
@@ -96,7 +80,6 @@ describe("bob jobs usage", () => {
 
     it("prints the jobs usage on standard error and exits 2 for bob jobs show with no job", async () => {
         const env = await createHermeticEnv();
-        envs.push(env);
 
         const result = await runBob(["jobs", "show"], { runtimeDir: env.runtimeDir, env: env.env });
 

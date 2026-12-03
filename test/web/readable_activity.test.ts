@@ -1,9 +1,10 @@
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import type { Locator, Page } from "playwright-core";
 import { launchBrowser, pageUrl } from "../support/browser.ts";
 import { type DaemonProcess, type FakeScript, startDaemon } from "../support/daemon_process.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(30_000);
 const POLL_MS = 100;
@@ -18,22 +19,9 @@ type Job = { id: string; number: string };
 type Message = { role?: string; timestamp?: number; isError?: boolean; content?: { text?: string }[] };
 type Entry = { id: string; kind: string; data: Message[] | null; at?: number };
 
-const envs: HermeticEnv[] = [];
-const daemons: DaemonProcess[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
 async function startServer(script: FakeScript): Promise<{ daemon: DaemonProcess; port: number }> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const daemon = startDaemon({ hermetic: env, script, turnEndRule: true, networkListener: true });
-    daemons.push(daemon);
     await daemon.ready;
     return { daemon, port: await daemon.networkPort() };
 }
@@ -53,15 +41,17 @@ async function entriesOf(daemon: DaemonProcess, conversationId: string): Promise
 
 /** The tool results of a conversation, once it holds `count` of them. */
 async function toolResultsOf(daemon: DaemonProcess, conversationId: string, count: number): Promise<Message[]> {
-    const deadline = Date.now() + WAIT_MS;
-    for (;;) {
-        const results = (await entriesOf(daemon, conversationId))
-            .filter((entry) => entry.kind === "pi.tool-result")
-            .flatMap((entry) => entry.data ?? []);
-        if (results.length >= count) return results;
-        if (Date.now() > deadline) throw new Error(`${conversationId} has no ${count} tool results`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
+    return until(
+        `${conversationId} to hold ${count} tool results`,
+        async () => {
+            const results = (await entriesOf(daemon, conversationId))
+                .filter((entry) => entry.kind === "pi.tool-result")
+                .flatMap((entry) => entry.data ?? []);
+            if (results.length >= count) return results;
+            return undefined;
+        },
+        { timeoutMs: WAIT_MS, pollMs: POLL_MS },
+    );
 }
 
 /** The clock time of an instant in the browser's zone, as a person reads it. */
@@ -103,14 +93,16 @@ async function shownTimes(daemon: DaemonProcess, conversationId: string): Promis
 
 /** Waits until the conversation holds an entry of each kind. */
 async function waitForKinds(daemon: DaemonProcess, conversationId: string, kinds: string[]): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    for (;;) {
-        const held = new Set((await entriesOf(daemon, conversationId)).map((entry) => entry.kind));
-        const missing = kinds.filter((kind) => !held.has(kind));
-        if (missing.length === 0) return;
-        if (Date.now() > deadline) throw new Error(`${conversationId} has no ${missing.join(", ")} entry`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
+    let missing = kinds;
+    await until(
+        () => `${conversationId} to hold an entry of each kind, missing ${missing.join(", ")}`,
+        async () => {
+            const held = new Set((await entriesOf(daemon, conversationId)).map((entry) => entry.kind));
+            missing = kinds.filter((kind) => !held.has(kind));
+            return missing.length === 0;
+        },
+        { timeoutMs: WAIT_MS, pollMs: POLL_MS },
+    );
 }
 
 async function openInZone(t: Parameters<typeof launchBrowser>[0], url: string): Promise<Page | undefined> {

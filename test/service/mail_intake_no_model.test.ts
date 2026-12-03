@@ -7,16 +7,16 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { NOTICE_KIND } from "../../src/host/model_wait.ts";
 import type { DaemonStatus } from "../../src/service/status_operation.ts";
 import { SHORT_READ_PERIOD_MS } from "../support/daemon_process.ts";
 import { type MailRig, startMailRig } from "../support/mail_rig.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const TEST_TIMEOUT_MS = scaled(90_000);
 const WAIT_MS = scaled(30_000);
-const POLL_MS = 10;
 const ADDRESS = "bob@example.test";
 const SENDER = "ann@example.test";
 const PASSWORD = "s3cret";
@@ -28,20 +28,6 @@ type Entry = { kind: string; data: unknown };
 type Job = { id: string; leadConversation: string; status: string; request: { text: string } };
 type ModelRequest = { firstUserText: string };
 
-const rigs: MailRig[] = [];
-
-afterEach(async () => {
-    for (const rig of rigs.splice(0)) await rig.stop();
-});
-
-async function until(what: string, check: () => Promise<boolean>): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await check())) {
-        assert.ok(Date.now() < deadline, `timed out waiting for ${what}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
-}
-
 const rawMail = (): string =>
     `From: ${SENDER}\r\nTo: ${ADDRESS}\r\nSubject: ${SUBJECT}\r\nMessage-ID: <${SUBJECT.replaceAll(" ", "-")}@example.test>\r\n\r\nplease look\r\n`;
 
@@ -51,11 +37,12 @@ async function startWithNoDefault(): Promise<MailRig> {
         accounts: [{ name: "work", address: ADDRESS, password: PASSWORD }],
         timings: { piAgentReadPeriodMs: SHORT_READ_PERIOD_MS },
     });
-    rigs.push(rig);
     await writeFile(join(rig.env.piAgentDir, "settings.json"), "{}");
     await rig.restart();
     await rig.waitForStatus("work", "ready");
-    await until("intake to watch the inbox", async () => rig.process().stderr().includes("mail intake watching"));
+    await until("intake to watch the inbox", async () => rig.process().stderr().includes("mail intake watching"), {
+        timeoutMs: WAIT_MS,
+    });
     return rig;
 }
 
@@ -82,7 +69,9 @@ describe("intake when the triage role has no model", () => {
                     limit: 100,
                 })) as { entries: Entry[] }
             ).entries;
-        await until("the lead's notice", async () => (await entriesOf()).some((entry) => entry.kind === NOTICE_KIND));
+        await until("the lead's notice", async () => (await entriesOf()).some((entry) => entry.kind === NOTICE_KIND), {
+            timeoutMs: WAIT_MS,
+        });
         // Other conversations, such as the front desk's resumption, make requests of their own: count the lead's.
         const modelRequests = async () =>
             ((await daemon.invoke("test.modelRequests", {})) as ModelRequest[]).filter((request) =>
@@ -101,9 +90,12 @@ describe("intake when the triage role has no model", () => {
         await until(
             "the daemon to see the default model",
             async () => ((await daemon.invoke("daemon.status", {})) as DaemonStatus).noDefaultModel === null,
+            { timeoutMs: WAIT_MS },
         );
-        await until("the lead's answer", async () =>
-            (await entriesOf()).some((entry) => entry.kind === "pi.assistant"),
+        await until(
+            "the lead's answer",
+            async () => (await entriesOf()).some((entry) => entry.kind === "pi.assistant"),
+            { timeoutMs: WAIT_MS },
         );
         const requests = await modelRequests();
         assert.ok(requests.length >= 1, "the lead made a model request on its first input");

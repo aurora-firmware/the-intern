@@ -10,7 +10,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join, sep } from "node:path";
-import { after, before, describe, it } from "node:test";
+import { before, describe, it } from "node:test";
 import type { BobResult } from "../support/bob_process.ts";
 import {
     ACCESS_TOKEN_SECONDS,
@@ -23,10 +23,10 @@ import {
     SECRET_DIR,
     signInGoogle,
     startWorld,
-    until,
     type World,
 } from "../support/mail_secrets_world.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const TEST_TIMEOUT_MS = scaled(180_000);
 const BEYOND_EXPIRY_MS = 2 * ACCESS_TOKEN_SECONDS * 1000;
@@ -49,15 +49,21 @@ const refreshRequests = (world: World) =>
 
 /** Takes mail in on the password account, sends the result reply, and sends a mail through the tool on the OAuth one. */
 async function takeInAndSend(world: World): Promise<{ numbers: string[] }> {
-    await until("intake to watch both inboxes", () =>
-        (world.log.join("").match(/mail intake watching/g) ?? []).length >= 2 ? true : undefined,
+    await until(
+        "intake to watch both inboxes",
+        () => ((world.log.join("").match(/mail intake watching/g) ?? []).length >= 2 ? true : undefined),
+        { timeoutMs: scaled(30_000) },
     );
     world.passwordServer.deliver(PASSWORD_ADDRESS, rawMail("A result"));
     const resultJob = await jobWith(world, "A result", "done");
-    await until("the result reply to arrive", () => (world.passwordServer.received().length >= 1 ? true : undefined));
+    await until("the result reply to arrive", () => (world.passwordServer.received().length >= 1 ? true : undefined), {
+        timeoutMs: scaled(30_000),
+    });
     await world.invoke("jobs.create", { text: "B sending", role: "sorter" });
     const sendJob = await jobWith(world, "B sending", "done");
-    await until("the mail to be sent", () => (world.oauthServer.received().length >= 1 ? true : undefined));
+    await until("the mail to be sent", () => (world.oauthServer.received().length >= 1 ? true : undefined), {
+        timeoutMs: scaled(30_000),
+    });
     return { numbers: [resultJob.number, sendJob.number] };
 }
 
@@ -121,8 +127,8 @@ async function gather(world: World, numbers: string[], refreshes: number): Promi
     };
 }
 
-async function runScenario(cleanups: (() => Promise<unknown>)[]): Promise<Scenario> {
-    const world = await startWorld(cleanups);
+async function runScenario(): Promise<Scenario> {
+    const world = await startWorld();
     await createAccounts(world);
     await signInGoogle(world);
     const { numbers } = await takeInAndSend(world);
@@ -132,18 +138,14 @@ async function runScenario(cleanups: (() => Promise<unknown>)[]): Promise<Scenar
 
 describe("no secret leaves the secrets store (AC-020.1)", () => {
     let scenario: Scenario;
-    const cleanups: (() => Promise<unknown>)[] = [];
 
+    // Made in `before`, the scenario's daemon, servers and directories last until the file ends.
     before(
         async () => {
-            scenario = await runScenario(cleanups);
+            scenario = await runScenario();
         },
         { timeout: TEST_TIMEOUT_MS },
     );
-
-    after(async () => {
-        for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
-    });
 
     it("took in, sent, refreshed and exported with every issued token to search for", () => {
         // The sign-in issued one pair of tokens, and each refresh another.

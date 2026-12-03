@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
 import type { ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
@@ -15,25 +15,17 @@ import {
     type NewJob,
 } from "../../src/jobs/job_store.ts";
 import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { deferCleanup } from "../support/cleanup.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
 
-type Db = Awaited<ReturnType<typeof openHostDatabase>>;
 type Store = ReturnType<typeof createJobStore>;
 
-const envs: HermeticEnv[] = [];
-const databases: Db[] = [];
 const author: JobAuthor = { kind: "team_member", wayIn: "web interface" };
-
-afterEach(async () => {
-    for (const db of databases.splice(0)) await db.close();
-    for (const env of envs.splice(0)) await env.dispose();
-});
 
 async function openMigrated() {
     const env = await createHermeticEnv();
-    envs.push(env);
     const db = await openHostDatabase(join(env.dataDir, "bob.sqlite"));
-    databases.push(db);
+    deferCleanup(() => db.close());
     await migrateJobStore(db);
     return { db, store: createJobStore(db) };
 }

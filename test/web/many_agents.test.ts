@@ -1,12 +1,12 @@
-import { afterEach, describe, it, type TestContext } from "node:test";
+import { describe, it, type TestContext } from "node:test";
 import type { BrowserContext, Page } from "playwright-core";
 import { type BrowserName, launchBrowser, pageUrl } from "../support/browser.ts";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
+import { pageUntil } from "../support/page_wait.ts";
 import { scaled } from "../support/time_scale.ts";
+import { pause } from "../support/wait.ts";
 
-const WAIT_MS = scaled(30_000);
-const POLL_MS = 100;
 const TEST_TIMEOUT_MS = scaled(180_000);
 const INVOKED_COUNT = 8;
 const TAB_COUNT = 3;
@@ -15,36 +15,20 @@ const WORKER_THREADS = INVOKED_COUNT + 2;
 
 type Job = { id: string; number: string };
 
-const envs: HermeticEnv[] = [];
-const daemons: DaemonProcess[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
 async function startManyAgentsJob(): Promise<{ daemon: DaemonProcess; port: number; job: Job; lead: string }> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const daemon = startDaemon({
         hermetic: env,
         script: "invoke-many",
         networkListener: true,
         workerThreads: WORKER_THREADS,
     });
-    daemons.push(daemon);
     await daemon.ready;
     const job = (await daemon.invoke("jobs.create", { text: "fan out" })) as Job;
     const detail = (await daemon.invoke("jobs.get", { job: job.id })) as { leadConversation?: string };
     if (detail.leadConversation === undefined) throw new Error(`job ${job.number} has no lead conversation`);
     return { daemon, port: await daemon.networkPort(), job, lead: detail.leadConversation };
 }
-
-const waitFor = (page: Page, condition: string) =>
-    page.waitForFunction(condition, undefined, { timeout: WAIT_MS, polling: POLL_MS });
 
 const SECTIONS = "main details.activity";
 const ALL_SHOWN = `document.querySelectorAll("${SECTIONS}").length === ${INVOKED_COUNT + 1}`;
@@ -56,7 +40,7 @@ async function openTabs(context: BrowserContext, port: number, job: Job): Promis
         await page.goto(pageUrl(port, `/ui/#/jobs/${job.number}`));
         pages.push(page);
     }
-    for (const page of pages) await waitFor(page, ALL_SHOWN);
+    for (const page of pages) await pageUntil(page, ALL_SHOWN);
     return pages;
 }
 
@@ -75,7 +59,10 @@ async function runInThreeTabs(t: TestContext, name: BrowserName): Promise<void> 
     const pages = await openTabs(context, rig.port, rig.job);
     // Kept: this run goes through no proxy, so nothing marks the end of the feeds' first rounds of events after which
     // a section could vanish or a banner appear.
-    await new Promise((resolve) => setTimeout(resolve, SETTLE_MS));
+    await pause(
+        SETTLE_MS,
+        "this run goes through no proxy, so nothing marks the end of the feeds' first rounds of events",
+    );
     await expectAllAgentsShown(t, pages);
 
     const controls = pages[0]?.locator(`${SECTIONS}[data-conversation="${rig.lead}"] .conversation-controls`);
@@ -84,7 +71,7 @@ async function runInThreeTabs(t: TestContext, name: BrowserName): Promise<void> 
     await controls.locator(".stop-confirm").click();
 
     for (const page of pages) {
-        await waitFor(
+        await pageUntil(
             page,
             `document.querySelector('main .job-field[data-field="status"] .job-value')?.textContent === "Blocked"`,
         );

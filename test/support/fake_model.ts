@@ -16,6 +16,8 @@ import {
     registerFauxProvider,
     unregisterApiProviders,
 } from "@earendil-works/pi-ai/compat";
+import { deferCleanup } from "./cleanup.ts";
+import { startTimer } from "./wait.ts";
 
 export type FakeTranscript = readonly { role: "user" | "assistant" | "toolResult"; text: string }[];
 
@@ -24,10 +26,7 @@ export type FakeReply = string | { toolCall: { name: string; arguments: Record<s
 /** Starts a timer that calls `callback` after `ms`, and returns the function that stops it. */
 export type FakeTimer = (callback: () => void, ms: number) => () => void;
 
-const realTimer: FakeTimer = (callback, ms) => {
-    const timer = setTimeout(callback, ms);
-    return () => clearTimeout(timer);
-};
+const realTimer: FakeTimer = (callback, ms) => startTimer(callback, ms);
 
 export type FakeModelOptions = {
     delayMs?: (transcript: FakeTranscript) => number;
@@ -171,7 +170,7 @@ function pauseStreamsAfterFirstText(registration: FauxProviderRegistration, gate
  * queued step re-appends itself on every call, which makes the answer depend only on the transcript.
  *
  * `delayMs` holds the answer back; an abort ends the wait at once and the faux stream then reports the response as
- * aborted.
+ * aborted. The model is unregistered when the test that made it ends, or the file when made outside a test.
  */
 export function createFakeModel(
     reply: (transcript: FakeTranscript) => FakeReply,
@@ -189,13 +188,15 @@ export function createFakeModel(
         return messageFor(reply(transcript), transcript);
     };
     registration.setResponses([answerFromTranscript]);
-    if (options.streamGate === undefined) return registration;
+    if (options.streamGate === undefined) {
+        deferCleanup(() => registration.unregister());
+        return registration;
+    }
     const unregisterPause = pauseStreamsAfterFirstText(registration, options.streamGate);
-    return {
-        ...registration,
-        unregister() {
-            unregisterPause();
-            registration.unregister();
-        },
+    const unregister = () => {
+        unregisterPause();
+        registration.unregister();
     };
+    deferCleanup(unregister);
+    return { ...registration, unregister };
 }

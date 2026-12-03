@@ -1,6 +1,7 @@
 import { chmod, mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { deferCleanup } from "./cleanup.ts";
 
 const OWNER_ONLY_MODE = 0o700;
 const DROPPED_VARIABLE_PREFIXES = ["BOB_", "PI_"];
@@ -13,6 +14,7 @@ export type HermeticEnv = {
     runtimeDir: string;
     piAgentDir: string;
     env: NodeJS.ProcessEnv;
+    /** Removes the root. The root is also removed when the test, or the file, that made it ends (`cleanup.ts`). */
     dispose(): Promise<void>;
 };
 
@@ -35,7 +37,7 @@ async function createPrivateDir(path: string): Promise<string> {
 /**
  * Makes a fresh temporary root with owner-only config, state, data, runtime and pi agent directories, and an
  * environment for child processes that points at them, so tests never touch personal configuration or a running
- * service.
+ * service. The root is removed when the test that made it ends, or the file when made outside a test (`cleanup.ts`).
  */
 export async function createHermeticEnv(): Promise<HermeticEnv> {
     const root = await realpath(await mkdtemp(join(tmpdir(), "bob-hermetic-")));
@@ -55,6 +57,8 @@ export async function createHermeticEnv(): Promise<HermeticEnv> {
         PI_CODING_AGENT_DIR: piAgentDir,
     };
 
+    const dispose = () => rm(root, { recursive: true, force: true });
+    deferCleanup(dispose);
     return {
         root,
         configDir,
@@ -63,6 +67,6 @@ export async function createHermeticEnv(): Promise<HermeticEnv> {
         runtimeDir,
         piAgentDir,
         env,
-        dispose: () => rm(root, { recursive: true, force: true }),
+        dispose,
     };
 }

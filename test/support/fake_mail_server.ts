@@ -3,6 +3,8 @@ import type net from "node:net";
 import { fileURLToPath } from "node:url";
 import imapkit from "imapkit";
 import { SMTPServer } from "smtp-server";
+import { deferCleanup } from "./cleanup.ts";
+import { startTimer } from "./wait.ts";
 
 /** The test certificate authority, for a daemon child that trusts it through `NODE_EXTRA_CA_CERTS`. */
 export const TEST_CA_FILE = fileURLToPath(new URL("../fixtures/tls/ca.pem", import.meta.url));
@@ -161,7 +163,7 @@ export async function startFakeMailServer(options: FakeMailOptions = {}): Promis
 
     function later(run: () => void): void {
         if (slowMs === 0) run();
-        else setTimeout(run, slowMs);
+        else startTimer(run, slowMs);
     }
 
     function dropConnection(sessionId: string): void {
@@ -196,6 +198,15 @@ export async function startFakeMailServer(options: FakeMailOptions = {}): Promis
         }
     }
 
+    let stopping: Promise<void> | undefined;
+    const stop = (): Promise<void> => {
+        stopping ??= (async () => {
+            for (const connection of smtp.connections) connection._socket.destroy();
+            await Promise.all([imap.stop(), new Promise<void>((resolve) => smtp.close(resolve))]);
+        })();
+        return stopping;
+    };
+    deferCleanup(stop);
     return {
         imapPort,
         smtpPort,
@@ -258,9 +269,6 @@ export async function startFakeMailServer(options: FakeMailOptions = {}): Promis
         dropAfterData(on) {
             shouldDropAfterData = on;
         },
-        async stop() {
-            for (const connection of smtp.connections) connection._socket.destroy();
-            await Promise.all([imap.stop(), new Promise<void>((resolve) => smtp.close(resolve))]);
-        },
+        stop,
     };
 }

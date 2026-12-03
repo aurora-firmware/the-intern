@@ -2,17 +2,12 @@ import assert from "node:assert/strict";
 import { mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
-import {
-    type FauxProviderRegistration,
-    type FauxResponseFactory,
-    fauxAssistantMessage,
-    fauxToolCall,
-} from "@earendil-works/pi-ai";
+import { describe, it } from "node:test";
+import { type FauxResponseFactory, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { getApiProvider, registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
-import { type DaemonComponent, type RunningDaemon, runDaemon, type ServiceContext } from "../../src/daemon/daemon.ts";
+import type { DaemonComponent, ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { submitInput, waitForSubmission } from "../../src/host/conversation_control.ts";
 import { backupDatabase, DatabaseInUseError } from "../../src/host/database_copy.ts";
@@ -22,27 +17,17 @@ import { steerConversation } from "../../src/host/steering.ts";
 import { JOB_TOOL_NAMES } from "../../src/jobs/job_model.ts";
 import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
 import { type Caller, ServiceError } from "../../src/service/operations.ts";
+import { deferCleanup } from "../support/cleanup.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { pause, until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
 const OWNER_ONLY = 0o600;
 const SCRIPT_INPUT = "script";
 const quietLogger = createLogger({ stream: { write: () => true } });
 const webCaller: Caller = { actor: { kind: "team_member", wayIn: "web interface" } };
-
-const envs: HermeticEnv[] = [];
-const daemons: RunningDaemon[] = [];
-const fakes: FauxProviderRegistration[] = [];
-const folders: string[] = [];
-
-afterEach(async () => {
-    for (const folder of folders.splice(0)) await rm(folder, { recursive: true, force: true });
-    for (const daemon of daemons.splice(0)) await daemon.stop();
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const env of envs.splice(0)) await env.dispose();
-});
 
 type CreatedJob = { id: string; number: string; leadConversation: string };
 type Started = {
@@ -56,19 +41,10 @@ type Started = {
     completeWithFile(file: { name: string; content: string }, answer: string): Promise<string>;
 };
 
-async function waitFor(check: () => Promise<boolean> | boolean, what: string): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await check())) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
-}
-
 async function start(): Promise<Started> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const fake = registerFauxProvider({ models: [{ id: "model-one", reasoning: true }] });
-    fakes.push(fake);
+    deferCleanup(() => fake.unregister());
     let gate: { open: Promise<void>; entered(): void } | undefined;
     let scriptedCall: { name: string; arguments: Record<string, unknown> } | undefined;
     const answer: FauxResponseFactory = async (context) => {
@@ -103,7 +79,7 @@ async function start(): Promise<Started> {
             captured = ctx;
         },
     };
-    const daemon = runDaemon({
+    const daemon = runTestDaemon({
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,
@@ -125,8 +101,7 @@ async function start(): Promise<Started> {
             return runtime.models;
         },
     });
-    daemons.push(daemon);
-    await waitFor(() => daemon.phase() === "ready", "the daemon to become ready");
+    await until("the daemon to become ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_MS });
     const ctx = captured as ServiceContext;
     const invoke = <T>(name: string, input: unknown) => daemon.catalogue.invoke(name, input, webCaller) as Promise<T>;
     return {
@@ -146,13 +121,15 @@ async function start(): Promise<Started> {
         },
         async create() {
             const job = await invoke<CreatedJob>("jobs.create", { text: "do it" });
-            await waitFor(async () => (await ctx.host.conversationInfo(job.leadConversation))?.busy === false, "idle");
+            await until("idle", async () => (await ctx.host.conversationInfo(job.leadConversation))?.busy === false, {
+                timeoutMs: WAIT_MS,
+            });
             return job;
         },
         invoke,
         async completeWithFile(file, answerText) {
             const workspace = await mkdtemp(join(tmpdir(), "bob-export-workspace-"));
-            folders.push(workspace);
+            deferCleanup(() => rm(workspace, { recursive: true, force: true }));
             await writeFile(join(workspace, file.name), file.content);
             const { job } = await ctx.jobStore.insertJob({
                 letter: "C",
@@ -238,9 +215,10 @@ describe("jobs.export", () => {
         assert.equal((await stat(target)).mode & 0o777, OWNER_ONLY);
         assert.deepEqual(await namesStarting(started.env.root, "backup"), ["backup.sqlite"]);
         held.release();
-        await waitFor(
-            async () => (await started.ctx.host.conversationInfo(first.leadConversation))?.busy === false,
+        await until(
             "the held run to finish",
+            async () => (await started.ctx.host.conversationInfo(first.leadConversation))?.busy === false,
+            { timeoutMs: WAIT_MS },
         );
         const copy = await openHostDatabase(target);
         const after = await rowCounts(copy);
@@ -267,7 +245,7 @@ describe("jobs.export", () => {
         transaction.catch(() => {});
         const target = join(started.env.root, "waited.sqlite");
         const exporting = started.invoke<{ size: number }>("jobs.export", { path: target });
-        await new Promise((resolve) => setTimeout(resolve, 150));
+        await pause(150, "the export waits for the open transaction, and nothing shows that it is waiting");
         await assert.rejects(stat(target), { code: "ENOENT" });
         finish.resolve();
         await assert.rejects(transaction, /roll back/);

@@ -1,10 +1,9 @@
 import assert from "node:assert/strict";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { completeSimple, streamSimple } from "@earendil-works/pi-ai/compat";
 import { createFakeModel, type FakeReply, type FakeTimer, type FakeTranscript } from "../support/fake_model.ts";
 
 type FakeModel = ReturnType<typeof createFakeModel>;
-const created: FakeModel[] = [];
 
 type DelayMs = (transcript: FakeTranscript) => number;
 
@@ -14,7 +13,6 @@ function makeModel(
     options: { timer?: FakeTimer } = {},
 ): FakeModel {
     const fake = createFakeModel(reply, delayMs ? { delayMs, ...options } : undefined);
-    created.push(fake);
     return fake;
 }
 
@@ -27,10 +25,6 @@ async function ask(fake: FakeModel, text: string): Promise<string> {
 
 const describeTranscript = (transcript: FakeTranscript): string =>
     transcript.map((entry) => `${entry.role}:${entry.text}`).join("|");
-
-afterEach(() => {
-    for (const fake of created.splice(0)) fake.unregister();
-});
 
 describe("createFakeModel", () => {
     it("answers with the reply function applied to the transcript", async () => {
@@ -206,7 +200,6 @@ describe("createFakeModel delay", () => {
         const fake = createFakeModel(() => "a long enough answer to stream in several pieces", {
             streamGate: gate.promise,
         });
-        created.push(fake);
         const stream = streamSimple(fake.getModel(), { messages: [{ role: "user", content: "go", timestamp: 0 }] });
         const partials: string[] = [];
         const reading = (async () => {

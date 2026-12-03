@@ -4,17 +4,16 @@
  * is paused, and each email still ends as exactly one triage job, or as one input to the open job's lead.
  */
 import assert from "node:assert/strict";
-import { afterEach, describe, it } from "node:test";
-import { setTimeout as sleep } from "node:timers/promises";
+import { describe, it } from "node:test";
 import type { MailWritePoint } from "../../src/mail/mail_component.ts";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import { TEST_CA_FILE } from "../support/fake_mail_server.ts";
 import { type MailRig, startMailRig } from "../support/mail_rig.ts";
 import { scaled } from "../support/time_scale.ts";
+import { pause, until, within } from "../support/wait.ts";
 
 const TEST_TIMEOUT_MS = scaled(180_000);
 const WAIT_MS = scaled(30_000);
-const POLL_MS = 20;
 const SERVER_DOWN_MS = scaled(300);
 const EMAIL_COUNT = 20;
 const KILL_COUNT = 3;
@@ -26,27 +25,6 @@ const PASSWORD = "s3cret";
 type Job = { id: string; leadConversation?: string; status: string; request: { text: string } };
 type Entry = { kind: string; data: { content?: string } };
 
-const rigs: MailRig[] = [];
-const daemons: DaemonProcess[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
-    for (const rig of rigs.splice(0)) await rig.stop();
-});
-
-async function until<T>(what: string, attempt: () => Promise<T | undefined>): Promise<T> {
-    const deadline = Date.now() + WAIT_MS;
-    for (;;) {
-        const found = await attempt();
-        if (found !== undefined) return found;
-        assert.ok(Date.now() < deadline, `timed out waiting for ${what}`);
-        await sleep(POLL_MS);
-    }
-}
-
 const rawMail = (subject: string, headers: string[] = []): string =>
     `From: ${SENDER}\r\nTo: ${ADDRESS}\r\nSubject: ${subject}\r\nMessage-ID: <${subject.replaceAll(" ", "-")}@example.test>\r\n` +
     `${headers.map((header) => `${header}\r\n`).join("")}\r\nbody of ${subject}\r\n`;
@@ -56,7 +34,6 @@ const subjectOf = (job: Job): string | undefined => /Subject: (.*)/.exec(job.req
 /** A rig whose own daemon is replaced by the tests' children, which take the crash switch the rig cannot pass. */
 async function startRig(): Promise<MailRig> {
     const rig = await startMailRig({ accounts: [{ name: "work", address: ADDRESS, password: PASSWORD }] });
-    rigs.push(rig);
     await rig.waitForStatus("work", "ready");
     rig.process().kill9();
     await rig.process().exited;
@@ -71,20 +48,20 @@ async function launch(rig: MailRig, mailCrashAt?: MailWritePoint): Promise<Daemo
         oauthEndpoints: rig.oauth.endpoints,
         ...(mailCrashAt !== undefined && { mailCrashAt }),
     });
-    daemons.push(daemon);
     await daemon.ready;
     return daemon;
 }
 
 const untilWatching = (daemon: DaemonProcess) =>
-    until("intake to watch the inbox", async () =>
-        daemon.stderr().includes("mail intake watching") ? true : undefined,
+    until(
+        "intake to watch the inbox",
+        async () => (daemon.stderr().includes("mail intake watching") ? true : undefined),
+        { timeoutMs: WAIT_MS },
     );
 
 async function untilKilled(daemon: DaemonProcess): Promise<void> {
-    const outcome = await Promise.race([daemon.exited, sleep(WAIT_MS).then(() => "timeout" as const)]);
-    assert.notEqual(outcome, "timeout", "the daemon was never killed");
-    assert.equal((outcome as { signal: string | null }).signal, "SIGKILL");
+    const outcome = await within(daemon.exited, WAIT_MS, "the daemon to be killed");
+    assert.equal(outcome.signal, "SIGKILL");
 }
 
 const jobsOf = async (daemon: DaemonProcess) => ((await daemon.invoke("jobs.list", {})) as { jobs: Job[] }).jobs;
@@ -97,7 +74,10 @@ async function killRepeatedly(rig: MailRig, point: MailWritePoint, first: Daemon
         if (kill === KILL_COUNT) return;
         rig.server.pause();
         daemon = await launch(rig, point);
-        await sleep(SERVER_DOWN_MS);
+        await pause(
+            SERVER_DOWN_MS,
+            "the server must stay down while the next daemon starts, and no event marks that the start met the outage",
+        );
         rig.server.resume();
     }
 }
@@ -116,13 +96,19 @@ describe("intake across a kill", () => {
 
             const last = await launch(rig);
             await untilWatching(last);
-            const jobs = await until("every email to have a job", async () => {
-                const found = await jobsOf(last);
-                return found.length >= EMAIL_COUNT ? found : undefined;
-            });
+            const jobs = await until(
+                "every email to have a job",
+                async () => {
+                    const found = await jobsOf(last);
+                    return found.length >= EMAIL_COUNT ? found : undefined;
+                },
+                { timeoutMs: WAIT_MS },
+            );
             rig.deliver(ADDRESS, rawMail("marker"));
-            await until("the marker's job", async () =>
-                (await jobsOf(last)).some((job) => subjectOf(job) === "marker") ? true : undefined,
+            await until(
+                "the marker's job",
+                async () => ((await jobsOf(last)).some((job) => subjectOf(job) === "marker") ? true : undefined),
+                { timeoutMs: WAIT_MS },
             );
             const taken = (await jobsOf(last)).map(subjectOf).filter((subject) => subject !== "marker");
             assert.equal(jobs.length >= EMAIL_COUNT, true);
@@ -137,12 +123,16 @@ describe("intake across a kill", () => {
         const opener = await launch(rig);
         await untilWatching(opener);
         rig.deliver(ADDRESS, rawMail("question"));
-        const job = await until("the question's job to block", async () => {
-            const [listed] = await jobsOf(opener);
-            if (listed === undefined) return undefined;
-            const found = (await opener.invoke("jobs.get", { job: listed.id })) as Job;
-            return found.status === "blocked" ? found : undefined;
-        });
+        const job = await until(
+            "the question's job to block",
+            async () => {
+                const [listed] = await jobsOf(opener);
+                if (listed === undefined) return undefined;
+                const found = (await opener.invoke("jobs.get", { job: listed.id })) as Job;
+                return found.status === "blocked" ? found : undefined;
+            },
+            { timeoutMs: WAIT_MS },
+        );
         opener.kill9();
         await opener.exited;
 
@@ -161,8 +151,10 @@ describe("intake across a kill", () => {
             ).entries.filter((entry) => entry.kind === "intern.steer" && entry.data.content?.includes("body of Re"));
         // The marker is a later email, so its job exists only once intake has gone past the reply and any repeat of it.
         rig.deliver(ADDRESS, rawMail("marker"));
-        await until("the marker's job", async () =>
-            (await jobsOf(restarted)).some((listed) => subjectOf(listed) === "marker") ? true : undefined,
+        await until(
+            "the marker's job",
+            async () => ((await jobsOf(restarted)).some((listed) => subjectOf(listed) === "marker") ? true : undefined),
+            { timeoutMs: WAIT_MS },
         );
         assert.equal((await steers()).length, 1);
         assert.deepEqual((await jobsOf(restarted)).map(subjectOf).toSorted(), ["marker", "question"]);

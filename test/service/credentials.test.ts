@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, it } from "node:test";
-import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
+import { beforeEach, describe, it } from "node:test";
+import { startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
 
@@ -39,7 +39,6 @@ const MODELS_JSON = {
 };
 
 let env: HermeticEnv;
-const daemons: DaemonProcess[] = [];
 
 beforeEach(async () => {
     env = await createHermeticEnv();
@@ -47,14 +46,6 @@ beforeEach(async () => {
     for (const [name, content] of Object.entries(fixtures)) {
         await writeFile(join(env.piAgentDir, name), JSON.stringify(content), { mode: FILE_MODE });
     }
-});
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
-    await env.dispose();
 });
 
 async function filesUnder(dir: string): Promise<string[]> {
@@ -79,7 +70,6 @@ async function hashesUnder(dir: string): Promise<Record<string, string>> {
 
 async function runAndStop(): Promise<void> {
     const daemon = startDaemon({ hermetic: env, script: "echo" });
-    daemons.push(daemon);
     await daemon.ready;
     const { conversationId } = (await daemon.invoke("test.createConversation", { key: "credentials", cwd: "." })) as {
         conversationId: string;
@@ -98,7 +88,6 @@ async function runAndStop(): Promise<void> {
 
 async function stopAfterStart(): Promise<void> {
     const daemon = startDaemon({ hermetic: env, script: "echo" });
-    daemons.push(daemon);
     await daemon.ready;
     daemon.signal("SIGTERM");
     await daemon.exited;

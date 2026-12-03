@@ -6,18 +6,12 @@
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
-import {
-    type FauxProviderRegistration,
-    type FauxResponseFactory,
-    fauxAssistantMessage,
-    fauxToolCall,
-} from "@earendil-works/pi-ai";
+import { describe, it } from "node:test";
+import { type FauxResponseFactory, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { getApiProvider, registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
-import { STOP_BOUND_MS } from "../../src/daemon/constants.ts";
-import { type RunningDaemon, runDaemon, type ServiceContext } from "../../src/daemon/daemon.ts";
+import type { ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { createDeskComponent } from "../../src/desk/desk_component.ts";
 import { steerConversation } from "../../src/host/steering.ts";
@@ -26,11 +20,13 @@ import { createLocalSocketComponent } from "../../src/listeners/local_socket.ts"
 import { createSchedulesComponent } from "../../src/schedules/schedules_component.ts";
 import type { Caller } from "../../src/service/operations.ts";
 import { runBob } from "../support/bob_process.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { deferCleanup } from "../support/cleanup.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
+import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
 const TEST_TIMEOUT_MS = scaled(60_000);
 const SCRIPT_INPUT = "script";
 const NAME = "backups-check";
@@ -53,26 +49,6 @@ type ModelContext = Parameters<FauxResponseFactory>[0];
 type Entry = { name: string; cron: string; request: string };
 type Job = { id: string; number: string; request: { origin: Record<string, unknown> }; leadConversation: string };
 
-const envs: HermeticEnv[] = [];
-const daemons: RunningDaemon[] = [];
-const fakes: FauxProviderRegistration[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) await Promise.race([daemon.stop(), sleep(STOP_BOUND_MS)]);
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
-const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-
-async function until(condition: () => Promise<boolean> | boolean, what: string): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await condition())) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-        await sleep(POLL_MS);
-    }
-}
-
 const textOf = (content: unknown): string =>
     typeof content === "string"
         ? content
@@ -91,9 +67,8 @@ function toolNamesOf(context: ModelContext): string[] {
 
 async function start() {
     const env = await createHermeticEnv();
-    envs.push(env);
     const fake = registerFauxProvider({ models: [{ id: "model-one", reasoning: true }] });
-    fakes.push(fake);
+    deferCleanup(() => fake.unregister());
     let script: Call[] = [];
     let step = 0;
     let seen: Seen[] = [];
@@ -134,7 +109,7 @@ async function start() {
     const desk = await createDeskComponent({ agents, jobs, logger: quietLogger });
     const schedules = await createSchedulesComponent({ agents, jobs, logger: quietLogger });
     let captured: ServiceContext | undefined;
-    const daemon = runDaemon({
+    const daemon = runTestDaemon({
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,
@@ -168,8 +143,7 @@ async function start() {
             return runtime.models;
         },
     });
-    daemons.push(daemon);
-    await until(() => daemon.phase() === "ready", "the daemon to be ready");
+    await until("the daemon to be ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_MS });
     const ctx = captured as ServiceContext;
     const invoke = (name: string, input: unknown, caller: Caller = commandLine) =>
         daemon.catalogue.invoke(name, input, caller);
@@ -186,7 +160,7 @@ async function start() {
         if (begin === "agent") {
             const actor = { kind: "agent" as const, conversationId: "9999", role: "gp" };
             await steerConversation(ctx.host, deskId, { content: SCRIPT_INPUT, mode: "followUp", actor, requestId });
-            await until(() => isIdle(deskId), "the front desk's run to end");
+            await until("the front desk's run to end", () => isIdle(deskId), { timeoutMs: WAIT_MS });
             return seen;
         }
         const input = { conversationId: deskId, content: SCRIPT_INPUT, requestId };
@@ -261,7 +235,7 @@ describe("the front desk's schedule tools", { timeout: TEST_TIMEOUT_MS }, () => 
         await fixture.invoke("jobs.create", { text: "do it" }, email);
 
         await fixture.run([]);
-        await until(async () => fixture.leadOffered().length > 0, "the lead's first run");
+        await until("the lead's first run", async () => fixture.leadOffered().length > 0, { timeoutMs: WAIT_MS });
 
         const deskSchedule = fixture.deskOffered().filter((name) => SCHEDULE_TOOLS.includes(name));
         assert.deepEqual(deskSchedule.sort(), [...SCHEDULE_TOOLS].sort());

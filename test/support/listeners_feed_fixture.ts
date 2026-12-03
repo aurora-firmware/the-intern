@@ -1,7 +1,7 @@
 /**
  * What the listener feed tests share (S-003 REQ-006, REQ-011): a real daemon behind both listeners, a client that
- * reads Server-Sent Events from `GET /feed` event by event, and the helpers that read and wait on them. A test file
- * calls `disposeFixtures` after each test.
+ * reads Server-Sent Events from `GET /feed` event by event, and the helpers that read and wait on them. What a fixture
+ * opens is undone when the test that opened it ends.
  */
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
@@ -12,8 +12,6 @@ import { isDeepStrictEqual } from "node:util";
 import { getApiProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
-import { STOP_BOUND_MS } from "../../src/daemon/constants.ts";
-import { type RunningDaemon, runDaemon } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
 import { createLocalSocketComponent } from "../../src/listeners/local_socket.ts";
@@ -21,10 +19,13 @@ import { createNetworkListenerComponent } from "../../src/listeners/network_list
 import { networkSection } from "../../src/listeners/network_section.ts";
 import { localSocketPath } from "../../src/listeners/socket_path.ts";
 import type { Caller, Catalogue } from "../../src/service/operations.ts";
+import { deferCleanup } from "./cleanup.ts";
 import { createFakeModel, type FakeModelOptions, type FakeReply, type FakeTranscript } from "./fake_model.ts";
-import { createHermeticEnv, type HermeticEnv } from "./hermetic_env.ts";
+import { createHermeticEnv } from "./hermetic_env.ts";
+import { runTestDaemon } from "./in_process_daemon.ts";
 import { waitForJobStatus } from "./job_status.ts";
 import { scaled } from "./time_scale.ts";
+import { startTimer, until } from "./wait.ts";
 
 export const WAIT_TIMEOUT_MS = scaled(20_000);
 export const POLL_INTERVAL_MS = 10;
@@ -58,23 +59,6 @@ export type View = { entries: Entry[]; busy: boolean };
 export type FeedEvent = { name: string; id?: number; data: unknown };
 export type AnswerBody = { result?: unknown; error?: { code: string; message?: string } };
 export type Answer = { status: number; body: AnswerBody };
-
-const envs: HermeticEnv[] = [];
-const daemons: RunningDaemon[] = [];
-const fakes: { unregister(): void }[] = [];
-const streams: FeedStream[] = [];
-
-export function sleep(ms: number): Promise<void> {
-    return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-export async function until(condition: () => Promise<boolean>, what: string): Promise<void> {
-    const deadline = Date.now() + WAIT_TIMEOUT_MS;
-    while (!(await condition())) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-        await sleep(POLL_INTERVAL_MS);
-    }
-}
 
 /** Parses one Server-Sent Event block: `event:`, an optional `id:` and one `data:` line holding JSON. */
 export function parseEvent(block: string): FeedEvent {
@@ -169,9 +153,9 @@ export function readFeed(response: IncomingMessage, destroy: () => void): FeedSt
 
     function waitForData(ms: number): Promise<void> {
         return new Promise((resolve) => {
-            const timer = setTimeout(settle, ms);
+            const cancelTimer = startTimer(settle, ms);
             function settle(): void {
-                clearTimeout(timer);
+                cancelTimer();
                 wake = undefined;
                 resolve();
             }
@@ -246,9 +230,7 @@ export async function startFixture(
     piSettings: Record<string, unknown> = {},
 ): Promise<Fixture> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const fake = createFakeModel(reply, modelOptions);
-    fakes.push(fake);
     const provider = fake.getModel().provider;
     await writeFile(
         join(env.piAgentDir, "settings.json"),
@@ -258,7 +240,7 @@ export async function startFixture(
     const agents = await createAgentsComponent({ logger: quietLogger });
     const jobs = await createJobsComponent({ agents, logger: quietLogger, turnEndRule: false });
     const network = createNetworkListenerComponent({ freePort: true });
-    const daemon = runDaemon({
+    const daemon = runTestDaemon({
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,
@@ -280,8 +262,7 @@ export async function startFixture(
             return runtime.models;
         },
     });
-    daemons.push(daemon);
-    await until(async () => daemon.phase() === "ready", "the daemon to be ready");
+    await until("the daemon to be ready", async () => daemon.phase() === "ready", { timeoutMs: WAIT_TIMEOUT_MS });
     const socketPath = localSocketPath(env.runtimeDir);
 
     const invoke = (name: string, input: unknown) => daemon.catalogue.invoke(name, input, IN_PROCESS);
@@ -295,7 +276,7 @@ export async function startFixture(
 
     async function openFeed(listener: Listener, query: string, headers: OutgoingHttpHeaders = {}) {
         const stream = await openFeedAt(targetOf(listener), query, headers);
-        streams.push(stream);
+        deferCleanup(() => stream.close());
         return stream;
     }
 
@@ -312,7 +293,7 @@ export async function startFixture(
         assert.equal(waited.state, "done", `submission ${submissionId} is done`);
         const isIdle = async () =>
             ((await invoke("conversations.get", { conversationId })) as { status: string }).status === "idle";
-        await until(isIdle, `conversation ${conversationId} to be idle`);
+        await until(`conversation ${conversationId} to be idle`, isIdle, { timeoutMs: WAIT_TIMEOUT_MS });
     }
 
     const jobIds = new Map<string, string>();
@@ -502,19 +483,14 @@ export async function loopUntilClosed(
 
 /** Polls `read` until it equals `expected` or the wait ends, then asserts it does. */
 export async function eventuallyEqual(read: () => unknown, expected: unknown, what: string): Promise<void> {
-    const deadline = Date.now() + WAIT_TIMEOUT_MS;
-    let actual = await read();
-    while (!isDeepStrictEqual(actual, expected) && Date.now() < deadline) {
-        await sleep(POLL_INTERVAL_MS);
-        actual = await read();
-    }
+    let actual: unknown;
+    await until(
+        what,
+        async () => {
+            actual = await read();
+            return isDeepStrictEqual(actual, expected);
+        },
+        { timeoutMs: WAIT_TIMEOUT_MS },
+    ).catch(() => undefined);
     assert.deepEqual(actual, expected, what);
-}
-
-/** Closes the open streams, stops the daemons and releases the fake models and environments the fixtures made. */
-export async function disposeFixtures(): Promise<void> {
-    for (const stream of streams.splice(0)) stream.close();
-    for (const daemon of daemons.splice(0)) await Promise.race([daemon.stop(), sleep(STOP_BOUND_MS)]);
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const env of envs.splice(0)) await env.dispose();
 }

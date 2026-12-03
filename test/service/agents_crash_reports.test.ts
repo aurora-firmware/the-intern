@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { type DaemonProcess, type FakeScript, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
-const POLL_INTERVAL_MS = 20;
 const WAIT_BOUND_MS = scaled(30_000);
 const TEST_TIMEOUT_MS = scaled(90_000);
 const ENTRIES_LIMIT = 200;
@@ -24,21 +24,9 @@ type Status = {
     workerThreads: { inUse: number; waiting: { conversationId: string; position: number }[] };
 };
 
-const envs: HermeticEnv[] = [];
-const daemons: DaemonProcess[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
 // New seats resolve their model from the pi agent folder's default, which here is the fake model.
 async function hermetic(): Promise<HermeticEnv> {
     const env = await createHermeticEnv();
-    envs.push(env);
     await writeFile(
         join(env.piAgentDir, "settings.json"),
         JSON.stringify({ defaultProvider: FAKE_PROVIDER, defaultModel: FAKE_MODEL }),
@@ -52,22 +40,12 @@ function start(
     options: { workerThreads?: number; delayMs?: number } = {},
 ): DaemonProcess {
     const daemon = startDaemon({ hermetic: env, script, delayMs: SLOW_DELAY_MS, turnEndRule: false, ...options });
-    daemons.push(daemon);
     return daemon;
 }
 
 async function crash(daemon: DaemonProcess): Promise<void> {
     daemon.kill9();
     await daemon.exited;
-}
-
-async function untilTrue(isWanted: () => Promise<boolean>, description: string): Promise<void> {
-    const deadline = Date.now() + WAIT_BOUND_MS;
-    while (Date.now() < deadline) {
-        if (await isWanted()) return;
-        await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
-    }
-    assert.fail(`Timed out waiting for ${description}`);
 }
 
 /** Creates a job with `jobs.create`; the daemon runs without the turn-end rule, so no stop blocks the job. */
@@ -106,7 +84,9 @@ const answers = (requestText: string) => (entry: Entry) =>
 /** Creates a job whose lead parks on two invoked agents whose slow answers are not yet reported. */
 async function startParkedLead(daemon: DaemonProcess): Promise<{ jobId: string; leadId: string }> {
     const created = await createJob(daemon, "lead work");
-    await untilTrue(async () => (await listingOf(daemon, created.leadId)).status === "parked", "the lead to park");
+    await until("the lead to park", async () => (await listingOf(daemon, created.leadId)).status === "parked", {
+        timeoutMs: WAIT_BOUND_MS,
+    });
     return created;
 }
 
@@ -116,17 +96,25 @@ async function invokedOf(daemon: DaemonProcess, jobId: string, leadId: string): 
 }
 
 async function untilIdle(daemon: DaemonProcess, conversationIds: string[]): Promise<void> {
-    await untilTrue(async () => {
-        for (const id of conversationIds) if ((await listingOf(daemon, id)).status !== "idle") return false;
-        return true;
-    }, "every conversation to be idle");
+    await until(
+        "every conversation to be idle",
+        async () => {
+            for (const id of conversationIds) if ((await listingOf(daemon, id)).status !== "idle") return false;
+            return true;
+        },
+        { timeoutMs: WAIT_BOUND_MS },
+    );
 }
 
 async function assertEachReportReachedLeadOnce(daemon: DaemonProcess, leadId: string): Promise<void> {
-    await untilTrue(async () => {
-        const entries = await entriesOf(daemon, leadId);
-        return JOB_PROMPTS.every((prompt) => entries.some(mentions(`echo: echo: ${prompt}`)));
-    }, "the lead to answer both reports");
+    await until(
+        "the lead to answer both reports",
+        async () => {
+            const entries = await entriesOf(daemon, leadId);
+            return JOB_PROMPTS.every((prompt) => entries.some(mentions(`echo: echo: ${prompt}`)));
+        },
+        { timeoutMs: WAIT_BOUND_MS },
+    );
     await untilIdle(daemon, [leadId]);
     const entries = await entriesOf(daemon, leadId);
     for (const prompt of JOB_PROMPTS) {
@@ -155,13 +143,17 @@ describe("kill -9 while a conversation is parked", () => {
             "the parked lead does not wait for a worker thread",
         );
         // An invoked agent shows as running while it reads its prompt, before it takes a worker thread.
-        await untilTrue(async () => {
-            const invokedListings = await Promise.all(
-                (await invokedOf(second, jobId, leadId)).map((conversationId) => listingOf(second, conversationId)),
-            );
-            const runningInvoked = invokedListings.filter((listing) => listing.status === "running").length;
-            return runningInvoked > 0 && (await statusOf(second)).workerThreads.inUse === runningInvoked;
-        }, "every worker thread in use to belong to a running invoked agent");
+        await until(
+            "every worker thread in use to belong to a running invoked agent",
+            async () => {
+                const invokedListings = await Promise.all(
+                    (await invokedOf(second, jobId, leadId)).map((conversationId) => listingOf(second, conversationId)),
+                );
+                const runningInvoked = invokedListings.filter((listing) => listing.status === "running").length;
+                return runningInvoked > 0 && (await statusOf(second)).workerThreads.inUse === runningInvoked;
+            },
+            { timeoutMs: WAIT_BOUND_MS },
+        );
         await assertEachReportReachedLeadOnce(second, leadId);
     });
 });
@@ -173,12 +165,16 @@ describe("kill -9 while a report is being delivered", () => {
         await first.ready;
         const { jobId, leadId } = await createJob(first, "lead work");
         // A report in the lead's entries means delivery has started; no answer to it yet means it is not finished.
-        await untilTrue(async () => {
-            const entries = await entriesOf(first, leadId);
-            const hasReport = JOB_PROMPTS.some((prompt) => entries.some(carriesReport(`echo: ${prompt}`)));
-            const hasAnswer = entries.some(mentions("echo: echo: job"));
-            return hasReport && !hasAnswer && (await listingOf(first, leadId)).status === "running";
-        }, "a report to be delivered to the lead and not yet answered");
+        await until(
+            "a report to be delivered to the lead and not yet answered",
+            async () => {
+                const entries = await entriesOf(first, leadId);
+                const hasReport = JOB_PROMPTS.some((prompt) => entries.some(carriesReport(`echo: ${prompt}`)));
+                const hasAnswer = entries.some(mentions("echo: echo: job"));
+                return hasReport && !hasAnswer && (await listingOf(first, leadId)).status === "running";
+            },
+            { timeoutMs: WAIT_BOUND_MS },
+        );
         const invokedIds = await invokedOf(first, jobId, leadId);
         await crash(first);
 
@@ -199,7 +195,9 @@ describe("kill -9 while work waits for a worker thread", () => {
         await first.ready;
         const leadIds: string[] = [];
         for (const name of ["one", "two", "three"]) leadIds.push((await createJob(first, `work ${name}`)).leadId);
-        await untilTrue(async () => (await statusOf(first)).workerThreads.waiting.length === 2, "two leads to wait");
+        await until("two leads to wait", async () => (await statusOf(first)).workerThreads.waiting.length === 2, {
+            timeoutMs: WAIT_BOUND_MS,
+        });
         const before = (await statusOf(first)).workerThreads.waiting;
         await crash(first);
 
@@ -242,9 +240,10 @@ describe("kill -9 while a message to a parked conversation is held", () => {
 
         assert.equal((await listingOf(second, leadId)).status, "parked");
         assert.equal((await entriesOf(second, leadId)).filter(takesSteer("held note")).length, 0, "still held");
-        await untilTrue(
-            async () => (await entriesOf(second, leadId)).some(mentions("echo: held note")),
+        await until(
             "the held message to be answered",
+            async () => (await entriesOf(second, leadId)).some(mentions("echo: held note")),
+            { timeoutMs: WAIT_BOUND_MS },
         );
         await untilIdle(second, [leadId]);
         const entries = await entriesOf(second, leadId);

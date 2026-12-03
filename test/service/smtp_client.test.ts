@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import net from "node:net";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { checkSmtpLogin, type SmtpOptions, type SmtpOutcome, sendRaw } from "../../src/mail/smtp_client.ts";
+import { deferCleanup } from "../support/cleanup.ts";
 import { type FakeMailServer, startFakeMailServer } from "../support/fake_mail_server.ts";
 
 const ADDRESS = "ada@example.test";
@@ -14,17 +15,10 @@ const RAW = Buffer.from(
 const ENVELOPE = { from: ADDRESS, to: ["bo@example.test", "cy@example.test"] };
 
 describe("smtp client", () => {
-    const cleanups: (() => Promise<void> | void)[] = [];
-
-    afterEach(async () => {
-        for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
-    });
-
     async function serve(options: Parameters<typeof startFakeMailServer>[0] = {}): Promise<FakeMailServer> {
         const server = await startFakeMailServer(options);
         server.addAccount(ACCOUNT);
         server.acceptToken(ACCOUNT.login, TOKEN);
-        cleanups.push(() => server.stop());
         return server;
     }
 
@@ -166,7 +160,7 @@ describe("smtp client", () => {
                 });
             });
             await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-            cleanups.push(() => new Promise<void>((resolve) => server.close(() => resolve())));
+            deferCleanup(() => new Promise<void>((resolve) => server.close(() => resolve())));
             return (server.address() as net.AddressInfo).port;
         }
 

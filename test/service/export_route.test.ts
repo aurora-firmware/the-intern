@@ -3,48 +3,32 @@ import { access, writeFile } from "node:fs/promises";
 import { type IncomingMessage, request } from "node:http";
 import { basename, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { afterEach, describe, it } from "node:test";
-import { type FauxProviderRegistration, fauxAssistantMessage } from "@earendil-works/pi-ai";
+import { describe, it } from "node:test";
+import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { getApiProvider, registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
-import { type DaemonComponent, type RunningDaemon, runDaemon, type ServiceContext } from "../../src/daemon/daemon.ts";
+import type { DaemonComponent, RunningDaemon, ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
 import { createLocalSocketComponent } from "../../src/listeners/local_socket.ts";
 import { createNetworkListenerComponent } from "../../src/listeners/network_listener.ts";
 import { networkSection } from "../../src/listeners/network_section.ts";
 import { localSocketPath } from "../../src/listeners/socket_path.ts";
+import { deferCleanup } from "../support/cleanup.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { waitForJobStatus } from "../support/job_status.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
 const LOOPBACK = "127.0.0.1";
 const NETWORK_CONFIG = `[network]\naddress = "${LOOPBACK}"\nport = 8080\n`;
 const webCaller = { actor: { kind: "team_member" as const, wayIn: "web interface" as const } };
 
-const envs: HermeticEnv[] = [];
-const daemons: RunningDaemon[] = [];
-const fakes: FauxProviderRegistration[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) await daemon.stop();
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
 type Target = { socketPath: string } | { host: string; port: number };
 type Answer = { status: number; headers: IncomingMessage["headers"]; body: Buffer };
-
-async function waitFor(check: () => boolean | Promise<boolean>, what: string): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await check())) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
-}
 
 function get(target: Target, path: string): Promise<Answer> {
     return new Promise((resolve, reject) => {
@@ -113,10 +97,9 @@ type Fixture = {
 /** A daemon with jobs on a fake model, both listeners, and `extra` components started after them. */
 async function startDaemon(extra: DaemonComponent[] = [], hold?: Promise<void>): Promise<Fixture> {
     const env = await createHermeticEnv();
-    envs.push(env);
     await writeFile(join(env.configDir, "config.toml"), NETWORK_CONFIG);
     const fake = registerFauxProvider({ models: [{ id: "model-one", reasoning: true }] });
-    fakes.push(fake);
+    deferCleanup(() => fake.unregister());
     const answer = async () => {
         fake.appendResponses([answer]);
         await hold;
@@ -140,7 +123,7 @@ async function startDaemon(extra: DaemonComponent[] = [], hold?: Promise<void>):
             captured = ctx;
         },
     };
-    const daemon = runDaemon({
+    const daemon = runTestDaemon({
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,
@@ -162,7 +145,6 @@ async function startDaemon(extra: DaemonComponent[] = [], hold?: Promise<void>):
             return runtime.models;
         },
     });
-    daemons.push(daemon);
     const address = (): { host: string; port: number } => {
         const bound = listener.address();
         assert.ok(bound, "the network listener is running");
@@ -182,7 +164,7 @@ async function startDaemon(extra: DaemonComponent[] = [], hold?: Promise<void>):
 
 async function readyDaemon(extra: DaemonComponent[] = [], hold?: Promise<void>): Promise<Fixture> {
     const fixture = await startDaemon(extra, hold);
-    await waitFor(() => fixture.daemon.phase() === "ready", "the daemon to be ready");
+    await until("the daemon to be ready", () => fixture.daemon.phase() === "ready", { timeoutMs: WAIT_MS });
     return fixture;
 }
 
@@ -202,7 +184,7 @@ describe("GET /export on the network listener", () => {
         );
         await fixture.daemon.catalogue.invoke("jobs.worklog.add", { job: job.id, text: "a note" }, webCaller);
         const isBusy = async () => (await fixture.ctx().host.conversationInfo(job.leadConversation))?.busy === true;
-        await waitFor(isBusy, "the lead's run to be held");
+        await until("the lead's run to be held", isBusy, { timeoutMs: WAIT_MS });
 
         const answer = await get(fixture.target, "/export");
 
@@ -222,7 +204,7 @@ describe("GET /export on the network listener", () => {
         assert.match(logged, new RegExp(`remoteAddress=${LOOPBACK}`));
         assert.match(logged, /remotePort=\d+/);
         release.resolve();
-        await waitFor(async () => !(await isBusy()), "the held run to finish");
+        await until("the held run to finish", async () => !(await isBusy()), { timeoutMs: WAIT_MS });
     });
 
     it("suggests the file name from the state directory's last folder and the UTC date", async () => {
@@ -252,7 +234,9 @@ describe("GET /export on the network listener", () => {
         const startGate = Promise.withResolvers<void>();
         const slow: DaemonComponent = { name: "slow start", start: () => startGate.promise };
         const fixture = await startDaemon([slow]);
-        await waitFor(() => fixture.daemon.phase() === "starting" && listening(fixture), "the listener to be up");
+        await until("the listener to be up", () => fixture.daemon.phase() === "starting" && listening(fixture), {
+            timeoutMs: WAIT_MS,
+        });
 
         const answer = await get(fixture.target, "/export");
 
@@ -267,7 +251,7 @@ describe("GET /export on the network listener", () => {
         const slow: DaemonComponent = { name: "slow stop", stop: () => stopGate.promise };
         const fixture = await readyDaemon([slow]);
         const stopped = fixture.daemon.stop();
-        await waitFor(() => fixture.daemon.phase() === "stopping", "the daemon to be stopping");
+        await until("the daemon to be stopping", () => fixture.daemon.phase() === "stopping", { timeoutMs: WAIT_MS });
 
         const answer = await get(fixture.target, "/export");
 

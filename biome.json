@@ -27,6 +27,34 @@
     },
     "overrides": [
         {
+            "includes": ["test/**", "!test/support/wait.ts", "!test/support/orphan_fixture.ts"],
+            "linter": {
+                "rules": {
+                    "style": {
+                        "noRestrictedImports": {
+                            "level": "error",
+                            "options": {
+                                "paths": {
+                                    "node:timers/promises": {
+                                        "importNames": ["setTimeout"],
+                                        "message": "A test waits with `until` or `within`, and for a fixed time only with `pause(ms, why)`, all in test/support/wait.ts. See rule 3 in test/AGENTS.md."
+                                    }
+                                }
+                            }
+                        },
+                        "noRestrictedGlobals": {
+                            "level": "error",
+                            "options": {
+                                "deniedGlobals": {
+                                    "setTimeout": "A test waits with `until` or `within`, and for a fixed time only with `pause(ms, why)`, all in test/support/wait.ts. See rule 3 in test/AGENTS.md."
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        {
             "includes": ["web/ui/assets/brand/**"],
             "linter": {
                 "rules": {

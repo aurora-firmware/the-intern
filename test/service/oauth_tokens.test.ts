@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, it } from "node:test";
+import { beforeEach, describe, it } from "node:test";
 import { accessTokenFor, SignInNeededError } from "../../src/accounts/oauth.ts";
 import { type AccountAuth, microsoftTokenUrl } from "../../src/accounts/providers.ts";
 import { type AccountSecret, createSecretsStore, type SecretsStore } from "../../src/accounts/secrets_store.ts";
@@ -38,11 +38,6 @@ describe("OAuth access tokens", () => {
         await mkdir(secretsDir, { mode: 0o700 });
         secrets = createSecretsStore({ secretsDir });
         fake = await startFakeOAuthProvider({ accessTokenSeconds: 3600 });
-    });
-
-    afterEach(async () => {
-        await fake.stop();
-        await hermetic.dispose();
     });
 
     async function post(url: string, form: Record<string, string>): Promise<Record<string, string | number>> {

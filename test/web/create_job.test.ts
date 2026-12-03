@@ -1,12 +1,12 @@
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import type { Page } from "playwright-core";
 import { launchBrowser, pageUrl } from "../support/browser.ts";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
+import { pageUntil } from "../support/page_wait.ts";
 import { scaled } from "../support/time_scale.ts";
 
 const WAIT_MS = scaled(30_000);
-const POLL_MS = 100;
 const TEST_TIMEOUT_MS = scaled(120_000);
 const TEXT = "main .create-job textarea";
 const TITLE = "main .create-job input";
@@ -16,28 +16,12 @@ const BANNER = ".connection-banner";
 
 type Job = { id: string; number: string; title?: string; text?: string };
 
-const envs: HermeticEnv[] = [];
-const daemons: DaemonProcess[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
 async function startServer(): Promise<{ daemon: DaemonProcess; port: number }> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const daemon = startDaemon({ hermetic: env, script: "echo", turnEndRule: false, networkListener: true });
-    daemons.push(daemon);
     await daemon.ready;
     return { daemon, port: await daemon.networkPort() };
 }
-
-const waitFor = (page: Page, condition: string, argument?: unknown) =>
-    page.waitForFunction(condition, argument, { timeout: WAIT_MS, polling: POLL_MS });
 
 async function openDesk(page: Page, port: number): Promise<void> {
     await page.goto(pageUrl(port, "/ui/#/desk"));
@@ -59,7 +43,7 @@ describe("creating a job from the Front desk page in chrome", () => {
         await page.fill(TEXT, "paint the fence");
         await page.click(CREATE);
 
-        await waitFor(page, "/^#\\/jobs\\/W-\\d+$/.test(location.hash)");
+        await pageUntil(page, "/^#\\/jobs\\/W-\\d+$/.test(location.hash)");
         const [job] = await jobsOf(daemon);
         t.assert.match(job?.number ?? "", /^W-\d+$/);
         t.assert.equal(await page.evaluate(() => location.hash), `#/jobs/${job?.number}`);
@@ -94,7 +78,7 @@ describe("creating a job from the Front desk page in chrome", () => {
         daemon.kill9();
         await daemon.exited;
 
-        await waitFor(page, `document.querySelector(${JSON.stringify(BANNER)}) !== null`);
+        await pageUntil(page, `document.querySelector(${JSON.stringify(BANNER)}) !== null`);
         t.assert.equal(await page.locator(CREATE).isDisabled(), true);
     });
 });

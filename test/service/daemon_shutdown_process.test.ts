@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until, within } from "../support/wait.ts";
 
 const EXIT_BOUND_MS = 10_000;
 const LONG_SLEEP_SECONDS = "60";
@@ -15,39 +16,18 @@ const ENTRIES_LIMIT = 200;
 
 type Entry = { kind: string; data: unknown };
 
-const envs: HermeticEnv[] = [];
-const daemons: DaemonProcess[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
 async function hermetic(): Promise<HermeticEnv> {
     const env = await createHermeticEnv();
-    envs.push(env);
     return env;
 }
 
 function start(env: HermeticEnv): DaemonProcess {
     const daemon = startDaemon({ hermetic: env, script: "bash-sleep" });
-    daemons.push(daemon);
     return daemon;
 }
 
 async function exitWithin(daemon: DaemonProcess, boundMs: number) {
-    const timeout = Symbol("timeout");
-    let timer: NodeJS.Timeout | undefined;
-    const bound = new Promise<typeof timeout>((resolve) => {
-        timer = setTimeout(() => resolve(timeout), boundMs);
-    });
-    const outcome = await Promise.race([daemon.exited, bound]);
-    clearTimeout(timer);
-    assert.notEqual(outcome, timeout, `the daemon did not exit within ${boundMs} ms`);
-    return outcome as Awaited<DaemonProcess["exited"]>;
+    return within(daemon.exited, boundMs, "the daemon to exit");
 }
 
 async function entriesOf(daemon: DaemonProcess, conversationId: string): Promise<Entry[]> {
@@ -63,12 +43,10 @@ async function untilEntry(
     isWanted: (entry: Entry) => boolean,
     description: string,
 ): Promise<void> {
-    const deadline = Date.now() + WAIT_BOUND_MS;
-    while (Date.now() < deadline) {
-        if ((await entriesOf(daemon, conversationId)).some(isWanted)) return;
-        await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
-    }
-    assert.fail(`Timed out waiting for ${description}`);
+    await until(`${description}`, async () => (await entriesOf(daemon, conversationId)).some(isWanted), {
+        timeoutMs: WAIT_BOUND_MS,
+        pollMs: POLL_INTERVAL_MS,
+    });
 }
 
 const isToolCall = (entry: Entry) => entry.kind === "pi.assistant" && JSON.stringify(entry.data).includes("toolCall");

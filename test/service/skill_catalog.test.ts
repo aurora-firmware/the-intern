@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { chmodSync, mkdirSync } from "node:fs";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import type { HermeticEnv } from "../support/hermetic_env.ts";
 import { type SkillsRig, startSkillsRig } from "../support/skills_rig.ts";
 
@@ -34,15 +34,8 @@ function searchPathsToml(names: string[], extra = ""): (dirs: HermeticEnv) => st
     };
 }
 
-const rigs: SkillsRig[] = [];
-
-afterEach(async () => {
-    for (const rig of rigs.splice(0)) await rig.stop();
-});
-
 async function start(options: Parameters<typeof startSkillsRig>[0] = {}): Promise<SkillsRig> {
     const rig = await startSkillsRig(options);
-    rigs.push(rig);
     return rig;
 }
 

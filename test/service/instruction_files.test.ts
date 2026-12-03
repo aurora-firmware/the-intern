@@ -2,40 +2,26 @@
 import assert from "node:assert/strict";
 import { chmod, mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
-import {
-    type FauxProviderRegistration,
-    fauxAssistantMessage,
-    fauxToolCall,
-    type JsonObject,
-    type Message,
-} from "@earendil-works/pi-ai";
+import { describe, it } from "node:test";
+import { fauxAssistantMessage, fauxToolCall, type JsonObject, type Message } from "@earendil-works/pi-ai";
 import { getApiProvider, registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
-import { type DaemonComponent, type RunningDaemon, runDaemon, type ServiceContext } from "../../src/daemon/daemon.ts";
+import type { DaemonComponent, ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { createSeatedConversation, readConversationMeta } from "../../src/host/seating.ts";
 import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
 import type { Caller } from "../../src/service/operations.ts";
 import { commonPromptPath, roleInstructionPath } from "../../src/skills/internal_folder.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { deferCleanup } from "../support/cleanup.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
+import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
 const caller: Caller = { actor: { kind: "team_member", wayIn: "command line" } };
 const FILE = "instructions/roles/reviewer.md";
-
-const envs: HermeticEnv[] = [];
-const daemons: RunningDaemon[] = [];
-const fakes: FauxProviderRegistration[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) await daemon.stop();
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const env of envs.splice(0)) await env.dispose();
-});
 
 // The fake model's transcript drops system messages. pi-durable sends the sections of the first system message whole
 // and later ones as replacements by name, with null removing a section; the prompt in effect is the fold of them.
@@ -61,7 +47,6 @@ const textOf = (message: Message | undefined): string => {
 /** The model's first request in a lead holds until `release()`, then makes `leadCall` once and finishes. */
 async function start(leadCall?: { tool: string; args: JsonObject }) {
     const env = await createHermeticEnv();
-    envs.push(env);
     const logged: string[] = [];
     const quietLogger = createLogger({
         stream: {
@@ -78,7 +63,7 @@ async function start(leadCall?: { tool: string; args: JsonObject }) {
             { id: "model-two", reasoning: true },
         ],
     });
-    fakes.push(fake);
+    deferCleanup(() => fake.unregister());
     const toolResults: { text: string; isError: boolean }[] = [];
     let release = (): void => {};
     const isHeld = new Promise<void>((resolve) => {
@@ -114,7 +99,7 @@ async function start(leadCall?: { tool: string; args: JsonObject }) {
             captured = ctx;
         },
     };
-    const daemon = runDaemon({
+    const daemon = runTestDaemon({
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,
@@ -136,12 +121,7 @@ async function start(leadCall?: { tool: string; args: JsonObject }) {
             return runtime.models;
         },
     });
-    daemons.push(daemon);
-    const deadline = Date.now() + WAIT_MS;
-    while (daemon.phase() !== "ready") {
-        if (Date.now() > deadline) throw new Error("the daemon did not become ready");
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
+    await until("the daemon to become ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_MS });
     const ctx = captured as ServiceContext;
     const invoke = (name: string, input: unknown) => daemon.catalogue.invoke(name, input, caller);
     await invoke("roles.create", { name: "reviewer", instructions: "Review the work.", tools: ["read"], skills: [] });
@@ -158,14 +138,6 @@ async function start(leadCall?: { tool: string; args: JsonObject }) {
         root: env.root,
         provider,
     };
-}
-
-async function waitFor(condition: () => boolean, what: string): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!condition()) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
 }
 
 const refusal = async (action: Promise<unknown>): Promise<{ code: string; message: string }> => {
@@ -222,7 +194,7 @@ describe("a team role whose instruction file is missing or empty", () => {
         await rm(started.instructionFile);
         started.release();
 
-        await waitFor(() => started.toolResults.length > 0, "the error result");
+        await until("the error result", () => started.toolResults.length > 0, { timeoutMs: WAIT_MS });
 
         const [result] = started.toolResults;
         assert.equal(result?.isError, true);
@@ -243,7 +215,7 @@ describe("a team role whose instruction file is missing or empty", () => {
         await rm(started.instructionFile);
         started.release();
 
-        await waitFor(() => started.toolResults.length > 0, "the error result");
+        await until("the error result", () => started.toolResults.length > 0, { timeoutMs: WAIT_MS });
 
         const [result] = started.toolResults;
         assert.equal(result?.isError, true);
@@ -265,13 +237,17 @@ type Started = Awaited<ReturnType<typeof start>>;
 /** Sends `content` to the conversation and returns the system prompt of the request that answers it. */
 async function say(started: Started, conversationId: string, content: string): Promise<string> {
     await started.invoke("conversations.submit", { conversationId, content, requestId: `request-${content}` });
-    await waitFor(() => started.prompts.some((prompt) => prompt.user === content), `the request for "${content}"`);
+    await until(`the request for "${content}"`, () => started.prompts.some((prompt) => prompt.user === content), {
+        timeoutMs: WAIT_MS,
+    });
     return (started.prompts.findLast((prompt) => prompt.user === content) as { system: string }).system;
 }
 
 const startJob = async (started: Started, role: string, text: string): Promise<string> => {
     const job = (await started.invoke("jobs.create", { text, role })) as { leadConversation: string };
-    await waitFor(() => started.prompts.some((prompt) => prompt.user.includes(text)), `the first request of ${role}`);
+    await until(`the first request of ${role}`, () => started.prompts.some((prompt) => prompt.user.includes(text)), {
+        timeoutMs: WAIT_MS,
+    });
     return job.leadConversation;
 };
 

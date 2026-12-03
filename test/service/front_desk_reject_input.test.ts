@@ -6,23 +6,23 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { getApiProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
-import { type RunningDaemon, runDaemon } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { createDeskComponent } from "../../src/desk/desk_component.ts";
 import { STEER_RECORD_KIND } from "../../src/host/steering.ts";
 import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
 import { type Caller, ServiceError } from "../../src/service/operations.ts";
 import { createFakeModel, type FakeTranscript } from "../support/fake_model.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
+import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 import { withoutTime } from "../support/without_time.ts";
 
 const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
 const TEST_TIMEOUT_MS = scaled(60_000);
 const MAKE_A_JOB = "make a job";
 const HOLD_THE_RUN = "hold the run";
@@ -30,26 +30,6 @@ const HOLD_MS = 60_000;
 const quietLogger = createLogger({ stream: { write: () => true } });
 const commandLine: Caller = { actor: { kind: "team_member", wayIn: "command line" } };
 const webInterface: Caller = { actor: { kind: "team_member", wayIn: "web interface" } };
-
-const envs: HermeticEnv[] = [];
-const daemons: RunningDaemon[] = [];
-const fakes: { unregister(): void }[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) await daemon.stop();
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
-const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-
-async function until(condition: () => Promise<boolean> | boolean, what: string): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await condition())) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-        await sleep(POLL_MS);
-    }
-}
 
 const lastUserText = (transcript: FakeTranscript) => transcript.findLast((entry) => entry.role === "user")?.text ?? "";
 
@@ -64,11 +44,9 @@ function reply(transcript: FakeTranscript) {
 
 async function start() {
     const env = await createHermeticEnv();
-    envs.push(env);
     const fake = createFakeModel(reply, {
         delayMs: (transcript) => (lastUserText(transcript).includes(HOLD_THE_RUN) ? HOLD_MS : 0),
     });
-    fakes.push(fake);
     const provider = fake.getModel().provider;
     await writeFile(
         join(env.piAgentDir, "settings.json"),
@@ -77,7 +55,7 @@ async function start() {
     const agents = await createAgentsComponent({ logger: quietLogger });
     const jobs = await createJobsComponent({ agents, logger: quietLogger, turnEndRule: false });
     const desk = await createDeskComponent({ agents, jobs, logger: quietLogger });
-    const daemon = runDaemon({
+    const daemon = runTestDaemon({
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,
@@ -99,8 +77,7 @@ async function start() {
             return runtime.models;
         },
     });
-    daemons.push(daemon);
-    await until(() => daemon.phase() === "ready", "the daemon to be ready");
+    await until("the daemon to be ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_MS });
     const invoke = (name: string, input: unknown, caller: Caller = commandLine) =>
         daemon.catalogue.invoke(name, input, caller);
     const deskId = ((await invoke("desk.get", {})) as { conversationId: string }).conversationId;
@@ -160,10 +137,11 @@ describe("a reject input to the front desk", { timeout: TEST_TIMEOUT_MS }, () =>
         const fixture = await start();
         await fixture.send(commandLine, HOLD_THE_RUN, "hold", "followUp");
         await until(
+            "the desk to run",
             async () =>
                 ((await fixture.invoke("conversations.get", { conversationId: fixture.deskId })) as { status: string })
                     .status === "running",
-            "the desk to run",
+            { timeoutMs: WAIT_MS },
         );
         const entriesBefore = (await fixture.entriesOf()).length;
 
@@ -173,10 +151,11 @@ describe("a reject input to the front desk", { timeout: TEST_TIMEOUT_MS }, () =>
         );
         await fixture.invoke("conversations.abort", { conversationId: fixture.deskId });
         await until(
+            "the desk to stop",
             async () =>
                 ((await fixture.invoke("conversations.get", { conversationId: fixture.deskId })) as { status: string })
                     .status !== "running",
-            "the desk to stop",
+            { timeoutMs: WAIT_MS },
         );
 
         const entries = await fixture.entriesOf();

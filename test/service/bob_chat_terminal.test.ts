@@ -1,19 +1,21 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { createClient } from "../../src/client/client.ts";
 import { nodeTransport } from "../../src/client/node_transport.ts";
 import { localSocketPath } from "../../src/daemon/state_layout.ts";
 import { NOTICE_KIND } from "../../src/host/model_wait.ts";
 import type { DaemonStatus } from "../../src/service/status_operation.ts";
-import { type FakeModelServer, MODEL_ID, startFakeModelServer } from "../install/fake_model_server.ts";
+import { MODEL_ID, startFakeModelServer } from "../install/fake_model_server.ts";
 import { runBob } from "../support/bob_process.ts";
+import { deferCleanup } from "../support/cleanup.ts";
 import { type DaemonProcess, type FakeScript, SHORT_READ_PERIOD_MS, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { hasScript, type PtySession, runInPty } from "../support/pty.ts";
 import { renderTerminal } from "../support/screen_renderer.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until, within } from "../support/wait.ts";
 import { withoutTime } from "../support/without_time.ts";
 
 const ESC = String.fromCharCode(27);
@@ -25,43 +27,21 @@ const SECOND = "and what is blocked?";
 const THIRD = "anything else?";
 const LONG = "tell me everything about the running jobs please";
 const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
 const PROMPT = "> ";
 const SKIP_REASON = "util-linux `script` is missing";
 
 type Fixture = { env: HermeticEnv; daemon: DaemonProcess };
 type Entry = { kind: string; data: unknown };
 
-const envs: HermeticEnv[] = [];
-const daemons: DaemonProcess[] = [];
-const sessions: PtySession[] = [];
-const servers: FakeModelServer[] = [];
-
-afterEach(async () => {
-    for (const session of sessions.splice(0)) {
-        session.kill();
-        await session.exited;
-    }
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
-    for (const server of servers.splice(0)) await server.close();
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
 async function readyDaemon(script: FakeScript): Promise<Fixture> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const daemon = startDaemon({ hermetic: env, script, turnEndRule: false });
-    daemons.push(daemon);
     await daemon.ready;
     return { env, daemon };
 }
 
 function chat(fixture: Fixture, args: string[] = []): PtySession {
     const session = runInPty(["chat", ...args], { runtimeDir: fixture.env.runtimeDir });
-    sessions.push(session);
     return session;
 }
 
@@ -97,25 +77,9 @@ async function inboxOf(fixture: Fixture): Promise<string> {
     }
 }
 
-async function until(isDone: () => Promise<boolean>, what: string): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await isDone())) {
-        assert.ok(Date.now() < deadline, `timed out waiting for ${what}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
-}
-
 /** The exit status of the session, or a failure when it hasn't ended by the deadline. */
 async function exitStatus(session: PtySession): Promise<number | null> {
-    let timer: NodeJS.Timeout | undefined;
-    const deadline = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error(`bob chat did not exit; output ${session.output()}`)), WAIT_MS);
-    });
-    try {
-        return await Promise.race([session.exited, deadline]);
-    } finally {
-        clearTimeout(timer);
-    }
+    return within(session.exited, WAIT_MS, () => `bob chat to exit; output ${session.output()}`);
 }
 
 const skip = !hasScript() && !process.env.CI ? SKIP_REASON : false;
@@ -164,9 +128,13 @@ describe("bob chat on a terminal", { skip }, () => {
         await session.waitFor("output", PROMPT);
 
         session.write(`${FIRST}\r`);
-        await until(async () => JSON.stringify(await entriesOf(fixture.daemon)).includes(FIRST), "the first line");
+        await until("the first line", async () => JSON.stringify(await entriesOf(fixture.daemon)).includes(FIRST), {
+            timeoutMs: WAIT_MS,
+        });
         session.write(`${SECOND}\r`);
-        await until(async () => (await inboxOf(fixture)).includes(SECOND), "the second line queued");
+        await until("the second line queued", async () => (await inboxOf(fixture)).includes(SECOND), {
+            timeoutMs: WAIT_MS,
+        });
         assert.equal(session.output().includes("echo: "), false, "no answer while the run is held");
         fixture.daemon.releaseRuns();
         await session.waitFor("output", `echo: ${SECOND}`);
@@ -293,7 +261,9 @@ describe("bob chat streaming an answer", { skip }, () => {
         await session.waitFor("output", "echo: tell");
 
         session.write(CTRL_C);
-        await until(async () => (await assistantEntryCount(fixture.daemon)) === 1, "the aborted answer entry");
+        await until("the aborted answer entry", async () => (await assistantEntryCount(fixture.daemon)) === 1, {
+            timeoutMs: WAIT_MS,
+        });
         fixture.daemon.releaseRuns();
         session.write(`${THIRD}\r`);
         await session.waitFor("output", `echo: ${THIRD}`);
@@ -341,7 +311,9 @@ describe("bob chat streaming an answer", { skip }, () => {
         await session.waitFor("output", "echo: tell");
 
         session.write(`${SECOND}\r`);
-        await until(async () => (await inboxOf(fixture)).includes(SECOND), "the second line queued");
+        await until("the second line queued", async () => (await inboxOf(fixture)).includes(SECOND), {
+            timeoutMs: WAIT_MS,
+        });
         const whileStreaming = screenRows(session);
         fixture.daemon.releaseRuns();
         await session.waitFor("output", `echo: ${SECOND}`);
@@ -363,7 +335,9 @@ describe("bob chat leaving while a turn is running", { skip }, () => {
         const session = chat(fixture);
         await session.waitFor("output", PROMPT);
         session.write(`${FIRST}\r`);
-        await until(async () => JSON.stringify(await entriesOf(fixture.daemon)).includes(FIRST), "the first line");
+        await until("the first line", async () => JSON.stringify(await entriesOf(fixture.daemon)).includes(FIRST), {
+            timeoutMs: WAIT_MS,
+        });
 
         session.write(CTRL_D);
         fixture.daemon.releaseRuns();
@@ -378,7 +352,9 @@ describe("bob chat leaving while a turn is running", { skip }, () => {
         const session = chat(fixture);
         await session.waitFor("output", PROMPT);
         session.write(`${FIRST}\r`);
-        await until(async () => JSON.stringify(await entriesOf(fixture.daemon)).includes(FIRST), "the first line");
+        await until("the first line", async () => JSON.stringify(await entriesOf(fixture.daemon)).includes(FIRST), {
+            timeoutMs: WAIT_MS,
+        });
 
         session.write(`${CTRL_C}${CTRL_D}`);
 
@@ -392,7 +368,6 @@ describe("bob chat with standard output redirected", { skip }, () => {
         const fixture = await readyDaemon("echo");
         await earlierMessages(fixture, "earlier question");
         const session = runInPty(["chat"], { runtimeDir: fixture.env.runtimeDir, redirectStdout: true });
-        sessions.push(session);
 
         session.write(`${FIRST}\r`);
         await session.waitFor("stdout", `echo: ${FIRST}`);
@@ -437,9 +412,8 @@ const echoLastLine = (transcript: readonly { role: string; text: string }[]) =>
  */
 async function noModelDaemon(): Promise<Fixture> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const server = await startFakeModelServer(echoLastLine);
-    servers.push(server);
+    deferCleanup(() => server.close());
     const models = {
         providers: {
             loopback: {
@@ -459,13 +433,14 @@ async function noModelDaemon(): Promise<Fixture> {
         turnEndRule: false,
         timings: { piAgentReadPeriodMs: SHORT_READ_PERIOD_MS },
     });
-    daemons.push(daemon);
     await daemon.ready;
     return { env, daemon };
 }
 
 async function untilNoticeEntry(daemon: DaemonProcess): Promise<void> {
-    await until(async () => (await entriesOf(daemon)).some((entry) => entry.kind === NOTICE_KIND), "the notice entry");
+    await until("the notice entry", async () => (await entriesOf(daemon)).some((entry) => entry.kind === NOTICE_KIND), {
+        timeoutMs: WAIT_MS,
+    });
 }
 
 describe("bob chat on a terminal when the front desk has no model", { skip }, () => {
@@ -488,8 +463,9 @@ describe("bob chat on a terminal when the front desk has no model", { skip }, ()
         });
         await writeFile(join(fixture.env.piAgentDir, "settings.json"), LOOPBACK_DEFAULT);
         await until(
-            async () => ((await fixture.daemon.invoke("daemon.status", {})) as DaemonStatus).noDefaultModel === null,
             "the daemon to see the default model",
+            async () => ((await fixture.daemon.invoke("daemon.status", {})) as DaemonStatus).noDefaultModel === null,
+            { timeoutMs: WAIT_MS },
         );
         await session.waitFor("output", `echo: ${FIRST}`);
         session.write(CTRL_D);
@@ -518,7 +494,9 @@ describe("bob chat on a terminal when the front desk has no model", { skip }, ()
         session.write(`${FIRST}\r`);
         await untilNoticeEntry(fixture.daemon);
         session.write(`${SECOND}\r`);
-        await until(async () => JSON.stringify(await entriesOf(fixture.daemon)).includes(SECOND), "the second line");
+        await until("the second line", async () => JSON.stringify(await entriesOf(fixture.daemon)).includes(SECOND), {
+            timeoutMs: WAIT_MS,
+        });
 
         session.write(CTRL_C);
         await session.waitFor("stderr", `Dropped, not answered: ${SECOND}`);
@@ -553,7 +531,9 @@ describe("bob chat on a terminal when the front desk has no model", { skip }, ()
         session.write(`${FIRST}\r`);
         await untilNoticeEntry(fixture.daemon);
         session.write(`${SECOND}\r`);
-        await until(async () => JSON.stringify(await entriesOf(fixture.daemon)).includes(SECOND), "the second line");
+        await until("the second line", async () => JSON.stringify(await entriesOf(fixture.daemon)).includes(SECOND), {
+            timeoutMs: WAIT_MS,
+        });
         await writeFile(join(fixture.env.piAgentDir, "settings.json"), LOOPBACK_DEFAULT);
         await session.waitFor("output", `echo: ${SECOND}`);
 

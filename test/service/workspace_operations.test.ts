@@ -1,25 +1,19 @@
 import assert from "node:assert/strict";
 import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
-import { type RunningDaemon, runDaemon } from "../../src/daemon/daemon.ts";
+import type { RunningDaemon } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { ServiceError } from "../../src/service/operations.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_TIMEOUT_MS = scaled(20_000);
 const caller = { actor: { kind: "team_member" as const } };
 const quietLogger = createLogger({ stream: { write: () => true } });
-
-const envs: HermeticEnv[] = [];
-const daemons: RunningDaemon[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) await daemon.stop();
-    for (const env of envs.splice(0)) await env.dispose();
-});
 
 type Listing = { path: string; kind: "registered" | "role_default"; role?: string };
 type Started = {
@@ -31,7 +25,7 @@ type Started = {
 
 async function start(env: HermeticEnv): Promise<Started> {
     const agents = await createAgentsComponent({ logger: quietLogger });
-    const daemon = runDaemon({
+    const daemon = runTestDaemon({
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,
@@ -40,12 +34,7 @@ async function start(env: HermeticEnv): Promise<Started> {
         components: [agents.component],
         operations: agents.operations,
     });
-    daemons.push(daemon);
-    const deadline = Date.now() + WAIT_TIMEOUT_MS;
-    while (daemon.phase() !== "ready") {
-        if (Date.now() > deadline) throw new Error("the daemon did not become ready");
-        await new Promise((resolve) => setTimeout(resolve, 10));
-    }
+    await until("the daemon to become ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_TIMEOUT_MS });
     const invoke = (name: string, input: unknown) => daemon.catalogue.invoke(name, input, caller);
     const listed = async () => ((await invoke("workspaces.list", {})) as { workspaces: Listing[] }).workspaces;
     return { agents, daemon, invoke, listed };
@@ -53,7 +42,6 @@ async function start(env: HermeticEnv): Promise<Started> {
 
 async function hermetic(): Promise<HermeticEnv> {
     const env = await createHermeticEnv();
-    envs.push(env);
     return env;
 }
 

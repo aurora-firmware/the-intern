@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Models } from "@earendil-works/pi-ai";
 import { getApiProvider } from "@earendil-works/pi-ai/compat";
@@ -22,9 +22,11 @@ import { changeSeat, createSeatedConversation, type SeatActor } from "../../src/
 import { STEER_RECORD_KIND, steerConversation } from "../../src/host/steering.ts";
 import type { Seat } from "../../src/roles/role_model.ts";
 import { readEntriesPage } from "../../src/service/conversation_entries.ts";
+import { deferCleanup } from "../support/cleanup.ts";
 import { createFakeModel } from "../support/fake_model.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
+import { within } from "../support/wait.ts";
 import { withoutTime } from "../support/without_time.ts";
 
 const RUN_DELAY_MS = 150;
@@ -34,18 +36,6 @@ const NEXT_TIMEOUT_MS = scaled(5000);
 type FakeModel = ReturnType<typeof createFakeModel>;
 type Fixture = { host: HarnessHost; feed: ObservationFeed; agentModel: string };
 type Next = Awaited<ReturnType<Subscription<unknown, ConversationDelta>["next"]>>;
-
-const fakes: FakeModel[] = [];
-const envs: HermeticEnv[] = [];
-const hosts: HarnessHost[] = [];
-const feeds: ObservationFeed[] = [];
-
-afterEach(async () => {
-    for (const feed of feeds.splice(0)) feed.close();
-    for (const host of hosts.splice(0)) await host.close();
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const env of envs.splice(0)) await env.dispose();
-});
 
 function modelsFor(fake: FakeModel): Models {
     const implementation = getApiProvider(fake.api);
@@ -64,9 +54,7 @@ function modelsFor(fake: FakeModel): Models {
 
 async function openFixture(delayMs = 0): Promise<Fixture> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const fake = createFakeModel(() => "ok", { delayMs: () => delayMs });
-    fakes.push(fake);
     const host = await openHarnessHost({
         databaseFile: join(env.root, "state.sqlite"),
         models: modelsFor(fake),
@@ -75,9 +63,9 @@ async function openFixture(delayMs = 0): Promise<Fixture> {
         defaultCwd: process.cwd(),
         logger: createLogger({ stream: { write: () => true } }),
     });
-    hosts.push(host);
+    deferCleanup(() => host.close());
     const feed = createObservationFeed({ host });
-    feeds.push(feed);
+    deferCleanup(() => feed.close());
     return { host, feed, agentModel: `${fake.getModel().provider}/${fake.getModel().id}` };
 }
 
@@ -172,15 +160,7 @@ function ownDataOf(entries: readonly HostEntry[], kind: string): unknown {
 }
 
 async function nextWithin(subscription: Subscription<unknown, ConversationDelta>): Promise<Next> {
-    let timer: NodeJS.Timeout | undefined;
-    const timeout = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error("timed out waiting for the next delta")), NEXT_TIMEOUT_MS);
-    });
-    try {
-        return await Promise.race([subscription.next(), timeout]);
-    } finally {
-        clearTimeout(timer);
-    }
+    return within(subscription.next(), NEXT_TIMEOUT_MS, "the next delta");
 }
 
 async function collectUntil(
@@ -432,7 +412,7 @@ describe("conversation observation feed", () => {
         const { host, agentModel } = await openFixture();
         const conversationId = await host.createConversation({ agent: { model: agentModel } });
         const lagging = createObservationFeed({ host, maxPending: 1 });
-        feeds.push(lagging);
+        deferCleanup(() => lagging.close());
         const idle = await lagging.subscribeConversation(conversationId);
         await sendAndSettle(host, conversationId, "work");
         assert.deepEqual(await nextWithin(idle), { closed: "lagging" });

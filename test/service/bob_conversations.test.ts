@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { runBob } from "../support/bob_process.ts";
 import { type DaemonProcess, type FakeScript, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
 const STEER_TEXT = "check the logs first";
 const ENTRY_LIMIT = 500;
 // Compacting keeps only the newest tokens, so even a short conversation has something to compact.
@@ -22,37 +22,16 @@ type JobView = { id: string; number: string; status: string; leadConversation?: 
 type Listing = { id: string; jobId: string | null; isFrontDesk: boolean; status: string };
 type Fixture = { env: HermeticEnv; daemon: DaemonProcess };
 
-const envs: HermeticEnv[] = [];
-const daemons: DaemonProcess[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
 async function readyDaemon(script: FakeScript = "echo"): Promise<Fixture> {
     const env = await createHermeticEnv();
-    envs.push(env);
     await writeFile(join(env.piAgentDir, "settings.json"), JSON.stringify(COMPACTING_SETTINGS));
     const daemon = startDaemon({ hermetic: env, script, turnEndRule: false });
-    daemons.push(daemon);
     await daemon.ready;
     return { env, daemon };
 }
 
 const bob = (fixture: Fixture, args: string[]) =>
     runBob(args, { runtimeDir: fixture.env.runtimeDir, env: fixture.env.env });
-
-async function until(isWanted: () => Promise<boolean>, what: string): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await isWanted())) {
-        assert.ok(Date.now() < deadline, `timed out waiting for ${what}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
-}
 
 async function listings(daemon: DaemonProcess): Promise<Listing[]> {
     return (await daemon.invoke("conversations.list", {})) as Listing[];
@@ -65,10 +44,14 @@ async function transcriptOf(daemon: DaemonProcess, conversationId: string): Prom
 async function startedJob(daemon: DaemonProcess): Promise<JobView> {
     const created = (await daemon.invoke("jobs.create", { text: "Pick the database" })) as JobView;
     let job = created;
-    await until(async () => {
-        job = (await daemon.invoke("jobs.get", { job: created.id })) as JobView;
-        return job.status === "in_progress" && job.leadConversation !== undefined;
-    }, `${created.number} to start`);
+    await until(
+        `${created.number} to start`,
+        async () => {
+            job = (await daemon.invoke("jobs.get", { job: created.id })) as JobView;
+            return job.status === "in_progress" && job.leadConversation !== undefined;
+        },
+        { timeoutMs: WAIT_MS },
+    );
     return job;
 }
 
@@ -76,14 +59,18 @@ async function startedJob(daemon: DaemonProcess): Promise<JobView> {
 async function idleLead(fixture: Fixture): Promise<{ job: JobView; id: string }> {
     const job = await startedJob(fixture.daemon);
     const id = job.leadConversation as string;
-    await until(async () => (await transcriptOf(fixture.daemon, id)).includes("pi.assistant"), "the first answer");
+    await until("the first answer", async () => (await transcriptOf(fixture.daemon, id)).includes("pi.assistant"), {
+        timeoutMs: WAIT_MS,
+    });
     return { job, id };
 }
 
 async function closedConversation(fixture: Fixture): Promise<string> {
     const { job, id } = await idleLead(fixture);
     await fixture.daemon.invoke("jobs.cancel", { job: job.id, justification: "Not needed" });
-    await until(async () => (await listings(fixture.daemon)).find((l) => l.id === id)?.status === "closed", "closing");
+    await until("closing", async () => (await listings(fixture.daemon)).find((l) => l.id === id)?.status === "closed", {
+        timeoutMs: WAIT_MS,
+    });
     return id;
 }
 
@@ -96,7 +83,9 @@ describe("bob conversations", () => {
         const listed = await bob(fixture, ["conversations", "list", "--job", job.number]);
         const sent = await bob(fixture, ["conversations", "send", id, STEER_TEXT]);
         fixture.daemon.releaseRuns();
-        await until(async () => (await transcriptOf(fixture.daemon, id)).includes(STEER_TEXT), "the steer");
+        await until("the steer", async () => (await transcriptOf(fixture.daemon, id)).includes(STEER_TEXT), {
+            timeoutMs: WAIT_MS,
+        });
         const shown = await bob(fixture, ["conversations", "show", id]);
 
         assert.equal(listed.status, 0, listed.stderr);
@@ -113,13 +102,13 @@ describe("bob conversations", () => {
         const job = await startedJob(fixture.daemon);
         const id = job.leadConversation as string;
         const statusOf = async () => (await listings(fixture.daemon)).find((l) => l.id === id)?.status;
-        await until(async () => (await statusOf()) === "running", "the run");
+        await until("the run", async () => (await statusOf()) === "running", { timeoutMs: WAIT_MS });
 
         const stopped = await bob(fixture, ["conversations", "stop", id]);
 
         assert.equal(stopped.status, 0, stopped.stderr);
         assert.equal(stopped.stdout, `stopped ${id}\n`);
-        await until(async () => (await statusOf()) === "idle", "the run to end");
+        await until("the run to end", async () => (await statusOf()) === "idle", { timeoutMs: WAIT_MS });
     });
 
     it("prints the conversation, its transcript and its invoked conversations as one object keyed by operation with --json", async () => {

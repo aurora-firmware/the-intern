@@ -9,6 +9,7 @@ import { runTerminalChat } from "../../src/cli/chat_terminal.ts";
 import type { CommandIo } from "../../src/cli/command_line.ts";
 import type { Client } from "../../src/client/client.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const DESK_ID = "desk-1";
 const T0 = Date.parse("2026-12-01T10:00:00.000Z");
@@ -105,29 +106,19 @@ function chatWithLaggingFeed(jobs: DeskJob[]) {
         first: () => subscriptions[0],
         second: () => subscriptions[1],
         async subscribed(count: number) {
-            const deadline = Date.now() + scaled(5000);
-            while (subscriptions.length < count) {
-                assert.ok(Date.now() < deadline, `timed out waiting for subscription ${count}`);
-                await new Promise((resolve) => setTimeout(resolve, 5));
-            }
+            await until(`subscription ${count}`, () => !(subscriptions.length < count), { timeoutMs: scaled(5000) });
         },
         /** Sends the first instance snapshot and waits until the watcher it starts has listed the jobs. */
         async startWatcher() {
             // Reading the history lists jobs too, before any snapshot: only a list after the snapshot counts.
             hasListedNewest = false;
             subscriptions[0]?.push({ snapshot: { jobs: [] } });
-            const deadline = Date.now() + scaled(5000);
-            while (!hasListedNewest) {
-                assert.ok(Date.now() < deadline, "timed out waiting for the watcher to list the newest job");
-                await new Promise((resolve) => setTimeout(resolve, 5));
-            }
+            await until("the watcher to list the newest job", () => hasListedNewest, { timeoutMs: scaled(5000) });
         },
         async see(text: string) {
-            const deadline = Date.now() + scaled(5000);
-            while (!screen.includes(text)) {
-                assert.ok(Date.now() < deadline, `timed out waiting for ${JSON.stringify(text)} in ${screen}`);
-                await new Promise((resolve) => setTimeout(resolve, 5));
-            }
+            await until(`${JSON.stringify(text)} in ${screen}`, () => screen.includes(text), {
+                timeoutMs: scaled(5000),
+            });
         },
         async leave() {
             (io.stdin as PassThrough).end();

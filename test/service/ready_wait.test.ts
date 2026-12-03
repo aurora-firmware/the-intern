@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import type { Models } from "@earendil-works/pi-ai";
 import { getApiProvider } from "@earendil-works/pi-ai/compat";
 import { createModels, createProvider } from "@earendil-works/pi-ai/models";
-import { type RunningDaemon, runDaemon } from "../../src/daemon/daemon.ts";
+import type { RunningDaemon } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { type StartupReport, writeStartupReport } from "../../src/daemon/startup_report.ts";
 import { runningVersions } from "../../src/host/versions.ts";
@@ -12,23 +12,15 @@ import type { ServiceRecord } from "../../src/install/service_manager.ts";
 import { createLocalSocketComponent } from "../../src/listeners/local_socket.ts";
 import { createFakeModel } from "../support/fake_model.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { pause } from "../support/wait.ts";
 
 const SHORT_TIMEOUT_MS = scaled(500);
 const READY_TIMEOUT_MS = scaled(30_000);
 const LATE_START_DELAY_MS = scaled(300);
 
 type FakeModel = ReturnType<typeof createFakeModel>;
-
-const fakes: FakeModel[] = [];
-const envs: HermeticEnv[] = [];
-const daemons: RunningDaemon[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) await daemon.stop();
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const env of envs.splice(0)) await env.dispose();
-});
 
 function modelsFor(fake: FakeModel): Models {
     const implementation = getApiProvider(fake.api);
@@ -47,9 +39,7 @@ function modelsFor(fake: FakeModel): Models {
 
 async function createWorld(): Promise<{ env: HermeticEnv; record: ServiceRecord; start(): RunningDaemon }> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const fake = createFakeModel(() => "ok");
-    fakes.push(fake);
     const record: ServiceRecord = {
         format: 1,
         platform: "linux-x64",
@@ -66,7 +56,7 @@ async function createWorld(): Promise<{ env: HermeticEnv; record: ServiceRecord;
         env,
         record,
         start() {
-            const daemon = runDaemon({
+            const daemon = runTestDaemon({
                 flags: {
                     configDir: env.configDir,
                     stateDir: env.stateDir,
@@ -79,7 +69,6 @@ async function createWorld(): Promise<{ env: HermeticEnv; record: ServiceRecord;
                 components: [createLocalSocketComponent()],
                 prepareModels: () => modelsFor(fake),
             });
-            daemons.push(daemon);
             return daemon;
         },
     };
@@ -116,7 +105,7 @@ describe("the ready wait", () => {
     it("keeps trying while no daemon answers and returns ready once a daemon started late is ready", async () => {
         const world = await createWorld();
         const waiting = waitForReady(world.record, { timeoutMs: READY_TIMEOUT_MS });
-        await new Promise((resolve) => setTimeout(resolve, LATE_START_DELAY_MS));
+        await pause(LATE_START_DELAY_MS, "no event marks that the wait has started and found no daemon");
         world.start();
 
         assert.deepEqual(await waiting, { ready: true, version: runningVersions().intern, noDefaultModel: true });

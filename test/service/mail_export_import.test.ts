@@ -8,17 +8,18 @@ import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { composeMessage } from "../../src/mail/mime.ts";
 import { runBob } from "../support/bob_process.ts";
+import { deferCleanup } from "../support/cleanup.ts";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { type MailRig, startMailRig } from "../support/mail_rig.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const TEST_TIMEOUT_MS = scaled(90_000);
 const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
 const ADDRESS = "bob@example.test";
 const SENDER = "ann@example.test";
 const PASSWORD = "s3cret";
@@ -33,25 +34,8 @@ type JobDetail = {
     email?: { message: { path: string; attachments: Attachment[] } | null };
 };
 
-const cleanups: (() => Promise<unknown>)[] = [];
-
-afterEach(async () => {
-    for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
-});
-
-async function until<T>(what: string, attempt: () => Promise<T | undefined> | T | undefined): Promise<T> {
-    const deadline = Date.now() + WAIT_MS;
-    for (;;) {
-        const found = await attempt();
-        if (found !== undefined) return found;
-        assert.ok(Date.now() < deadline, `timed out waiting for ${what}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
-}
-
 async function newEnv(): Promise<HermeticEnv> {
     const env = await createHermeticEnv();
-    cleanups.push(() => env.dispose());
     return env;
 }
 
@@ -63,10 +47,11 @@ async function stopDaemon(daemon: DaemonProcess): Promise<void> {
 /** A rig whose account is signed in and watched by intake, with a secret in its secrets store. */
 async function startSource(): Promise<MailRig> {
     const rig = await startMailRig({ accounts: [{ name: "work", address: ADDRESS, password: PASSWORD }] });
-    cleanups.push(() => rig.stop());
     await rig.waitForStatus("work", "ready");
-    await until("intake to watch the inbox", () =>
-        rig.process().stderr().includes("mail intake watching") ? true : undefined,
+    await until(
+        "intake to watch the inbox",
+        () => (rig.process().stderr().includes("mail intake watching") ? true : undefined),
+        { timeoutMs: WAIT_MS },
     );
     const secrets = join(rig.env.stateDir, "secrets", "mail");
     await mkdir(secrets, { recursive: true, mode: OWNER_ONLY_DIR_MODE });
@@ -140,7 +125,7 @@ describe("saved mail in the export and the import", () => {
         assert.equal(imported.status, 0, imported.stderr);
         assert.equal(existsSync(join(target.stateDir, "mail")), false, "the import writes no copy");
         const daemon = startDaemon({ hermetic: target, turnEndRule: false });
-        cleanups.push(() => stopDaemon(daemon));
+        deferCleanup(() => stopDaemon(daemon));
         await daemon.ready;
         const restored = (await daemon.invoke("jobs.get", { job: job.id })) as JobDetail;
         assert.ok(restored.leadConversation, "the job has its lead");
@@ -161,7 +146,7 @@ describe("saved mail in the export and the import", () => {
         assert.equal(imported.status, 0, imported.stderr);
 
         const daemon = startDaemon({ hermetic: target, turnEndRule: false });
-        cleanups.push(() => stopDaemon(daemon));
+        deferCleanup(() => stopDaemon(daemon));
         await daemon.ready;
 
         assert.equal(existsSync(join(target.configDir, "config.toml")), false);

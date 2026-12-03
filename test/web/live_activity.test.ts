@@ -1,9 +1,10 @@
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import type { Page } from "playwright-core";
 import { launchBrowser, pageUrl } from "../support/browser.ts";
 import { type DaemonProcess, type FakeScript, startDaemon } from "../support/daemon_process.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(30_000);
 const POLL_MS = 100;
@@ -15,23 +16,11 @@ type Job = { id: string; number: string };
 type Detail = { leadConversation?: string };
 type Entry = { id: string; kind: string };
 
-const envs: HermeticEnv[] = [];
-const daemons: DaemonProcess[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
 async function startNetworkDaemon(
     script: FakeScript,
     delayMs?: number,
 ): Promise<{ daemon: DaemonProcess; port: number }> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const daemon = startDaemon({
         hermetic: env,
         script,
@@ -39,7 +28,6 @@ async function startNetworkDaemon(
         networkListener: true,
         ...(delayMs !== undefined && { delayMs }),
     });
-    daemons.push(daemon);
     await daemon.ready;
     return { daemon, port: await daemon.networkPort() };
 }
@@ -58,26 +46,28 @@ async function entriesOf(daemon: DaemonProcess, conversationId: string): Promise
 }
 
 async function waitForEntry(daemon: DaemonProcess, conversationId: string, kind: string): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await entriesOf(daemon, conversationId)).some((entry) => entry.kind === kind)) {
-        if (Date.now() > deadline) throw new Error(`no ${kind} entry in ${conversationId}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
+    await until(
+        `a ${kind} entry in ${conversationId}`,
+        async () => (await entriesOf(daemon, conversationId)).some((entry) => entry.kind === kind),
+        { timeoutMs: WAIT_MS, pollMs: POLL_MS },
+    );
 }
 
 type Tree = { status: string; invoked: Tree[] };
 
 /** Waits until the lead is not running, every agent it invoked is idle, and the lead has been told that each finished. */
 async function waitUntilReported(daemon: DaemonProcess, conversationId: string): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    for (;;) {
-        const tree = (await daemon.invoke("conversations.invocations", { conversationId })) as Tree;
-        const reports = (await entriesOf(daemon, conversationId)).filter((entry) => entry.kind === "intern.report");
-        const isDone = tree.status !== "running" && tree.invoked.every((node) => node.status === "idle");
-        if (isDone && reports.length >= tree.invoked.length) return;
-        if (Date.now() > deadline) throw new Error(`${conversationId} was not told that its agents finished`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
+    await until(
+        `${conversationId} to be told that its agents finished`,
+        async () => {
+            const tree = (await daemon.invoke("conversations.invocations", { conversationId })) as Tree;
+            const reports = (await entriesOf(daemon, conversationId)).filter((entry) => entry.kind === "intern.report");
+            const isDone = tree.status !== "running" && tree.invoked.every((node) => node.status === "idle");
+            if (isDone && reports.length >= tree.invoked.length) return true;
+            return undefined;
+        },
+        { timeoutMs: WAIT_MS, pollMs: POLL_MS },
+    );
 }
 
 const sections = (page: Page) => page.locator("main details.activity");

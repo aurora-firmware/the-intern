@@ -25,7 +25,10 @@ these causes:
    hoping load produces that order. `holdNextRead` in `test/support/hold_read.ts` does this for a page's reads
    (B-045, B-046).
 3. **Wait for a state or an event, never for a length of time.** Poll a state the product exposes, or read the feed,
-   until the expected value appears. Don't sleep and then assert.
+   until the expected value appears. Don't sleep and then assert. Write the poll with `until(what, attempt, options)`
+   from `test/support/wait.ts`, and for a browser page `pageUntil` from `test/support/page_wait.ts`. A fixed wait
+   exists only as `pause(ms, why)` from the same file, where `why` says what the product doesn't expose. Lint rejects
+   `setTimeout` in a test file, so a new wait starts there.
 4. **Prove that nothing happens with an event, not a sleep.** Wait for something that comes after the thing that must
    not happen, such as the run's end, then assert it didn't happen. A fixed sleep passes even when the product is
    wrong.
@@ -41,9 +44,38 @@ these causes:
    (B-044).
 7. **Read status words as the product defines them.** `running` means a conversation is busy, not that it holds a
    worker thread; `workerThreads.inUse` and `workerThreads.waiting` say that.
-8. **Keep waits permissive.** Write every wait and timeout as `scaled(ms)` from `test/support/time_scale.ts`. A wait
-   is a safety net for a hang, not a measure of speed. Never scale a value sent to the product beyond what it accepts:
+8. **Keep waits permissive.** Write every wait and timeout as `scaled(ms)` from `test/support/time_scale.ts`, and pass
+   it as `timeoutMs` to `until`, which doesn't scale it again; its default is `scaled(10_000)`. A wait is a safety net
+   for a hang, not a measure of speed. Never scale a value sent to the product beyond what it accepts:
    `submissions.wait` takes a `timeoutMs` of at most `MAX_SUBMISSION_WAIT_MS` (300 s), so scale only waits of 30 s
    or less there, and use `MAX_SUBMISSION_WAIT_MS` itself for a longer one.
 9. **Treat a test that fails now and then as a finding.** File a bug, and reproduce it by forcing the interleaving,
    not by loading the machine. Several were real product races.
+
+## Fixtures clean up after themselves
+
+A test gets its environment, daemon and browser from the fixtures in `test/support`, and never writes their cleanup:
+no array of daemons, no `afterEach` that stops them. Each fixture registers its own undo with `deferCleanup` from
+`test/support/cleanup.ts`:
+
+- `createHermeticEnv()` removes its root, `startDaemon()` kills the daemon child, `launchBrowser(t, ...)` closes the
+  browser.
+- `runTestDaemon()` from `test/support/in_process_daemon.ts` is `runDaemon` that stops the daemon. Call it, not
+  `runDaemon`.
+- The fake model, fake mail server and OAuth provider, web proxy, `spawnBob`, `runInPty`, `watchFeed` and the rigs
+  (`startMailRig`, `startScheduleRig`, `startSkillsRig` and the others) do the same.
+
+Where the fixture is called sets how long it lasts:
+
+- In a test or a `beforeEach` hook, it lasts until that test ends, so the service folder's parallel files don't pile
+  up daemons.
+- At the top of a file, in a `before` hook, or inside `keepForFile(...)`, it lasts until the file ends. Use
+  `keepForFile` for a rig a test builds and later tests share.
+
+Cleanups run last registered first, so a browser closes and a daemon stops before the directories it uses are
+removed. They run after the file's `afterEach` hooks, so an `afterEach` that releases held answers runs while the
+daemon still lives. A cleanup that fails fails the test.
+
+A test may stop or kill a daemon itself, as restart and crash tests do: the cleanup that follows does nothing more. For
+something a test opens that no fixture makes, such as a harness host or an HTTP server, register the undo where it is
+made: `deferCleanup(() => host.close())`. The tests of a file run one at a time, which `cleanup.ts` relies on.

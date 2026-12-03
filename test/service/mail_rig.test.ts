@@ -3,27 +3,20 @@
  * endpoints, and a rig that starts and stops the daemon with the fake mail server and the fake OAuth provider.
  */
 import assert from "node:assert/strict";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { type MailRig, startMailRig } from "../support/mail_rig.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const TEST_TIMEOUT_MS = scaled(60_000);
 const WAIT_BOUND_MS = scaled(20_000);
-const POLL_INTERVAL_MS = 10;
 const ADDRESS = "bob@example.test";
 const PASSWORD = "s3cret";
 const START_TIME = "2026-03-02T09:00:00.000Z";
 const AFTER_RETRY_PAUSE = "2026-03-02T11:00:00.000Z";
 
-const rigs: MailRig[] = [];
-
-afterEach(async () => {
-    for (const rig of rigs.splice(0)) await rig.stop();
-});
-
 async function start(options: Parameters<typeof startMailRig>[0]): Promise<MailRig> {
     const rig = await startMailRig(options);
-    rigs.push(rig);
     return rig;
 }
 
@@ -33,14 +26,6 @@ function isAlive(pid: number): boolean {
         return true;
     } catch {
         return false;
-    }
-}
-
-async function untilTrue(description: string, isWanted: () => boolean): Promise<void> {
-    const deadline = Date.now() + WAIT_BOUND_MS;
-    while (!isWanted()) {
-        if (Date.now() > deadline) assert.fail(`timed out waiting for ${description}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
     }
 }
 
@@ -65,8 +50,10 @@ describe("the mail test rig", () => {
             ],
         });
 
-        await untilTrue("the provider to receive a token request", () =>
-            rig.oauth.requests().some((request) => request.path.endsWith("/oauth2/v2.0/token")),
+        await until(
+            "the provider to receive a token request",
+            () => rig.oauth.requests().some((request) => request.path.endsWith("/oauth2/v2.0/token")),
+            { timeoutMs: WAIT_BOUND_MS },
         );
     });
 

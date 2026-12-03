@@ -3,22 +3,20 @@
  * abort (ADR-001 decision 4): the abort stays undone, the lead's run resumes at the next start, and the turn-end rule
  * blocks the job as stopped when the job's runs have ended.
  */
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import {
     assertBlockedAsStopped,
     conversationsOf,
     createStartedJob,
-    disposeCrashTest,
     hermetic,
     jobOf,
     start,
     TEST_TIMEOUT_MS,
     untilKilled,
     untilStatus,
-    untilTrue,
 } from "../support/jobs_crash_support.ts";
-
-afterEach(disposeCrashTest);
+import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 describe("kill -9 between a lead's stop mark and its abort", () => {
     it("blocks the job as stopped when the resumed run of a running lead ends, with no reminder", {
@@ -39,7 +37,9 @@ describe("kill -9 between a lead's stop mark and its abort", () => {
         await untilStatus(second, leadId, "running");
         second.releaseRuns();
 
-        await untilTrue(async () => (await jobOf(second, job.id)).status === "blocked", "the job to be blocked");
+        await until("the job to be blocked", async () => (await jobOf(second, job.id)).status === "blocked", {
+            timeoutMs: scaled(30_000),
+        });
         await assertBlockedAsStopped(second, job);
     });
 
@@ -51,7 +51,9 @@ describe("kill -9 between a lead's stop mark and its abort", () => {
         await first.ready;
         const job = await createStartedJob(first, "stop the parked lead");
         const leadId = job.leadConversation as string;
-        await untilTrue(async () => (await conversationsOf(first, job.id)).length === 3, "both invoked conversations");
+        await until("both invoked conversations", async () => (await conversationsOf(first, job.id)).length === 3, {
+            timeoutMs: scaled(30_000),
+        });
         await first.invoke("jobs.update", { job: job.id, definitionOfDone: "the report is filed" });
         await first.invoke("conversations.abort", { conversationId: leadId }).catch(() => undefined);
         await untilKilled(first);
@@ -59,7 +61,9 @@ describe("kill -9 between a lead's stop mark and its abort", () => {
         const second = start(env, "invoke-parked", undefined, true);
         await second.ready;
 
-        await untilTrue(async () => (await jobOf(second, job.id)).status === "blocked", "the job to be blocked");
+        await until("the job to be blocked", async () => (await jobOf(second, job.id)).status === "blocked", {
+            timeoutMs: scaled(30_000),
+        });
         await assertBlockedAsStopped(second, job);
     });
 });

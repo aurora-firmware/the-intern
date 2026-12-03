@@ -1,25 +1,23 @@
 import assert from "node:assert/strict";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { hasSubmissionWithRequestId } from "../../src/host/conversation_control.ts";
 import { abortWithAwaited } from "../../src/host/invocation.ts";
 import { readConversationMeta } from "../../src/host/seating.ts";
 import { reminderRequestId } from "../../src/jobs/job_model.ts";
 import { REMINDER_TEXT } from "../../src/jobs/turn_end_rule.ts";
+import { scaled } from "../support/time_scale.ts";
 import {
     call,
     DAEMON,
     deferred,
-    disposeAll,
     type Step,
     setDefinitionOfDone,
     start,
     TEAM_TEXT,
-    waitFor,
 } from "../support/turn_end_fixture.ts";
+import { until } from "../support/wait.ts";
 
 const STOPPED_REASON = "stopped by a team member";
-
-afterEach(disposeAll);
 
 type Started = Awaited<ReturnType<typeof start>>;
 
@@ -39,7 +37,7 @@ async function startHeldLead(key: string, steps: Step[]) {
         ],
     });
     const job = await started.createJob(key);
-    await waitFor(() => isHolding, "the lead to hold its run");
+    await until("the lead to hold its run", () => isHolding, { timeoutMs: scaled(20_000) });
     return { started, job, gate };
 }
 
@@ -49,7 +47,9 @@ async function reminders(started: Started, leadId: string) {
 }
 
 async function expectStoppedBlock(started: Started, job: { id: string; leadConversation: string }) {
-    await waitFor(async () => (await started.status(job.id)) === "blocked", "the job to block");
+    await until("the job to block", async () => (await started.status(job.id)) === "blocked", {
+        timeoutMs: scaled(20_000),
+    });
     const stored = await started.ctx.jobStore.getJob(job.id);
     assert.equal(stored.blockedReason, STOPPED_REASON);
     const [, blocked] = await started.statusChanges(job.id);
@@ -93,7 +93,9 @@ describe("the turn-end rule for a lead a team member stopped", () => {
             busyMode: "reject",
         });
 
-        await waitFor(async () => (await reminders(started, job.leadConversation)).length === 1, "the one reminder");
+        await until("the one reminder", async () => (await reminders(started, job.leadConversation)).length === 1, {
+            timeoutMs: scaled(20_000),
+        });
         assert.deepEqual(await reminders(started, job.leadConversation), [
             { actor: DAEMON, mode: "followUp", content: REMINDER_TEXT },
         ]);
@@ -117,9 +119,10 @@ describe("the turn-end rule for a lead a team member stopped", () => {
             busyMode: "reject",
         });
 
-        await waitFor(
-            async () => (await started.ctx.jobStore.getJob(job.id)).blockedReason === "no definition of done",
+        await until(
             "the job to block for no definition of done",
+            async () => (await started.ctx.jobStore.getJob(job.id)).blockedReason === "no definition of done",
+            { timeoutMs: scaled(20_000) },
         );
         assert.deepEqual(await reminders(started, job.leadConversation), []);
     });
@@ -134,8 +137,8 @@ describe("the turn-end rule for a lead a team member stopped", () => {
             await check.promise;
         };
         const job = await started.createJob("just ended");
-        await waitFor(() => isHeld, "the check to be held");
-        await waitFor(() => started.isIdle(job.leadConversation), "the lead to stop");
+        await until("the check to be held", () => isHeld, { timeoutMs: scaled(20_000) });
+        await until("the lead to stop", () => started.isIdle(job.leadConversation), { timeoutMs: scaled(20_000) });
 
         await started.invoke("conversations.abort", { conversationId: job.leadConversation });
         assert.deepEqual(
@@ -144,14 +147,18 @@ describe("the turn-end rule for a lead a team member stopped", () => {
         );
         check.release();
 
-        await waitFor(async () => (await reminders(started, job.leadConversation)).length === 1, "the one reminder");
+        await until("the one reminder", async () => (await reminders(started, job.leadConversation)).length === 1, {
+            timeoutMs: scaled(20_000),
+        });
     });
 
     it("leaves a Blocked job Blocked with its reason when its lead is aborted (AC-008.7)", async () => {
         const started = await start({ "blocking lead": [call("block_job", { reason: "need an answer" })] });
         const job = await started.createJob("blocking lead");
-        await waitFor(async () => (await started.status(job.id)) === "blocked", "the job to block");
-        await waitFor(() => started.isIdle(job.leadConversation), "the lead to stop");
+        await until("the job to block", async () => (await started.status(job.id)) === "blocked", {
+            timeoutMs: scaled(20_000),
+        });
+        await until("the lead to stop", () => started.isIdle(job.leadConversation), { timeoutMs: scaled(20_000) });
         const before = await started.statusChanges(job.id);
 
         await started.invoke("conversations.abort", { conversationId: job.leadConversation });

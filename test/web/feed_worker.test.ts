@@ -1,9 +1,10 @@
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import type { BrowserContext, Page } from "playwright-core";
 import { type BrowserName, launchBrowser, pageUrl } from "../support/browser.ts";
-import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { startDaemon } from "../support/daemon_process.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
+import { pause } from "../support/wait.ts";
 import { startWebProxy, type WebProxy } from "../support/web_proxy.ts";
 
 const BROWSERS: BrowserName[] = ["chrome", "msedge", "firefox"];
@@ -12,36 +13,16 @@ const PAGE_PATH = "/ui/index.html";
 const SETTLE_MS = scaled(400);
 const WAIT_MS = scaled(15_000);
 
-const envs: HermeticEnv[] = [];
-const daemons: DaemonProcess[] = [];
-const proxies: WebProxy[] = [];
-
-afterEach(async () => {
-    for (const proxy of proxies.splice(0)) {
-        await proxy.stop();
-    }
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
-    for (const env of envs.splice(0)) {
-        await env.dispose();
-    }
-});
-
 type Fixture = { port: number; proxy: WebProxy; conversationId: string };
 
 async function startFixture(): Promise<Fixture> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const daemon = startDaemon({ hermetic: env, script: "echo", turnEndRule: false, networkListener: true });
-    daemons.push(daemon);
     await daemon.ready;
     const { conversationId } = (await daemon.invoke("test.createConversation", { key: "feed", cwd: "." })) as {
         conversationId: string;
     };
     const proxy = await startWebProxy();
-    proxies.push(proxy);
     return { port: await daemon.networkPort(), proxy, conversationId };
 }
 
@@ -97,7 +78,7 @@ for (const name of BROWSERS) {
             }
             // Kept: a stream the worker should not open leaves no event the test could wait for, and the proxy
             // records its request at an unobservable moment after the tab's connection message.
-            await new Promise((resolve) => setTimeout(resolve, SETTLE_MS));
+            await pause(SETTLE_MS, "a stream the worker should not open leaves no event to wait for");
             t.assert.equal(feedRequests(proxy, "scope=instance").length, 1);
             t.assert.equal(feedRequests(proxy, "scope=conversations").length, 1);
         });
@@ -120,7 +101,7 @@ for (const name of BROWSERS) {
             await waitForMessage(reloaded, "connection");
             // Kept: a stream the worker should not open leaves no event the test could wait for, and the proxy
             // records its request at an unobservable moment after the tab's connection message.
-            await new Promise((resolve) => setTimeout(resolve, SETTLE_MS));
+            await pause(SETTLE_MS, "a stream the worker should not open leaves no event to wait for");
             t.assert.equal(feedRequests(proxy, "scope=instance").length, 1);
             t.assert.equal(feedRequests(proxy, "scope=conversations").length, 1);
         });

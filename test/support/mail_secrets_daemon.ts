@@ -2,10 +2,8 @@
  * The daemon behind `test/support/mail_secrets_world.ts` (T-450): the agents, jobs and mail components and the local
  * socket in this process, over a fake model that follows a script chosen by a key in the first message of its job.
  */
-import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
 import {
     type FauxProviderRegistration,
     type FauxResponseFactory,
@@ -15,18 +13,19 @@ import {
 import { getApiProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
-import { type RunningDaemon, runDaemon } from "../../src/daemon/daemon.ts";
+import type { RunningDaemon } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
 import { createLocalSocketComponent } from "../../src/listeners/local_socket.ts";
 import { createMailComponent } from "../../src/mail/mail_component.ts";
 import type { FakeOAuthProvider } from "./fake_oauth_provider.ts";
 import type { HermeticEnv } from "./hermetic_env.ts";
+import { runTestDaemon } from "./in_process_daemon.ts";
 import type { TestClock } from "./schedule_rig.ts";
 import { scaled } from "./time_scale.ts";
+import { until } from "./wait.ts";
 
 const WAIT_MS = scaled(30_000);
-const POLL_MS = 20;
 export const RECIPIENT = "ana@example.test";
 
 type Call = { name: string; arguments: Record<string, unknown>; id: string };
@@ -54,16 +53,6 @@ const textOf = (content: unknown): string =>
     typeof content === "string"
         ? content
         : (content as { type: string; text?: string }[]).map((part) => part.text ?? "").join("");
-
-export async function until<T>(what: string, attempt: () => Promise<T | undefined> | T | undefined): Promise<T> {
-    const deadline = Date.now() + WAIT_MS;
-    for (;;) {
-        const found = await attempt();
-        if (found !== undefined) return found;
-        assert.ok(Date.now() < deadline, `timed out waiting for ${what}`);
-        await sleep(POLL_MS);
-    }
-}
 
 export function scriptedModel(fake: FauxProviderRegistration, modelRequests: string[]): FauxResponseFactory {
     const respond: FauxResponseFactory = async (context) => {
@@ -95,7 +84,7 @@ export async function startDaemon(parts: {
     const jobs = await createJobsComponent({ agents, logger, turnEndRule: false });
     const mail = await createMailComponent({ agents, jobs, logger, clock, oauthEndpoints: oauth.endpoints });
     const provider = fake.getModel().provider;
-    const daemon = runDaemon({
+    const daemon = runTestDaemon({
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,
@@ -118,7 +107,9 @@ export async function startDaemon(parts: {
             return runtime.models;
         },
     });
-    await until("the daemon to be ready", () => (daemon.phase() === "ready" ? true : undefined));
+    await until("the daemon to be ready", () => (daemon.phase() === "ready" ? true : undefined), {
+        timeoutMs: WAIT_MS,
+    });
     return daemon;
 }
 

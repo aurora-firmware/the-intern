@@ -6,12 +6,11 @@ import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { getApiProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
-import { STOP_BOUND_MS } from "../../src/daemon/constants.ts";
-import { type DaemonComponent, type RunningDaemon, runDaemon, type ServiceContext } from "../../src/daemon/daemon.ts";
+import type { DaemonComponent, ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { openHostDatabase } from "../../src/host/harness_host.ts";
 import { createJobStore, migrateJobStore, type NewJob } from "../../src/jobs/job_store.ts";
@@ -22,12 +21,14 @@ import { networkSection } from "../../src/listeners/network_section.ts";
 import { localSocketPath } from "../../src/listeners/socket_path.ts";
 import { type CreateJobRequest, createJob, type JobView } from "../../src/service/job_operations.ts";
 import type { Caller } from "../../src/service/operations.ts";
+import { deferCleanup } from "../support/cleanup.ts";
 import { createFakeModel } from "../support/fake_model.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
+import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
 const TEST_TIMEOUT_MS = scaled(60_000);
 const LOOPBACK = "127.0.0.1";
 const quietLogger = createLogger({ stream: { write: () => true } });
@@ -44,22 +45,6 @@ type Started = {
     options: JobsComponentOptions;
     post(listener: Listener, input: unknown): Promise<Answer>;
 };
-
-const envs: HermeticEnv[] = [];
-const daemons: RunningDaemon[] = [];
-const fakes: { unregister(): void }[] = [];
-const databases: Db[] = [];
-
-afterEach(async () => {
-    for (const db of databases.splice(0)) await db.close();
-    for (const daemon of daemons.splice(0)) await Promise.race([daemon.stop(), sleep(STOP_BOUND_MS)]);
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
-function sleep(ms: number): Promise<void> {
-    return new Promise((resolve) => setTimeout(resolve, ms));
-}
 
 function postJson(target: object, input: unknown): Promise<Answer> {
     return new Promise((resolve, reject) => {
@@ -80,9 +65,7 @@ function postJson(target: object, input: unknown): Promise<Answer> {
 
 async function start(): Promise<Started> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const fake = createFakeModel(() => "ok");
-    fakes.push(fake);
     const provider = fake.getModel().provider;
     await writeFile(
         join(env.piAgentDir, "settings.json"),
@@ -99,7 +82,7 @@ async function start(): Promise<Started> {
             captured = ctx;
         },
     };
-    const daemon = runDaemon({
+    const daemon = runTestDaemon({
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,
@@ -121,12 +104,7 @@ async function start(): Promise<Started> {
             return runtime.models;
         },
     });
-    daemons.push(daemon);
-    const deadline = Date.now() + WAIT_MS;
-    while (daemon.phase() !== "ready") {
-        if (Date.now() > deadline) throw new Error("the daemon did not become ready");
-        await sleep(POLL_MS);
-    }
+    await until("the daemon to become ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_MS });
     const socketPath = localSocketPath(env.runtimeDir);
     const post = (listener: Listener, input: unknown) => {
         const address = network.address();
@@ -215,9 +193,8 @@ describe("createJob for an email", { timeout: TEST_TIMEOUT_MS }, () => {
 
 async function openMigrated(): Promise<{ db: Db; store: ReturnType<typeof createJobStore> }> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const db = await openHostDatabase(join(env.dataDir, "bob.sqlite"));
-    databases.push(db);
+    deferCleanup(() => db.close());
     await migrateJobStore(db);
     return { db, store: createJobStore(db) };
 }

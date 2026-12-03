@@ -1,11 +1,12 @@
 import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it, type TestContext } from "node:test";
+import { describe, it, type TestContext } from "node:test";
 import type { Page } from "playwright-core";
 import { launchBrowser, pageUrl } from "../support/browser.ts";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(30_000);
 const POLL_MS = 100;
@@ -22,22 +23,9 @@ type SkillListing = {
 };
 type InstructionListing = { files: { kind: string; path: string }[] };
 
-const envs: HermeticEnv[] = [];
-const daemons: DaemonProcess[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
 async function startRig(): Promise<Rig> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const daemon = startDaemon({ hermetic: env, script: "echo", turnEndRule: false, networkListener: true });
-    daemons.push(daemon);
     await daemon.ready;
     const job = (await daemon.invoke("jobs.create", { text: "job one" })) as Job;
     const detail = (await daemon.invoke("jobs.get", { job: job.id })) as { leadConversation?: string };
@@ -55,13 +43,10 @@ const enabledOf = async (rig: Rig, name: string): Promise<boolean | undefined> =
 
 /** The service learns of a check box change after the page sent it, so the answer is awaited, not read once. */
 async function waitUntilEnabled(rig: Rig, name: string): Promise<boolean | undefined> {
-    const deadline = Date.now() + WAIT_MS;
-    let enabled = await enabledOf(rig, name);
-    while (enabled !== true && Date.now() < deadline) {
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-        enabled = await enabledOf(rig, name);
-    }
-    return enabled;
+    return until(`${name} to be enabled`, async () => (await enabledOf(rig, name)) === true, {
+        timeoutMs: WAIT_MS,
+        pollMs: POLL_MS,
+    });
 }
 
 async function openPanel(t: TestContext, rig: Rig) {
@@ -253,11 +238,10 @@ describe("the Skills panel on the Job page in chrome", () => {
         await editor.locator("textarea").fill(`${HAND_EDIT}and one more line\n`);
         await editor.locator(".file-save").click();
         const saved = `${HAND_EDIT}and one more line\n`;
-        const deadline = Date.now() + WAIT_MS;
-        while ((await readFile(path, "utf8")) !== saved && Date.now() < deadline) {
-            await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-        }
-        t.assert.equal(await readFile(path, "utf8"), saved);
+        await until("the editor's file to hold the saved text", async () => (await readFile(path, "utf8")) === saved, {
+            timeoutMs: WAIT_MS,
+            pollMs: POLL_MS,
+        });
         t.assert.equal(await editor.locator(".refusal").count(), 0);
     });
 

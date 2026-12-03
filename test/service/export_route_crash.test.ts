@@ -2,35 +2,23 @@ import assert from "node:assert/strict";
 import { mkdir, readdir, writeFile } from "node:fs/promises";
 import { type IncomingMessage, request } from "node:http";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { type DaemonProcess, type StartDaemonOptions, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until, within } from "../support/wait.ts";
 
 const NOTE_BYTES = 1_000_000;
 const NOTE_COUNT = 24;
 const EXIT_BOUND_MS = 10_000;
 const TEST_TIMEOUT_MS = scaled(90_000);
-const POLL_INTERVAL_MS = 20;
 const WAIT_BOUND_MS = scaled(20_000);
 const LOOPBACK = "127.0.0.1";
 const FAKE_PROVIDER = "faux";
 const FAKE_MODEL = "faux-1";
 
-const envs: HermeticEnv[] = [];
-const daemons: DaemonProcess[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
 async function newEnv(): Promise<HermeticEnv> {
     const env = await createHermeticEnv();
-    envs.push(env);
     await writeFile(
         join(env.piAgentDir, "settings.json"),
         JSON.stringify({ defaultProvider: FAKE_PROVIDER, defaultModel: FAKE_MODEL }),
@@ -40,7 +28,6 @@ async function newEnv(): Promise<HermeticEnv> {
 
 async function start(env: HermeticEnv, options: Omit<StartDaemonOptions, "hermetic">): Promise<DaemonProcess> {
     const daemon = startDaemon({ hermetic: env, ...options });
-    daemons.push(daemon);
     await daemon.ready;
     return daemon;
 }
@@ -53,15 +40,6 @@ async function fillDatabase(daemon: DaemonProcess): Promise<void> {
 
 function entriesOf(env: HermeticEnv): Promise<string[]> {
     return readdir(join(env.stateDir, "exports")).catch(() => []);
-}
-
-async function untilTrue(isWanted: () => Promise<boolean>, description: string): Promise<void> {
-    const deadline = Date.now() + WAIT_BOUND_MS;
-    while (Date.now() < deadline) {
-        if (await isWanted()) return;
-        await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
-    }
-    assert.fail(`Timed out waiting for ${description}`);
 }
 
 /** Starts a download and returns its response once the headers are in, with its body left unread. */
@@ -82,7 +60,7 @@ async function holdDownload(env: HermeticEnv): Promise<{ daemon: DaemonProcess; 
     const daemon = await start(env, { networkListener: true });
     await fillDatabase(daemon);
     const response = await startDownload(await daemon.networkPort());
-    await untilTrue(async () => (await entriesOf(env)).length > 0, "the temporary copy");
+    await until("the temporary copy", async () => (await entriesOf(env)).length > 0, { timeoutMs: WAIT_BOUND_MS });
     return { daemon, response };
 }
 
@@ -105,11 +83,7 @@ describe("the export route when the daemon stops", () => {
 
         daemon.signal("SIGTERM");
 
-        const timeout = Symbol("timeout");
-        const outcome = await Promise.race([
-            daemon.exited,
-            new Promise((resolve) => setTimeout(() => resolve(timeout), EXIT_BOUND_MS)),
-        ]);
+        const outcome = await within(daemon.exited, EXIT_BOUND_MS, "the daemon to exit");
         assert.deepEqual(outcome, { code: 0, signal: null });
         response.resume();
         assert.equal(await ended.promise, false, "the response completed");

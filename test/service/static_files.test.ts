@@ -2,8 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir, symlink, writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
-import { type RunningDaemon, runDaemon } from "../../src/daemon/daemon.ts";
+import { describe, it } from "node:test";
 import { createLogger } from "../../src/daemon/logger.ts";
 import type { Fallback } from "../../src/listeners/http_front.ts";
 import { createLocalSocketComponent } from "../../src/listeners/local_socket.ts";
@@ -12,23 +11,16 @@ import { networkSection } from "../../src/listeners/network_section.ts";
 import { localSocketPath } from "../../src/listeners/socket_path.ts";
 import { createStaticFiles } from "../../src/listeners/static_files.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_TIMEOUT_MS = scaled(10_000);
-const POLL_INTERVAL_MS = 10;
 const LOOPBACK = "127.0.0.1";
 const LEAKED_CONTENT = "contents-of-a-file-outside-the-root";
 
 type Answer = { status: number; headers: Record<string, string | string[] | undefined>; body: string };
 type Target = { socketPath: string } | { host: string; port: number };
-
-const envs: HermeticEnv[] = [];
-const daemons: RunningDaemon[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) await daemon.stop();
-    for (const env of envs.splice(0)) await env.dispose();
-});
 
 function get(target: Target, path: string, headers: Record<string, string> = {}): Promise<Answer> {
     return new Promise((resolve, reject) => {
@@ -53,10 +45,9 @@ type Running = { network: Target; socket: Target; env: HermeticEnv };
 
 async function startDaemon(fallback?: Fallback): Promise<Running> {
     const env = await createHermeticEnv();
-    envs.push(env);
     await writeFile(join(env.configDir, "config.toml"), `[network]\naddress = "${LOOPBACK}"\nport = 8080\n`);
     const network = createNetworkListenerComponent({ freePort: true, ...(fallback && { fallback }) });
-    const daemon = runDaemon({
+    const daemon = runTestDaemon({
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,
@@ -65,12 +56,7 @@ async function startDaemon(fallback?: Fallback): Promise<Running> {
         operations: [],
         components: [createLocalSocketComponent(), network],
     });
-    daemons.push(daemon);
-    const deadline = Date.now() + WAIT_TIMEOUT_MS;
-    while (daemon.phase() !== "ready") {
-        if (Date.now() > deadline) throw new Error("timed out waiting for the daemon to be ready");
-        await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
-    }
+    await until("the daemon to be ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_TIMEOUT_MS });
     const address = network.address();
     assert.ok(address, "the network listener is running");
     return { network: address, socket: { socketPath: localSocketPath(env.runtimeDir) }, env };
@@ -118,7 +104,6 @@ describe("static files on the network listener", () => {
 
     it("serves each file with the content type of its extension", async () => {
         const env = await createHermeticEnv();
-        envs.push(env);
         const root = await filesIn(env);
         const { network } = await startDaemon(createStaticFiles(root));
         const expected: Record<string, RegExp> = {
@@ -140,7 +125,6 @@ describe("static files on the network listener", () => {
 
     it("answers 404 for a missing file and for paths that leave the folder", async () => {
         const env = await createHermeticEnv();
-        envs.push(env);
         const root = await filesIn(env);
         const { network } = await startDaemon(createStaticFiles(root));
 
@@ -169,7 +153,6 @@ describe("static files on the network listener", () => {
 
     it("serves .ts files as JavaScript with their types stripped and every line in its place", async () => {
         const env = await createHermeticEnv();
-        envs.push(env);
         const root = await filesIn(env);
         const { network } = await startDaemon(createStaticFiles(root));
 
@@ -185,7 +168,6 @@ describe("static files on the network listener", () => {
 
     it("serves the other new content types", async () => {
         const env = await createHermeticEnv();
-        envs.push(env);
         const root = await filesIn(env);
         const { network } = await startDaemon(createStaticFiles(root));
         const expected: Record<string, string> = {
@@ -204,7 +186,6 @@ describe("static files on the network listener", () => {
 
     it("serves the five table addresses and answers 404 for any other address outside the folder", async () => {
         const env = await createHermeticEnv();
-        envs.push(env);
         const root = await filesIn(env);
         const { network } = await startDaemon(createStaticFiles(root));
 
@@ -238,7 +219,6 @@ describe("static files on the network listener", () => {
 
     it("sends no-cache and an ETag, and answers 304 to a matching If-None-Match", async () => {
         const env = await createHermeticEnv();
-        envs.push(env);
         const root = await filesIn(env);
         const { network } = await startDaemon(createStaticFiles(root));
 
@@ -261,7 +241,6 @@ describe("static files on the network listener", () => {
 
     it("answers 500 internal for a .ts file that cannot be stripped", async () => {
         const env = await createHermeticEnv();
-        envs.push(env);
         const root = await filesIn(env);
         const { network } = await startDaemon(createStaticFiles(root));
 
@@ -274,7 +253,6 @@ describe("static files on the network listener", () => {
 
     it("serves the new stripped text after a .ts file changes", async () => {
         const env = await createHermeticEnv();
-        envs.push(env);
         const root = await filesIn(env);
         const { network } = await startDaemon(createStaticFiles(root));
         const before = await get(network, "/ui/page.ts");

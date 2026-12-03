@@ -17,6 +17,7 @@ import { resolvePiAgentDir } from "../../src/models/model_runtime.ts";
 import type { JobView } from "../../src/service/job_operations.ts";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import type { HermeticEnv } from "../support/hermetic_env.ts";
+import { until, within } from "../support/wait.ts";
 
 const OWNER_ONLY_MODE = 0o700;
 const STOP_BOUND_MS = 30_000;
@@ -57,8 +58,6 @@ async function createLiveEnv(): Promise<HermeticEnv> {
         dispose: () => rm(root, { recursive: true, force: true }),
     };
 }
-
-const sleep = (ms: number) => new Promise((resolveWait) => setTimeout(resolveWait, ms));
 
 async function entriesOf(daemon: DaemonProcess, conversationId: string): Promise<Entry[]> {
     const { entries } = (await daemon.invoke("conversations.entries", { conversationId, limit: ENTRIES_LIMIT })) as {
@@ -120,12 +119,15 @@ async function liveJobEnablesLintAndUsesIt(daemon: DaemonProcess): Promise<void>
     console.log(`  job ${created.number} created for gp`);
     const conversationId = created.leadConversation;
     assert.ok(conversationId, `job ${created.number} has no lead conversation`);
-    const deadline = Date.now() + WAIT_BOUND_MS;
     let job = created;
-    while (job.status !== "done" && job.status !== "blocked" && Date.now() < deadline) {
-        await sleep(POLL_INTERVAL_MS);
-        job = (await daemon.invoke("jobs.get", { job: created.number })) as JobView;
-    }
+    await until(
+        `job ${created.number} to be done or blocked`,
+        async () => {
+            job = (await daemon.invoke("jobs.get", { job: created.number })) as JobView;
+            return job.status === "done" || job.status === "blocked";
+        },
+        { timeoutMs: WAIT_BOUND_MS, pollMs: POLL_INTERVAL_MS },
+    ).catch(() => undefined);
     console.log(`  ended: job ${job.number}, status ${job.status}`);
     assert.equal(job.status, "done", `job ${job.number} ended ${job.status}, not done`);
     const calls = toolCallsOf(await entriesOf(daemon, conversationId));
@@ -142,20 +144,15 @@ async function liveJobEnablesLintAndUsesIt(daemon: DaemonProcess): Promise<void>
 
 /** Waits for the daemon to exit after SIGTERM; a daemon that does not exit in time fails the run, never hangs it. */
 async function expectCleanExit(daemon: DaemonProcess): Promise<void> {
-    let timer: NodeJS.Timeout | undefined;
-    const deadline = new Promise<"timeout">((resolveWait) => {
-        timer = setTimeout(() => resolveWait("timeout"), STOP_BOUND_MS);
+    const outcome = await within(
+        daemon.exited,
+        STOP_BOUND_MS,
+        () => `the daemon to exit within ${STOP_BOUND_MS} ms of SIGTERM: ${daemon.stderr()}`,
+    ).catch((error) => {
+        daemon.kill9();
+        throw error;
     });
-    try {
-        const outcome = await Promise.race([daemon.exited, deadline]);
-        if (outcome === "timeout") {
-            daemon.kill9();
-            assert.fail(`the daemon did not exit within ${STOP_BOUND_MS} ms of SIGTERM: ${daemon.stderr()}`);
-        }
-        assert.equal(outcome.code, 0, `the daemon did not stop cleanly: ${daemon.stderr()}`);
-    } finally {
-        clearTimeout(timer);
-    }
+    assert.equal(outcome.code, 0, `the daemon did not stop cleanly: ${daemon.stderr()}`);
 }
 
 async function runLive(model: string): Promise<void> {

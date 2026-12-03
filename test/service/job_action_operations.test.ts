@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { type FauxProviderRegistration, fauxAssistantMessage, type Message } from "@earendil-works/pi-ai";
 import { getApiProvider, registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import type { ConversationId } from "@earendil-works/pi-durable";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
-import { type DaemonComponent, type RunningDaemon, runDaemon, type ServiceContext } from "../../src/daemon/daemon.ts";
+import type { DaemonComponent, ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { internalHarness } from "../../src/host/harness_host.ts";
 import { createInvokedConversations } from "../../src/host/invocation.ts";
@@ -27,26 +27,18 @@ import { createJobsComponent, type WritePoint } from "../../src/jobs/jobs_compon
 import { DEFAULT_LEAD_ROLE } from "../../src/roles/shipped_roles.ts";
 import { RESUMED_NOTE } from "../../src/service/job_action_operations.ts";
 import type { Caller } from "../../src/service/operations.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { deferCleanup } from "../support/cleanup.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
+import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
 const ANSWER = "the nightly build on ci-2";
 const BLOCKED_REASON = "which build is failing?";
 const quietLogger = createLogger({ stream: { write: () => true } });
 const webCaller: Caller = { actor: { kind: "team_member", wayIn: "web interface" } };
 const author: JobAuthor = { kind: "team_member", wayIn: "web interface" };
-
-const envs: HermeticEnv[] = [];
-const daemons: RunningDaemon[] = [];
-const fakes: FauxProviderRegistration[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) await daemon.stop();
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const env of envs.splice(0)) await env.dispose();
-});
 
 type CreatedJob = { id: string; number: string; leadConversation: string };
 type Started = {
@@ -61,14 +53,6 @@ type Started = {
     invoke<T = unknown>(name: string, input: unknown, as?: Caller): Promise<T>;
 };
 
-async function waitFor(check: () => Promise<boolean> | boolean, what: string): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await check())) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
-}
-
 const textOf = (message: Message): string => {
     const { content } = message;
     if (typeof content === "string") return content;
@@ -77,9 +61,8 @@ const textOf = (message: Message): string => {
 
 async function start(): Promise<Started> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const fake = registerFauxProvider({ models: [{ id: "model-one", reasoning: true }] });
-    fakes.push(fake);
+    deferCleanup(() => fake.unregister());
     const modelInputs: string[][] = [];
     const answer = async (context: { messages: Message[] }) => {
         fake.appendResponses([answer]);
@@ -101,7 +84,7 @@ async function start(): Promise<Started> {
             captured = ctx;
         },
     };
-    const daemon = runDaemon({
+    const daemon = runTestDaemon({
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,
@@ -123,8 +106,7 @@ async function start(): Promise<Started> {
             return runtime.models;
         },
     });
-    daemons.push(daemon);
-    await waitFor(() => daemon.phase() === "ready", "the daemon to become ready");
+    await until("the daemon to become ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_MS });
     const ctx = captured as ServiceContext;
     return {
         ctx,
@@ -134,7 +116,7 @@ async function start(): Promise<Started> {
         depsWith: (afterWrite) => ({ ctx, options: { ...jobs.options, afterWrite } }),
         async create() {
             const job = (await daemon.catalogue.invoke("jobs.create", { text: "do it" }, webCaller)) as CreatedJob;
-            await waitFor(() => isIdle(ctx, job.leadConversation), "the lead's first run to end");
+            await until("the lead's first run to end", () => isIdle(ctx, job.leadConversation), { timeoutMs: WAIT_MS });
             return job;
         },
         invoke: (name, input, as = webCaller) => daemon.catalogue.invoke(name, input, as) as never,
@@ -211,7 +193,7 @@ async function invokeTwoRunning(started: Started, lead: string): Promise<string[
         actor: { kind: "team_member", wayIn: "web interface" },
         parked: { waitingFor: "reports", continueOn: "each" },
     })) as string[];
-    for (const id of ids) await waitFor(() => isBusy(started.ctx, id), "an invoked run");
+    for (const id of ids) await until("an invoked run", () => isBusy(started.ctx, id), { timeoutMs: WAIT_MS });
     return ids;
 }
 
@@ -226,7 +208,7 @@ describe("jobs.resume", () => {
         const stored = await started.ctx.jobStore.getJob(job.id);
         assert.equal(stored.status, "in_progress");
         assert.equal(stored.blockedReason, undefined);
-        await waitFor(() => hasReceived(started, ANSWER), "the lead to receive the text");
+        await until("the lead to receive the text", () => hasReceived(started, ANSWER), { timeoutMs: WAIT_MS });
         assert.equal((await readConversationMeta(started.ctx.host, job.leadConversation))?.parked, null);
         const steers = await steersOf(started, job.leadConversation);
         assert.deepEqual(
@@ -248,7 +230,7 @@ describe("jobs.resume", () => {
 
         await started.invoke("jobs.resume", { job: job.id });
 
-        await waitFor(() => hasReceived(started, RESUMED_NOTE), "the lead to receive the note");
+        await until("the lead to receive the note", () => hasReceived(started, RESUMED_NOTE), { timeoutMs: WAIT_MS });
         assert.equal((await started.ctx.jobStore.getJob(job.id)).status, "in_progress");
     });
 
@@ -256,19 +238,19 @@ describe("jobs.resume", () => {
         const started = await start();
         const job = await blockedJob(started);
         await started.invoke("jobs.resume", { job: job.id, text: ANSWER });
-        await waitFor(() => isIdle(started.ctx, job.leadConversation), "the lead's run to end");
+        await until("the lead's run to end", () => isIdle(started.ctx, job.leadConversation), { timeoutMs: WAIT_MS });
         await blockJob(started.deps, job.id, BLOCKED_REASON, author);
 
         await started.invoke("jobs.resume", { job: job.id, text: "again" });
 
-        await waitFor(() => hasReceived(started, "again"), "the lead to receive the second text");
+        await until("the lead to receive the second text", () => hasReceived(started, "again"), { timeoutMs: WAIT_MS });
         assert.equal((await steersOf(started, job.leadConversation)).length, 2);
     });
 
     it("refuses conflict, and delivers nothing, for a job that is not Blocked", async () => {
         const started = await start();
         const job = await startedJob(started);
-        await waitFor(() => isIdle(started.ctx, job.leadConversation), "the lead's run to end");
+        await until("the lead's run to end", () => isIdle(started.ctx, job.leadConversation), { timeoutMs: WAIT_MS });
 
         const refused = await failure(started.invoke("jobs.resume", { job: job.id, text: ANSWER }));
 
@@ -288,7 +270,7 @@ describe("jobs.resume", () => {
 
         assert.equal((await started.ctx.jobStore.getJob(job.id)).status, "in_progress");
         assert.equal((await readConversationMeta(started.ctx.host, job.leadConversation))?.parked, null);
-        await waitFor(() => hasReceived(started, ANSWER), "the lead to receive the text");
+        await until("the lead to receive the text", () => hasReceived(started, ANSWER), { timeoutMs: WAIT_MS });
     });
 
     for (const [ending, finish] of [
@@ -333,7 +315,7 @@ describe("jobs.resume", () => {
 
         assert.ok(results.some((result) => result.status === "fulfilled"));
         assert.equal((await started.ctx.jobStore.getJob(job.id)).status, "in_progress");
-        await waitFor(() => hasReceived(started, ANSWER), "the lead to receive the text");
+        await until("the lead to receive the text", () => hasReceived(started, ANSWER), { timeoutMs: WAIT_MS });
         assert.equal((await steersOf(started, job.leadConversation)).length, 1);
         assert.equal((await readConversationMeta(started.ctx.host, job.leadConversation))?.parked, null);
     });
@@ -356,7 +338,7 @@ describe("jobs.cancel and jobs.complete", () => {
             const meta = await readConversationMeta(started.ctx.host, id);
             assert.equal(meta?.parked, null);
             assert.deepEqual(meta?.awaiting, []);
-            await waitFor(() => isIdle(started.ctx, id), "the abort");
+            await until("the abort", () => isIdle(started.ctx, id), { timeoutMs: WAIT_MS });
         }
         const cancelled = (await historyOf(started, job.id)).filter((entry) => entry.field === "resolution");
         assert.deepEqual(
@@ -388,7 +370,7 @@ describe("jobs.cancel and jobs.complete", () => {
         assert.equal(done.status, "done");
         assert.deepEqual(done.resolution, { kind: "completed", justification: "checked by hand" });
         for (const id of [job.leadConversation, ...invoked]) {
-            await waitFor(() => isIdle(started.ctx, id), "the abort");
+            await until("the abort", () => isIdle(started.ctx, id), { timeoutMs: WAIT_MS });
         }
     });
 

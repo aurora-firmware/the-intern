@@ -6,18 +6,12 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
-import {
-    type FauxProviderRegistration,
-    type FauxResponseFactory,
-    fauxAssistantMessage,
-    fauxToolCall,
-    type Message,
-} from "@earendil-works/pi-ai";
+import { describe, it } from "node:test";
+import { type FauxResponseFactory, fauxAssistantMessage, fauxToolCall, type Message } from "@earendil-works/pi-ai";
 import { getApiProvider, registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
-import { type RunningDaemon, runDaemon, type ServiceContext } from "../../src/daemon/daemon.ts";
+import type { ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { createDeskComponent } from "../../src/desk/desk_component.ts";
 import { submitInput, waitForSubmission } from "../../src/host/conversation_control.ts";
@@ -29,9 +23,12 @@ import { composeMessage } from "../../src/mail/mime.ts";
 import { createToolConnections, MailToolRefusal } from "../../src/mail/tool_connection.ts";
 import { MAIL_TOOL_NAMES } from "../../src/roles/role_model.ts";
 import type { Caller } from "../../src/service/operations.ts";
+import { deferCleanup } from "../support/cleanup.ts";
 import { type FakeMailServer, startFakeMailServer } from "../support/fake_mail_server.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
+import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { pause, until } from "../support/wait.ts";
 
 const TEST_TIMEOUT_MS = scaled(60_000);
 const WAIT_MS = scaled(20_000);
@@ -47,18 +44,6 @@ const READ_TOOLS = ["mail_list_folders", "mail_search", "mail_read", "mail_save_
 const quietLogger = createLogger({ stream: { write: () => true } });
 const cliCaller: Caller = { actor: { kind: "team_member", wayIn: "command line" } };
 const BINARY = Buffer.from([0, 1, 2, 254, 255, 10, 13, 0, 128]);
-
-const envs: HermeticEnv[] = [];
-const daemons: RunningDaemon[] = [];
-const fakes: FauxProviderRegistration[] = [];
-const servers: FakeMailServer[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) await daemon.stop();
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const server of servers.splice(0)) await server.stop();
-    for (const env of envs.splice(0)) await env.dispose();
-});
 
 type Call = { name: string; arguments: Record<string, unknown> };
 type Seen = { text: string; isError: boolean };
@@ -80,20 +65,9 @@ function toolsOf(messages: Message[]): string[] {
     return [...inEffect.keys()];
 }
 
-const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-
-async function until(what: string, condition: () => Promise<boolean> | boolean): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await condition())) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-        await sleep(POLL_MS);
-    }
-}
-
 async function mailServer(address: string): Promise<FakeMailServer> {
     const server = await startFakeMailServer();
     server.addAccount({ address, login: address, password: PASSWORD });
-    servers.push(server);
     return server;
 }
 
@@ -116,11 +90,10 @@ password_command = ["${process.execPath}", "-e", "process.stdout.write('${passwo
 
 async function start() {
     const env = await createHermeticEnv();
-    envs.push(env);
     const workServer = await mailServer(WORK.address);
     const watchServer = await mailServer(WATCH.address);
     const fake = registerFauxProvider({ models: [{ id: "model-one", reasoning: true }] });
-    fakes.push(fake);
+    deferCleanup(() => fake.unregister());
     let script: Call[] = [];
     let step = 0;
     let results: Seen[] = [];
@@ -161,7 +134,7 @@ async function start() {
     const desk = await createDeskComponent({ agents, jobs, logger: quietLogger });
     const mail = await createMailComponent({ agents, jobs, logger: quietLogger });
     let captured: ServiceContext | undefined;
-    const daemon = runDaemon({
+    const daemon = runTestDaemon({
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,
@@ -196,8 +169,7 @@ async function start() {
             return runtime.models;
         },
     });
-    daemons.push(daemon);
-    await until("the daemon to be ready", () => daemon.phase() === "ready");
+    await until("the daemon to be ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_MS });
     const ctx = captured as ServiceContext;
     const invoke = (name: string, input: unknown) => daemon.catalogue.invoke(name, input, cliCaller);
     const statusOf = async (name: string) =>
@@ -205,8 +177,8 @@ async function start() {
             (account) => account.name === name,
         )?.status;
     for (const name of [WORK.name, WATCH.name])
-        await until(`${name} to be ready`, async () => (await statusOf(name)) === "ready");
-    await until("broken to fail", async () => (await statusOf("broken")) === "failing");
+        await until(`${name} to be ready`, async () => (await statusOf(name)) === "ready", { timeoutMs: WAIT_MS });
+    await until("broken to fail", async () => (await statusOf("broken")) === "failing", { timeoutMs: WAIT_MS });
     const job = (await invoke("jobs.create", { text: "probe" })) as { id: string };
     let turn = 0;
     const seatedKeys = new Set<string>();
@@ -475,15 +447,22 @@ describe("the mail tools that read", { timeout: TEST_TIMEOUT_MS }, () => {
             await until(
                 "the tools and intake connections to be open",
                 () => started.workServer.openConnections() === 2,
+                { timeoutMs: WAIT_MS },
             );
 
             started.mail.control.stopAccount(WORK.name);
-            await until("the stopped account's connection to close", () => started.workServer.openConnections() === 0);
+            await until("the stopped account's connection to close", () => started.workServer.openConnections() === 0, {
+                timeoutMs: WAIT_MS,
+            });
             await started.run(conversationId, [{ name: "mail_list_folders", arguments: { account: WATCH.name } }]);
-            await until("the watch connection to be open", () => started.watchServer.openConnections() === 1);
+            await until("the watch connection to be open", () => started.watchServer.openConnections() === 1, {
+                timeoutMs: WAIT_MS,
+            });
             await started.daemon.stop();
 
-            await until("the daemon's connections to close", () => started.watchServer.openConnections() === 0);
+            await until("the daemon's connections to close", () => started.watchServer.openConnections() === 0, {
+                timeoutMs: WAIT_MS,
+            });
         });
 
         it("refuses a folder that doesn't exist and doesn't create it (AC-4)", async () => {
@@ -554,7 +533,7 @@ describe("the mail tools' connections", () => {
             tools.use("work", async () => {
                 state.running += 1;
                 state.mostRunning = Math.max(state.mostRunning, state.running);
-                await sleep(POLL_MS);
+                await pause(POLL_MS, "the tool holds its connection for a moment so that overlapping calls show");
                 state.running -= 1;
             });
         return { state, tools, call };
@@ -575,7 +554,7 @@ describe("the mail tools' connections", () => {
         const { state, call, tools } = connections(1);
 
         await call();
-        await until("the idle connection to close", () => state.loggedOut === 1);
+        await until("the idle connection to close", () => state.loggedOut === 1, { timeoutMs: WAIT_MS });
         await call();
 
         assert.equal(state.opened, 2);
@@ -644,7 +623,9 @@ describe("the mail tools' connections", () => {
 
         // The client answers its quiet-socket timeout with a NOOP, so the server's answer to one shows that the
         // timeout has run on the quiet connection.
-        await until("the quiet-socket timeout to run", () => server.commandsAnswered("NOOP") > noopsBefore);
+        await until("the quiet-socket timeout to run", () => server.commandsAnswered("NOOP") > noopsBefore, {
+            timeoutMs: WAIT_MS,
+        });
         const folders = await tools.use("work", (imap) => imap.listFolders());
 
         assert.equal(folders.length, 4);

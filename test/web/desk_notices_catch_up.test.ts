@@ -7,8 +7,7 @@
  */
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
-import { setTimeout as sleep } from "node:timers/promises";
+import { describe, it } from "node:test";
 import {
     type FauxProviderRegistration,
     type FauxResponseFactory,
@@ -19,17 +18,20 @@ import { getApiProvider, registerFauxProvider } from "@earendil-works/pi-ai/comp
 import { createProvider } from "@earendil-works/pi-ai/models";
 import type { Page } from "playwright-core";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
-import { type RunningDaemon, runDaemon } from "../../src/daemon/daemon.ts";
+import type { RunningDaemon } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { createDeskComponent } from "../../src/desk/desk_component.ts";
 import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
 import { createNetworkListenerComponent } from "../../src/listeners/network_listener.ts";
 import { networkSection } from "../../src/listeners/network_section.ts";
 import { launchBrowser, pageUrl } from "../support/browser.ts";
+import { deferCleanup } from "../support/cleanup.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { trackOperations } from "../support/hold_read.ts";
+import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { waitForJobStatus } from "../support/job_status.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 import { startWebProxy, type WebProxy } from "../support/web_proxy.ts";
 
 const WAIT_MS = scaled(30_000);
@@ -43,12 +45,6 @@ const ANSWER_TEXT = "The certificate is renewed.";
 
 type Job = { id: string; number: string; status: string };
 type World = { daemon: RunningDaemon; port: number; desk: string };
-
-const cleanups: (() => Promise<unknown>)[] = [];
-
-afterEach(async () => {
-    for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
-});
 
 const textOf = (content: unknown): string =>
     typeof content === "string"
@@ -83,23 +79,19 @@ function modelScript(fake: FauxProviderRegistration): FauxResponseFactory {
 const asTeamMember = { actor: { kind: "team_member", wayIn: "command line" } } as const;
 
 /** The front desk's conversation, asked until the daemon is ready to answer. */
-async function deskConversation(daemon: RunningDaemon, deadline: number): Promise<string> {
-    for (;;) {
-        try {
-            const desk = (await daemon.catalogue.invoke("desk.get", {}, asTeamMember)) as { conversationId: string };
-            return desk.conversationId;
-        } catch (error) {
-            if ((error as { code?: string }).code !== "unavailable" || Date.now() > deadline) throw error;
-            await sleep(POLL_MS);
-        }
-    }
+async function deskConversation(daemon: RunningDaemon): Promise<string> {
+    const desk = await until(
+        "the daemon to answer desk.get",
+        async () => (await daemon.catalogue.invoke("desk.get", {}, asTeamMember)) as { conversationId: string },
+        { timeoutMs: WAIT_MS, pollMs: POLL_MS },
+    );
+    return desk.conversationId;
 }
 
 async function startWorld(): Promise<World> {
     const env = await createHermeticEnv();
-    cleanups.push(() => env.dispose());
     const fake = registerFauxProvider({ models: [{ id: "model-one", reasoning: true }] });
-    cleanups.push(async () => fake.unregister());
+    deferCleanup(() => fake.unregister());
     fake.setResponses([modelScript(fake)]);
     const provider = fake.getModel().provider;
     await writeFile(
@@ -115,7 +107,7 @@ async function startWorld(): Promise<World> {
     const jobs = await createJobsComponent({ agents, logger, turnEndRule: false });
     const desk = await createDeskComponent({ agents, jobs, logger });
     const network = createNetworkListenerComponent({ freePort: true });
-    const daemon = runDaemon({
+    const daemon = runTestDaemon({
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,
@@ -137,15 +129,11 @@ async function startWorld(): Promise<World> {
             return runtime.models;
         },
     });
-    cleanups.push(() => daemon.stop());
-    const deadline = Date.now() + WAIT_MS;
-    let port = network.address()?.port;
-    while (port === undefined) {
-        if (Date.now() > deadline) throw new Error("timed out waiting for the network listener");
-        await sleep(POLL_MS);
-        port = network.address()?.port;
-    }
-    return { daemon, port, desk: await deskConversation(daemon, deadline) };
+    const port = await until("the network listener", () => network.address()?.port, {
+        timeoutMs: WAIT_MS,
+        pollMs: POLL_MS,
+    });
+    return { daemon, port, desk: await deskConversation(daemon) };
 }
 
 const invoke = (world: World, name: string, input: unknown) => world.daemon.catalogue.invoke(name, input, asTeamMember);
@@ -179,19 +167,13 @@ const noticeOf = (page: Page, text: string) => page.getByRole("listitem").filter
 const callsTo = (proxy: WebProxy, operation: string) =>
     proxy.requests().filter((request) => request.url.endsWith(`/operations/${operation}`)).length;
 
-async function until(wanted: string, isTrue: () => boolean): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!isTrue()) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${wanted}`);
-        await sleep(POLL_MS);
-    }
-}
-
 /** Ends the feed with `lagging` and waits until the page has read the jobs again, which is how it catches up. */
 async function endFeedAndWaitForReads(proxy: WebProxy, calls: { settled(): Promise<void> }) {
     const before = callsTo(proxy, "jobs.list");
     proxy.forceFeedEnd("lagging");
-    await until("the page's read of the jobs after the new snapshot", () => callsTo(proxy, "jobs.list") > before);
+    await until("the page's read of the jobs after the new snapshot", () => callsTo(proxy, "jobs.list") > before, {
+        timeoutMs: WAIT_MS,
+    });
     await calls.settled();
 }
 
@@ -201,7 +183,6 @@ describe("the front desk's missed notices on the Front desk page in chrome", () 
     }, async (t) => {
         const world = await startWorld();
         const proxy = await startWebProxy();
-        cleanups.push(() => proxy.stop());
         const browser = await launchBrowser(t, "chrome", { proxyPort: proxy.port });
         if (browser === undefined) return;
         const page = await browser.newPage();
@@ -226,7 +207,6 @@ describe("the front desk's missed notices on the Front desk page in chrome", () 
     }, async (t) => {
         const world = await startWorld();
         const proxy = await startWebProxy();
-        cleanups.push(() => proxy.stop());
         const browser = await launchBrowser(t, "chrome", { proxyPort: proxy.port });
         if (browser === undefined) return;
         const page = await browser.newPage();
@@ -253,7 +233,6 @@ describe("the front desk's missed notices on the Front desk page in chrome", () 
         const earlier = await createByFrontDesk(world, ANSWERED);
         await waitForJobStatus(() => statusOf(world, earlier), "done");
         const proxy = await startWebProxy();
-        cleanups.push(() => proxy.stop());
         const browser = await launchBrowser(t, "chrome", { proxyPort: proxy.port });
         if (browser === undefined) return;
         const page = await browser.newPage();

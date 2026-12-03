@@ -2,18 +2,13 @@ import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import {
-    type FauxProviderRegistration,
-    type FauxResponseFactory,
-    fauxAssistantMessage,
-    fauxToolCall,
-} from "@earendil-works/pi-ai";
+import { type FauxResponseFactory, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { getApiProvider, registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { LiveDoc } from "@earendil-works/pi-durable";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
 import { conversationEntryLine } from "../../src/cli/feed_text.ts";
-import { type DaemonComponent, type RunningDaemon, runDaemon, type ServiceContext } from "../../src/daemon/daemon.ts";
+import type { DaemonComponent, ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { waitForSubmission } from "../../src/host/conversation_control.ts";
 import { toConversationId } from "../../src/host/conversation_id.ts";
@@ -22,46 +17,27 @@ import type { JobActionDeps } from "../../src/jobs/job_actions.ts";
 import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
 import { DEFAULT_LEAD_ROLE } from "../../src/roles/shipped_roles.ts";
 import type { Caller } from "../../src/service/operations.ts";
+import { deferCleanup } from "./cleanup.ts";
 import { createHermeticEnv, type HermeticEnv } from "./hermetic_env.ts";
+import { runTestDaemon } from "./in_process_daemon.ts";
 import { scaled } from "./time_scale.ts";
+import { until } from "./wait.ts";
 
 /** A lead step that holds the lead's model request, so its run stays busy, until the request is aborted. */
 export const HOLD_STEP = "hold";
 /** An invoked agent's job prompt that holds its model request, so its run stays busy, until the request is aborted. */
 export const HELD_AGENT_PROMPT = "hold this agent's request";
 export const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
 // The model's window is 128000 tokens and a background compaction starts 32768 tokens below the blocking threshold.
 // This reserve puts that start 100 tokens into the context and the blocking threshold far above it, so the
 // compaction starts at the lead's second turn and does not block it.
 const BLOCKING_MARGIN_RESERVE = 128000 - 32768 - 100;
 const webCaller: Caller = { actor: { kind: "team_member", wayIn: "web interface" } };
 
-const envs: HermeticEnv[] = [];
-const daemons: RunningDaemon[] = [];
-const fakes: FauxProviderRegistration[] = [];
-const gates: (() => void)[] = [];
-
-/** Stops what `start` created; call it from the test file's `afterEach`. */
-export async function disposeRigs(): Promise<void> {
-    for (const release of gates.splice(0)) release();
-    for (const daemon of daemons.splice(0)) await daemon.stop();
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const env of envs.splice(0)) await env.dispose();
-}
-
 const textOf = (content: unknown): string =>
     typeof content === "string"
         ? content
         : (content as { type: string; text?: string }[]).map((block) => block.text ?? "").join("");
-
-export async function waitFor(check: () => Promise<boolean> | boolean, what: string): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await check())) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
-}
 
 export type Rig = Awaited<ReturnType<typeof start>>;
 
@@ -76,7 +52,7 @@ function holdRequest(signal: AbortSignal | undefined, onAbort: () => void): Prom
         };
         if (signal?.aborted) markAborted();
         signal?.addEventListener("abort", markAborted);
-        gates.push(resolve);
+        deferCleanup(resolve);
     });
 }
 
@@ -88,7 +64,6 @@ function holdRequest(signal: AbortSignal | undefined, onAbort: () => void): Prom
  */
 export async function start(leadSteps: LeadStep[], restartedEnv?: HermeticEnv) {
     const env = restartedEnv ?? (await createHermeticEnv());
-    if (restartedEnv === undefined) envs.push(env);
     const logs: string[] = [];
     const logger = createLogger({
         stream: {
@@ -99,7 +74,7 @@ export async function start(leadSteps: LeadStep[], restartedEnv?: HermeticEnv) {
         },
     });
     const fake = registerFauxProvider({ models: [{ id: "model-one", reasoning: true }] });
-    fakes.push(fake);
+    deferCleanup(() => fake.unregister());
     const summary = { requests: 0, isAborted: false };
     const turns = { count: 0 };
     const hold = { isAborted: false };
@@ -108,7 +83,6 @@ export async function start(leadSteps: LeadStep[], restartedEnv?: HermeticEnv) {
     const summaryGate = new Promise<void>((resolve) => {
         releaseSummary = resolve;
     });
-    gates.push(releaseSummary);
     const respond: FauxResponseFactory = async (context, streamOptions) => {
         fake.appendResponses([respond]);
         const isSummarization = context.messages.some(
@@ -172,7 +146,7 @@ export async function start(leadSteps: LeadStep[], restartedEnv?: HermeticEnv) {
             captured = ctx;
         },
     };
-    const daemon = runDaemon({
+    const daemon = runTestDaemon({
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,
@@ -194,8 +168,9 @@ export async function start(leadSteps: LeadStep[], restartedEnv?: HermeticEnv) {
             return runtime.models;
         },
     });
-    daemons.push(daemon);
-    await waitFor(() => daemon.phase() === "ready", "the daemon to become ready");
+    // Released before the daemon stops, so no held request outlives the test.
+    deferCleanup(() => releaseSummary());
+    await until("the daemon to become ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_MS });
     const ctx = captured as ServiceContext;
     return {
         ctx,

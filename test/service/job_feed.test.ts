@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
-import { type FauxProviderRegistration, fauxAssistantMessage } from "@earendil-works/pi-ai";
+import { describe, it } from "node:test";
+import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { getApiProvider, registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
-import { type DaemonComponent, type RunningDaemon, runDaemon, type ServiceContext } from "../../src/daemon/daemon.ts";
+import type { DaemonComponent, ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import type { InstanceDelta, InstanceSnapshot } from "../../src/feed/instance_feed.ts";
 import type { Subscription } from "../../src/feed/observation_feed.ts";
@@ -14,25 +14,17 @@ import { blockJob, completeJob, type JobActionDeps, resumeJob } from "../../src/
 import type { JobAuthor } from "../../src/jobs/job_model.ts";
 import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
 import type { Caller } from "../../src/service/operations.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { deferCleanup } from "../support/cleanup.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
+import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until, within } from "../support/wait.ts";
 
 const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
 const BLOCKED_REASON = "which build is failing?";
 const quietLogger = createLogger({ stream: { write: () => true } });
 const webCaller: Caller = { actor: { kind: "team_member", wayIn: "web interface" } };
 const author: JobAuthor = { kind: "team_member", wayIn: "web interface" };
-
-const envs: HermeticEnv[] = [];
-const daemons: RunningDaemon[] = [];
-const fakes: FauxProviderRegistration[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) await daemon.stop();
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const env of envs.splice(0)) await env.dispose();
-});
 
 type Sub = Subscription<InstanceSnapshot, InstanceDelta>;
 type CreatedJob = { id: string; number: string; leadConversation: string };
@@ -43,19 +35,10 @@ type Started = {
     create(): Promise<CreatedJob>;
 };
 
-async function waitFor(check: () => Promise<boolean> | boolean, what: string): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await check())) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
-}
-
 async function start(): Promise<Started> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const fake = registerFauxProvider({ models: [{ id: "model-one", reasoning: true }] });
-    fakes.push(fake);
+    deferCleanup(() => fake.unregister());
     const answer = async () => {
         fake.appendResponses([answer]);
         return fauxAssistantMessage("done");
@@ -75,7 +58,7 @@ async function start(): Promise<Started> {
             captured = ctx;
         },
     };
-    const daemon = runDaemon({
+    const daemon = runTestDaemon({
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,
@@ -97,8 +80,7 @@ async function start(): Promise<Started> {
             return runtime.models;
         },
     });
-    daemons.push(daemon);
-    await waitFor(() => daemon.phase() === "ready", "the daemon to become ready");
+    await until("the daemon to become ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_MS });
     const ctx = captured as ServiceContext;
     const invoke = (name: string, input: unknown) => daemon.catalogue.invoke(name, input, webCaller);
     return {
@@ -107,24 +89,21 @@ async function start(): Promise<Started> {
         invoke,
         async create() {
             const job = (await invoke("jobs.create", { text: "do it" })) as CreatedJob;
-            await waitFor(async () => (await ctx.host.conversationInfo(job.leadConversation))?.busy === false, "idle");
+            await until("idle", async () => (await ctx.host.conversationInfo(job.leadConversation))?.busy === false, {
+                timeoutMs: WAIT_MS,
+            });
             return job;
         },
     };
 }
 
 async function next(subscription: Sub): Promise<InstanceDelta> {
-    const result = await Promise.race([
-        subscription.next(),
-        new Promise<never>((_, reject) =>
-            setTimeout(() => reject(new Error("timed out waiting for a delta")), WAIT_MS),
-        ),
-    ]);
+    const result = await within(subscription.next(), WAIT_MS, "a delta");
     assert.ok("delta" in result, "the subscription stays open");
     return result.delta;
 }
 
-async function until(subscription: Sub, isDone: (delta: InstanceDelta) => boolean): Promise<InstanceDelta[]> {
+async function deltasUntil(subscription: Sub, isDone: (delta: InstanceDelta) => boolean): Promise<InstanceDelta[]> {
     const deltas: InstanceDelta[] = [];
     do deltas.push(await next(subscription));
     while (!isDone(deltas[deltas.length - 1] as InstanceDelta));
@@ -155,7 +134,10 @@ describe("the instance feed's jobs", () => {
         const subscription = started.ctx.instanceFeed.subscribe();
         const job = (await started.invoke("jobs.create", { text: "do it" })) as CreatedJob;
 
-        const first = await until(subscription, (d) => d.type === "job_status_changed" && d.new === "in_progress");
+        const first = await deltasUntil(
+            subscription,
+            (d) => d.type === "job_status_changed" && d.new === "in_progress",
+        );
         await started.invoke("jobs.update", { job: job.id, title: "Renamed", definitionOfDone: "it ends" });
         await blockJob(started.deps, job.id, BLOCKED_REASON, author);
         await resumeJob(started.deps, job.id, author);
@@ -165,7 +147,7 @@ describe("the instance feed's jobs", () => {
             { justification: "finished", answer: { text: "It is finished." } },
             author,
         );
-        const rest = await until(subscription, (d) => d.type === "job_done");
+        const rest = await deltasUntil(subscription, (d) => d.type === "job_done");
 
         const all = [...first, ...rest];
         assert.deepEqual(

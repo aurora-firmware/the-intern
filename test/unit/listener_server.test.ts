@@ -4,7 +4,7 @@ import { createServer, type IncomingMessage, request, type ServerResponse } from
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { STOP_BOUND_MS } from "../../src/daemon/constants.ts";
 import type { FrontRequestContext, HttpFront } from "../../src/listeners/http_front.ts";
 import {
@@ -15,6 +15,7 @@ import {
     type ListenTarget,
     startListenerServer,
 } from "../../src/listeners/listener_server.ts";
+import { deferCleanup } from "../support/cleanup.ts";
 import { scaled } from "../support/time_scale.ts";
 
 const SUBMISSIONS_WAIT_MAX_MS = 5 * 60 * 1000;
@@ -27,18 +28,6 @@ const LOOPBACK = "127.0.0.1";
 
 type Handler = (req: IncomingMessage, res: ServerResponse, ctx: FrontRequestContext) => Promise<void>;
 type Reply = { status: number; body: string };
-
-const servers: ListenerServer[] = [];
-const dirs: string[] = [];
-
-afterEach(async () => {
-    for (const server of servers.splice(0)) {
-        // A stop test that failed may have left a connection the grace never closed; close it so the file ends.
-        server.server.closeAllConnections();
-        await server.stop();
-    }
-    for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true });
-});
 
 function stubFront(handle: Handler): HttpFront {
     return { handle };
@@ -61,7 +50,7 @@ const neverAnswer: Handler = () => new Promise(() => {});
 
 async function socketTarget(): Promise<{ path: string }> {
     const dir = await mkdtemp(join(tmpdir(), "bob-listener-"));
-    dirs.push(dir);
+    deferCleanup(() => rm(dir, { recursive: true, force: true }));
     return { path: join(dir, "listener.sock") };
 }
 
@@ -71,7 +60,11 @@ async function start(
     options: ListenerServerOptions = {},
 ): Promise<ListenerServer> {
     const server = await startListenerServer(stubFront(handle), target, options);
-    servers.push(server);
+    deferCleanup(async () => {
+        // A stop test that failed may have left a connection the grace never closed; close it so the file ends.
+        server.server.closeAllConnections();
+        await server.stop();
+    });
     return server;
 }
 

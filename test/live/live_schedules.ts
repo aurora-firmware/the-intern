@@ -19,6 +19,7 @@ import type { JobView } from "../../src/service/job_operations.ts";
 import { roleWorkspacePath } from "../../src/workspaces/workspace_folder.ts";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import type { HermeticEnv } from "../support/hermetic_env.ts";
+import { until, within } from "../support/wait.ts";
 
 const OWNER_ONLY_MODE = 0o700;
 const POLL_INTERVAL_MS = 500;
@@ -62,16 +63,16 @@ async function createLiveEnv(): Promise<HermeticEnv> {
     };
 }
 
-const sleep = (ms: number) => new Promise((resolveWait) => setTimeout(resolveWait, ms));
-
 async function untilValue<T>(description: string, bound: number, read: () => Promise<T | undefined>): Promise<T> {
-    const deadline = Date.now() + bound;
-    while (Date.now() < deadline) {
-        const value = await read();
-        if (value !== undefined) return value;
-        await sleep(POLL_INTERVAL_MS);
-    }
-    return assert.fail(`Timed out waiting for ${description}`);
+    return until(
+        `${description}`,
+        async () => {
+            const value = await read();
+            if (value !== undefined) return value;
+            return undefined;
+        },
+        { timeoutMs: bound, pollMs: POLL_INTERVAL_MS },
+    );
 }
 
 /** The newest job a fire of the entry started, found by kind: the history's order across offsets is B-034. */
@@ -138,20 +139,15 @@ async function liveScheduledRunWritesFileForGp(daemon: DaemonProcess, model: str
 
 /** Waits for the daemon to exit after SIGTERM; a daemon that does not exit in time fails the run, never hangs it. */
 async function expectCleanExit(daemon: DaemonProcess): Promise<void> {
-    let timer: NodeJS.Timeout | undefined;
-    const deadline = new Promise<"timeout">((resolveWait) => {
-        timer = setTimeout(() => resolveWait("timeout"), STOP_BOUND_MS);
+    const outcome = await within(
+        daemon.exited,
+        STOP_BOUND_MS,
+        () => `the daemon to exit within ${STOP_BOUND_MS} ms of SIGTERM: ${daemon.stderr()}`,
+    ).catch((error) => {
+        daemon.kill9();
+        throw error;
     });
-    try {
-        const outcome = await Promise.race([daemon.exited, deadline]);
-        if (outcome === "timeout") {
-            daemon.kill9();
-            assert.fail(`the daemon did not exit within ${STOP_BOUND_MS} ms of SIGTERM: ${daemon.stderr()}`);
-        }
-        assert.equal(outcome.code, 0, `the daemon did not stop cleanly: ${daemon.stderr()}`);
-    } finally {
-        clearTimeout(timer);
-    }
+    assert.equal(outcome.code, 0, `the daemon did not stop cleanly: ${daemon.stderr()}`);
 }
 
 async function runLive(model: string): Promise<void> {

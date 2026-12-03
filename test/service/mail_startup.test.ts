@@ -6,38 +6,28 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
-import { type RunningDaemon, runDaemon, type ServiceContext } from "../../src/daemon/daemon.ts";
+import type { RunningDaemon, ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
 import { createMailComponent, type MailComponent } from "../../src/mail/mail_component.ts";
 import { mailAccountSection } from "../../src/mail/mail_section.ts";
 import { type FakeMailServer, startFakeMailServer } from "../support/fake_mail_server.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_TIMEOUT_MS = scaled(10_000);
-const POLL_INTERVAL_MS = 10;
 const OWNER_ONLY_DIR_MODE = 0o700;
 const ADDRESS = "bob@example.test";
 const PASSWORD = "s3cret";
 const SLOW_GREETING_MS = scaled(60_000);
 
-const envs: HermeticEnv[] = [];
-const daemons: RunningDaemon[] = [];
-const servers: FakeMailServer[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) await daemon.stop();
-    for (const server of servers.splice(0)) await server.stop();
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
 async function mailServer(): Promise<FakeMailServer> {
     const server = await startFakeMailServer();
     server.addAccount({ address: ADDRESS, login: ADDRESS, password: PASSWORD });
-    servers.push(server);
     return server;
 }
 
@@ -68,7 +58,6 @@ type Rig = {
 
 async function startRig(configToml: (env: HermeticEnv) => string, before?: (env: HermeticEnv) => Promise<void>) {
     const env = await createHermeticEnv();
-    envs.push(env);
     await writeFile(join(env.configDir, "config.toml"), configToml(env));
     await before?.(env);
     let logs = "";
@@ -84,7 +73,7 @@ async function startRig(configToml: (env: HermeticEnv) => string, before?: (env:
     const jobs = await createJobsComponent({ agents, logger, turnEndRule: false });
     const mail = await createMailComponent({ agents, jobs, logger });
     let captured: ServiceContext | undefined;
-    const daemon = runDaemon({
+    const daemon = runTestDaemon({
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,
@@ -105,13 +94,14 @@ async function startRig(configToml: (env: HermeticEnv) => string, before?: (env:
         operations: [...agents.operations, ...jobs.operations, ...mail.operations],
         accountStatus: mail.accountStatus,
     });
-    daemons.push(daemon);
-    const until: Rig["until"] = async (description, condition) => {
-        const deadline = Date.now() + WAIT_TIMEOUT_MS;
-        while (!(await condition())) {
-            if (Date.now() > deadline) throw new Error(`timed out waiting for ${description}; logs: ${logs}`);
-            await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
-        }
+    const untilWithLogs: Rig["until"] = async (description, condition) => {
+        await until(
+            () => `${description}; logs: ${logs}`,
+            async () => await condition(),
+            {
+                timeoutMs: WAIT_TIMEOUT_MS,
+            },
+        );
     };
     const rig: Rig = {
         env,
@@ -130,7 +120,7 @@ async function startRig(configToml: (env: HermeticEnv) => string, before?: (env:
                     actor: { kind: "team_member", wayIn: "command line" },
                 },
             )) as Awaited<ReturnType<Rig["status"]>>,
-        until,
+        until: untilWithLogs,
     };
     return rig;
 }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Models } from "@earendil-works/pi-ai";
 import { getApiProvider } from "@earendil-works/pi-ai/compat";
@@ -21,27 +21,18 @@ import {
     watchConversation,
     watchInstance,
 } from "../../src/host/host_observation.ts";
+import { deferCleanup } from "../support/cleanup.ts";
 import { createFakeModel } from "../support/fake_model.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
+import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const BUSY_DELAY_MS = 400;
-const POLL_LIMIT = 200;
-const POLL_PAUSE_MS = 25;
 const MARKER_KIND = "test.marker";
 const markerEntry = defineEntry<Record<string, never>>(MARKER_KIND);
 
 type FakeModel = ReturnType<typeof createFakeModel>;
 type Fixture = { host: HarnessHost; agentModel: string };
-
-const fakes: FakeModel[] = [];
-const envs: HermeticEnv[] = [];
-const hosts: HarnessHost[] = [];
-
-afterEach(async () => {
-    for (const host of hosts.splice(0)) await host.close();
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const env of envs.splice(0)) await env.dispose();
-});
 
 // createFakeModel registers the fake in pi-ai's global registry; the harness needs it inside a Models collection.
 function modelsFor(fake: FakeModel): Models {
@@ -61,9 +52,7 @@ function modelsFor(fake: FakeModel): Models {
 
 async function openFixture(delayMs = 0, harnessSettings: Record<string, unknown> = {}): Promise<Fixture> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const fake = createFakeModel(() => "ok", { delayMs: () => delayMs });
-    fakes.push(fake);
     const host = await openHarnessHost({
         databaseFile: join(env.root, "state.sqlite"),
         models: modelsFor(fake),
@@ -72,16 +61,8 @@ async function openFixture(delayMs = 0, harnessSettings: Record<string, unknown>
         defaultCwd: process.cwd(),
         logger: createLogger({ stream: { write: () => true } }),
     });
-    hosts.push(host);
+    deferCleanup(() => host.close());
     return { host, agentModel: `${fake.getModel().provider}/${fake.getModel().id}` };
-}
-
-async function until(condition: () => boolean | Promise<boolean>, what: string): Promise<void> {
-    for (let attempt = 0; attempt < POLL_LIMIT; attempt++) {
-        if (await condition()) return;
-        await new Promise((resolve) => setTimeout(resolve, POLL_PAUSE_MS));
-    }
-    assert.fail(`timed out waiting for ${what}`);
 }
 
 /**
@@ -94,8 +75,9 @@ async function deliveredUpToMarker(host: HarnessHost, conversationId: string, fr
         BACKGROUND_CONTEXT,
     );
     await until(
-        () => frames.some((frame) => frame.entries.some((entry) => entry.kind === MARKER_KIND)),
         "the marker's frame",
+        () => frames.some((frame) => frame.entries.some((entry) => entry.kind === MARKER_KIND)),
+        { timeoutMs: scaled(5_000) },
     );
 }
 
@@ -168,7 +150,9 @@ describe("watchConversation", () => {
         assert.equal(watch.snapshot.busy, false);
 
         await sendAndSettle(host, conversationId, "second");
-        await until(() => JSON.stringify(frames.map((frame) => frame.entries)).includes("second"), "new frames");
+        await until("new frames", () => JSON.stringify(frames.map((frame) => frame.entries)).includes("second"), {
+            timeoutMs: scaled(5_000),
+        });
         await watch.stop();
 
         assert.ok(
@@ -232,13 +216,16 @@ describe("watchConversation", () => {
         const { host, agentModel } = await openFixture(BUSY_DELAY_MS);
         const conversationId = await host.createConversation({ agent: { model: agentModel } });
         await submitInput(host, conversationId, { content: "slow", requestId: "slow-1", busyMode: "followUp" });
-        await until(async () => (await host.conversationInfo(conversationId))?.busy === true, "the run to start");
+        await until("the run to start", async () => (await host.conversationInfo(conversationId))?.busy === true, {
+            timeoutMs: scaled(5_000),
+        });
         const frames: ConversationFrame[] = [];
 
         const watch = await watchConversation(host, conversationId, (frame) => frames.push(frame));
         await until(
-            async () => (await host.conversationInfo(conversationId))?.busy === false && frames.length > 0,
             "the run to finish",
+            async () => (await host.conversationInfo(conversationId))?.busy === false && frames.length > 0,
+            { timeoutMs: scaled(5_000) },
         );
         await deliveredUpToMarker(host, conversationId, frames);
         await watch.stop();
@@ -284,7 +271,9 @@ describe("watchInstance", () => {
 
         const conversationId = await host.createConversation({ agent: { model: agentModel } });
         await sendAndSettle(host, conversationId, "work");
-        await until(() => events.some((event) => event.type === "run_finished"), "run_finished");
+        await until("run_finished", () => events.some((event) => event.type === "run_finished"), {
+            timeoutMs: scaled(5_000),
+        });
         watch.stop();
 
         assert.deepEqual(events, [
@@ -299,7 +288,9 @@ describe("watchInstance", () => {
         const idleId = await host.createConversation({ agent: { model: agentModel } });
         const busyId = await host.createConversation({ agent: { model: agentModel } });
         await submitInput(host, busyId, { content: "slow", requestId: "slow-1", busyMode: "followUp" });
-        await until(async () => (await host.conversationInfo(busyId))?.busy === true, "the run to start");
+        await until("the run to start", async () => (await host.conversationInfo(busyId))?.busy === true, {
+            timeoutMs: scaled(5_000),
+        });
 
         const watch = await watchInstance(host, () => {});
         watch.stop();
@@ -324,7 +315,9 @@ describe("watchInstance", () => {
 
         watch.stop();
         await host.createConversation({ agent: { model: agentModel } });
-        await until(() => witnessEvents.length > 0, "the second watch to hear the conversation created");
+        await until("the second watch to hear the conversation created", () => witnessEvents.length > 0, {
+            timeoutMs: scaled(5_000),
+        });
         witness.stop();
 
         assert.equal(events.length, 0);

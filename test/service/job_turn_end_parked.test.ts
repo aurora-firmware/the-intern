@@ -1,22 +1,14 @@
 import assert from "node:assert/strict";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { hasSubmissionWithRequestId } from "../../src/host/conversation_control.ts";
 import { readConversationMeta } from "../../src/host/seating.ts";
 import { reminderRequestId } from "../../src/jobs/job_model.ts";
 import type { InvocationTree } from "../../src/service/conversation_read_operations.ts";
-import {
-    DAEMON,
-    deferred,
-    disposeAll,
-    invokeAndWait,
-    setDefinitionOfDone,
-    start,
-    waitFor,
-} from "../support/turn_end_fixture.ts";
+import { scaled } from "../support/time_scale.ts";
+import { DAEMON, deferred, invokeAndWait, setDefinitionOfDone, start } from "../support/turn_end_fixture.ts";
+import { until } from "../support/wait.ts";
 
 const STOPPED_REASON = "stopped by a team member";
-
-afterEach(disposeAll);
 
 type Started = Awaited<ReturnType<typeof start>>;
 
@@ -40,8 +32,8 @@ async function startWithRunningInvoked(mode: "parked" | "steerable") {
         ],
     });
     const job = await started.createJob("invoking lead");
-    await waitFor(() => isRunning, "the invoked agent to run");
-    await waitFor(() => started.turnEndsOf(job.id) === 1, "the lead's first turn to end");
+    await until("the invoked agent to run", () => isRunning, { timeoutMs: scaled(20_000) });
+    await until("the lead's first turn to end", () => started.turnEndsOf(job.id) === 1, { timeoutMs: scaled(20_000) });
     return { started, job };
 }
 
@@ -56,7 +48,9 @@ async function runningJobConversations(started: Started, jobId: string, leadId: 
 }
 
 async function expectStoppedBlock(started: Started, job: { id: string; leadConversation: string }) {
-    await waitFor(async () => (await started.status(job.id)) === "blocked", "the job to block");
+    await until("the job to block", async () => (await started.status(job.id)) === "blocked", {
+        timeoutMs: scaled(20_000),
+    });
     assert.equal((await started.ctx.jobStore.getJob(job.id)).blockedReason, STOPPED_REASON);
     const [, blocked] = await started.statusChanges(job.id);
     assert.deepEqual([blocked?.new, blocked?.author], ["blocked", DAEMON]);
@@ -113,8 +107,12 @@ describe("the turn-end rule for a lead stopped with an invoked agent running", (
 
         await started.invoke("conversations.abort", { conversationId: invokedId });
 
-        await waitFor(async () => (await started.steersOf(job.leadConversation)).length === 1, "the one reminder");
-        await waitFor(async () => (await started.status(job.id)) === "blocked", "the job to block");
+        await until("the one reminder", async () => (await started.steersOf(job.leadConversation)).length === 1, {
+            timeoutMs: scaled(20_000),
+        });
+        await until("the job to block", async () => (await started.status(job.id)) === "blocked", {
+            timeoutMs: scaled(20_000),
+        });
         assert.notEqual((await started.ctx.jobStore.getJob(job.id)).blockedReason, STOPPED_REASON);
         await started.barrier();
         // Three checks, all of a lead's runs: its first turn, its turn after the aborted report and its turn after the
