@@ -11,8 +11,9 @@ import { PassThrough } from "node:stream";
 import { afterEach, describe, it } from "node:test";
 import { type CommandInput, type CommandIo, EXIT_CODES } from "../../src/cli/command_line.ts";
 import { followCommand } from "../../src/cli/follow_commands.ts";
+import { scaled } from "../support/time_scale.ts";
 
-const DEADLINE_MS = 20_000;
+const DEADLINE_MS = scaled(20_000);
 const cleanups: (() => Promise<void>)[] = [];
 
 afterEach(async () => {

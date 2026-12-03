@@ -14,7 +14,7 @@ import { createModels, createProvider } from "@earendil-works/pi-ai/models";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
 import { type RunningDaemon, runDaemon, type ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
-import { type BusyMode, submissionState, submitInput } from "../../src/host/conversation_control.ts";
+import { type BusyMode, hasQueuedInput, submissionState, submitInput } from "../../src/host/conversation_control.ts";
 import { type HarnessHost, internalHarness, openHarnessHost } from "../../src/host/harness_host.ts";
 import { abortJobConversations } from "../../src/host/invocation.ts";
 import { ConversationClosedError, setJobStatusCheck, setSectionHook } from "../../src/host/job_section.ts";
@@ -36,7 +36,6 @@ import { scaled } from "../support/time_scale.ts";
 
 const WAIT_MS = scaled(20_000);
 const POLL_MS = 10;
-const SETTLE_PAUSE_MS = 100;
 const quietLogger = createLogger({ stream: { write: () => true } });
 const webCaller: Caller = { actor: { kind: "team_member", wayIn: "web interface" } };
 const author: JobAuthor = { kind: "team_member", wayIn: "web interface" };
@@ -216,7 +215,7 @@ describe("input to the front desk after every job is Done", () => {
 });
 
 describe("a submit held in the section while the job is cancelled", () => {
-    it("settles unanswered or is refused, and the lead runs no model turn after the cancel", async () => {
+    it("settles unanswered or is refused, and the lead runs no model turn after the cancel", async (t) => {
         const env = await createHermeticEnv();
         envs.push(env);
         const fake: FauxProviderRegistration = registerFauxProvider({ models: [{ id: "model-one", reasoning: true }] });
@@ -300,19 +299,52 @@ describe("a submit held in the section while the job is cancelled", () => {
             (error: unknown) => error,
         );
         await reached.opened;
-        const cancelling = cancelJob({ ctx: running, options: jobs.options }, job.id, "stop", author);
-        await pause(SETTLE_PAUSE_MS);
+        // After the Cancelled write the cancel reads the instance's front desk, then queues its section behind the held
+        // one with no further wait: once the first read after the write has answered and the microtasks have run, the
+        // cancel waits in the job's section.
+        const harness = internalHarness(running.host);
+        const snapshot = harness.snapshot.bind(harness);
+        let isCancelWritten = false;
+        const read = Promise.withResolvers<void>();
+        t.mock.method(harness, "snapshot", async (...args: Parameters<typeof snapshot>) => {
+            const isAfterWrite = isCancelWritten;
+            try {
+                return await snapshot(...args);
+            } finally {
+                if (isAfterWrite) read.resolve();
+            }
+        });
+        const options = {
+            ...jobs.options,
+            afterWrite: (point: string) => {
+                if (point === "job-cancelled") isCancelWritten = true;
+            },
+        };
+        const cancelling = cancelJob({ ctx: running, options }, job.id, "stop", author);
+        await read.promise;
+        await new Promise((resolve) => setImmediate(resolve));
         held.open();
         const outcome = await submitting;
         await cancelling;
-        await pause(SETTLE_PAUSE_MS);
 
         if (outcome instanceof Error) {
             assert.ok(outcome instanceof ConversationClosedError, String(outcome));
         } else {
-            const state = await submissionState(running.host, (outcome as { submissionId: string }).submissionId);
-            assert.equal(state.state, "unanswered");
+            // A model turn for the input would come before the submission settles.
+            const { submissionId } = outcome as { submissionId: string };
+            await waitFor(
+                async () => ["done", "unanswered"].includes((await submissionState(running.host, submissionId)).state),
+                "the submission to settle",
+            );
+            assert.equal((await submissionState(running.host, submissionId)).state, "unanswered");
         }
+        // An idle lead with nothing queued has run every model turn it was going to run.
+        await waitFor(
+            async () =>
+                (await running.host.conversationInfo(job.leadConversation))?.busy === false &&
+                !(await hasQueuedInput(running.host, job.leadConversation)),
+            "the lead to be idle with nothing queued",
+        );
         assert.equal(modelCalls, callsBeforeSubmit, "the lead ran no model turn after the cancel");
     });
 });

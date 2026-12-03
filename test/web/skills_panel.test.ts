@@ -162,19 +162,26 @@ describe("the Skills panel on the Job page in chrome", () => {
             const seen: boolean[] = [];
             Object.assign(globalThis, { seenChecked: seen });
             box.addEventListener("click", () => {
-                const start = performance.now();
+                // The test stops the sampling once the panel has read again and drawn the answer.
                 const sample = () => {
                     seen.push((document.querySelector(selector) as HTMLInputElement).checked);
-                    if (performance.now() - start < 300) requestAnimationFrame(sample);
+                    if (!("stopSampling" in globalThis)) requestAnimationFrame(sample);
                 };
                 requestAnimationFrame(sample);
             });
         }, css);
+        const readAgain = page.waitForResponse((response) => response.url().endsWith("/operations/skills.list"), {
+            timeout: WAIT_MS,
+        });
 
         await panelOf(page, rig).locator(`.skill-row[data-skill="${SKILL}"] input[type=checkbox]`).check({
             timeout: WAIT_MS,
         });
-        await page.waitForTimeout(400);
+        await readAgain;
+        await page.evaluate(
+            () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+        );
+        await page.evaluate(() => Object.assign(globalThis, { stopSampling: true }));
 
         const seen = await page.evaluate(() => (globalThis as unknown as { seenChecked: boolean[] }).seenChecked);
         t.assert.equal(seen.length > 0, true);

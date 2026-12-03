@@ -65,6 +65,21 @@ async function waitForEntry(daemon: DaemonProcess, conversationId: string, kind:
     }
 }
 
+type Tree = { status: string; invoked: Tree[] };
+
+/** Waits until the lead is not running, every agent it invoked is idle, and the lead has been told that each finished. */
+async function waitUntilReported(daemon: DaemonProcess, conversationId: string): Promise<void> {
+    const deadline = Date.now() + WAIT_MS;
+    for (;;) {
+        const tree = (await daemon.invoke("conversations.invocations", { conversationId })) as Tree;
+        const reports = (await entriesOf(daemon, conversationId)).filter((entry) => entry.kind === "intern.report");
+        const isDone = tree.status !== "running" && tree.invoked.every((node) => node.status === "idle");
+        if (isDone && reports.length >= tree.invoked.length) return;
+        if (Date.now() > deadline) throw new Error(`${conversationId} was not told that its agents finished`);
+        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+    }
+}
+
 const sections = (page: Page) => page.locator("main details.activity");
 const sectionOf = (page: Page, conversationId: string) =>
     page.locator(`main details.activity[data-conversation="${conversationId}"]`);
@@ -137,13 +152,18 @@ describe("the Job page's live activity in chrome", () => {
         await waitForCount(page, `main details.activity[data-conversation="${lead}"] .activity-entry`, 2);
         await waitForCount(page, "main details.activity", 3);
         await waitForCount(page, "main details.activity .activity-entry[data-kind='intern.report']", 1);
-        await new Promise((resolve) => setTimeout(resolve, SLOW_MS));
+        // The slow answers have come to an end once the lead has been told that each agent finished, so the page must
+        // come to show every stored entry.
+        await waitUntilReported(daemon, lead);
+        const storedOf = async () =>
+            (await entriesOf(daemon, lead)).filter((entry) =>
+                ["pi.user", "pi.assistant", "pi.tool-result", "intern.report"].includes(entry.kind),
+            );
+        const stored = await storedOf();
+        await waitForCount(page, `main details.activity[data-conversation="${lead}"] .activity-entry`, stored.length);
         const shown = await page
             .locator(`main details.activity[data-conversation="${lead}"] .activity-entry`)
             .evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-entry-id")));
-        const stored = (await entriesOf(daemon, lead)).filter((entry) =>
-            ["pi.user", "pi.assistant", "pi.tool-result", "intern.report"].includes(entry.kind),
-        );
         t.assert.equal(new Set(shown).size, shown.length);
         t.assert.deepEqual(
             shown,

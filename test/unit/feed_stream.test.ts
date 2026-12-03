@@ -9,6 +9,7 @@ import type { Logger } from "../../src/daemon/logger.ts";
 import { type CloseReason, createSubscription, type Subscription } from "../../src/feed/observation_feed.ts";
 import { createHttpFront } from "../../src/listeners/http_front.ts";
 import { type Caller, createCatalogue, defineOperation, ServiceError } from "../../src/service/operations.ts";
+import { scaled } from "../support/time_scale.ts";
 
 const SILENT_LOGGER: Logger = { error: () => {}, info: () => {}, debug: () => {} };
 
@@ -331,10 +332,15 @@ describe("feed stream: a client that doesn't read", () => {
         // The client stays paused: the server must still end the response and release the connection.
         const [request] = harness.handledRequests;
         assert.ok(request);
+        // The timer is a safety net for a hang; it is cleared so it doesn't keep the file's process alive.
+        let safetyNet: NodeJS.Timeout | undefined;
         const outcome = await Promise.race([
             request.responseClosed.then(() => "closed"),
-            new Promise((resolve) => setTimeout(() => resolve("still open"), 3000)),
+            new Promise((resolve) => {
+                safetyNet = setTimeout(() => resolve("still open"), scaled(3000));
+            }),
         ]);
+        clearTimeout(safetyNet);
         assert.equal(outcome, "closed");
     });
 });

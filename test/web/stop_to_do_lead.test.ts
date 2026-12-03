@@ -9,7 +9,6 @@ import { scaled } from "../support/time_scale.ts";
 const WAIT_MS = scaled(30_000);
 const POLL_MS = 100;
 const TEST_TIMEOUT_MS = scaled(120_000);
-const SETTLE_MS = 1500;
 
 type Job = { id: string; number: string };
 type Detail = { leadConversation?: string };
@@ -88,7 +87,11 @@ describe("the Stop on the lead of a To do job in chrome", () => {
             page,
             `document.querySelector('main .job-field[data-field="status"] .job-value')?.textContent === "To do"`,
         );
-        await new Promise((resolve) => setTimeout(resolve, SETTLE_MS));
+        // The Redirect box comes with the controls, drawn once the page has read the conversation's status.
+        await page.waitForSelector(
+            `main details.activity[data-conversation="${rig.lead}"] .conversation-controls .redirect-send`,
+            { timeout: WAIT_MS },
+        );
         t.assert.equal(await page.locator("main .stop-open").count(), 0);
         t.assert.equal(
             await page.locator(`main details.activity[data-conversation="${rig.lead}"] .redirect-send`).count(),

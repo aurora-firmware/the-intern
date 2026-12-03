@@ -8,7 +8,6 @@ import { startWebProxy, type WebProxy } from "../support/web_proxy.ts";
 
 const WAIT_MS = scaled(30_000);
 const POLL_MS = 100;
-const SETTLE_MS = 1000;
 const TEST_TIMEOUT_MS = scaled(120_000);
 const REFUSAL = "The activity could not be read for this test";
 
@@ -126,17 +125,30 @@ describe("the Job page's live activity when a read fails, in chrome", () => {
         const browser = await launchBrowser(t, "chrome");
         if (browser === undefined) return;
         const page = await browser.newPage();
+        const statusReads: (string | null)[] = [];
+        page.on("response", (response) => {
+            if (response.url().endsWith("/operations/conversations.get")) {
+                statusReads.push(response.request().postData());
+            }
+        });
         await page.goto(pageUrl(port, `/ui/#/jobs/${job.number}`));
         await page.waitForSelector(`main details.activity[data-conversation="${lead}"]`, { timeout: WAIT_MS });
 
         const other = (await daemon.invoke("jobs.create", { text: "second job" })) as Job;
         const otherLead = await leadOf(daemon, other);
-        await wait(SETTLE_MS);
+        // The page learns of the new conversation from the feed and reads it to see which job it belongs to.
+        const deadline = Date.now() + WAIT_MS;
+        while (!statusReads.some((body) => body?.includes(`"${otherLead}"`))) {
+            if (Date.now() > deadline) throw new Error("the page did not read the new conversation");
+            await wait(POLL_MS / 10);
+        }
+        await page.evaluate(
+            () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+        );
 
         t.assert.notEqual(otherLead, lead);
         t.assert.equal(await page.locator("main details.activity").count(), 1);
         t.assert.equal(await page.locator(`main details.activity[data-conversation="${otherLead}"]`).count(), 0);
         t.assert.equal(await page.locator("main [role='alert']").count(), 0);
-        await wait(POLL_MS);
     });
 });

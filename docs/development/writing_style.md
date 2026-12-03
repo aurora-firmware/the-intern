@@ -20,6 +20,8 @@ Code comments follow [coding_guidelines.md](coding_guidelines.md).
 - State things directly. Cut filler ("it is important to note that", "basically") and hedges ("might possibly").
   Where something is uncertain, say what is unknown and where it will be decided.
 - Use "must" or "shall" only for requirements in specs and acceptance criteria. Elsewhere, describe what happens.
+- State a duration in a requirement or acceptance criterion in one of the forms in
+  [timed_requirements.md](timed_requirements.md), never as "within N seconds" of wall-clock time.
 - Say each thing once, in the document that owns it, and link to it from the others.
 
 ## Layout

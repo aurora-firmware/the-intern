@@ -135,6 +135,10 @@ const realStopBoundTimer: StopBoundTimer = (onPassed, boundMs) => {
 export type RunningDaemon = {
     catalogue: Catalogue;
     phase(): DaemonPhase;
+    /**
+     * Reports "stopping" and starts the shutdown, or joins the one already running, before it returns: the promise it
+     * returns does no more work, it waits for that shutdown and settles with `exited`'s status.
+     */
     stop(): Promise<number>;
     exited: Promise<number>;
 };
@@ -512,9 +516,8 @@ export function runDaemon(options: DaemonOptions): RunningDaemon {
     return {
         catalogue,
         phase: () => phase,
-        async stop() {
-            await shutDown(0);
-            return exited;
+        stop() {
+            return shutDown(0).then(() => exited);
         },
         exited,
     };

@@ -5,7 +5,7 @@ import type { Models } from "@earendil-works/pi-ai";
 import { getApiProvider } from "@earendil-works/pi-ai/compat";
 import { createModels, createProvider } from "@earendil-works/pi-ai/models";
 import { createLogger } from "../../src/daemon/logger.ts";
-import { type HarnessHost, openHarnessHost } from "../../src/host/harness_host.ts";
+import { type HarnessHost, internalHarness, openHarnessHost } from "../../src/host/harness_host.ts";
 import { abortJobConversations, createInvokedConversations } from "../../src/host/invocation.ts";
 import {
     ConversationClosedError,
@@ -51,8 +51,8 @@ function modelsFor(fake: FakeModel): Models {
     return models;
 }
 
-const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-const SETTLE_PAUSE_MS = 100;
+/** Resolves once every microtask queued so far has run. */
+const afterMicrotasks = () => new Promise((resolve) => setImmediate(resolve));
 
 async function openFixture() {
     const env = await createHermeticEnv();
@@ -119,12 +119,16 @@ describe("inJobSection", () => {
         const later = inJobSection(host, "job-1", async () => {
             events.push("second start");
         });
-        await pause(SETTLE_PAUSE_MS);
-        assert.deepEqual(events, ["first start"]);
+        // A section of another job starts without waiting; queued after the later one, it would end after the later
+        // one started if that one did not wait for the earlier.
+        await inJobSection(host, "job-2", async () => {
+            events.push("other job");
+        });
+        assert.deepEqual(events, ["first start", "other job"]);
         first.open();
         await Promise.all([earlier, later]);
 
-        assert.deepEqual(events, ["first start", "first end", "second start"]);
+        assert.deepEqual(events, ["first start", "other job", "first end", "second start"]);
     });
 
     it("starts a section of another job without waiting", async () => {
@@ -223,7 +227,7 @@ describe("createInvokedConversations in a closed conversation", () => {
 });
 
 describe("abortJobConversations racing an invocation", () => {
-    it("closes the conversation an invocation creates after its check passed and refuses its job prompt", async () => {
+    it("closes the conversation an invocation creates after its check passed and refuses its job prompt", async (t) => {
         const { host, start, invoke } = await openFixture();
         const lead = await start("job-1");
         const held = gate();
@@ -235,8 +239,21 @@ describe("abortJobConversations racing an invocation", () => {
 
         const invoking = invoke(lead, "c1");
         await reached.opened;
+        // The abort reads the instance's front desk, then queues its section behind the held one with no further
+        // wait: once that read has answered and the microtasks have run, the abort waits in the job's section.
+        const harness = internalHarness(host);
+        const snapshot = harness.snapshot.bind(harness);
+        const read = Promise.withResolvers<void>();
+        t.mock.method(harness, "snapshot", async (...args: Parameters<typeof snapshot>) => {
+            try {
+                return await snapshot(...args);
+            } finally {
+                read.resolve();
+            }
+        });
         const aborting = abortJobConversations(host, "job-1");
-        await pause(SETTLE_PAUSE_MS);
+        await read.promise;
+        await afterMicrotasks();
         held.open();
         await assert.rejects(invoking, ConversationClosedError);
         await aborting;

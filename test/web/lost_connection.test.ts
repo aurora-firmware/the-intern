@@ -232,9 +232,16 @@ describe("a Job page that loses its connection, in chrome", () => {
         proxy.dropFeedEvents();
         await submit("second");
         await until("the second answer", answered("second"));
+        // The end of the third run is the last event of what the page must miss.
+        const thirdRunFinished = proxy.nextFeedEvent(
+            (event) =>
+                event.startsWith("event: delta\n") &&
+                event.includes('"type":"run_finished"') &&
+                event.includes(`"conversationId":${JSON.stringify(lead)}`),
+        );
         await submit("third");
         await until("the third answer", answered("third"));
-        await new Promise((resolve) => setTimeout(resolve, 500));
+        await thirdRunFinished;
         t.assert.equal((await shownIds()).length, known);
         proxy.forceFeedEnd("lagging");
         const stored = (await shownEntries(daemon, lead)).length;

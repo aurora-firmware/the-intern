@@ -161,8 +161,9 @@ describe("the Board in chrome", () => {
         await waitUntilQuiet(proxy);
 
         proxy.dropFeedEvents();
+        const dropped = proxy.nextFeedEvent((event) => event.includes('"type":"job_created"'));
         const missed = (await daemon.invoke("jobs.create", { text: "created while deaf" })) as Job;
-        await new Promise((resolve) => setTimeout(resolve, 500));
+        await dropped;
         t.assert.equal(await page.locator("main .board-column .card").count(), 0);
 
         proxy.forceFeedEnd("lagging");

@@ -171,10 +171,21 @@ describe("the origin of a job the front desk or a lead created, shown in chrome"
                 : route.continue(),
         );
 
+        const refused = page.waitForResponse(
+            (response) =>
+                response.url().endsWith("/operations/jobs.get") &&
+                (response.request().postData()?.includes(original.id) ?? false),
+            { timeout: WAIT_MS },
+        );
+
         await page.goto(pageUrl(port, `/ui/#/jobs/${followUp.number}`));
 
-        await page.waitForSelector(ORIGIN, { timeout: WAIT_MS });
-        await new Promise((resolve) => setTimeout(resolve, 1000));
+        await refused;
+        await page.waitForFunction(
+            ([selector, wanted]) => document.querySelector(selector)?.textContent === wanted,
+            [ORIGIN, "Follow-up of another job"] as [string, string],
+            { timeout: WAIT_MS },
+        );
         const text = await page.locator(ORIGIN).textContent();
         t.assert.equal(text, "Follow-up of another job");
         t.assert.equal(text?.includes(original.id), false);

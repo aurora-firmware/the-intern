@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Models } from "@earendil-works/pi-ai";
 import { getApiProvider } from "@earendil-works/pi-ai/compat";
 import { createModels, createProvider } from "@earendil-works/pi-ai/models";
+import { defineEntry } from "@earendil-works/pi-durable";
 import { createLogger } from "../../src/daemon/logger.ts";
 import {
     abortConversation,
@@ -11,6 +13,7 @@ import {
     submitInput,
     waitForSubmission,
 } from "../../src/host/conversation_control.ts";
+import { toConversationId } from "../../src/host/conversation_id.ts";
 import { type HarnessHost, internalHarness, openHarnessHost } from "../../src/host/harness_host.ts";
 import {
     type ConversationFrame,
@@ -24,7 +27,8 @@ import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts"
 const BUSY_DELAY_MS = 400;
 const POLL_LIMIT = 200;
 const POLL_PAUSE_MS = 25;
-const SETTLE_PAUSE_MS = 150;
+const MARKER_KIND = "test.marker";
+const markerEntry = defineEntry<Record<string, never>>(MARKER_KIND);
 
 type FakeModel = ReturnType<typeof createFakeModel>;
 type Fixture = { host: HarnessHost; agentModel: string };
@@ -80,7 +84,20 @@ async function until(condition: () => boolean | Promise<boolean>, what: string):
     assert.fail(`timed out waiting for ${what}`);
 }
 
-const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+/**
+ * Commits a marker entry to the conversation and waits for its frame. A watch delivers frames in commit order, so every
+ * frame of an earlier commit has been delivered by then, and none comes later.
+ */
+async function deliveredUpToMarker(host: HarnessHost, conversationId: string, frames: ConversationFrame[]) {
+    await internalHarness(host).commit(
+        (tx) => tx.appendEntry(markerEntry, toConversationId(conversationId), { data: {} }),
+        BACKGROUND_CONTEXT,
+    );
+    await until(
+        () => frames.some((frame) => frame.entries.some((entry) => entry.kind === MARKER_KIND)),
+        "the marker's frame",
+    );
+}
 
 async function sendAndSettle(host: HarnessHost, conversationId: string, content: string): Promise<void> {
     const { submissionId } = await submitInput(host, conversationId, {
@@ -104,7 +121,7 @@ describe("watchConversation", () => {
 
         const watch = await watchConversation(host, conversationId, (frame) => frames.push(frame));
         await sendAndSettle(host, conversationId, "third");
-        await pause(SETTLE_PAUSE_MS);
+        await deliveredUpToMarker(host, conversationId, frames);
         await watch.stop();
 
         assert.equal(watch.snapshot.newestEntryId, compaction?.id);
@@ -122,13 +139,13 @@ describe("watchConversation", () => {
         const watch = await watchConversation(host, conversationId, (frame) => frames.push(frame));
 
         await compactConversation(host, conversationId);
-        await pause(SETTLE_PAUSE_MS);
+        await deliveredUpToMarker(host, conversationId, frames);
         await watch.stop();
 
         const delivered = frames.flatMap((frame) => frame.entries);
         assert.deepEqual(
             delivered.map((entry) => entry.kind),
-            ["pi.compaction"],
+            ["pi.compaction", MARKER_KIND],
         );
     });
 
@@ -140,8 +157,12 @@ describe("watchConversation", () => {
         const frames: ConversationFrame[] = [];
 
         const watch = await watchConversation(host, conversationId, (frame) => frames.push(frame));
-        await pause(SETTLE_PAUSE_MS);
-        assert.equal(frames.length, 0, "nothing is replayed at attachment");
+        await deliveredUpToMarker(host, conversationId, frames);
+        assert.deepEqual(
+            frames.map((frame) => frame.entries.map((entry) => entry.kind)),
+            [[MARKER_KIND]],
+            "nothing is replayed at attachment",
+        );
         assert.deepEqual(Object.keys(watch.snapshot).sort(), ["busy", "inbox", "live", "newestEntryId"]);
         assert.equal(watch.snapshot.newestEntryId, newestBefore?.id);
         assert.equal(watch.snapshot.busy, false);
@@ -165,7 +186,7 @@ describe("watchConversation", () => {
         const watch = await watchConversation(host, conversationId, (frame) => frames.push(frame));
 
         await sendAndSettle(host, conversationId, "second");
-        await pause(SETTLE_PAUSE_MS);
+        await deliveredUpToMarker(host, conversationId, frames);
         await watch.stop();
 
         const delivered = frames.flatMap((frame) => frame.entries);
@@ -200,8 +221,7 @@ describe("watchConversation", () => {
         const watch = await watchConversation(host, conversationId, (frame) => frames.push(frame));
 
         await sendAndSettle(host, conversationId, "count me");
-        await until(() => frames.length >= viewCommits && viewCommits > 0, "frames for every view commit");
-        await pause(SETTLE_PAUSE_MS);
+        await deliveredUpToMarker(host, conversationId, frames);
         await watch.stop();
         unsubscribe();
 
@@ -220,7 +240,7 @@ describe("watchConversation", () => {
             async () => (await host.conversationInfo(conversationId))?.busy === false && frames.length > 0,
             "the run to finish",
         );
-        await pause(SETTLE_PAUSE_MS);
+        await deliveredUpToMarker(host, conversationId, frames);
         await watch.stop();
 
         assert.equal(watch.snapshot.busy, true);
@@ -236,11 +256,16 @@ describe("watchConversation", () => {
         const conversationId = await host.createConversation({ agent: { model: agentModel } });
         const frames: ConversationFrame[] = [];
         const watch = await watchConversation(host, conversationId, (frame) => frames.push(frame));
+        // A second watch of the same conversation hears the same commits in the same order as the stopped one would.
+        const witnessFrames: ConversationFrame[] = [];
+        const witness = await watchConversation(host, conversationId, (frame) => witnessFrames.push(frame));
 
         await watch.stop();
         await sendAndSettle(host, conversationId, "after stop");
-        await pause(SETTLE_PAUSE_MS);
+        await deliveredUpToMarker(host, conversationId, witnessFrames);
+        await witness.stop();
 
+        assert.ok(witnessFrames.length > 1);
         assert.equal(frames.length, 0);
     });
 
@@ -293,10 +318,14 @@ describe("watchInstance", () => {
         const { host, agentModel } = await openFixture();
         const events: InstanceEvent[] = [];
         const watch = await watchInstance(host, (event) => events.push(event));
+        // A second watch hears the same commits, in the same delivery, as the stopped one would.
+        const witnessEvents: InstanceEvent[] = [];
+        const witness = await watchInstance(host, (event) => witnessEvents.push(event));
 
         watch.stop();
         await host.createConversation({ agent: { model: agentModel } });
-        await pause(SETTLE_PAUSE_MS);
+        await until(() => witnessEvents.length > 0, "the second watch to hear the conversation created");
+        witness.stop();
 
         assert.equal(events.length, 0);
     });

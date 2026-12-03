@@ -129,10 +129,14 @@ describe("the Front desk page in chrome", () => {
         await page.setContent("<main></main>");
 
         const waiting = waitForAnswer(page, "echo: later").then(() => "resolved");
-        const early = await Promise.race([
-            waiting,
-            new Promise((resolve) => setTimeout(resolve, POLL_MS * 3, "waiting")),
-        ]);
+        // An answer that is not the awaited one, shown and seen by the page, comes before the test looks at `waiting`.
+        await page.evaluate(() => {
+            document
+                .querySelector("main")
+                ?.insertAdjacentHTML("beforeend", "<p class='activity-assistant'>echo: earlier</p>");
+        });
+        await waitForAnswer(page, "echo: earlier");
+        const early = await Promise.race([waiting, Promise.resolve("waiting")]);
         await page.evaluate(() => {
             document
                 .querySelector("main")
