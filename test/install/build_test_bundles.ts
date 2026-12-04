@@ -11,6 +11,8 @@ import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "no
 import { join, resolve } from "node:path";
 import { bundleName, checksumLine, type Patch } from "../../release/build_bundle.ts";
 
+import { JOB_SCHEMA_VERSION_FILE } from "./bundle_layout.ts";
+
 const REPO_ROOT = resolve(import.meta.dirname, "..", "..");
 const PLATFORM = "linux-x64";
 const FIRST_VERSION = "0.1.0";
@@ -20,8 +22,23 @@ const PATCHES_FOLDER = "patches";
 
 const JOB_STORE = "src/jobs/job_store.ts";
 const DAEMON = "src/daemon/daemon.ts";
-const SCHEMA_VERSION_LINE = "export const JOB_SCHEMA_VERSION = 7;";
+const SCHEMA_VERSION_PATTERN = /^export const JOB_SCHEMA_VERSION = (\d+);$/gm;
 const MIGRATIONS_END = "];\n\nif (JOB_MIGRATIONS.length !== JOB_SCHEMA_VERSION)";
+
+/** The job schema version a job store source declares; the declaration must appear once. */
+export function jobSchemaVersionIn(source: string): number {
+    const declarations = [...source.matchAll(SCHEMA_VERSION_PATTERN)];
+    if (declarations.length !== 1) {
+        throw new Error(
+            `${JOB_STORE} declares JOB_SCHEMA_VERSION ${declarations.length} times: it must declare it once.`,
+        );
+    }
+    return Number(declarations[0][1]);
+}
+
+/** The job schema version of the source the bundles are built from: the 0.1.0 database is at it. */
+export const SOURCE_JOB_SCHEMA_VERSION = jobSchemaVersionIn(readFileSync(join(REPO_ROOT, JOB_STORE), "utf8"));
+const schemaVersionLine = (version: number): string => `export const JOB_SCHEMA_VERSION = ${version};`;
 
 export type Variant = { name: string; location: string; patches: Patch[] };
 
@@ -47,7 +64,11 @@ export const VARIANTS: readonly Variant[] = [
         name: "older_job_schema",
         location: "older-job-schema",
         patches: [
-            { file: JOB_STORE, find: SCHEMA_VERSION_LINE, replace: "export const JOB_SCHEMA_VERSION = 6;" },
+            {
+                file: JOB_STORE,
+                find: schemaVersionLine(SOURCE_JOB_SCHEMA_VERSION),
+                replace: schemaVersionLine(SOURCE_JOB_SCHEMA_VERSION - 1),
+            },
             {
                 file: JOB_STORE,
                 find: MIGRATIONS_END,
@@ -60,7 +81,11 @@ export const VARIANTS: readonly Variant[] = [
         name: "newer_job_schema",
         location: "newer-job-schema",
         patches: [
-            { file: JOB_STORE, find: SCHEMA_VERSION_LINE, replace: "export const JOB_SCHEMA_VERSION = 8;" },
+            {
+                file: JOB_STORE,
+                find: schemaVersionLine(SOURCE_JOB_SCHEMA_VERSION),
+                replace: schemaVersionLine(SOURCE_JOB_SCHEMA_VERSION + 1),
+            },
             {
                 file: JOB_STORE,
                 find: MIGRATIONS_END,
@@ -129,7 +154,14 @@ function tamperedCopy(bundlePath: string, into: string, version: string): void {
     writeFileSync(join(folder, `${name}.sha256`), checksumLine(hex, name));
 }
 
+/** Leaves the source's job schema version in the bundles folder for the cycle's tests. */
+export function writeJobSchemaVersionFile(outDir: string): void {
+    mkdirSync(outDir, { recursive: true });
+    writeFileSync(join(outDir, JOB_SCHEMA_VERSION_FILE), `${SOURCE_JOB_SCHEMA_VERSION}\n`);
+}
+
 function buildAll(outDir: string): void {
+    writeJobSchemaVersionFile(outDir);
     const first = buildBundle(FIRST_VERSION, outDir);
     const second = buildBundle(SECOND_VERSION, outDir);
 

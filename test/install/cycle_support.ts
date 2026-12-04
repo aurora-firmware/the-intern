@@ -1,10 +1,11 @@
 import { spawn } from "node:child_process";
-import { statSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { chmod, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { scaled } from "../support/time_scale.ts";
 import { startTimer, until } from "../support/wait.ts";
+import { JOB_SCHEMA_VERSION_FILE } from "./bundle_layout.ts";
 import { MODEL_ID } from "./fake_model_server.ts";
 
 export { startFakeModelServer } from "./fake_model_server.ts";
@@ -60,6 +61,10 @@ function bundlesDir(): string {
         throw new Error("INSTALL_BUNDLES names no folder: run the installation cycle with test/install/run_cycle.sh");
     return dir;
 }
+
+/** The job schema version of the source the test bundles were built from, which the 0.1.0 database holds. */
+export const sourceJobSchemaVersion = (): number =>
+    Number(readFileSync(join(bundlesDir(), JOB_SCHEMA_VERSION_FILE), "utf8").trim());
 
 /** The download location `name` of the test bundles (`base`, `tampered`, ...). */
 export const locationDir = (name: string): string => join(bundlesDir(), name);
