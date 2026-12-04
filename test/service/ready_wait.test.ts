@@ -160,6 +160,29 @@ describe("the ready wait", () => {
         assert.deepEqual(result, { ready: false, report: FAILED_REPORT });
     });
 
+    it("returns the last failure reason when a newer start's report has none at the timeout", async () => {
+        const world = await createWorld();
+        const restartedReport: StartupReport = {
+            ...FAILED_REPORT,
+            failedStep: null,
+            failedStepName: null,
+            reason: null,
+        };
+        const reports = [FAILED_REPORT, restartedReport];
+        let calls = 0;
+
+        const result = await waitForReady(world.record, {
+            timeoutMs: SHORT_TIMEOUT_MS,
+            probe: async () => {
+                await writeStartupReport(world.record.stateDir, reports[Math.min(calls++, reports.length - 1)]);
+                return null;
+            },
+        });
+
+        assert.ok(calls >= reports.length, "the wait saw the failure report and the restart's report");
+        assert.deepEqual(result, { ready: false, report: FAILED_REPORT });
+    });
+
     it("returns not ready with no report when the state directory holds none", async () => {
         const world = await createWorld();
 
