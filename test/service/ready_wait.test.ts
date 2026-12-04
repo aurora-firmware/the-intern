@@ -162,7 +162,12 @@ describe("the ready wait", () => {
 
     it("returns the last failure reason when a newer start's report has none at the timeout", async () => {
         const world = await createWorld();
-        const restartedReport: StartupReport = { ...FAILED_REPORT, failedStep: null, failedStepName: null, reason: null };
+        const restartedReport: StartupReport = {
+            ...FAILED_REPORT,
+            failedStep: null,
+            failedStepName: null,
+            reason: null,
+        };
         const reports = [FAILED_REPORT, restartedReport];
         let calls = 0;
 

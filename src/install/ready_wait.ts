@@ -57,7 +57,8 @@ async function probeWithin(probe: StatusProbe, record: ServiceRecord, ms: number
 
 /**
  * Polls the daemon until its phase is `ready`, whatever the supervisor's restarts do in between. After the timeout it
- * returns the startup report the state directory holds, for the caller to classify.
+ * returns the startup report the state directory holds, or the last one seen with a failure reason when the newest has
+ * none (a restart that hasn't failed yet), for the caller to classify.
  */
 export async function waitForReady(
     record: ServiceRecord,
@@ -65,17 +66,22 @@ export async function waitForReady(
 ): Promise<ReadyWaitResult> {
     const { timeoutMs = READY_WAIT_MS, probe = probeDaemonStatus } = options;
     const deadline = Date.now() + timeoutMs;
+    let lastFailure: StartupReport | undefined;
     for (;;) {
         const answer = await probeWithin(probe, record, Math.max(deadline - Date.now(), 0));
         if (answer?.phase === "ready") {
             const report = await readStartupReport(record.stateDir).catch(() => undefined);
             return { ready: true, version: answer.version, noDefaultModel: report?.noDefaultModel ?? false };
         }
+        // Every restart replaces the report at its first step, so the reason of the last failed start is kept here.
+        const seen = await readStartupReport(record.stateDir).catch(() => undefined);
+        if (seen?.reason != null) lastFailure = seen;
         const remaining = deadline - Date.now();
         if (remaining <= 0) break;
         await pause(Math.min(POLL_INTERVAL_MS, remaining));
     }
-    return { ready: false, report: await readStartupReport(record.stateDir) };
+    const final = await readStartupReport(record.stateDir);
+    return { ready: false, report: final?.reason == null ? (lastFailure ?? final) : final };
 }
 
 /** The version of the daemon that answers, or null when none does. */
