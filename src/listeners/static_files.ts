@@ -1,6 +1,6 @@
 /**
  * The web interface files, served by the network listener (S-003 REQ-008). The Web interface spec owns their content;
- * this module only serves the folder and the four addresses outside it (ADR-006 decision 4). A `.ts` file is served
+ * this module only serves the folder and the five addresses outside it (ADR-006 decision 4). A `.ts` file is served
  * with its types stripped, so the pages need no build step.
  */
 import { createHash } from "node:crypto";
@@ -60,10 +60,11 @@ function isInside(root: string, file: string): boolean {
 
 const SOURCE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
-/** The four addresses outside `web/ui/` and the files they name (ADR-006 decision 4). */
+/** The five addresses outside `web/ui/` and the files they name (ADR-006 decision 4). */
 const OUTSIDE_FILES: Readonly<Record<string, string>> = {
     "/ui/client/client.ts": join(SOURCE_ROOT, "client", "client.ts"),
     "/ui/client/browser_transport.ts": join(SOURCE_ROOT, "client", "browser_transport.ts"),
+    "/ui/client/desk_notices.ts": join(SOURCE_ROOT, "client", "desk_notices.ts"),
     "/ui/vendor/preact.mjs": fileURLToPath(import.meta.resolve("preact")),
     "/ui/vendor/hooks.mjs": fileURLToPath(import.meta.resolve("preact/hooks")),
 };

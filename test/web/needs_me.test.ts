@@ -1,8 +1,8 @@
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import type { Page } from "playwright-core";
 import { type BrowserName, launchBrowser, pageUrl } from "../support/browser.ts";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
 
 const BROWSERS: BrowserName[] = ["chrome", "msedge", "firefox"];
@@ -13,25 +13,11 @@ const JOB_TEXT = "which colour";
 
 type Job = { id: string; number: string };
 
-const envs: HermeticEnv[] = [];
-const daemons: DaemonProcess[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) {
-        daemon.releaseRuns();
-        daemon.kill9();
-        await daemon.exited;
-    }
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
 async function startNetworkDaemon(
     script: "block-with-reason" | "gated",
 ): Promise<{ daemon: DaemonProcess; port: number }> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const daemon = startDaemon({ hermetic: env, script, turnEndRule: true, networkListener: true });
-    daemons.push(daemon);
     await daemon.ready;
     return { daemon, port: await daemon.networkPort() };
 }

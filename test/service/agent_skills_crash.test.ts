@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import {
     type DaemonProcess,
     type FakeScript,
@@ -10,6 +10,7 @@ import {
 } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const POLL_INTERVAL_MS = 50;
 const WAIT_BOUND_MS = scaled(30_000);
@@ -24,21 +25,9 @@ type Listing = { seat: { role: string } | null; status: string; enabledSkills: s
 type Entry = { kind: string; data: unknown };
 type SeatPoint = NonNullable<StartDaemonOptions["killAtSeatChange"]>;
 
-const envs: HermeticEnv[] = [];
-const daemons: DaemonProcess[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
 /** A data folder whose internal skills folder also holds `code-review`, and a pi agent folder defaulting to the fake model. */
 async function hermetic(): Promise<HermeticEnv> {
     const env = await createHermeticEnv();
-    envs.push(env);
     await writeFile(
         join(env.piAgentDir, "settings.json"),
         JSON.stringify({ defaultProvider: FAKE_PROVIDER, defaultModel: FAKE_MODEL }),
@@ -55,22 +44,12 @@ async function hermetic(): Promise<HermeticEnv> {
 function start(env: HermeticEnv, extra: Partial<StartDaemonOptions> = {}): DaemonProcess {
     const script: FakeScript = "echo";
     const daemon = startDaemon({ hermetic: env, script, turnEndRule: false, ...extra });
-    daemons.push(daemon);
     return daemon;
 }
 
 async function crash(daemon: DaemonProcess): Promise<void> {
     daemon.kill9();
     await daemon.exited;
-}
-
-async function untilTrue(isWanted: () => Promise<boolean>, description: string): Promise<void> {
-    const deadline = Date.now() + WAIT_BOUND_MS;
-    while (Date.now() < deadline) {
-        if (await isWanted()) return;
-        await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
-    }
-    assert.fail(`Timed out waiting for ${description}`);
 }
 
 const listingOf = async (daemon: DaemonProcess, conversationId: string): Promise<Listing> =>
@@ -83,7 +62,10 @@ async function idleLead(daemon: DaemonProcess, text: string, role?: string): Pro
     };
     assert.ok(job.leadConversation, "the created job names its lead conversation");
     const leadId = job.leadConversation;
-    await untilTrue(async () => (await listingOf(daemon, leadId)).status === "idle", "the lead to be idle");
+    await until("the lead to be idle", async () => (await listingOf(daemon, leadId)).status === "idle", {
+        timeoutMs: WAIT_BOUND_MS,
+        pollMs: POLL_INTERVAL_MS,
+    });
     return leadId;
 }
 

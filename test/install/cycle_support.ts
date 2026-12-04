@@ -1,9 +1,11 @@
 import { spawn } from "node:child_process";
-import { statSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { chmod, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { scaled } from "../support/time_scale.ts";
+import { startTimer, until } from "../support/wait.ts";
+import { JOB_SCHEMA_VERSION_FILE } from "./bundle_layout.ts";
 import { MODEL_ID } from "./fake_model_server.ts";
 
 export { startFakeModelServer } from "./fake_model_server.ts";
@@ -60,6 +62,10 @@ function bundlesDir(): string {
     return dir;
 }
 
+/** The job schema version of the source the test bundles were built from, which the 0.1.0 database holds. */
+export const sourceJobSchemaVersion = (): number =>
+    Number(readFileSync(join(bundlesDir(), JOB_SCHEMA_VERSION_FILE), "utf8").trim());
+
 /** The download location `name` of the test bundles (`base`, `tampered`, ...). */
 export const locationDir = (name: string): string => join(bundlesDir(), name);
 
@@ -110,18 +116,18 @@ export function runAs(command: string, args: readonly string[], options: RunOpti
     });
     return new Promise<RunResult>((resolve, reject) => {
         const timeoutMs = options.timeoutMs ?? COMMAND_TIMEOUT_MS;
-        const timer = setTimeout(() => {
+        const cancelTimer = startTimer(() => {
             child.kill("SIGKILL");
             reject(
                 new Error(`${describeRun(command, args, null, `${stdout}${stderr}`)} (no end within ${timeoutMs} ms)`),
             );
         }, timeoutMs);
         child.once("error", (error) => {
-            clearTimeout(timer);
+            cancelTimer();
             reject(error);
         });
         child.once("close", (status) => {
-            clearTimeout(timer);
+            cancelTimer();
             resolve({ status, stdout, stderr });
         });
     });
@@ -178,14 +184,16 @@ export async function waitUntil<T>(
     isDone: (value: T) => boolean,
     timeoutMs: number = STATE_TIMEOUT_MS,
 ): Promise<T> {
-    const deadline = Date.now() + timeoutMs;
     let last: T | undefined;
-    do {
-        last = await read();
-        if (isDone(last)) return last;
-        await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
-    } while (Date.now() < deadline);
-    throw new Error(`${what} did not happen within ${timeoutMs} ms; last seen ${JSON.stringify(last)}`);
+    await until(
+        () => `${what}; last seen ${JSON.stringify(last)}`,
+        async () => {
+            last = await read();
+            return isDone(last);
+        },
+        { timeoutMs, pollMs: POLL_INTERVAL_MS },
+    );
+    return last as T;
 }
 
 async function commandLinesRunning(): Promise<string[]> {

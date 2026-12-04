@@ -7,29 +7,25 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { type BobChild, type BobResult, runBob, spawnBob } from "../support/bob_process.ts";
 import { type MailRig, startMailRig } from "../support/mail_rig.ts";
 import { hasScript, runInPty } from "../support/pty.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const TEST_TIMEOUT_MS = scaled(60_000);
 const ADDRESS = "intern@example.test";
 const PASSWORD = "s3cret-pw";
 const CLOCK_START = Date.parse("2026-03-02T09:00:00.000Z");
+// Shorter than the fake provider's token life, so a step never expires the token the test just accepted.
+const SIGN_IN_STEP_MS = 30 * 60 * 1000;
 const CLOCK_STEP_MS = 2 * 60 * 60 * 1000;
 const DEVICE_POLL_STEP_MS = 10_000;
 const POLL_MS = 20;
 
-const rigs: MailRig[] = [];
-
-afterEach(async () => {
-    for (const rig of rigs.splice(0)) await rig.stop();
-});
-
 async function emptyRig(): Promise<MailRig> {
     const rig = await startMailRig({ accounts: [] });
-    rigs.push(rig);
     rig.server.addAccount({ address: ADDRESS, login: ADDRESS, password: PASSWORD });
     return rig;
 }
@@ -340,16 +336,21 @@ async function driveSignInToReady(rig: MailRig, child: BobChild, clockStart: num
     const exited = child.exited.finally(() => {
         isDone = true;
     });
-    while (!isDone) {
-        const token = await storedToken(rig, "work");
-        if (token !== undefined) {
-            // The login check retries after a pause on the mail clock, so the clock moves once the token is known.
-            rig.server.acceptToken(ADDRESS, token);
-            clock += CLOCK_STEP_MS;
-            await rig.setClock(new Date(clock));
-        }
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
+    await until(
+        "the sign-in command to exit",
+        async () => {
+            if (isDone) return true;
+            const token = await storedToken(rig, "work");
+            if (token !== undefined) {
+                // The login check retries after a pause on the mail clock, so the clock moves once the token is known.
+                rig.server.acceptToken(ADDRESS, token);
+                clock += SIGN_IN_STEP_MS;
+                await rig.setClock(new Date(clock));
+            }
+            return false;
+        },
+        { timeoutMs: scaled(30_000), pollMs: POLL_MS },
+    );
     await exited;
     return { exited, clock: () => clock };
 }

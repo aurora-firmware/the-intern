@@ -39,9 +39,14 @@ export type ActionInput = ModelActionInput & {
     owedMail?: OwedMail;
     /** A completion whose result reply is not sent for lack of a mail text: its `not_sent` entry is written with it. */
     mailNotSent?: boolean;
+    /** The answer a complete writes with its resolution (S-004 REQ-025). A cancel writes none. */
+    answer?: { text: string; stagedFiles?: string[] };
 };
 
-export const JOB_SCHEMA_VERSION = 7;
+/** The text the lead wrote for the person who asked, and the files it kept with it (S-004 REQ-025). */
+export type JobAnswer = { text: string; files: { path: string; size: number }[] };
+
+export const JOB_SCHEMA_VERSION = 8;
 
 const DEFAULT_LIST_LIMIT = 50;
 const MAX_LIST_LIMIT = 500;
@@ -68,6 +73,19 @@ export class JobNotFoundError extends Error {
         super(`No job matches ${JSON.stringify(ref)}.`);
         this.name = "JobNotFoundError";
         this.ref = ref;
+    }
+}
+
+/** A kept answer file that does not exist: the job has no answer, or its answer holds no file at that position. */
+export class AnswerFileNotFoundError extends Error {
+    readonly ref: string;
+    readonly position: number;
+
+    constructor(ref: string, position: number) {
+        super(`The answer of job ${JSON.stringify(ref)} holds no file at position ${position}.`);
+        this.name = "AnswerFileNotFoundError";
+        this.ref = ref;
+        this.position = position;
     }
 }
 
@@ -113,6 +131,7 @@ export type Job = {
     /** The mail account the job came through, present only for a job that came by email. */
     mailAccount?: string;
     requestMark?: string;
+    answer?: JobAnswer;
 };
 
 export type NewJob = {
@@ -146,6 +165,8 @@ export type JobListFilter = {
     schedule?: string;
     /** Only the jobs that came through this mail account. */
     mailAccount?: string;
+    /** Only the jobs the front desk created with its create job tool, not a schedule run it started. */
+    frontDesk?: true;
     limit?: number;
     cursor?: string;
 };
@@ -161,8 +182,10 @@ export type MailHistoryEntry = {
     subject: string;
     /** `held_back`: the recipients the allowlist didn't allow. */
     notAllowed?: string[];
-    /** `refused`: the server's message. */
+    /** `refused` by the server: its message. */
     serverAnswer?: string;
+    /** `refused` by the daemon: its reason. */
+    daemonReason?: string;
 };
 
 /** The mail store's functions in one job store transaction, with the writer of `mail` history entries. */
@@ -177,9 +200,12 @@ export type JobChange =
     | { type: "job_changed"; number: string; fields: Partial<Record<EditableField | "requestMark", string>> }
     | { type: "worklog_added"; number: string; entry: WorklogEntry }
     | { type: "status_changed"; number: string; old: JobStatus; new: JobStatus; blockedReason?: string }
-    | { type: "job_done"; number: string; resolution: Resolution }
+    | { type: "job_done"; number: string; resolution: Resolution; answer?: JobAnswer }
     | { type: "related_changed"; numbers: [string, string] }
     | { type: "schedule_fire_skipped"; skip: ScheduleSkip };
+
+/** A kept file of a job's answer: its content is read one chunk at a time, each in its own read. */
+export type AnswerFileRead = { name: string; size: number; content: AsyncGenerator<Uint8Array> };
 
 export type JobStore = {
     insertJob(input: NewJob): Promise<{ job: Job; created: boolean }>;
@@ -208,6 +234,16 @@ export type JobStore = {
     listScheduleRuns(entry: string, page: EntryPage): Promise<{ items: ScheduleRunItem[]; cursor?: string }>;
     /** The entry's newest job, or undefined when it has none. */
     latestScheduledRun(entry: string): Promise<Job | undefined>;
+    /** Writes a kept file's row with no position and size 0, and returns its id (S-004 REQ-025). */
+    stageAnswerFile(jobRef: string, path: string): Promise<string>;
+    /** Writes the next chunk of a staged file and adds its length to the size, in a write of its own (at most 1 MiB). */
+    appendAnswerChunk(fileId: string, bytes: Uint8Array): Promise<void>;
+    /** Removes the named rows that have no position, with their chunks. */
+    removeStagedAnswerFiles(fileIds: string[]): Promise<void>;
+    /** Removes every row with no position, with its chunks, in one transaction, and returns how many rows went. */
+    removeUnlinkedAnswerFiles(): Promise<number>;
+    /** Reads the kept file at a position of the job's answer, counted from 1. */
+    readAnswerFile(jobRef: string, position: number): Promise<AnswerFileRead>;
     /** Appends one `repair` history entry by the daemon. Reports no change. */
     recordRepair(ref: string, repair: { rule: 1 | 2 | 3 | 4; did: string }): Promise<void>;
     /** Runs `work` in one job store transaction with the mail store. A throw rolls back everything it wrote. */
@@ -401,6 +437,25 @@ export const JOB_MIGRATIONS: readonly string[] = [
                 WHERE h.field = 'status'
         ) WHERE kind IS NOT NULL ORDER BY at, source, source_rowid;
     `,
+    `
+    ALTER TABLE intern_jobs ADD COLUMN answer_text TEXT;
+    CREATE TABLE intern_answer_files (
+        id TEXT PRIMARY KEY,
+        job TEXT NOT NULL REFERENCES intern_jobs (id),
+        position INTEGER,
+        path TEXT NOT NULL,
+        size INTEGER NOT NULL,
+        UNIQUE (job, position)
+    );
+    CREATE TABLE intern_answer_chunks (
+        file TEXT NOT NULL REFERENCES intern_answer_files (id),
+        seq INTEGER NOT NULL,
+        bytes BLOB NOT NULL,
+        PRIMARY KEY (file, seq)
+    );
+    CREATE INDEX intern_jobs_by_front_desk ON intern_jobs (created_at)
+        WHERE json_extract(origin, '$.frontDesk') IS NOT NULL;
+    `,
 ];
 
 if (JOB_MIGRATIONS.length !== JOB_SCHEMA_VERSION) throw new Error("JOB_SCHEMA_VERSION and MIGRATIONS are out of step");
@@ -459,11 +514,12 @@ type JobRow = {
     done_at: string | null;
     mail_account: string | null;
     request_mark: string | null;
+    answer_text: string | null;
 };
 
 const JOB_COLUMNS = `id, letter, n, title, description, definition_of_done, status, blocked_reason, resolution_kind,
     resolution_justification, request_text, origin, stated_by, created_at, updated_at, done_at, mail_account,
-    request_mark`;
+    request_mark, answer_text`;
 
 async function relatedNumbers(executor: HostSqlExecutor, id: string): Promise<string[]> {
     const rows = await executor.all<{ letter: Letter; n: number }>(
@@ -500,6 +556,13 @@ async function toJob(executor: HostSqlExecutor, row: JobRow): Promise<Job> {
     if (row.blocked_reason !== null) job.blockedReason = row.blocked_reason;
     if (row.resolution_kind !== null) {
         job.resolution = { kind: row.resolution_kind, justification: row.resolution_justification ?? "" };
+    }
+    if (row.answer_text !== null) {
+        const files = await executor.all<{ path: string; size: number }>(
+            "SELECT path, size FROM intern_answer_files WHERE job = ? AND position IS NOT NULL ORDER BY position",
+            row.id,
+        );
+        job.answer = { text: row.answer_text, files: files.map(({ path, size }) => ({ path, size })) };
     }
     return job;
 }
@@ -572,6 +635,12 @@ async function listConditions(
     if (filter.mailAccount !== undefined) {
         where.push("j.mail_account = ?");
         params.push(filter.mailAccount);
+    }
+    if (filter.frontDesk === true) {
+        // The first condition is the partial index's own, so the index serves the query.
+        where.push(
+            "json_extract(j.origin, '$.frontDesk') IS NOT NULL AND json_extract(j.origin, '$.kind') = 'request'",
+        );
     }
     if (filter.cursor !== undefined) {
         const cursor = decodeCursor(filter.cursor);
@@ -767,7 +836,7 @@ async function addHistory(tx: HostSqlExecutor, jobId: string, entry: HistoryEntr
 const MAIL_TEXTS: Partial<Record<MailHistoryEntry["mail"], string>> = {
     refused: "refused by the server",
     account_removed: "not sent: account removed",
-    not_sent: "result reply not sent: no mail text",
+    not_sent: "result reply not sent: no answer",
 };
 
 async function addMailHistory(
@@ -776,7 +845,8 @@ async function addMailHistory(
     entry: MailHistoryEntry,
     author: JobAuthor,
 ): Promise<void> {
-    const text = MAIL_TEXTS[entry.mail];
+    const text =
+        entry.daemonReason === undefined ? MAIL_TEXTS[entry.mail] : `refused by The Intern: ${entry.daemonReason}`;
     const detail = text === undefined ? entry : { ...entry, text };
     await addHistory(tx, jobId, { at: new Date().toISOString(), author, field: "mail", old: null, new: detail });
 }
@@ -980,6 +1050,24 @@ async function setLinkByRef(
     return { value: { a, b }, changes: change ? [change] : [] };
 }
 
+/** Gives the staged files their positions from 1, refusing a file of another job or one already linked. */
+async function linkStagedFiles(tx: HostSqlExecutor, jobId: string, fileIds: string[]): Promise<void> {
+    for (const [index, fileId] of fileIds.entries()) {
+        const file = await tx.get<{ job: string; position: number | null }>(
+            "SELECT job, position FROM intern_answer_files WHERE id = ?",
+            fileId,
+        );
+        if (file === undefined || file.job !== jobId || file.position !== null) {
+            refuse({
+                code: "invalid_input",
+                field: "stagedFiles",
+                message: `The staged file ${JSON.stringify(fileId)} is not a staged file of this job that is still unlinked.`,
+            });
+        }
+        await tx.run("UPDATE intern_answer_files SET position = ? WHERE id = ?", index + 1, fileId);
+    }
+}
+
 const ACTION_RESOLUTIONS: Readonly<Partial<Record<JobAction, Resolution["kind"]>>> = {
     complete: "completed",
     cancel: "cancelled",
@@ -1040,8 +1128,14 @@ async function applyActionIn(
         );
         await addHistory(tx, row.id, { at, author, field: "resolution", old: null, new: resolution });
         change = { type: "job_done", number, resolution };
+        if (action === "complete" && input.answer !== undefined) {
+            await tx.run("UPDATE intern_jobs SET answer_text = ? WHERE id = ?", input.answer.text, row.id);
+            await linkStagedFiles(tx, row.id, input.answer.stagedFiles ?? []);
+        }
     }
-    return { value: await toJob(tx, await findRow(tx, row.id)), changes: [change] };
+    const value = await toJob(tx, await findRow(tx, row.id));
+    if (change.type === "job_done" && value.answer !== undefined) change.answer = value.answer;
+    return { value, changes: [change] };
 }
 
 export function createJobStore(db: HostDatabase, options: JobStoreOptions = {}): JobStore {
@@ -1146,6 +1240,76 @@ export function createJobStore(db: HostDatabase, options: JobStoreOptions = {}):
         relate: (a, b, author) => write((tx) => setLinkByRef(tx, a, b, true, author)),
         unrelate: (a, b, author) => write((tx) => setLinkByRef(tx, a, b, false, author)),
         applyAction: (ref, action, input, author) => write((tx) => applyActionIn(tx, ref, action, input, author)),
+        async stageAnswerFile(jobRef, path) {
+            return transact(async (tx) => {
+                const { id: job } = await findRow(tx, jobRef);
+                const id = randomUUID();
+                await tx.run(
+                    "INSERT INTO intern_answer_files (id, job, position, path, size) VALUES (?, ?, NULL, ?, 0)",
+                    id,
+                    job,
+                    path,
+                );
+                return id;
+            });
+        },
+        async appendAnswerChunk(fileId, bytes) {
+            await transact(async (tx) => {
+                const next = await tx.get<{ seq: number }>(
+                    "SELECT COALESCE(MAX(seq) + 1, 0) AS seq FROM intern_answer_chunks WHERE file = ?",
+                    fileId,
+                );
+                await tx.run(
+                    "INSERT INTO intern_answer_chunks (file, seq, bytes) VALUES (?, ?, ?)",
+                    fileId,
+                    next?.seq ?? 0,
+                    bytes,
+                );
+                await tx.run("UPDATE intern_answer_files SET size = size + ? WHERE id = ?", bytes.length, fileId);
+            });
+        },
+        async removeStagedAnswerFiles(fileIds) {
+            if (fileIds.length === 0) return;
+            const marks = fileIds.map(() => "?").join(", ");
+            await transact(async (tx) => {
+                const where = `file IN (SELECT id FROM intern_answer_files WHERE position IS NULL AND id IN (${marks}))`;
+                await tx.run(`DELETE FROM intern_answer_chunks WHERE ${where}`, ...fileIds);
+                await tx.run(`DELETE FROM intern_answer_files WHERE position IS NULL AND id IN (${marks})`, ...fileIds);
+            });
+        },
+        removeUnlinkedAnswerFiles() {
+            return transact(async (tx) => {
+                await tx.run(
+                    "DELETE FROM intern_answer_chunks WHERE file IN (SELECT id FROM intern_answer_files WHERE position IS NULL)",
+                );
+                const count = await tx.get<{ n: number }>(
+                    "SELECT COUNT(*) AS n FROM intern_answer_files WHERE position IS NULL",
+                );
+                await tx.run("DELETE FROM intern_answer_files WHERE position IS NULL");
+                return count?.n ?? 0;
+            });
+        },
+        async readAnswerFile(jobRef, position) {
+            const row = await findRow(db, jobRef);
+            const file = await db.get<{ id: string; path: string; size: number }>(
+                "SELECT id, path, size FROM intern_answer_files WHERE job = ? AND position = ?",
+                row.id,
+                position,
+            );
+            if (file === undefined) throw new AnswerFileNotFoundError(jobRef, position);
+            async function* chunks(): AsyncGenerator<Uint8Array> {
+                for (let seq = 0; ; seq++) {
+                    const chunk = await db.get<{ bytes: Uint8Array }>(
+                        "SELECT bytes FROM intern_answer_chunks WHERE file = ? AND seq = ?",
+                        file?.id as string,
+                        seq,
+                    );
+                    if (chunk === undefined) return;
+                    yield chunk.bytes;
+                }
+            }
+            return { name: file.path.split(/[\\/]/).pop() as string, size: file.size, content: chunks() };
+        },
         async recordRepair(ref, repair) {
             await transact(async (tx) => {
                 const { id } = await findRow(tx, ref);

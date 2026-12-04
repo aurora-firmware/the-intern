@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { type Models, Type } from "@earendil-works/pi-ai";
 import { getApiProvider } from "@earendil-works/pi-ai/compat";
 import { createModels, createProvider } from "@earendil-works/pi-ai/models";
@@ -10,14 +10,14 @@ import { waitForSubmission } from "../../src/host/conversation_control.ts";
 import { type HarnessHost, type HostEntry, openHarnessHost } from "../../src/host/harness_host.ts";
 import { conversationControlOperations } from "../../src/service/conversation_control_operations.ts";
 import { type Caller, createCatalogue, ServiceError } from "../../src/service/operations.ts";
+import { deferCleanup } from "../support/cleanup.ts";
 import { createFakeModel, type FakeReply } from "../support/fake_model.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const SETTLE_TIMEOUT_MS = scaled(20_000);
 const BUSY_DELAY_MS = 400;
-const POLL_ATTEMPTS = 200;
-const POLL_PAUSE_MS = 25;
 const UNKNOWN_ID = "9999";
 const caller: Caller = { actor: { kind: "team_member" } };
 
@@ -31,16 +31,6 @@ type Fixture = {
     settle(submissionId: string): Promise<void>;
     stateOf(submissionId: string): Promise<{ state: string; reason?: string }>;
 };
-
-const envs: HermeticEnv[] = [];
-const hosts: HarnessHost[] = [];
-const fakes: FakeModel[] = [];
-
-afterEach(async () => {
-    for (const host of hosts.splice(0)) await host.close();
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const env of envs.splice(0)) await env.dispose();
-});
 
 function modelsFor(fake: FakeModel): Models {
     const implementation = getApiProvider(fake.api);
@@ -76,7 +66,6 @@ type FixtureOptions = { delayMs?: number; reply?: FakeReply; compactEveryTurn?: 
 
 async function openFixture(options: FixtureOptions = {}): Promise<Fixture> {
     const env = await createHermeticEnv();
-    envs.push(env);
     let modelCalls = 0;
     const fake = createFakeModel(
         () => {
@@ -85,7 +74,6 @@ async function openFixture(options: FixtureOptions = {}): Promise<Fixture> {
         },
         { delayMs: () => options.delayMs ?? 0 },
     );
-    fakes.push(fake);
     const logger = createLogger({ stream: { write: () => true } });
     const host = await openHarnessHost({
         databaseFile: join(env.root, "state.sqlite"),
@@ -95,7 +83,7 @@ async function openFixture(options: FixtureOptions = {}): Promise<Fixture> {
         defaultCwd: process.cwd(),
         logger,
     });
-    hosts.push(host);
+    deferCleanup(() => host.close());
     const conversationId = await host.createConversation({
         agent: { model: `${fake.getModel().provider}/${fake.getModel().id}` },
     });
@@ -138,11 +126,11 @@ async function allEntries(host: HarnessHost, id: string): Promise<HostEntry[]> {
 }
 
 async function waitForEntryKind(host: HarnessHost, conversationId: string, kind: string): Promise<void> {
-    for (let attempt = 0; attempt < POLL_ATTEMPTS; attempt++) {
-        if ((await allEntries(host, conversationId)).some((entry) => entry.kind === kind)) return;
-        await new Promise((resolve) => setTimeout(resolve, POLL_PAUSE_MS));
-    }
-    assert.fail(`no ${kind} entry appeared in conversation ${conversationId}`);
+    await until(
+        `a ${kind} entry in conversation ${conversationId}`,
+        async () => (await allEntries(host, conversationId)).some((entry) => entry.kind === kind),
+        { timeoutMs: scaled(5_000) },
+    );
 }
 
 async function rejectionCode(promise: Promise<unknown>): Promise<string> {

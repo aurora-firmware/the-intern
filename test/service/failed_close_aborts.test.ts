@@ -1,24 +1,19 @@
 import assert from "node:assert/strict";
-import { afterEach, describe, it } from "node:test";
-import { submissionIdFor, submissionState, submitInput } from "../../src/host/conversation_control.ts";
+import { describe, it } from "node:test";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { LiveDoc } from "@earendil-works/pi-durable";
+import { hasQueuedInput, submissionIdFor, submissionState, submitInput } from "../../src/host/conversation_control.ts";
+import { toConversationId } from "../../src/host/conversation_id.ts";
+import { internalHarness } from "../../src/host/harness_host.ts";
 import { createInvokedConversations } from "../../src/host/invocation.ts";
 import { ConversationClosedError } from "../../src/host/job_section.ts";
 import { readConversationMeta } from "../../src/host/seating.ts";
 import { cancelJob, completeJob } from "../../src/jobs/job_actions.ts";
 import { leadStartRequestId } from "../../src/service/job_operations.ts";
 import { injectCloseFailures } from "../support/close_failure.ts";
-import {
-    assertNoSummaryPlaced,
-    disposeRigs,
-    HELD_AGENT_PROMPT,
-    HOLD_STEP,
-    type Rig,
-    SETTLE_MS,
-    start,
-    waitFor,
-} from "../support/compaction_rig.ts";
-
-afterEach(disposeRigs);
+import { assertNoSummaryPlaced, HELD_AGENT_PROMPT, HOLD_STEP, type Rig, start } from "../support/compaction_rig.ts";
+import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const author = { kind: "team_member", wayIn: "web interface" } as const;
 
@@ -29,26 +24,55 @@ async function blockedJobWithChild() {
         { name: "block_job", args: { reason: "which build is failing?" } },
     ]);
     const job = await rig.createJob();
-    await waitFor(async () => (await rig.status(job.id)) === "blocked", "the job to be Blocked");
-    await waitFor(() => rig.summary.requests === 1, "the compaction to run");
+    await until("the job to be Blocked", async () => (await rig.status(job.id)) === "blocked", {
+        timeoutMs: scaled(20_000),
+    });
+    await until("the compaction to run", () => rig.summary.requests === 1, { timeoutMs: scaled(20_000) });
     const [child] = await createInvokedConversations(rig.ctx.host, {
         invokingId: job.leadConversation,
         callId: "call-1",
         agents: [{ seat: rig.seat(), contextMode: "clean", jobPrompt: "work" }],
         actor: author,
     });
-    await waitFor(() => rig.isIdle(child as string), "the invoked conversation to be idle");
+    await until("the invoked conversation to be idle", () => rig.isIdle(child as string), {
+        timeoutMs: scaled(20_000),
+    });
     // The lead answers the invoked conversation's report in a third model turn. A complete made before that turn would
     // be no lead's own complete, which ends the lead's run at the call, and the turn would start a second compaction.
     const answers = async () => (await rig.kinds(job.leadConversation)).filter((kind) => kind === "pi.assistant");
-    await waitFor(async () => (await answers()).length === 3, "the lead's answer to the report");
+    await until("the lead's answer to the report", async () => (await answers()).length === 3, {
+        timeoutMs: scaled(20_000),
+    });
     return { rig, job, lead: job.leadConversation, child: child as string };
 }
 
 const isClosed = async (rig: Rig, id: string): Promise<boolean> =>
     (await readConversationMeta(rig.ctx.host, id))?.closed === true;
 
-const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, SETTLE_MS));
+/**
+ * Waits until none of the conversations has a run or input queued. A conversation makes no further model turn after
+ * that: a closed one takes no input, and nothing else here sends any. A background compaction may still run.
+ */
+async function untilQuiet(rig: Rig, ids: string[]): Promise<void> {
+    const harness = internalHarness(rig.ctx.host);
+    for (const id of ids) {
+        await until(
+            `${id} to have no run and nothing queued`,
+            async () =>
+                (await harness.snapshot(LiveDoc, toConversationId(id), BACKGROUND_CONTEXT))?.run === undefined &&
+                !(await hasQueuedInput(rig.ctx.host, id)),
+            { timeoutMs: scaled(20_000) },
+        );
+    }
+}
+
+const untilLogged = (rig: Rig, pattern: RegExp) =>
+    until(`a log line matching ${pattern}`, () => pattern.test(rig.logs.join("")), { timeoutMs: scaled(20_000) });
+
+const untilAborted = (log: { aborts: string[] }, ids: string[]) =>
+    until(`the aborts of ${ids.join(", ")}`, () => ids.every((id) => log.aborts.includes(id)), {
+        timeoutMs: scaled(20_000),
+    });
 
 const teamActions = [
     ["jobs.cancel", (rig: Rig, jobId: string) => cancelJob(rig.deps, jobId, "stop", author)],
@@ -62,11 +86,9 @@ for (const [name, act] of teamActions) {
             const log = injectCloseFailures(rig.ctx.host, { failMark: 2 });
 
             await assert.rejects(act(rig, job.id), { message: "injected mark failure" });
-            await settle();
+            await untilAborted(log, [lead, child]);
 
             assert.equal(await rig.status(job.id), "done");
-            assert.ok(log.aborts.includes(lead), "the lead is aborted");
-            assert.ok(log.aborts.includes(child), "the invoked conversation is aborted");
         });
 
         it("stops the compaction of a conversation whose closed mark landed", async () => {
@@ -74,10 +96,11 @@ for (const [name, act] of teamActions) {
             injectCloseFailures(rig.ctx.host, { failMark: 2 });
 
             await assert.rejects(act(rig, job.id), { message: "injected mark failure" });
-            await settle();
+            await until("the compaction's model request to be aborted", () => rig.summary.isAborted, {
+                timeoutMs: scaled(20_000),
+            });
 
             assert.equal(await isClosed(rig, lead), true);
-            assert.equal(rig.summary.isAborted, true, "the compaction's model request is aborted");
             await assertNoSummaryPlaced(rig, lead);
         });
 
@@ -86,10 +109,9 @@ for (const [name, act] of teamActions) {
             const log = injectCloseFailures(rig.ctx.host, { failMark: 2, failCompactionAbort: true });
 
             await assert.rejects(act(rig, job.id), { message: "injected mark failure" });
-            await settle();
 
-            assert.ok(log.aborts.includes(child), "the invoked conversation is aborted");
-            assert.match(rig.logs.join(""), /could not abort a conversation.*injected compaction abort failure/);
+            await untilAborted(log, [child]);
+            await untilLogged(rig, /could not abort a conversation.*injected compaction abort failure/);
         });
 
         it("fails with the first error when the job's conversations can't be listed for the aborts", async () => {
@@ -97,7 +119,6 @@ for (const [name, act] of teamActions) {
             injectCloseFailures(rig.ctx.host, { failMark: 1, failListingFrom: 2 });
 
             await assert.rejects(act(rig, job.id), { message: "injected mark failure" });
-            await settle();
 
             assert.equal(await rig.status(job.id), "done");
         });
@@ -106,9 +127,16 @@ for (const [name, act] of teamActions) {
 
 const abortedSettlement = { state: "unanswered", reason: "aborted" };
 
-async function assertInvokedAgentsStopped(rig: Rig, children: string[]): Promise<void> {
-    assert.equal(rig.heldAgents.aborted, 2, "each running invoked agent's model request is aborted");
-    for (const child of children) assert.equal(await rig.isIdle(child), true, `${child} stopped running`);
+/**
+ * Waits until each running invoked agent's model request is aborted and the agent stopped running. The aborts follow
+ * the job's listing, which puts the lead first, so the lead's abort, if any, has been attempted by then.
+ */
+async function untilInvokedAgentsStopped(rig: Rig, children: string[]): Promise<void> {
+    await until("each running invoked agent's model request to be aborted", () => rig.heldAgents.aborted === 2, {
+        timeoutMs: scaled(20_000),
+    });
+    for (const child of children)
+        await until(`${child} to stop running`, () => rig.isIdle(child), { timeoutMs: scaled(20_000) });
 }
 
 /** A running lead and two running invoked agents, each with its model request held, and a follow-up queued. */
@@ -119,7 +147,9 @@ async function runningJobWithQueuedFollowUp() {
     ]);
     const job = await rig.createJob();
     const lead = job.leadConversation;
-    await waitFor(() => rig.turns.count === 2 && rig.summary.requests === 1, "the lead's held turn");
+    await until("the lead's held turn", () => rig.turns.count === 2 && rig.summary.requests === 1, {
+        timeoutMs: scaled(20_000),
+    });
     const children = (await createInvokedConversations(rig.ctx.host, {
         invokingId: lead,
         callId: "call-1",
@@ -129,7 +159,9 @@ async function runningJobWithQueuedFollowUp() {
         ],
         actor: author,
     })) as string[];
-    await waitFor(() => rig.heldAgents.requests === 2, "both invoked agents to be running");
+    await until("both invoked agents to be running", () => rig.heldAgents.requests === 2, {
+        timeoutMs: scaled(20_000),
+    });
     const followUp = await submitInput(rig.ctx.host, lead, {
         content: "one more thing",
         requestId: "late-1",
@@ -147,12 +179,14 @@ for (const [name, act] of teamActions) {
             injectCloseFailures(rig.ctx.host, { failMark: 1 });
 
             await assert.rejects(act(rig, job.id), { message: "injected mark failure" });
-            await settle();
+            await untilLogged(rig, /could not finish closing the job.*injected mark failure/);
+            await until("the lead's model request to be aborted", () => rig.hold.isAborted, {
+                timeoutMs: scaled(20_000),
+            });
+            await untilInvokedAgentsStopped(rig, children);
+            await untilQuiet(rig, [lead, ...children]);
 
             assert.equal(await rig.status(job.id), "done");
-            assert.match(rig.logs.join(""), /could not finish closing the job.*injected mark failure/);
-            assert.equal(rig.hold.isAborted, true, "the lead's model request is aborted");
-            await assertInvokedAgentsStopped(rig, children);
             assert.deepEqual(await submissionState(rig.ctx.host, followUp), abortedSettlement);
             assert.deepEqual(await submissionState(rig.ctx.host, runInput), abortedSettlement);
             assert.equal(rig.turns.count, 2, "the model gets no further request from the lead");
@@ -169,11 +203,10 @@ for (const [name, act] of teamActions) {
             injectCloseFailures(rig.ctx.host, { failAbortOf: lead });
 
             await assert.rejects(act(rig, job.id), { message: "injected abort failure" });
-            await settle();
+            await untilLogged(rig, /could not abort a conversation.*injected abort failure/);
+            await untilInvokedAgentsStopped(rig, children);
 
             assert.equal(await rig.status(job.id), "done");
-            assert.match(rig.logs.join(""), /could not abort a conversation.*injected abort failure/);
-            await assertInvokedAgentsStopped(rig, children);
             assert.equal(rig.hold.isAborted, false, "the lead whose abort failed keeps running");
             assert.equal(await isClosed(rig, lead), true);
         });
@@ -183,12 +216,11 @@ for (const [name, act] of teamActions) {
             injectCloseFailures(rig.ctx.host, { failMark: 1, failAbortOf: lead });
 
             await assert.rejects(act(rig, job.id), { message: "injected mark failure" });
-            await settle();
+            await untilLogged(rig, /could not finish closing the job.*injected mark failure/);
+            await untilLogged(rig, /could not abort a conversation.*injected abort failure/);
+            await untilInvokedAgentsStopped(rig, children);
 
             assert.equal(await rig.status(job.id), "done");
-            assert.match(rig.logs.join(""), /could not finish closing the job.*injected mark failure/);
-            assert.match(rig.logs.join(""), /could not abort a conversation.*injected abort failure/);
-            await assertInvokedAgentsStopped(rig, children);
             assert.equal(rig.hold.isAborted, false, "the lead whose abort failed keeps running");
             assert.equal(await isClosed(rig, lead), false);
         });
@@ -204,13 +236,12 @@ for (const [name, act] of teamActions) {
             const log = injectCloseFailures(rig.ctx.host, { failFirstAbortOf: lead });
 
             await assert.rejects(act(rig, job.id), { message: "injected abort failure" });
-            await settle();
+            await untilLogged(rig, /could not abort a conversation.*injected abort failure/);
+            await untilInvokedAgentsStopped(rig, children);
 
             assert.equal(await rig.status(job.id), "done");
             assert.equal(countOf(log.aborts, lead), 1, "one attempt on the rejected conversation");
             assert.equal(rig.hold.isAborted, false, "the lead whose abort failed keeps running");
-            await assertInvokedAgentsStopped(rig, children);
-            assert.match(rig.logs.join(""), /could not abort a conversation.*injected abort failure/);
         });
 
         it("doesn't attempt a rejected compaction stop again, and still aborts the conversations", async () => {
@@ -218,13 +249,14 @@ for (const [name, act] of teamActions) {
             const log = injectCloseFailures(rig.ctx.host, { failFirstCompactionAbort: true });
 
             await assert.rejects(act(rig, job.id), { message: "injected compaction abort failure" });
-            await settle();
+            await untilLogged(rig, /could not abort a conversation.*injected compaction abort failure/);
+            // The compactions are stopped before the conversations are aborted, so a second stop would come first.
+            await untilAborted(log, [lead, child]);
 
             assert.equal(await rig.status(job.id), "done");
             assert.equal(log.compactionStops.length, 1, "one attempt on the rejected stop");
             assert.equal(rig.summary.isAborted, false, "the compaction whose stop failed keeps running");
             for (const id of [lead, child]) assert.equal(countOf(log.aborts, id), 1, `${id} is aborted once`);
-            assert.match(rig.logs.join(""), /could not abort a conversation.*injected compaction abort failure/);
         });
 
         it("still stops the conversation's next compaction after a rejected stop", async () => {
@@ -252,14 +284,13 @@ for (const [name, act] of teamActions) {
                 const { rig, job, lead, children } = await runningJobWithQueuedFollowUp();
                 injectCloseFailures(rig.ctx.host, failures(lead));
                 await assert.rejects(act(rig, job.id));
-                await settle();
 
                 const restarted = await rig.restart();
                 const conversations = [lead, ...children];
-                for (const id of conversations) await waitFor(() => isClosed(restarted, id), `${id} to close`);
-                await settle();
+                for (const id of conversations)
+                    await until(`${id} to close`, () => isClosed(restarted, id), { timeoutMs: scaled(20_000) });
+                await untilQuiet(restarted, conversations);
 
-                for (const id of conversations) assert.equal(await restarted.isIdle(id), true, `${id} isn't running`);
                 assert.equal(restarted.turns.count, 0, "the lead's model gets no further request");
                 assert.equal(restarted.heldAgents.requests, 0, "the invoked agents' model gets no further request");
                 assert.equal(restarted.summary.requests, 0, "no compaction sends a further request");
@@ -277,9 +308,11 @@ describe("the lead's own complete whose mark and abort are both rejected", () =>
             { name: "update_job", args: { definitionOfDone: "the work is stopped" } },
             {
                 name: "complete_job",
-                args: { justification: "stopped" },
+                args: { answer: "The work is stopped.", justification: "stopped" },
                 before: async () => {
-                    await waitFor(() => rigOf !== undefined && leadOf !== undefined, "the lead's id");
+                    await until("the lead's id", () => rigOf !== undefined && leadOf !== undefined, {
+                        timeoutMs: scaled(20_000),
+                    });
                     injectCloseFailures((rigOf as Rig).ctx.host, { failMark: 1, failAbortOf: leadOf as string });
                     await beforeCall(rigOf as Rig, leadOf as string);
                 },
@@ -289,13 +322,15 @@ describe("the lead's own complete whose mark and abort are both rejected", () =>
         const job = await rig.createJob();
         const lead = job.leadConversation;
         leadOf = lead;
-        await waitFor(async () => (await rig.status(job.id)) === "done", "the job to be Done");
-        await settle();
+        await until("the job to be Done", async () => (await rig.status(job.id)) === "done", {
+            timeoutMs: scaled(20_000),
+        });
+        await untilLogged(rig, /could not finish closing the job.*injected mark failure/);
+        await untilLogged(rig, /could not abort a conversation.*injected abort failure/);
+        // The lead's abort is rejected, so its run ends by itself, after any further model turn it takes.
+        await untilQuiet(rig, [lead]);
         const runInput = await submissionIdFor(rig.ctx.host, lead, leadStartRequestId(job.id));
         assert.ok(runInput, "the lead's run input exists");
-        const logged = rig.logs.join("");
-        assert.match(logged, /could not finish closing the job.*injected mark failure/);
-        assert.match(logged, /could not abort a conversation.*injected abort failure/);
         return { rig, lead, runInput };
     }
 
@@ -325,8 +360,8 @@ describe("the lead's own complete whose mark and abort are both rejected", () =>
         assert.deepEqual(await submissionState(rig.ctx.host, followUp as string), { state: "done" });
 
         const restarted = await rig.restart();
-        await waitFor(() => isClosed(restarted, lead), "rule 4 to close the lead");
-        await settle();
+        await until("rule 4 to close the lead", () => isClosed(restarted, lead), { timeoutMs: scaled(20_000) });
+        await untilQuiet(restarted, [lead]);
         assert.equal(restarted.turns.count, 0, "the model gets no further request");
     });
 });
@@ -337,10 +372,9 @@ describe("the lead's own complete that fails while closing the job", () => {
         const log = injectCloseFailures(rig.ctx.host, { failMark: 2, failCompactionAbort: true });
 
         await completeJob(rig.deps, job.id, "stop", author, lead);
-        await settle();
 
-        assert.ok(log.aborts.includes(child), "the invoked conversation is aborted");
-        assert.match(rig.logs.join(""), /could not abort a conversation.*injected compaction abort failure/);
+        await untilAborted(log, [child]);
+        await untilLogged(rig, /could not abort a conversation.*injected compaction abort failure/);
     });
 
     it("stops the compaction of a conversation whose closed mark landed, and places no summary", async () => {
@@ -348,10 +382,11 @@ describe("the lead's own complete that fails while closing the job", () => {
         injectCloseFailures(rig.ctx.host, { failMark: 2 });
 
         await completeJob(rig.deps, job.id, "stop", author, lead);
-        await settle();
+        await until("the compaction's model request to be aborted", () => rig.summary.isAborted, {
+            timeoutMs: scaled(20_000),
+        });
 
         assert.equal(await isClosed(rig, lead), true);
-        assert.equal(rig.summary.isAborted, true, "the compaction's model request is aborted");
         await assertNoSummaryPlaced(rig, lead);
     });
 
@@ -360,9 +395,8 @@ describe("the lead's own complete that fails while closing the job", () => {
         const log = injectCloseFailures(rig.ctx.host, { failMark: 1 });
 
         await completeJob(rig.deps, job.id, "stop", author, lead);
-        await settle();
 
-        assert.ok(log.aborts.includes(child), "the invoked conversation is aborted");
-        assert.ok(log.aborts.includes(lead), "the unclosed lead is aborted");
+        // The unclosed lead's abort is not waited for, as it waits for the run that makes this call.
+        await untilAborted(log, [child, lead]);
     });
 });

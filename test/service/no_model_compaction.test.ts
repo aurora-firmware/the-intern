@@ -2,48 +2,36 @@
  * Compaction, handoffs and invocations with no model (ADR-014 decision 3; S-001 REQ-006, REQ-008, REQ-027): a
  * compaction asked for in a conversation whose seat has no model creates no compaction task and is kept in the
  * `waitingForModel` fact, to run before the conversation's next run once pi agent's folder names a default model. The
- * tests run the daemon in this process on a fake model and rewrite `settings.json` in its isolated pi agent folder.
+ * tests run the daemon in this process on a fake model with a short reading period of its isolated pi agent folder,
+ * and rewrite `settings.json` in that folder.
  */
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
-import {
-    type FauxProviderRegistration,
-    fauxAssistantMessage,
-    fauxToolCall,
-    type JsonObject,
-    type Message,
-} from "@earendil-works/pi-ai";
+import { describe, it } from "node:test";
+import { fauxAssistantMessage, fauxToolCall, type JsonObject, type Message } from "@earendil-works/pi-ai";
 import { getApiProvider, registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
-import { type DaemonComponent, type RunningDaemon, runDaemon, type ServiceContext } from "../../src/daemon/daemon.ts";
+import type { DaemonComponent, ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { NOTICE_KIND } from "../../src/host/model_wait.ts";
 import { readConversationMeta } from "../../src/host/seating.ts";
 import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
 import type { Caller } from "../../src/service/operations.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { deferCleanup } from "../support/cleanup.ts";
+import { SHORT_READ_PERIOD_MS } from "../support/daemon_process.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
+import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(30_000);
-const POLL_MS = 10;
 const SUMMARY_TEXT = "SUMMARY-OF-THE-EARLIER-WORK";
 const NOTE = "KEEP-THE-PLAN";
 const FIRST_INPUT = "first input";
 const quietLogger = createLogger({ stream: { write: () => true } });
 const caller: Caller = { actor: { kind: "team_member", wayIn: "command line" } };
-
-const envs: HermeticEnv[] = [];
-const daemons: RunningDaemon[] = [];
-const fakes: FauxProviderRegistration[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) await daemon.stop();
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const env of envs.splice(0)) await env.dispose();
-});
 
 type Request = { messages: readonly Message[] };
 
@@ -73,24 +61,14 @@ type Rig = {
     createLead(role: string): Promise<string>;
     kinds(conversationId: string): Promise<string[]>;
     setDefaultModel(): Promise<void>;
-    waitFor(condition: () => Promise<boolean> | boolean, what: string): Promise<void>;
 };
-
-async function waitFor(condition: () => Promise<boolean> | boolean, what: string): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await condition())) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
-}
 
 // The folder names no default model. `worker` names the fake model itself and `idle` names none; the lead's first
 // request makes `leadCall` when there is one, and every other request is answered with text.
 async function start(options: { leadCall?: { name: string; args: JsonObject }; workerThreadCount?: number }) {
     const env = await createHermeticEnv();
-    envs.push(env);
     const fake = registerFauxProvider({ models: [{ id: "model-one", reasoning: true }] });
-    fakes.push(fake);
+    deferCleanup(() => fake.unregister());
     const requests: Request[] = [];
     const answer = async (context: { messages: Message[] }) => {
         fake.appendResponses([answer]);
@@ -117,7 +95,7 @@ async function start(options: { leadCall?: { name: string; args: JsonObject }; w
             captured = ctx;
         },
     };
-    const daemon = runDaemon({
+    const daemon = runTestDaemon({
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,
@@ -126,6 +104,7 @@ async function start(options: { leadCall?: { name: string; args: JsonObject }; w
         components: [agents.component, jobs.component, probe],
         operations: [...agents.operations, ...jobs.operations],
         ...(options.workerThreadCount !== undefined && { workerThreadCount: options.workerThreadCount }),
+        timings: { piAgentReadPeriodMs: SHORT_READ_PERIOD_MS },
         prepareModels: (runtime) => {
             const implementation = getApiProvider(fake.api);
             if (!implementation) throw new Error("the fake model's api is not registered");
@@ -140,8 +119,7 @@ async function start(options: { leadCall?: { name: string; args: JsonObject }; w
             return runtime.models;
         },
     });
-    daemons.push(daemon);
-    await waitFor(() => daemon.phase() === "ready", "the daemon to become ready");
+    await until("the daemon to become ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_MS });
     const ctx = captured as ServiceContext;
     const invoke = (name: string, args: Record<string, unknown>) => daemon.catalogue.invoke(name, args, caller);
     await invoke("roles.create", { name: "worker", instructions: "Work.", model: `${provider}/model-one` });
@@ -150,7 +128,6 @@ async function start(options: { leadCall?: { name: string; args: JsonObject }; w
         ctx,
         requests,
         invoke,
-        waitFor,
         createLead: async (role) =>
             ((await invoke("jobs.create", { text: FIRST_INPUT, role })) as { leadConversation: string })
                 .leadConversation,
@@ -176,10 +153,14 @@ const waitingOf = async (rig: Rig, conversationId: string) =>
 // compaction has something to summarize, and a second input waits.
 async function startWaitingLead(rig: Rig): Promise<string> {
     const lead = await rig.createLead("worker");
-    await rig.waitFor(async () => (await rig.kinds(lead)).includes("pi.assistant"), "the lead's first answer");
+    await until("the lead's first answer", async () => (await rig.kinds(lead)).includes("pi.assistant"), {
+        timeoutMs: WAIT_MS,
+    });
     await rig.invoke("conversations.seat", { conversationId: lead, role: "idle" });
     await rig.invoke("conversations.submit", { conversationId: lead, content: "more work", requestId: "more-work" });
-    await rig.waitFor(async () => (await waitingOf(rig, lead)) !== undefined, "the lead to wait for a model");
+    await until("the lead to wait for a model", async () => (await waitingOf(rig, lead)) !== undefined, {
+        timeoutMs: WAIT_MS,
+    });
     return lead;
 }
 
@@ -197,9 +178,10 @@ describe("a compaction with no model", () => {
         assert.equal((await rig.kinds(lead)).filter((kind) => kind === NOTICE_KIND).length, 1);
 
         await rig.setDefaultModel();
-        await rig.waitFor(
-            async () => (await rig.kinds(lead)).filter((kind) => kind === "pi.assistant").length >= 2,
+        await until(
             "the lead's second answer",
+            async () => (await rig.kinds(lead)).filter((kind) => kind === "pi.assistant").length >= 2,
+            { timeoutMs: WAIT_MS },
         );
 
         const summaryIndex = rig.requests.findIndex(isSummarization);
@@ -227,7 +209,9 @@ describe("a handoff to a role with no model", () => {
             leadCall: { name: "handoff", args: { role: "idle", contextMode: "compact", note: NOTE } },
         });
         const lead = await rig.createLead("worker");
-        await rig.waitFor(async () => (await waitingOf(rig, lead)) !== undefined, "the lead to wait for a model");
+        await until("the lead to wait for a model", async () => (await waitingOf(rig, lead)) !== undefined, {
+            timeoutMs: WAIT_MS,
+        });
 
         assert.deepEqual((await waitingOf(rig, lead))?.compaction, { instructions: NOTE });
         assert.equal(rig.requests.some(isSummarization), false);
@@ -238,9 +222,10 @@ describe("a handoff to a role with no model", () => {
         assert.doesNotMatch(result, /did not finish/);
 
         await rig.setDefaultModel();
-        await rig.waitFor(
-            async () => (await rig.kinds(lead)).filter((k) => k === "pi.assistant").length >= 2,
+        await until(
             "the new agent",
+            async () => (await rig.kinds(lead)).filter((k) => k === "pi.assistant").length >= 2,
+            { timeoutMs: WAIT_MS },
         );
 
         const summaryIndex = rig.requests.findIndex(isSummarization);
@@ -256,7 +241,9 @@ describe("a handoff to a role with no model", () => {
         });
         const lead = await rig.createLead("worker");
 
-        await rig.waitFor(async () => (await waitingOf(rig, lead)) !== undefined, "the lead to wait for a model");
+        await until("the lead to wait for a model", async () => (await waitingOf(rig, lead)) !== undefined, {
+            timeoutMs: WAIT_MS,
+        });
 
         const status = (await rig.invoke("daemon.status", {})) as { workerThreads: { inUse: number } };
         assert.equal(status.workerThreads.inUse, 0);
@@ -278,22 +265,24 @@ describe("an invocation of an agent whose role has no model", () => {
             },
         });
         const lead = await rig.createLead("worker");
-        await rig.waitFor(
-            async () => (await readConversationMeta(rig.ctx.host, lead))?.awaiting.length === 1,
-            "the park",
-        );
+        await until("the park", async () => (await readConversationMeta(rig.ctx.host, lead))?.awaiting.length === 1, {
+            timeoutMs: WAIT_MS,
+        });
         const [invokedId] = (await readConversationMeta(rig.ctx.host, lead))?.awaiting ?? [];
         assert.ok(invokedId !== undefined);
-        await rig.waitFor(async () => (await waitingOf(rig, invokedId)) !== undefined, "the invoked agent to wait");
+        await until("the invoked agent to wait", async () => (await waitingOf(rig, invokedId)) !== undefined, {
+            timeoutMs: WAIT_MS,
+        });
 
         assert.equal((await readConversationMeta(rig.ctx.host, lead))?.awaiting.length, 1);
         assert.deepEqual((await waitingOf(rig, invokedId))?.compaction, { instructions: "invoked work" });
         assert.equal((await rig.kinds(invokedId)).filter((kind) => kind === NOTICE_KIND).length, 1);
 
         await rig.setDefaultModel();
-        await rig.waitFor(
-            async () => (await readConversationMeta(rig.ctx.host, lead))?.awaiting.length === 0,
+        await until(
             "the report to arrive",
+            async () => (await readConversationMeta(rig.ctx.host, lead))?.awaiting.length === 0,
+            { timeoutMs: WAIT_MS },
         );
         assert.ok((await rig.kinds(lead)).includes("pi.assistant"));
         const summaryIndex = rig.requests.findIndex(isSummarization);

@@ -1,24 +1,16 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { type HarnessHost, internalHarness, openHarnessHost } from "../../src/host/harness_host.ts";
 import { recordOpenedVersions, runningVersions } from "../../src/host/versions.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
-
-const envs: HermeticEnv[] = [];
-const hosts: HarnessHost[] = [];
-
-afterEach(async () => {
-    for (const host of hosts.splice(0)) await host.close();
-    for (const env of envs.splice(0)) await env.dispose();
-});
+import { deferCleanup } from "../support/cleanup.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
 
 async function openHost(): Promise<HarnessHost> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const host = await openHarnessHost({
         databaseFile: join(env.root, "state.sqlite"),
         models: createModels(),
@@ -27,7 +19,7 @@ async function openHost(): Promise<HarnessHost> {
         defaultCwd: process.cwd(),
         logger: createLogger({ stream: { write: () => true } }),
     });
-    hosts.push(host);
+    deferCleanup(() => host.close());
     return host;
 }
 

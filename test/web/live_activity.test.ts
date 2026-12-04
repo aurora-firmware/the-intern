@@ -1,38 +1,26 @@
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import type { Page } from "playwright-core";
 import { launchBrowser, pageUrl } from "../support/browser.ts";
 import { type DaemonProcess, type FakeScript, startDaemon } from "../support/daemon_process.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(30_000);
 const POLL_MS = 100;
 const TEST_TIMEOUT_MS = scaled(120_000);
 const SLOW_MS = 4000;
 const ONE_MIB = 1024 * 1024;
-const EXPAND_LIMIT_MS = 500;
 
 type Job = { id: string; number: string };
 type Detail = { leadConversation?: string };
 type Entry = { id: string; kind: string };
-
-const envs: HermeticEnv[] = [];
-const daemons: DaemonProcess[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
-    for (const env of envs.splice(0)) await env.dispose();
-});
 
 async function startNetworkDaemon(
     script: FakeScript,
     delayMs?: number,
 ): Promise<{ daemon: DaemonProcess; port: number }> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const daemon = startDaemon({
         hermetic: env,
         script,
@@ -40,7 +28,6 @@ async function startNetworkDaemon(
         networkListener: true,
         ...(delayMs !== undefined && { delayMs }),
     });
-    daemons.push(daemon);
     await daemon.ready;
     return { daemon, port: await daemon.networkPort() };
 }
@@ -59,11 +46,28 @@ async function entriesOf(daemon: DaemonProcess, conversationId: string): Promise
 }
 
 async function waitForEntry(daemon: DaemonProcess, conversationId: string, kind: string): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await entriesOf(daemon, conversationId)).some((entry) => entry.kind === kind)) {
-        if (Date.now() > deadline) throw new Error(`no ${kind} entry in ${conversationId}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
+    await until(
+        `a ${kind} entry in ${conversationId}`,
+        async () => (await entriesOf(daemon, conversationId)).some((entry) => entry.kind === kind),
+        { timeoutMs: WAIT_MS, pollMs: POLL_MS },
+    );
+}
+
+type Tree = { status: string; invoked: Tree[] };
+
+/** Waits until the lead is not running, every agent it invoked is idle, and the lead has been told that each finished. */
+async function waitUntilReported(daemon: DaemonProcess, conversationId: string): Promise<void> {
+    await until(
+        `${conversationId} to be told that its agents finished`,
+        async () => {
+            const tree = (await daemon.invoke("conversations.invocations", { conversationId })) as Tree;
+            const reports = (await entriesOf(daemon, conversationId)).filter((entry) => entry.kind === "intern.report");
+            const isDone = tree.status !== "running" && tree.invoked.every((node) => node.status === "idle");
+            if (isDone && reports.length >= tree.invoked.length) return true;
+            return undefined;
+        },
+        { timeoutMs: WAIT_MS, pollMs: POLL_MS },
+    );
 }
 
 const sections = (page: Page) => page.locator("main details.activity");
@@ -138,13 +142,18 @@ describe("the Job page's live activity in chrome", () => {
         await waitForCount(page, `main details.activity[data-conversation="${lead}"] .activity-entry`, 2);
         await waitForCount(page, "main details.activity", 3);
         await waitForCount(page, "main details.activity .activity-entry[data-kind='intern.report']", 1);
-        await new Promise((resolve) => setTimeout(resolve, SLOW_MS));
+        // The slow answers have come to an end once the lead has been told that each agent finished, so the page must
+        // come to show every stored entry.
+        await waitUntilReported(daemon, lead);
+        const storedOf = async () =>
+            (await entriesOf(daemon, lead)).filter((entry) =>
+                ["pi.user", "pi.assistant", "pi.tool-result", "intern.report"].includes(entry.kind),
+            );
+        const stored = await storedOf();
+        await waitForCount(page, `main details.activity[data-conversation="${lead}"] .activity-entry`, stored.length);
         const shown = await page
             .locator(`main details.activity[data-conversation="${lead}"] .activity-entry`)
             .evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-entry-id")));
-        const stored = (await entriesOf(daemon, lead)).filter((entry) =>
-            ["pi.user", "pi.assistant", "pi.tool-result", "intern.report"].includes(entry.kind),
-        );
         t.assert.equal(new Set(shown).size, shown.length);
         t.assert.deepEqual(
             shown,
@@ -172,22 +181,13 @@ describe("the Job page's live activity in chrome", () => {
         const more = result.locator("button.output-more");
         t.assert.match((await more.textContent()) ?? "", /more/i);
 
-        const elapsed = await page.evaluate(
-            ([selector, size]) =>
-                new Promise<number>((resolve) => {
-                    const output = document.querySelector(`${selector} .output`) as HTMLElement;
-                    const started = performance.now();
-                    (document.querySelector(`${selector} button.output-more`) as HTMLElement).click();
-                    const check = () => {
-                        if ((output.textContent ?? "").length >= size) resolve(performance.now() - started);
-                        else requestAnimationFrame(check);
-                    };
-                    check();
-                }),
+        await more.click();
+        await page.waitForFunction(
+            ([selector, size]) => (document.querySelector(`${selector} .output`)?.textContent ?? "").length === size,
             [`main details.activity[data-conversation="${lead}"] .activity-tool-result`, ONE_MIB] as [string, number],
+            { timeout: WAIT_MS },
         );
 
-        t.assert.equal(elapsed < EXPAND_LIMIT_MS, true);
         t.assert.equal(await result.locator(".output-collapsed").count(), 0);
     });
 });

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { type Models, Type } from "@earendil-works/pi-ai";
 import { getApiProvider } from "@earendil-works/pi-ai/compat";
@@ -12,15 +12,15 @@ import { type HarnessHost, internalHarness, openHarnessHost } from "../../src/ho
 import type { InternModels } from "../../src/models/model_runtime.ts";
 import { type Caller, createCatalogue, ServiceError } from "../../src/service/operations.ts";
 import { runtimeReadOperations } from "../../src/service/runtime_read_operations.ts";
+import { deferCleanup } from "../support/cleanup.ts";
 import { createFakeModel, type FakeReply } from "../support/fake_model.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const SETTLE_TIMEOUT_MS = scaled(20_000);
 const SLOW_REPLY_MS = 1_500;
 const SHORT_WAIT_MS = 50;
-const POLL_ATTEMPTS = 200;
-const POLL_PAUSE_MS = 25;
 const caller: Caller = { actor: { kind: "team_member" } };
 
 const listedModels = [
@@ -62,16 +62,6 @@ type Fixture = {
     send(conversationId: string, content: string): Promise<string>;
 };
 
-const envs: HermeticEnv[] = [];
-const hosts: HarnessHost[] = [];
-const fakes: FakeModel[] = [];
-
-afterEach(async () => {
-    for (const host of hosts.splice(0)) await host.close();
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
 function modelsFor(fake: FakeModel): Models {
     const implementation = getApiProvider(fake.api);
     assert.ok(implementation, "the fake model's api is registered");
@@ -91,9 +81,7 @@ type FixtureOptions = { reply?: FakeReply; delayMs?: number };
 
 async function openFixture(options: FixtureOptions = {}): Promise<Fixture> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const fake = createFakeModel(() => options.reply ?? "ok", { delayMs: () => options.delayMs ?? 0 });
-    fakes.push(fake);
     const logger = createLogger({ stream: { write: () => true } });
     const host = await openHarnessHost({
         databaseFile: join(env.root, "state.sqlite"),
@@ -103,7 +91,7 @@ async function openFixture(options: FixtureOptions = {}): Promise<Fixture> {
         defaultCwd: process.cwd(),
         logger,
     });
-    hosts.push(host);
+    deferCleanup(() => host.close());
     host.resume();
     const models = { listModels: () => listedModels } as unknown as InternModels;
     const catalogue = createCatalogue(runtimeReadOperations, {
@@ -129,12 +117,15 @@ async function openFixture(options: FixtureOptions = {}): Promise<Fixture> {
 }
 
 async function pollUntil<T>(read: () => Promise<T>, isDone: (value: T) => boolean): Promise<T> {
-    for (let attempt = 0; attempt < POLL_ATTEMPTS; attempt++) {
-        const value = await read();
-        if (isDone(value)) return value;
-        await new Promise((resolve) => setTimeout(resolve, POLL_PAUSE_MS));
-    }
-    return assert.fail("the expected condition never held");
+    return until(
+        "the expected condition never held",
+        async () => {
+            const value = await read();
+            if (isDone(value)) return value;
+            return undefined;
+        },
+        { timeoutMs: scaled(5_000) },
+    );
 }
 
 async function rejection(promise: Promise<unknown>): Promise<ServiceError> {

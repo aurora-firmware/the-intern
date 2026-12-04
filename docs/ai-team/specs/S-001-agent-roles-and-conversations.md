@@ -1,6 +1,6 @@
 ---
 title: Agent roles and conversations
-version: '0.20'
+version: '0.21'
 status: approved  # draft | review | approved | superseded
 created: '2026-10-15'
 author: planner
@@ -264,8 +264,8 @@ Each assistant entry is returned with the seat that produced it (REQ-007).
 - The common prompt and each role's instruction file in the internal folder, the skill catalog, each agent's enabled
   set and the `skill` tool, from S-008 (S-008 REQ-002, REQ-004 to REQ-008).
 - The pi agent login, model registry and default model and thinking level of the account the-intern runs as (S-002
-  REQ-018). A default model that appears or disappears while the daemon runs is noticed within 30 seconds of the change,
-  without a restart (REQ-027).
+  REQ-018). A default model that appears or disappears while the daemon runs is noticed at the daemon's next
+  reading of the pi agent folder, without a restart (REQ-027).
 - A workspace's `AGENTS.md`/`CLAUDE.md` files, from the workspace and its parent directories, and its skills.
 - Admission and worker threads from S-002 (S-002 REQ-010).
 
@@ -1697,15 +1697,15 @@ details of the same day):
   of its job ends the wait too (REQ-026).
 
 When pi agent's settings come to name a default model while the daemon runs, such as when a team member signs in to pi,
-the daemon SHALL notice it within 30 seconds of the change, without a restart and without writing into the pi agent
-folder (S-002 REQ-018). The daemon SHALL then give every open conversation whose seat has no model that default model,
-with an ordinary seat change recorded with the daemon as actor (REQ-005, REQ-007; ADR-014 decision 5). Every
+the daemon SHALL notice it at its next reading of the pi agent folder, without a restart and without writing into
+the folder (S-002 REQ-018). The daemon SHALL then give every open conversation whose seat has no model that default
+model, with an ordinary seat change recorded with the daemon as actor (REQ-005, REQ-007; ADR-014 decision 5). Every
 conversation waiting for a model SHALL then run, the conversations in the order their input was accepted, taking worker
 threads like other work (REQ-010), and nobody has to send anything again. A no-model notice already in a transcript
 stays there, because a transcript is append-only.
 
-When pi agent's settings stop naming a default model while the daemon runs, the daemon SHALL notice it within 30
-seconds of the change, and a role with no configured model has no model again (REQ-003). A run that has already
+When pi agent's settings stop naming a default model while the daemon runs, the daemon SHALL notice it at its next
+reading of the pi agent folder, and a role with no configured model has no model again (REQ-003). A run that has already
 started ends as runs do today. New work for a seat that has no model waits with the notice and starts a new waiting
 period. A conversation whose seat already took up pi agent's default keeps it, like any seat value (AC-003.7); only
 seats resolved after the default disappears have no model (product owner, 2026-11-24, accepting ADR-014 decision 5).
@@ -1714,8 +1714,10 @@ A conversation waiting for a model SHALL also run, with nothing sent again, once
 or reset with a new seat (REQ-011) gives it a model. A change to a role's default model doesn't reach an agent already
 seated (AC-003.7), so it doesn't end a waiting period.
 
-The daemon reads the pi agent folder every 10 seconds to notice the change (ADR-014 decision 6), and waiting input is
-held in the transcript itself (ADR-014 decision 1).
+The daemon SHALL read the pi agent folder once every reading period to notice the change (ADR-014 decision 6). The
+reading period is 10 seconds, so a team member sees a change take effect within that time plus the work it starts.
+The period is a value the daemon is started with, and a test may start the daemon with a shorter one. Waiting input
+is held in the transcript itself (ADR-014 decision 1).
 
 A seat that names a model, through an override or a role default, runs as before whether or not pi agent's settings
 name a default model. A login that names a model but fails is outside this requirement: its model requests fail with an
@@ -1746,10 +1748,10 @@ error the agent run shows (S-002 Configuration Requirements, pi agent folder).
 - **Given:** one worker thread and pi agent settings that name no default model; the front desk, then the lead of job
   A, then the lead of job B accept input in that order, and each waits for a model
 - **When:** while the daemon runs, the pi agent settings come to name the fake model as the default
-- **Then:** within 30 seconds of the change, without a restart and with nothing sent again, the front desk, the lead of
-  A and the lead of B start running in that order, each input is answered once, and the no-model notices already in
-  the three transcripts stay; each of the three has a seat record naming the daemon as actor and the fake model as
-  its new model
+- **Then:** at the daemon's next reading of the folder, without a restart and with nothing sent again, the front desk,
+  the lead of A and the lead of B start running in that order, each input is answered once, and the no-model notices
+  already in the three transcripts stay; each of the three has a seat record naming the daemon as actor and the fake
+  model as its new model
 
 **Verification:** test — a service test on the fake model with one worker thread, changing the isolated pi agent
 folder while the daemon runs.
@@ -1786,13 +1788,24 @@ folder while the daemon runs.
 #### AC-027.7 — The default model disappears
 
 - **Given:** pi agent settings that name the fake model as the default, and `bob` with no configured model
-- **When:** while the daemon runs, the settings stop naming a default model, and 30 seconds later a team member creates
-  a job with no role named
+- **When:** while the daemon runs, the settings stop naming a default model, and after the daemon's next reading of
+  the folder a team member creates a job with no role named
 - **Then:** the job's lead is seated as `bob` with no model; its first input is accepted and waits for a model, and its
   transcript shows one no-model notice after it
 
 **Verification:** test — a service test on the fake model, changing the isolated pi agent folder while the daemon
 runs.
+
+#### AC-027.8 — The reading period
+
+- **Given:** the daemon's reading of the pi agent folder, with its timer replaced by one the test moves
+- **When:** the folder comes to name a default model, and the timer moves by less than 10 seconds, then to 10 seconds
+- **Then:** nothing is noticed before the 10 seconds; at 10 seconds the folder is read and the default model is
+  noticed; a folder that hasn't changed is read each period and changes nothing
+
+**Verification:** test — a unit test with an injected timer (`test/unit/model_runtime.test.ts`). The service and
+browser tests of this requirement start the daemon with a shorter reading period and wait for the outcome, never for
+a length of time.
 
 ## Quality Requirements
 
@@ -1952,8 +1965,8 @@ the file stops the daemon at startup, an invalid runtime change is refused with 
    a live check in `test/live/` against a real model.
 8. With an isolated pi agent folder that names no default model, the daemon starts with a front desk; input to the
    front desk and a new job's first input are accepted and shown with the no-model notice; once the folder names the
-   fake model as the default, within 30 seconds and without a restart, each input is answered once in the order it
-   was accepted (REQ-003, REQ-012, REQ-021, REQ-027). Measured by `npm test`.
+   fake model as the default, at the daemon's next reading of the folder and without a restart, each input is answered
+   once in the order it was accepted (REQ-003, REQ-012, REQ-021, REQ-027). Measured by `npm test`.
 
 ## Implementation Order
 
@@ -1992,7 +2005,7 @@ answers:
   took up the default does when it disappears:** an ordinary seat change with the daemon as actor (REQ-005, REQ-007);
   a seat that took up the default keeps it (REQ-027).
 - **Resolved by ADR-014 decision 6. How the daemon notices a default model that appears or disappears:** it reads the
-  pi agent folder every 10 seconds (REQ-027).
+  pi agent folder once every reading period of 10 seconds (REQ-027).
 - **Resolved by ADR-014 decision 1 and the ADR-001 decision 4 amendment. Where input waiting for a model is held:** in
   the transcript, with its submission settled `no_model` (REQ-027).
 - **Resolved by ADR-014 decision 8. The entry kind of the no-model notice:** `intern.notice` (Interfaces).
@@ -2036,3 +2049,5 @@ answers:
 | 2026-11-24 | v0.20. Work without a model (CR-002): when no override, no role default and no pi agent default names a model, a role or seat has no model, which doesn't stop startup, refuses nothing and loses nothing. New REQ-027 with AC-027.1 to AC-027.5: a conversation with no model runs no model turn, accepts its input, stays idle with the no-model notice in its transcript and holds no worker thread; its waiting work survives a restart; once pi agent's settings name a default model, the running daemon notices it and the waiting conversations run in the order their input was accepted, with nothing sent again. Changed: REQ-003 and AC-003.5 (a role with no model can be seated and doesn't stop startup); REQ-005 (a seat with no model takes no model turn until a default model appears, then uses it); REQ-010 and new AC-010.3 (waiting for a model holds no worker thread and holds up nothing); REQ-012 and new AC-012.5 (a lead with no model is created and waits); REQ-013 and new AC-013.2 (a fire with no model starts nothing and is skipped by S-007); REQ-016 (a conversation waiting for a model lists as idle); REQ-021 and AC-021.1 (the front desk is created with no model). Definitions (No model, Waiting for a model, No-model notice; pi agent's default), Users and Journeys (journey 8), Interfaces (the no-model notice entry; Consumed), Workflow, Configuration Requirements (Roles, Missing), Assumptions and Dependencies, Success Criterion 8, Implementation Order (phase 8) and Open Questions (four questions for CR-002's Feature Architecture, including how REQ-005 and REQ-007 take up the default model). No identifier retired. | CR-002, approved by the product owner on 2026-11-24, with the answers to the Architect's Q1 and Q2 of that day. | CR-002's tasks |
 | 2026-11-24 | v0.20, same version, revised on the planning branch after the Architect's consistency review (corrections C1 to C12) and CR-002's settled details of the same day. Definitions: new Waiting period; No model includes a default model that disappears while the daemon runs; the No-model notice says there is no default model and is written once per waiting period. Interfaces: the notice is written once per waiting period and is not part of the model's context; Consumed: a default model that appears or disappears is noticed within 30 seconds. REQ-003: the same no-model rule when the default disappears. REQ-006: a handoff to a seat with no model gives the worker thread back and waits. REQ-008: an invoked agent with no model waits and its invoker keeps awaiting its report; an abort withdraws waiting input. REQ-014: a conversation waiting for a model is idle, not parked. REQ-026: the close drops waiting input. REQ-027: credits the settled details; compaction a no-model conversation needs waits, not refused; one notice per waiting period; abort and close; noticing within 30 seconds both ways; a disappearing default model; a team member's seat change or reset with a new seat ends the wait. AC-027.1, AC-027.3 and AC-027.4 changed; new AC-027.6 and AC-027.7. Assumptions: confirmed in pi-coding-agent 1.4.0 with exceptions, where signing in includes choosing a default model with `/model`. Open Questions: the first CR-002 question also covers a seat that took up the default when it disappears. No identifier retired. | Architect's consistency review of 2026-11-24, C1 to C12; product owner, CR-002 settled details, 2026-11-24. | CR-002's tasks |
 | 2026-11-24 | v0.20, same version, revised on the planning branch with CR-002's Feature Architecture (ADR-014; Spec findings SF1 to SF5) and the product owner's acceptance of its rule the same day. REQ-005, REQ-007 and REQ-027: once pi agent's settings name a default model, the daemon gives every open seat with no model that model by an ordinary seat change recorded with the daemon as actor, a new actor in REQ-007; a seat that took up the default keeps it when the default disappears, and only seats resolved afterwards have no model. REQ-007, REQ-016: a seat with no model shows its model as `null`. Interfaces: the notice is the entry `intern.notice`. REQ-027: waiting input settles `unanswered` with reason `no_model`, stays in the transcript and is answered once a model is available, the conversation briefly listing as running; the folder is read every 10 seconds and waiting input is held in the transcript. REQ-008 and REQ-026: an abort or a close ends the wait instead of withdrawing input; waiting input keeps reason `no_model`. AC-027.3: the seat records of the take-up. Open Questions: the four CR-002 questions are resolved. No identifier added or retired. | CR-002 Feature Architecture, ADR-014 and the ADR-001 decision 4 amendment, 2026-11-24; product owner's acceptance of ADR-014 decision 5. | CR-002's tasks |
+| 2026-12-03 | v0.21. Interfaces, REQ-027, AC-027.3, AC-027.7, Success Criterion 8 and Open Questions: the daemon notices a default model that appears or disappears at its next reading of the pi agent folder, in place of "within 30 seconds"; the reading period of 10 seconds is a value the daemon is started with. New AC-027.8 holds the period with a unit test on an injected timer. No behaviour changes. | Product owner, 2026-12-03, after the test review of 2026-12-02: a requirement that names a duration says whether it is a period the product keeps, an order of events or a speed budget, so that no test measures or waits out wall-clock time. | The test rewrite on `chore/testable-timing-requirements` |
+| 2026-12-04 | spec-truth reconciliation — PASS | S-001 v0.21 checked after CR-004's reconciliation against ed00f06d and 00b87523: the pi agent folder is read every reading period, 10 s by default, a value the daemon is started with and only a test shortens (REQ-027, AC-027.8 unit test on an injected timer); no drift | none |

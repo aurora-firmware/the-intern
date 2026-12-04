@@ -170,13 +170,21 @@ Options: `--json`, `--runtime-dir <value>`, `--help`.
 
 Talk to the front desk. Its behaviour depends on where your input comes from.
 
-- On a terminal, it shows the last lines of the front desk's history and a prompt. A line you type while the front desk
+- On a terminal, it shows the last lines of the front desk's history and a prompt. Among them it shows a notice for
+  each job the front desk created that is Done or Blocked, in its place by time. A Blocked notice reads
+  `C-3 blocked: <reason>`, one for every block. A Done notice reads `C-3 completed` or `C-3 cancelled`, then the job's
+  `Answer:` and a `File:` line with the original path and size of each file it attached. A job that is Done with no
+  answer, such as a cancelled one, gets the Done notice alone: `C-3 completed` or `C-3 cancelled`, with no `Answer:`
+  or `File:` line. A job you created yourself or a schedule's run gets no notice.
+  New notices print above the prompt while the chat is open, and nothing a notice shows reaches the front desk's
+  history. A line you type while the front desk
   is busy queues and is answered after the current one. The answer streams: a line still being written shows as one
   row, its last part, and when the line ends it is written whole, so a long URL or command copies as one line. Ctrl-C
   stops the current turn, drops the queued lines and names each on standard error, so you can send it again; the chat
   stays open. Ctrl-D waits for the answers to the lines the front desk has taken, prints them and exits 0. If the
-  daemon restarts, the chat prints a notice, reconnects and prints what the front desk wrote while it was away. A line
-  typed while the daemon is away is sent when it returns. If the daemon is away when you press Ctrl-D, or goes away
+  daemon restarts, the chat prints a notice, reconnects and prints what the front desk wrote while it was away, and
+  the notices of the front desk's jobs that it missed, once each. A line typed while the daemon is away is sent when
+  it returns. If the daemon is away when you press Ctrl-D, or goes away
   while Ctrl-D waits, the chat exits 0 and says on standard error that the daemon went away, naming each line not sent
   and each line not answered. Ctrl-C while Ctrl-D waits stops the turn and names the dropped lines as before; the chat
   then exits 0. If Ctrl-C's abort could not reach the daemon before Ctrl-D, the chat says so on standard error.
@@ -189,6 +197,11 @@ Talk to the front desk. Its behaviour depends on where your input comes from.
   `bob chat > answers.txt`, it shows no prompt, history or colour. It sends each line of standard input in turn, waits
   for the answer, prints it and exits 0 at the end of input. If the daemon isn't running when the command starts, it
   exits 3. If the daemon goes away later, it prints a notice on standard error, waits for the daemon and goes on. While
+  it runs, it writes a notice on standard error for each job the front desk created that reaches Blocked or Done,
+  in the lines a terminal shows (`C-3 blocked: <reason>`, `C-3 completed` with its `Answer:` and `File:` lines, or
+  `C-3 completed` or `C-3 cancelled` alone for a Done job with no answer), so
+  standard output keeps only the front desk's answers. It prints none for a job that was Done before the command
+  started, or for one you created yourself, and it rebuilds none at start. While
   pi's settings name no default model and the `desk` role has no `model` of its own in `config.toml`, it submits every
   line without waiting for answers, prints the daemon's no-default-model notice once on standard error, prints nothing
   on standard output and exits 1. The lines wait in the front desk and are answered once a model is available; send
@@ -260,10 +273,13 @@ prints an object with `jobs` and, when more follow, `cursor`.
 Show a job: its title, status, Blocked reason or resolution, description, definition of done, Related jobs, latest
 worklog entries and history. A job that came by email also shows an `Email:` section: the account, the sender, the
 subject, the request mark, the path of the saved message, each attachment with its size and path, and the job's mail
-thread, one line per message with its direction (`received` or `sent`), sender, recipients, subject and date. With
-`--json` it prints the keyed object with `jobs.get`, `jobs.worklog.list` and
-`jobs.history.list`; for a job that came by email, the `jobs.get` value also holds the details under `email`. Each
-worklog and history value is the first page of entries as the service gives it, with a `cursor` when more follow.
+thread, one line per message with its direction (`received` or `sent`), sender, recipients, subject and date. A job
+with an answer shows an `Answer:` section before the worklog: the answer's text, then one line for each attached file
+with its original path and its size in bytes. A job with no answer, such as a cancelled job, shows none. With
+`--json` it prints the keyed object with `jobs.get`, `jobs.worklog.list` and `jobs.history.list`. For a job that came
+by email, the `jobs.get` value also holds the details under `email`; for a job with an answer, it holds the answer under
+`answer`. Each worklog and history value is the first page of entries as the service gives it, with a `cursor` when more
+follow.
 
 ### `bob jobs update <job>`
 
@@ -286,9 +302,10 @@ object with the jobs as `a` and `b`.
 Complete an In-progress job, or cancel a job, with a justification. An empty justification is refused with exit 1. Each
 prints the changed job; with `--json` it prints the job.
 
-`bob jobs complete` takes one more option, `--mail-text <text>`: the text the sender of an email job receives as the
-reply. When the job's email needs a mail text and you give none, the service refuses the completion with exit 1 and
-changes nothing; give the option and run the command again.
+`bob jobs complete` takes one more option, `--answer <text>`: the job's answer, the text for the person who asked. A
+job that came by email sends it to the sender as the result reply. When the job's email needs an answer and you give
+none, the service refuses the completion with exit 1 and changes nothing; give the option and run the command again.
+`--mail-text` is no longer an option: `bob` prints the usage on standard error and exits 2.
 
 ### `bob jobs answer <job> <text>`
 
@@ -308,11 +325,13 @@ The command refuses in three cases, each with exit 1 and nothing sent:
 Print the job's current status, then its status changes, edits and worklog entries, and the activity of each of its
 conversations. A line of a conversation starts with the conversation's ID in brackets. It prints each notice entry in
 a conversation as `notice: <text>`, such as the no-model notice while the conversation waits for a model. It exits 0
-when the job is Done, after printing its resolution, or when you press Ctrl-C. A job that is already Done prints its
-resolution and exits 0. If the daemon restarts, it prints a notice on standard error and goes on, and it prints the
+when the job is Done, after printing its resolution and its answer, or when you press Ctrl-C. A job that is already
+Done prints its resolution and its answer and exits 0. The answer is the `Answer:` line with the answer's text, then one
+line for each attached file with its original path and its size in bytes; a job with no answer, such as a cancelled
+job, prints none. If the daemon restarts, it prints a notice on standard error and goes on, and it prints the
 entries the job's conversations wrote while the daemon was away. Worklog entries, edits and status changes made
 meanwhile are not replayed, so they are not printed afterwards; a job that was completed meanwhile prints its
-resolution and exits. If a feed lags, it goes on without a notice.
+resolution and its answer and exits. If a feed lags, it goes on without a notice.
 
 With `--json` it prints the job first. A job that is already Done ends there. Otherwise it goes on with the snapshot
 and each delta of the instance feed that concern the job, and the snapshot and each delta of the feed of each of its

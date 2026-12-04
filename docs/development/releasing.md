@@ -13,12 +13,39 @@ The product owner cuts a release. A release is a tag `X.Y.Z` on a commit of `mai
 
 1. On `dev-pi-durable`, set the `version` field of `package.json` to the release's version, `X.Y.Z`, and merge that
    change. A pre-release carries a pre-release part, such as `0.2.0-rc.1`.
-2. After Gate 5, the product owner merges `dev-pi-durable` into `main`.
-3. On that commit of `main`, the product owner pushes the tag that is the package version: `0.2.0`, or `0.2.0-rc.1`
+2. On that commit of `dev-pi-durable`, run `npm run test:perf` on a machine doing no other work, and fill in the
+   [release form](#release-form) with its output. It times the speed budgets of S-006 AC-018.2 and AC-019.4, which no
+   test in `npm test` measures. A value over its budget fails the run; find the cause, or run it again once the machine
+   is quiet, before the release goes on.
+3. After Gate 5, the product owner merges `dev-pi-durable` into `main`, with the filled-in release form in the
+   description of the pull request.
+4. On that commit of `main`, the product owner pushes the tag that is the package version: `0.2.0`, or `0.2.0-rc.1`
    for a pre-release.
-4. Check that the Release workflow, in the repository's Actions tab, ends green, and that the release has its assets.
-5. Check macOS by hand on a Mac with Apple silicon. No job covers it: its checks and its launchd registration are
+5. Check that the Release workflow, in the repository's Actions tab, ends green, and that the release has its assets.
+6. Check macOS by hand on a Mac with Apple silicon. No job covers it: its checks and its launchd registration are
    covered by unit tests only, and the release notes say it isn't yet verified on a real Mac.
+
+### Release form
+
+Copy this form into the description of the pull request that merges `dev-pi-durable` into `main`, and fill it in.
+
+```
+Release:  X.Y.Z
+Commit:   <commit of dev-pi-durable>
+Date:     <date of the run>
+Machine:  <processor, memory, operating system>, doing no other work
+
+npm run test:perf (S-006 AC-018.2 and AC-019.4), Chrome <version>:
+  The change on the Board and the Job page:   ___ ms   (budget 2000 ms)
+  Opening the Board of 500 jobs:              ___ ms   (budget 3000 ms)
+  The click on a job, until its page shows:   ___ ms   (budget 500 ms)
+  Opening the job of 2000 entries:            ___ ms   (budget 3000 ms)
+  Expanding a 1 MiB output:                   ___ ms   (budget 500 ms)
+Result:   pass | fail
+```
+
+`npm run test:perf` prints each value against its budget, so the lines copy from its output. A skipped test is no
+record: Chrome must be installed (`npm run test:web:setup`).
 
 ### What the workflow does
 

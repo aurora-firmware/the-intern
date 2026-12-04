@@ -130,6 +130,8 @@ export async function createJobsComponent(options: JobsComponentOptions): Promis
             },
             // Step 7: after admission is restored and before work resumes (S-004 REQ-018).
             async repair(ctx) {
+                // Rows no completion linked belong to a run the restart ended (S-004 REQ-025).
+                await ctx.jobStore.removeUnlinkedAnswerFiles();
                 ({
                     marked: markedByRepair,
                     pendingFirstInputs: firstInputsOwed,

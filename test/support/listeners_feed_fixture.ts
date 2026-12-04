@@ -1,7 +1,7 @@
 /**
  * What the listener feed tests share (S-003 REQ-006, REQ-011): a real daemon behind both listeners, a client that
- * reads Server-Sent Events from `GET /feed` event by event, and the helpers that read and wait on them. A test file
- * calls `disposeFixtures` after each test.
+ * reads Server-Sent Events from `GET /feed` event by event, and the helpers that read and wait on them. What a fixture
+ * opens is undone when the test that opened it ends.
  */
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
@@ -12,8 +12,6 @@ import { isDeepStrictEqual } from "node:util";
 import { getApiProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
-import { STOP_BOUND_MS } from "../../src/daemon/constants.ts";
-import { type RunningDaemon, runDaemon } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
 import { createLocalSocketComponent } from "../../src/listeners/local_socket.ts";
@@ -21,17 +19,23 @@ import { createNetworkListenerComponent } from "../../src/listeners/network_list
 import { networkSection } from "../../src/listeners/network_section.ts";
 import { localSocketPath } from "../../src/listeners/socket_path.ts";
 import type { Caller, Catalogue } from "../../src/service/operations.ts";
+import { deferCleanup } from "./cleanup.ts";
 import { createFakeModel, type FakeModelOptions, type FakeReply, type FakeTranscript } from "./fake_model.ts";
-import { createHermeticEnv, type HermeticEnv } from "./hermetic_env.ts";
+import { createHermeticEnv } from "./hermetic_env.ts";
+import { runTestDaemon } from "./in_process_daemon.ts";
 import { waitForJobStatus } from "./job_status.ts";
 import { scaled } from "./time_scale.ts";
+import { startTimer, until } from "./wait.ts";
 
 export const WAIT_TIMEOUT_MS = scaled(20_000);
 export const POLL_INTERVAL_MS = 10;
 export const SETTLE_WAIT_MS = scaled(30_000);
 export const EVENT_TIMEOUT_MS = scaled(10_000);
-/** How long the loop may run again before a client that stops reading must have been ended. */
-export const STALL_DEADLINE_MS = scaled(60_000);
+/**
+ * How many times the loop may run before a client that stops reading must have been ended. The stream closes after
+ * one or two runs; the margin is wide because the bound counts runs, which never depend on how fast the machine is.
+ */
+export const MAX_STALL_RUNS = 40;
 
 export const ENTRIES_PAGE_LIMIT = 500;
 export const LOOPBACK = "127.0.0.1";
@@ -42,6 +46,21 @@ export const quietLogger = createLogger({ stream: { write: () => true } });
 export const LISTENERS = ["local socket", "network listener"] as const;
 /** About three commits per step, so a run of this many steps produces more deltas than the 1000 of the bound. */
 export const LOOP_STEPS = 450;
+/**
+ * A stalled client's connection takes deltas until its socket buffers are full, and only the deltas after that count
+ * against the bound. So a run that should end such a client first fills the buffers with `FILLING_STEPS` calls of
+ * `FILLING_BYTES` each, then makes `LOOP_STEPS` small calls, whose deltas alone are more than the bound. The 6 MiB are
+ * twice what a stalled loopback connection was measured to hold (about 2.7 MB; 0.3 MB over the local socket). On a
+ * system whose buffers hold more, the client is ended in a later run. Every padded call stays in the conversation and
+ * the fake model reads it again at each later request, so more padding makes every run slower.
+ */
+export const FILLING_STEPS = 6;
+export const FILLING_BYTES = 1024 * 1024;
+export const STALLING_STEPS = FILLING_STEPS + LOOP_STEPS;
+/** pi settings for a run longer than the model's context window, which a compaction would cut short. */
+export const NO_COMPACTION = { compaction: { enabled: false } };
+/** A fake model that streams a padded call in a few pieces of 256 KiB, not in tens of thousands of small ones. */
+export const FILLING_MODEL: FakeModelOptions = { tokenSize: { min: 65_536, max: 65_536 } };
 export const LOOP_INPUT = "loop";
 
 export const LAGGING_END: FeedEvent = { name: "end", data: { reason: "lagging" } };
@@ -55,23 +74,6 @@ export type View = { entries: Entry[]; busy: boolean };
 export type FeedEvent = { name: string; id?: number; data: unknown };
 export type AnswerBody = { result?: unknown; error?: { code: string; message?: string } };
 export type Answer = { status: number; body: AnswerBody };
-
-const envs: HermeticEnv[] = [];
-const daemons: RunningDaemon[] = [];
-const fakes: { unregister(): void }[] = [];
-const streams: FeedStream[] = [];
-
-export function sleep(ms: number): Promise<void> {
-    return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-export async function until(condition: () => Promise<boolean>, what: string): Promise<void> {
-    const deadline = Date.now() + WAIT_TIMEOUT_MS;
-    while (!(await condition())) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-        await sleep(POLL_INTERVAL_MS);
-    }
-}
 
 /** Parses one Server-Sent Event block: `event:`, an optional `id:` and one `data:` line holding JSON. */
 export function parseEvent(block: string): FeedEvent {
@@ -166,9 +168,9 @@ export function readFeed(response: IncomingMessage, destroy: () => void): FeedSt
 
     function waitForData(ms: number): Promise<void> {
         return new Promise((resolve) => {
-            const timer = setTimeout(settle, ms);
+            const cancelTimer = startTimer(settle, ms);
             function settle(): void {
-                clearTimeout(timer);
+                cancelTimer();
                 wake = undefined;
                 resolve();
             }
@@ -193,32 +195,42 @@ export function readFeed(response: IncomingMessage, destroy: () => void): FeedSt
     };
 }
 
-/** Where a model request stands in a run of `LOOP_INPUT`: the run's number in the conversation and the steps taken. */
-export type LoopProgress = { run: number; step: number };
+/**
+ * Where a model request stands in a run of `LOOP_INPUT`: the conversation's first input, which holds the label
+ * `idleConversation` was given, the run's number in the conversation and the steps taken.
+ */
+export type LoopProgress = { firstInput: string; run: number; step: number };
 
 /**
  * Answers `LOOP_INPUT` with calls to a tool that does not exist, each answered by an error result, and then with
  * text; any other input is answered with text at once. `stepsOf` says how many calls run number `run` makes, and is
- * asked at every request, with the steps taken so far. Each call carries `padBytes` of text, so a delta can be made
+ * asked at every request, with the steps taken so far.
+ *
+ * The first `paddedSteps` calls of a run, all of them by default, carry `padBytes` of text, so a delta can be made
  * large.
  */
 export function loopingReplyOf(
     stepsOf: (progress: LoopProgress) => number,
-    padBytes = 0,
+    { padBytes = 0, paddedSteps = Number.POSITIVE_INFINITY }: { padBytes?: number; paddedSteps?: number } = {},
 ): (transcript: FakeTranscript) => FakeReply {
+    const pad = "x".repeat(padBytes);
     return (transcript) => {
         const userIndex = transcript.findLastIndex((message) => message.role === "user");
         if (transcript[userIndex]?.text !== LOOP_INPUT) return "ok";
         const run = transcript.filter((message) => message.role === "user" && message.text === LOOP_INPUT).length;
         const step = transcript.slice(userIndex).filter((message) => message.role === "toolResult").length;
-        if (step >= stepsOf({ run, step })) return "ok";
-        const pad = padBytes > 0 ? { pad: "x".repeat(padBytes) } : {};
-        return { toolCall: { name: "no_such_tool", arguments: { step, ...pad } } };
+        const firstInput = transcript.find((message) => message.role === "user")?.text ?? "";
+        if (step >= stepsOf({ firstInput, run, step })) return "ok";
+        const isPadded = padBytes > 0 && step < paddedSteps;
+        return { toolCall: { name: "no_such_tool", arguments: isPadded ? { step, pad } : { step } } };
     };
 }
 
-/** `LOOP_STEPS` calls in every run. */
-export const loopingReply = loopingReplyOf(() => LOOP_STEPS);
+/** `STALLING_STEPS` calls in every run, the first `FILLING_STEPS` of them padded. */
+export const stallingReply = loopingReplyOf(() => STALLING_STEPS, {
+    padBytes: FILLING_BYTES,
+    paddedSteps: FILLING_STEPS,
+});
 
 export type Fixture = {
     /** Stops the daemon. */
@@ -243,9 +255,7 @@ export async function startFixture(
     piSettings: Record<string, unknown> = {},
 ): Promise<Fixture> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const fake = createFakeModel(reply, modelOptions);
-    fakes.push(fake);
     const provider = fake.getModel().provider;
     await writeFile(
         join(env.piAgentDir, "settings.json"),
@@ -255,7 +265,7 @@ export async function startFixture(
     const agents = await createAgentsComponent({ logger: quietLogger });
     const jobs = await createJobsComponent({ agents, logger: quietLogger, turnEndRule: false });
     const network = createNetworkListenerComponent({ freePort: true });
-    const daemon = runDaemon({
+    const daemon = runTestDaemon({
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,
@@ -277,8 +287,7 @@ export async function startFixture(
             return runtime.models;
         },
     });
-    daemons.push(daemon);
-    await until(async () => daemon.phase() === "ready", "the daemon to be ready");
+    await until("the daemon to be ready", async () => daemon.phase() === "ready", { timeoutMs: WAIT_TIMEOUT_MS });
     const socketPath = localSocketPath(env.runtimeDir);
 
     const invoke = (name: string, input: unknown) => daemon.catalogue.invoke(name, input, IN_PROCESS);
@@ -292,7 +301,7 @@ export async function startFixture(
 
     async function openFeed(listener: Listener, query: string, headers: OutgoingHttpHeaders = {}) {
         const stream = await openFeedAt(targetOf(listener), query, headers);
-        streams.push(stream);
+        deferCleanup(() => stream.close());
         return stream;
     }
 
@@ -309,7 +318,7 @@ export async function startFixture(
         assert.equal(waited.state, "done", `submission ${submissionId} is done`);
         const isIdle = async () =>
             ((await invoke("conversations.get", { conversationId })) as { status: string }).status === "idle";
-        await until(isIdle, `conversation ${conversationId} to be idle`);
+        await until(`conversation ${conversationId} to be idle`, isIdle, { timeoutMs: WAIT_TIMEOUT_MS });
     }
 
     const jobIds = new Map<string, string>();
@@ -478,7 +487,7 @@ export async function runLoops(fixture: Fixture, conversationId: string, count: 
  * closed, and returns how many runs that took. The conversation made `runsBefore` loop runs already. The deltas a
  * client that stops reading leaves behind wait in its subscription only once its connection holds no more, and how
  * much a connection holds depends on the system, so the runs go on until the bound has closed the stream. Fails when
- * a subscription is still open at the deadline.
+ * a subscription is still open after `MAX_STALL_RUNS` runs.
  */
 export async function loopUntilClosed(
     fixture: Fixture,
@@ -489,10 +498,9 @@ export async function loopUntilClosed(
         runsBefore = 0,
     }: { reads: readonly unknown[][]; subscriptions: number; runsBefore?: number },
 ): Promise<number> {
-    const deadline = Date.now() + STALL_DEADLINE_MS;
     let runs = 0;
     while (!haveClosed(reads, subscriptions)) {
-        assert.ok(Date.now() < deadline, `a subscription is still open after ${runs} runs of the loop`);
+        assert.ok(runs < MAX_STALL_RUNS, `a subscription is still open after ${runs} runs of the loop`);
         await runLoop(fixture, conversationId, runsBefore + ++runs);
     }
     return runs;
@@ -500,19 +508,14 @@ export async function loopUntilClosed(
 
 /** Polls `read` until it equals `expected` or the wait ends, then asserts it does. */
 export async function eventuallyEqual(read: () => unknown, expected: unknown, what: string): Promise<void> {
-    const deadline = Date.now() + WAIT_TIMEOUT_MS;
-    let actual = await read();
-    while (!isDeepStrictEqual(actual, expected) && Date.now() < deadline) {
-        await sleep(POLL_INTERVAL_MS);
-        actual = await read();
-    }
+    let actual: unknown;
+    await until(
+        what,
+        async () => {
+            actual = await read();
+            return isDeepStrictEqual(actual, expected);
+        },
+        { timeoutMs: WAIT_TIMEOUT_MS },
+    ).catch(() => undefined);
     assert.deepEqual(actual, expected, what);
-}
-
-/** Closes the open streams, stops the daemons and releases the fake models and environments the fixtures made. */
-export async function disposeFixtures(): Promise<void> {
-    for (const stream of streams.splice(0)) stream.close();
-    for (const daemon of daemons.splice(0)) await Promise.race([daemon.stop(), sleep(STOP_BOUND_MS)]);
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const env of envs.splice(0)) await env.dispose();
 }

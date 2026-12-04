@@ -5,10 +5,11 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { type DaemonProcess, RESUME_MARKER, startDaemon } from "../support/daemon_process.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const POLL_INTERVAL_MS = 50;
 const WAIT_BOUND_MS = scaled(30_000);
@@ -22,26 +23,6 @@ const LEAD_CRASH_JOB_TEXT = "crash after the resume";
 type ModelRequest = { firstUserText: string; phase: string };
 type JobView = { id: string; leadConversation: string };
 
-const envs: HermeticEnv[] = [];
-const daemons: DaemonProcess[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
-async function untilTrue(isWanted: () => Promise<boolean>, description: string): Promise<void> {
-    const deadline = Date.now() + WAIT_BOUND_MS;
-    while (Date.now() < deadline) {
-        if (await isWanted()) return;
-        await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
-    }
-    assert.fail(`Timed out waiting for ${description}`);
-}
-
 const modelRequestsOf = async (daemon: DaemonProcess) =>
     (await daemon.invoke("test.modelRequests", {})) as ModelRequest[];
 
@@ -50,22 +31,21 @@ describe("rule 4: the aborts of several Done jobs after a kill -9", () => {
         timeout: TEST_TIMEOUT_MS,
     }, async () => {
         const env = await createHermeticEnv();
-        envs.push(env);
         await writeFile(
             join(env.piAgentDir, "settings.json"),
             JSON.stringify({ defaultProvider: FAKE_PROVIDER, defaultModel: FAKE_MODEL }),
         );
         const first = startDaemon({ hermetic: env, script: "gated", turnEndRule: false });
-        daemons.push(first);
         await first.ready;
         const doneJobs: JobView[] = [];
         for (const text of DONE_JOB_TEXTS) doneJobs.push((await first.invoke("jobs.create", { text })) as JobView);
         await first.invoke("jobs.create", { text: IN_PROGRESS_JOB_TEXT });
-        await untilTrue(
+        await until(
+            "every lead's run to be in its model call",
             async () =>
                 (await modelRequestsOf(first)).filter((request) => request.firstUserText !== RESUME_MARKER).length ===
                 DONE_JOB_TEXTS.length + 1,
-            "every lead's run to be in its model call",
+            { timeoutMs: WAIT_BOUND_MS, pollMs: POLL_INTERVAL_MS },
         );
         await assert.rejects(
             first.invoke("test.cancelJobsThenKill", { jobs: doneJobs.map((job) => job.id) }),
@@ -74,7 +54,6 @@ describe("rule 4: the aborts of several Done jobs after a kill -9", () => {
         await first.exited;
 
         const second = startDaemon({ hermetic: env, script: "gated", turnEndRule: false });
-        daemons.push(second);
         await second.ready;
 
         const requests = await modelRequestsOf(second);
@@ -98,10 +77,11 @@ describe("rule 4: the aborts of several Done jobs after a kill -9", () => {
             "the host resumed",
         );
         assert.deepEqual(requestsBeforeResume, [], "no request starts before the host resumes");
-        await untilTrue(
+        await until(
+            "the In progress job's lead to run again",
             async () =>
                 (await modelRequestsOf(second)).some((request) => request.firstUserText.includes(IN_PROGRESS_JOB_TEXT)),
-            "the In progress job's lead to run again",
+            { timeoutMs: WAIT_BOUND_MS, pollMs: POLL_INTERVAL_MS },
         );
     });
 });
@@ -111,24 +91,20 @@ describe("rule 1: a kill -9 after the host resumes and before the first input is
         timeout: TEST_TIMEOUT_MS,
     }, async () => {
         const env = await createHermeticEnv();
-        envs.push(env);
         await writeFile(
             join(env.piAgentDir, "settings.json"),
             JSON.stringify({ defaultProvider: FAKE_PROVIDER, defaultModel: FAKE_MODEL }),
         );
         const first = startDaemon({ hermetic: env, script: "echo", turnEndRule: false, jobCrashAt: "lead-created" });
-        daemons.push(first);
         await first.ready;
         await assert.rejects(first.invoke("jobs.create", { text: LEAD_CRASH_JOB_TEXT }), /exited/);
         await first.exited;
 
         const second = startDaemon({ hermetic: env, script: "echo", turnEndRule: false, killAfterResume: true });
-        daemons.push(second);
         await assert.rejects(second.ready, /exited/);
         assert.equal((await second.exited).signal, "SIGKILL");
 
         const third = startDaemon({ hermetic: env, script: "echo", turnEndRule: false });
-        daemons.push(third);
         await third.ready;
 
         const [job] = ((await third.invoke("jobs.list", {})) as { jobs: JobView[] }).jobs;
@@ -144,10 +120,11 @@ describe("rule 1: a kill -9 after the host resumes and before the first input is
             entries: { field: string }[];
         };
         assert.equal(history.entries.filter((entry) => entry.field === "repair").length, 2, "rule 1 applied twice");
-        await untilTrue(
+        await until(
+            "the lead to run on its first input",
             async () =>
                 (await modelRequestsOf(third)).some((request) => request.firstUserText.includes(LEAD_CRASH_JOB_TEXT)),
-            "the lead to run on its first input",
+            { timeoutMs: WAIT_BOUND_MS, pollMs: POLL_INTERVAL_MS },
         );
         const leadRequests = (await modelRequestsOf(third)).filter((request) =>
             request.firstUserText.includes(LEAD_CRASH_JOB_TEXT),

@@ -45,18 +45,18 @@ approves it. A rule that comes from a spec or an ADR changes with that spec or A
 **Which test runner is used, and how are unit, whole-service and web-interface tests separated?**
 `node:test` with `node:assert/strict`. Tests are kept apart by folder: `test/unit`, `test/service` (the whole daemon,
 including crash and resume) and `test/web` (real pages in real browsers against a daemon child). `npm test` runs them
-all, `test/web` last and on its own, because its time checks suffer under the other folders' load; `test:unit`,
+all, `test/web` last and on its own, because its browsers suffer under the other folders' load; `test:unit`,
 `test:service` and `test:web` run one folder each. `test:web` runs at most 2 files at a time (`--test-concurrency=2`)
 and `test:service` at most 10 (`--test-concurrency=10`): on a busy machine, more files at once only slow each test past
 its waits. `test/install` holds the installation cycle (S-010 REQ-017), which `npm run test:install` runs only inside
-its systemd container, so `npm test` leaves it out. Each wait and timeout a test writes goes through `scaled()` in
-`test/support/time_scale.ts`. The environment
-variable `TEST_TIME_SCALE` (1 to 10) multiplies them; without it, the factor is twice the one-minute load average per
-core, between 2 and 4. Each of the three scripts sends two reporters to two places: the `dot` reporter to the terminal,
-which then shows one character per test and a "Failed tests:" block with each failure's error and stack, and the `spec`
-reporter to `.tmp/test-logs/<folder>.log`, which holds every test and its console output. A script creates
-`.tmp/test-logs` first, so a fresh checkout works. `test:verbose` runs the three folders with the `spec` reporter on the
-terminal. The CI workflow uploads `.tmp/test-logs/` as an artifact when the test step fails.
+its systemd container, so `npm test` leaves it out. `test/perf` times the pages against S-006's speed budgets, which
+`npm run test:perf` runs before a release on a machine doing no other work; `npm test` leaves it out too. Each wait
+and timeout a test writes goes through `scaled()` in `test/support/time_scale.ts`. The environment variable
+`TEST_TIME_SCALE` (1 to 10) multiplies them; without it, the factor is 4. Each of the three scripts sends two reporters
+to two places: the `dot` reporter to the terminal, which then shows one character per test and a "Failed tests:" block
+with each failure's error and stack, and the `spec` reporter to `.tmp/test-logs/<folder>.log`, which holds every test
+and its console output. A script creates `.tmp/test-logs` first, so a fresh checkout works. `test:verbose` runs the
+three folders with the `spec` reporter on the terminal. The CI workflow uploads `.tmp/test-logs/` as an artifact when the test step fails.
 
 **Which tool drives the browser in `test/web`?** `playwright-core` 1.65.0, a dev dependency, driven from `node:test`. It
 covers all of S-006 REQ-021's browsers: Chrome, and Edge where it is installed, through their real builds
@@ -202,13 +202,17 @@ Table's measures. Lucide's icons are copied as path data. The fonts are copied `
 License.
 
 **How do the installed package and CI get the files?** They are source files, so nothing is generated: a release carries
-`web/ui/`, the two browser-safe client modules, `preact` and `amaro`. `npm run typecheck` adds `web/tsconfig.json` and
+`web/ui/`, the three browser-safe client modules, `preact` and `amaro`. `npm run typecheck` adds `web/tsconfig.json` and
 `web/tsconfig.worker.json`, and `web/types/preact.d.ts` gives `tsc` a stricter `h()` (ADR-006 decision 3). Biome adds
 `web/**`. There is no `web:build` script and no CI build step.
 
 **How do tabs share the browser's connections?**
 One module `SharedWorker` holds at most two feed streams per browser profile (ADR-007). It also keeps the instance
 view every page shows: the Blocked count, whether an agent is running and each job's lead role (ADR-007 decision 11).
+
+**How does Copy path reach the clipboard?** With `document.execCommand("copy")` on a selected, hidden text area, which
+works outside a secure context; the Clipboard API needs one (ADR-016 decision 8, ADR-007 decision 8). No clipboard
+library is added.
 
 **How are times shown?** With the browser's built-in `Intl.DateTimeFormat` in its local time zone, from one module,
 `web/ui/model/time_text.ts`. No date library is added (S-006 REQ-005, CR-003).
@@ -362,11 +366,11 @@ variable carries a secret (S-009 REQ-017).
 These answers settle CR-002's design questions. The design is in [architecture.md](architecture.md), Work without a
 model, and ADR-014 records it.
 
-**How does the daemon notice a default model that appears or disappears?** It reads the pi agent folder every 10
-seconds with `node:fs/promises`: `settings.json` whole, and the size and modification time of `auth.json` and
-`models.json` (ADR-014 decision 6). It uses no `fs.watch`, for the reasons ADR-009 gives, and it writes nothing. On a
-change it opens a new `ModelRuntime` from `@earendil-works/pi-coding-agent` 1.4.0, and the harness takes it through
-pi-durable's `models: () => Models` option, which pi-durable calls at each use.
+**How does the daemon notice a default model that appears or disappears?** It reads the pi agent folder once every
+reading period, 10 seconds, with `node:fs/promises`: `settings.json` whole, and the size and modification time of
+`auth.json` and `models.json` (ADR-014 decision 6). It uses no `fs.watch`, for the reasons ADR-009 gives, and it
+writes nothing. On a change it opens a new `ModelRuntime` from `@earendil-works/pi-coding-agent` 1.4.0, and the
+harness takes it through pi-durable's `models: () => Models` option, which pi-durable calls at each use.
 
 **Where does input wait for a model?** In the transcript, where pi-durable 1.4.0 places it before its generation ends
 with `no_model` (`failNoModel`, before the admission hook). The-intern's `waitingForModel` fact marks the wait, and a

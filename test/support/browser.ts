@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { sep } from "node:path";
 import type { TestContext } from "node:test";
 import { type Browser, type BrowserType, chromium, firefox, type LaunchOptions } from "playwright-core";
+import { deferCleanup } from "./cleanup.ts";
 
 export type BrowserName = "chrome" | "msedge" | "firefox";
 
@@ -71,7 +72,8 @@ async function launchInTemporaryDirectory(type: BrowserType, launch: LaunchOptio
 }
 
 /**
- * Launches a browser that maps `intern.test` to the loopback address, and closes it when the test ends. A missing
+ * Launches a browser that maps `intern.test` to the loopback address, and closes it when the test ends, before the
+ * daemon and the directories made earlier are undone (`cleanup.ts`). A missing
  * Chrome or Firefox fails the test when `BOB_WEB_ALL_BROWSERS=1`. Any other missing browser, and a missing Edge always,
  * skips the test with a diagnostic and answers `undefined`, so the caller returns at once.
  *
@@ -110,12 +112,14 @@ export async function launchBrowser(
         t.skip(`browser ${name} is not installed; install it with "playwright-core install ${name}". ${message}`);
         return undefined;
     }
-    t.after(async () => {
+    const close = async () => {
         try {
             await browser.close();
         } finally {
             await rm(temporary, { recursive: true, force: true });
         }
-    });
+    };
+    // Outside node:test the caller's stand-in context runs it.
+    if (!deferCleanup(close)) t.after(close);
     return browser;
 }

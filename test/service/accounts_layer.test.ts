@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, it } from "node:test";
+import { beforeEach, describe, it } from "node:test";
 import { createAccountStatusHub } from "../../src/accounts/account_status.ts";
 import type { AccountAuth } from "../../src/accounts/providers.ts";
 import { createSecretsStore, type SecretsStore } from "../../src/accounts/secrets_store.ts";
@@ -58,11 +58,6 @@ describe("The accounts layer", () => {
             endpoints: fake.endpoints,
             clock,
         });
-    });
-
-    afterEach(async () => {
-        await fake.stop();
-        await hermetic.dispose();
     });
 
     it("returns the login and the stored password for a password account", async () => {

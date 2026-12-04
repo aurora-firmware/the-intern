@@ -6,6 +6,7 @@
  */
 import { basename } from "node:path";
 import type { Credential } from "../accounts/providers.ts";
+import { STOP_BOUND_MS } from "../daemon/constants.ts";
 import type { Logger } from "../daemon/logger.ts";
 import type { JobAuthor } from "../jobs/job_model.ts";
 import type { Job, JobStore, MailTx } from "../jobs/job_store.ts";
@@ -220,6 +221,11 @@ export function createMailPolicy(deps: MailPolicyDeps): MailPolicy {
 
 export type OutboxPoint = "mail-sending" | "mail-sent";
 
+/** One stored email holds at most this many bytes (S-009 REQ-015): a boundary of the stored email, not a limit on files. */
+export const MAX_STORED_MAIL_BYTES = 1_000_000_000;
+
+const TOO_LARGE_REASON = "too large to store";
+
 export type OutboxDeps = {
     jobStore: JobStore;
     /** The configured accounts, read at each send so a change to the file is seen. */
@@ -232,6 +238,12 @@ export type OutboxDeps = {
     fail(name: string, message: string): void;
     logger: Logger;
     afterWrite?: (point: OutboxPoint) => Promise<void>;
+    /** Test only: replaces `MAX_STORED_MAIL_BYTES`. */
+    maxStoredMailBytes?: number;
+    /** The mail clients' connection timeout; `MAIL_CONNECTION_TIMEOUT_MS` by default. */
+    connectionTimeoutMs?: number;
+    /** How long `stopAll` waits for the sends in flight: the daemon's stop bound, `STOP_BOUND_MS` by default. */
+    stopBoundMs?: number;
 };
 
 /** One email an agent's `mail_send` call writes: its row is keyed by the conversation and the tool call. */
@@ -274,7 +286,6 @@ export type Outbox = {
     stopAll(): Promise<void>;
 };
 
-const STOP_BOUND_MS = 10_000;
 const DAEMON_AUTHOR: JobAuthor = { kind: "daemon" };
 
 type Sender = { name: string; isStopped: boolean; isQueued: boolean };
@@ -358,21 +369,55 @@ export function createOutbox(deps: OutboxDeps): Outbox {
     const holdBack = (row: OutboxRow, account: MailAccount, notAllowed: string[]): Promise<void> =>
         jobStore.writeMail((tx) => writeHeldBack(tx, row, account, notAllowed));
 
-    async function markSending(row: OutboxRow, account: MailAccount): Promise<{ raw: Uint8Array }> {
+    // The result reply carries the kept copy of each file of its job's answer, under its name only (S-009 REQ-015).
+    async function answerAttachments(row: OutboxRow): Promise<ComposeAttachment[]> {
+        if (!row.key.startsWith("result:")) return [];
+        const { answer } = await jobStore.getJob(row.job);
+        const attachments: ComposeAttachment[] = [];
+        for (let position = 1; position <= (answer?.files.length ?? 0); position++) {
+            const kept = await jobStore.readAnswerFile(row.job, position);
+            const chunks: Uint8Array[] = [];
+            for await (const chunk of kept.content) chunks.push(chunk);
+            attachments.push({
+                filename: kept.name,
+                contentType: "application/octet-stream",
+                content: Buffer.concat(chunks),
+            });
+        }
+        return attachments;
+    }
+
+    // Returns undefined when the daemon refused the composed result reply: it would be too large to store.
+    async function markSending(row: OutboxRow, account: MailAccount): Promise<{ raw: Uint8Array } | undefined> {
         // A row that was sent once before goes out again as the same bytes, under its Message-ID and its thread row.
         if (row.raw !== null) {
             await jobStore.writeMail((tx) => tx.setOutboxState(row.id, "sending"));
             await deps.afterWrite?.("mail-sending");
             return { raw: row.raw };
         }
+        const attachments = await answerAttachments(row);
         const composed = await composeMessage({
             from: account.address,
             to: row.recipients,
             subject: row.subject ?? "",
             text: row.mailText ?? "",
+            ...(attachments.length > 0 && { attachments }),
             ...(row.inReplyTo !== null && { inReplyTo: row.inReplyTo }),
             ...(referencesOf(row.references) !== undefined && { references: referencesOf(row.references) as string[] }),
         });
+        if (
+            row.key.startsWith("result:") &&
+            composed.raw.byteLength > (deps.maxStoredMailBytes ?? MAX_STORED_MAIL_BYTES)
+        ) {
+            await jobStore.writeMail(async (tx) => {
+                await tx.setOutboxState(row.id, "refused");
+                await writeRefusal(tx, row, account, {
+                    addresses: row.recipients,
+                    reason: { daemonReason: TOO_LARGE_REASON },
+                });
+            });
+            return undefined;
+        }
         await jobStore.writeMail(async (tx) => {
             await tx.setOutboxState(row.id, "sending", { messageId: composed.messageId, raw: composed.raw });
             await tx.addThread({ messageId: composed.messageId, job: row.job, direction: "out" });
@@ -386,7 +431,7 @@ export function createOutbox(deps: OutboxDeps): Outbox {
         tx: MailTx,
         row: OutboxRow,
         account: MailAccount,
-        refused: { addresses: string[]; answer: string },
+        refused: { addresses: string[]; reason: { serverAnswer: string } | { daemonReason: string } },
     ) {
         const subject = row.subject ?? "";
         const entry = {
@@ -394,7 +439,7 @@ export function createOutbox(deps: OutboxDeps): Outbox {
             from: account.address,
             to: refused.addresses,
             subject,
-            serverAnswer: refused.answer,
+            ...refused.reason,
         };
         await tx.addMailHistory(row.job, entry, DAEMON_AUTHOR);
         if (wentToNotice(row)) return;
@@ -402,7 +447,7 @@ export function createOutbox(deps: OutboxDeps): Outbox {
             account: account.name,
             recipients: refused.addresses,
             subject,
-            serverAnswer: refused.answer,
+            ...refused.reason,
         });
         await oweNotice(tx, row, text, `refused:${row.id}`);
     }
@@ -417,7 +462,7 @@ export function createOutbox(deps: OutboxDeps): Outbox {
                 if (outcome.refused.length === 0) return;
                 const addresses = outcome.refused.map((refusal) => refusal.address);
                 const answer = outcome.refused.map((refusal) => refusal.answer).join("; ");
-                await writeRefusal(tx, row, account, { addresses, answer });
+                await writeRefusal(tx, row, account, { addresses, reason: { serverAnswer: answer } });
             });
             await deps.afterWrite?.("mail-sent");
         } else if (outcome.kind === "unknown") {
@@ -434,7 +479,10 @@ export function createOutbox(deps: OutboxDeps): Outbox {
         } else if (outcome.kind === "refused") {
             await jobStore.writeMail(async (tx) => {
                 await tx.setOutboxState(row.id, "refused", { serverAnswer: outcome.answer });
-                await writeRefusal(tx, row, account, { addresses: row.recipients, answer: outcome.answer });
+                await writeRefusal(tx, row, account, {
+                    addresses: row.recipients,
+                    reason: { serverAnswer: outcome.answer },
+                });
             });
         }
     }
@@ -448,6 +496,7 @@ export function createOutbox(deps: OutboxDeps): Outbox {
             credential: await deps.credential(account),
             envelope: { from: account.address, to: row.recipients },
             raw,
+            ...(deps.connectionTimeoutMs !== undefined && { timeoutMs: deps.connectionTimeoutMs }),
         });
         if (outcome.kind === "not_taken") {
             await jobStore.writeMail((tx) => tx.setOutboxState(row.id, "owed"));
@@ -465,8 +514,9 @@ export function createOutbox(deps: OutboxDeps): Outbox {
             await holdBack(row, account, notAllowed);
             return true;
         }
-        const { raw } = await markSending(row, account);
-        const outcome = await deliver(row, account, raw);
+        const sending = await markSending(row, account);
+        if (sending === undefined) return true;
+        const outcome = await deliver(row, account, sending.raw);
         return outcome.kind !== "not_taken";
     }
 
@@ -477,6 +527,7 @@ export function createOutbox(deps: OutboxDeps): Outbox {
             security: account.imapSecurity,
             credential: await deps.credential(account),
             idleSeconds: account.checkIntervalSeconds,
+            ...(deps.connectionTimeoutMs !== undefined && { timeoutMs: deps.connectionTimeoutMs }),
         });
         try {
             const folder = await imap.specialFolder("sent");
@@ -651,7 +702,7 @@ export function createOutbox(deps: OutboxDeps): Outbox {
             for (const name of [...senders.keys()]) stopAccount(name);
             let timer: NodeJS.Timeout | undefined;
             const bound = new Promise<void>((resolve) => {
-                timer = setTimeout(resolve, STOP_BOUND_MS);
+                timer = setTimeout(resolve, deps.stopBoundMs ?? STOP_BOUND_MS);
             });
             await Promise.race([Promise.all(tails.values()), bound]);
             clearTimeout(timer);

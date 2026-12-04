@@ -7,7 +7,7 @@ import { getApiProvider, registerFauxProvider } from "@earendil-works/pi-ai/comp
 import { createModels, createProvider } from "@earendil-works/pi-ai/models";
 import type { ConversationId } from "@earendil-works/pi-durable";
 import { createLogger } from "../../src/daemon/logger.ts";
-import { submitInput, waitForSubmission } from "../../src/host/conversation_control.ts";
+import { hasQueuedInput, submitInput, waitForSubmission } from "../../src/host/conversation_control.ts";
 import { type HarnessHost, internalHarness, openHarnessHost } from "../../src/host/harness_host.ts";
 import { createInvokedConversations, parkConversation } from "../../src/host/invocation.ts";
 import { inJobSection, setJobStatusCheck } from "../../src/host/job_section.ts";
@@ -20,26 +20,22 @@ import {
 } from "../../src/host/seating.ts";
 import type { JobStatus } from "../../src/jobs/job_model.ts";
 import type { Seat } from "../../src/roles/role_model.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { deferCleanup } from "../support/cleanup.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
+import { pause, until } from "../support/wait.ts";
 
 const EARLIER_INPUT = "the earlier input";
 const WAIT_MS = scaled(10_000);
-const POLL_MS = 20;
-const SETTLE_MS = 300;
+// Only where no event shows that the delivery has reached the job's section; see the tests that use it.
+const SECTION_REACH_MS = 300;
 const logger = createLogger({ stream: { write: () => true } });
-const fakes: FauxProviderRegistration[] = [];
-const envs: HermeticEnv[] = [];
-const hosts: HarnessHost[] = [];
 const deliveries: { stop(): void }[] = [];
 const releaseHeldAnswers: (() => void)[] = [];
 
 afterEach(async () => {
     for (const release of releaseHeldAnswers.splice(0)) release();
     for (const delivery of deliveries.splice(0)) delivery.stop();
-    for (const host of hosts.splice(0)) await host.close();
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const env of envs.splice(0)) await env.dispose();
 });
 
 function modelsFor(fake: FauxProviderRegistration): Models {
@@ -74,13 +70,13 @@ type Fixture = {
     holdAnswerTo(prompt: string): () => void;
     reopenHost(): Promise<HarnessHost>;
     startDelivery(host?: HarnessHost): Promise<void>;
+    deliveredUpToMarker(): Promise<void>;
 };
 
 async function createFixture(): Promise<Fixture> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const fake = registerFauxProvider({ models: [{ id: "model-one" }] });
-    fakes.push(fake);
+    deferCleanup(() => fake.unregister());
     const requests: Message[][] = [];
     const holds = new Map<string, Promise<void>>();
     const answer = async (context: { messages: Message[] }) => {
@@ -102,7 +98,7 @@ async function createFixture(): Promise<Fixture> {
             defaultCwd: process.cwd(),
             logger,
         });
-        hosts.push(host);
+        deferCleanup(() => host.close());
         return host;
     };
     let host = await open();
@@ -167,18 +163,47 @@ async function createFixture(): Promise<Fixture> {
         async startDelivery(target = host) {
             deliveries.push(await startReportDelivery(target, { logger }));
         },
+        /**
+         * Waits until the delivery has handed over the report of an agent of another job, invoked now. Delivery takes
+         * the conversations one at a time, in the order their runs ended, so every delivery set off by a run that ended
+         * before this call has ended too.
+         */
+        async deliveredUpToMarker() {
+            invokeCount += 1;
+            const { conversationId } = await createSeatedConversation(host, {
+                scope: "start-job",
+                key: `marker-${invokeCount}`,
+                job: { jobId: "marker-job", isLead: true, origin: { kind: "request", wayIn: "cli" }, depth: 0 },
+                seat,
+                actor,
+            });
+            await createInvokedConversations(host, {
+                invokingId: conversationId,
+                callId: "marker",
+                agents: [{ seat, contextMode: "clean", jobPrompt: "job marker" }],
+                actor,
+            });
+            await until(
+                "the marker's report to be delivered",
+                async () => (await awaitingOf(host, conversationId))?.length === 0,
+                { timeoutMs: WAIT_MS },
+            );
+        },
     };
 }
 
-async function until(condition: () => boolean | Promise<boolean>, what: string): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await condition())) {
-        if (Date.now() > deadline) assert.fail(`timed out waiting for ${what}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
-}
+/** Waits until the conversation is idle with nothing queued: it has run on every input it got. */
+const untilIdleAndEmpty = (host: HarnessHost, id: string) =>
+    until(
+        `${id} to be idle with nothing queued`,
+        async () => (await host.conversationInfo(id))?.busy === false && !(await hasQueuedInput(host, id)),
+        { timeoutMs: WAIT_MS },
+    );
 
-const settle = () => new Promise((resolve) => setTimeout(resolve, SETTLE_MS));
+const untilRunEnded = (host: HarnessHost, id: string) =>
+    until(`the run of ${id} to end`, async () => (await host.conversationInfo(id))?.busy === false, {
+        timeoutMs: WAIT_MS,
+    });
 
 const awaitingOf = async (host: HarnessHost, id: string) => (await readConversationMeta(host, id))?.awaiting;
 
@@ -195,8 +220,12 @@ describe("startReportDelivery", () => {
 
         await fixture.invoke(invokerId, ["job A"]);
 
-        await until(() => reportsSeenBy(fixture.invokerRequests(), "job A") === 1, "the invoker to run on the report");
-        await until(async () => (await awaitingOf(fixture.host, invokerId))?.length === 0, "awaiting to empty");
+        await until("the invoker to run on the report", () => reportsSeenBy(fixture.invokerRequests(), "job A") === 1, {
+            timeoutMs: WAIT_MS,
+        });
+        await until("awaiting to empty", async () => (await awaitingOf(fixture.host, invokerId))?.length === 0, {
+            timeoutMs: WAIT_MS,
+        });
     });
 
     it("delivers the final answer as a follow-up to an invoker that is running", async () => {
@@ -205,14 +234,20 @@ describe("startReportDelivery", () => {
         await fixture.startDelivery();
         const release = fixture.holdAnswerTo("busy work");
         await submitInput(fixture.host, invokerId, { content: "busy work", requestId: "busy", busyMode: "followUp" });
-        await until(() => fixture.invokerRequests().length === 2, "the invoker to start the busy run");
+        await until("the invoker to start the busy run", () => fixture.invokerRequests().length === 2, {
+            timeoutMs: WAIT_MS,
+        });
 
         await fixture.invoke(invokerId, ["job A"]);
-        await until(async () => (await awaitingOf(fixture.host, invokerId))?.length === 0, "the report to be sent");
+        await until("the report to be sent", async () => (await awaitingOf(fixture.host, invokerId))?.length === 0, {
+            timeoutMs: WAIT_MS,
+        });
         assert.equal(reportsSeenBy(fixture.invokerRequests(), "job A"), 0, "the running turn did not see it yet");
         release();
 
-        await until(() => reportsSeenBy(fixture.invokerRequests(), "job A") === 1, "the invoker to take the report");
+        await until("the invoker to take the report", () => reportsSeenBy(fixture.invokerRequests(), "job A") === 1, {
+            timeoutMs: WAIT_MS,
+        });
     });
 
     it("starts a run for each report as it arrives when the parked invoker continues on each", async () => {
@@ -224,12 +259,16 @@ describe("startReportDelivery", () => {
         await fixture.invoke(invokerId, ["job A", "job B"], parked);
         await parkConversation(fixture.host, invokerId, parked);
 
-        await until(() => reportsSeenBy(fixture.invokerRequests(), "job A") === 1, "the run on the first report");
+        await until("the run on the first report", () => reportsSeenBy(fixture.invokerRequests(), "job A") === 1, {
+            timeoutMs: WAIT_MS,
+        });
         assert.equal(reportsSeenBy(fixture.invokerRequests(), "job B"), 0);
         assert.equal((await readConversationMeta(fixture.host, invokerId))?.parked, null);
         releaseB();
 
-        await until(() => reportsSeenBy(fixture.invokerRequests(), "job B") >= 1, "the run on the second report");
+        await until("the run on the second report", () => reportsSeenBy(fixture.invokerRequests(), "job B") >= 1, {
+            timeoutMs: WAIT_MS,
+        });
     });
 
     it("starts no run until the last report when the parked invoker continues after every report", async () => {
@@ -242,8 +281,11 @@ describe("startReportDelivery", () => {
         await parkConversation(fixture.host, invokerId, parked);
         const requestsBefore = fixture.invokerRequests().length;
 
-        await until(async () => (await awaitingOf(fixture.host, invokerId))?.length === 1, "the first report");
-        await settle();
+        await until("the first report", async () => (await awaitingOf(fixture.host, invokerId))?.length === 1, {
+            timeoutMs: WAIT_MS,
+        });
+        await fixture.deliveredUpToMarker();
+        await untilIdleAndEmpty(fixture.host, invokerId);
         const meta = await readConversationMeta(fixture.host, invokerId);
         assert.deepEqual(meta?.awaiting, [idB]);
         assert.deepEqual(
@@ -254,7 +296,9 @@ describe("startReportDelivery", () => {
         assert.deepEqual(meta?.parked, parked);
         releaseB();
 
-        await until(() => reportsSeenBy(fixture.invokerRequests(), "job B") === 1, "the run on the last report");
+        await until("the run on the last report", () => reportsSeenBy(fixture.invokerRequests(), "job B") === 1, {
+            timeoutMs: WAIT_MS,
+        });
         const [request] = fixture.invokerRequests().slice(requestsBefore);
         assert.ok(request && reportsSeenBy([request], "job A") === 1, "the run has the first report in context");
         const after = await readConversationMeta(fixture.host, invokerId);
@@ -267,7 +311,9 @@ describe("startReportDelivery", () => {
         const fixture = await createFixture();
         const idA = await fixture.startInvoker();
         const [idB] = (await fixture.invoke(idA, ["job B"])) as [string];
-        await until(async () => (await fixture.host.conversationInfo(idB))?.busy === false, "B's first run");
+        await until("B's first run", async () => (await fixture.host.conversationInfo(idB))?.busy === false, {
+            timeoutMs: WAIT_MS,
+        });
         const releaseD = fixture.holdAnswerTo("job D");
         const parked: ParkedState = { waitingFor: "reports", continueOn: "each" };
         const [idC, idD] = (await fixture.invoke(idB, ["job C", "job D"], parked)) as [string, string];
@@ -275,16 +321,26 @@ describe("startReportDelivery", () => {
         const requestsBefore = fixture.invokerRequests().length;
 
         await fixture.startDelivery();
-        await until(async () => (await awaitingOf(fixture.host, idB))?.[0] === idD, "C's report to reach B");
-        await until(async () => (await fixture.host.conversationInfo(idB))?.busy === false, "B's run on C's report");
-        await settle();
+        await until("C's report to reach B", async () => (await awaitingOf(fixture.host, idB))?.[0] === idD, {
+            timeoutMs: WAIT_MS,
+        });
+        await until("B's run on C's report", async () => (await fixture.host.conversationInfo(idB))?.busy === false, {
+            timeoutMs: WAIT_MS,
+        });
+        await fixture.deliveredUpToMarker();
+        await untilIdleAndEmpty(fixture.host, idA);
         assert.equal(fixture.invokerRequests().length, requestsBefore, "A got no report while B awaits D");
         assert.deepEqual((await readConversationMeta(fixture.host, idA))?.awaiting, [idB]);
         releaseD();
 
-        await until(() => fixture.invokerRequests().length === requestsBefore + 1, "B's report to reach A");
-        await until(async () => (await awaitingOf(fixture.host, idA))?.length === 0, "A's awaiting to empty");
-        await settle();
+        await until("B's report to reach A", () => fixture.invokerRequests().length === requestsBefore + 1, {
+            timeoutMs: WAIT_MS,
+        });
+        await until("A's awaiting to empty", async () => (await awaitingOf(fixture.host, idA))?.length === 0, {
+            timeoutMs: WAIT_MS,
+        });
+        await fixture.deliveredUpToMarker();
+        await untilIdleAndEmpty(fixture.host, idA);
         assert.equal(fixture.invokerRequests().length, requestsBefore + 1, "B's report reached A exactly once");
         assert.notEqual(idC, idD);
     });
@@ -293,19 +349,26 @@ describe("startReportDelivery", () => {
         const fixture = await createFixture();
         const idA = await fixture.startInvoker();
         const [idB] = (await fixture.invoke(idA, ["job B"])) as [string];
-        await until(async () => (await fixture.host.conversationInfo(idB))?.busy === false, "B's first run");
+        await until("B's first run", async () => (await fixture.host.conversationInfo(idB))?.busy === false, {
+            timeoutMs: WAIT_MS,
+        });
         const releaseC = fixture.holdAnswerTo("job C");
         await fixture.invoke(idB, ["job C"]);
         const requestsBefore = fixture.invokerRequests().length;
 
         await fixture.startDelivery();
-        await settle();
+        await fixture.deliveredUpToMarker();
+        await untilIdleAndEmpty(fixture.host, idA);
         assert.equal(fixture.invokerRequests().length, requestsBefore, "A got no report while B awaits C");
         assert.deepEqual((await readConversationMeta(fixture.host, idA))?.awaiting, [idB]);
         releaseC();
 
-        await until(() => fixture.invokerRequests().length === requestsBefore + 1, "B's report to reach A");
-        await settle();
+        await until("B's report to reach A", () => fixture.invokerRequests().length === requestsBefore + 1, {
+            timeoutMs: WAIT_MS,
+        });
+        await untilRunEnded(fixture.host, idB);
+        await fixture.deliveredUpToMarker();
+        await untilIdleAndEmpty(fixture.host, idA);
         assert.equal(fixture.invokerRequests().length, requestsBefore + 1, "B's report reached A exactly once");
         assert.deepEqual(await awaitingOf(fixture.host, idA), []);
     });
@@ -316,15 +379,22 @@ describe("startReportDelivery", () => {
         const [invokedId] = await fixture.invoke(invokerId, ["job A"]);
         const submitted = await fixture.host.readEntries(invokedId as string, { limit: 100 });
         assert.ok(submitted.entries.length > 0);
-        await until(async () => (await fixture.host.conversationInfo(invokedId as string))?.busy === false, "its run");
+        await until("its run", async () => (await fixture.host.conversationInfo(invokedId as string))?.busy === false, {
+            timeoutMs: WAIT_MS,
+        });
         await fixture.reopenHost();
 
         await fixture.startDelivery();
-        await until(() => reportsSeenBy(fixture.invokerRequests(), "job A") === 1, "the report");
-        await until(async () => (await awaitingOf(fixture.host, invokerId))?.length === 0, "awaiting to empty");
+        await until("the report", () => reportsSeenBy(fixture.invokerRequests(), "job A") === 1, {
+            timeoutMs: WAIT_MS,
+        });
+        await until("awaiting to empty", async () => (await awaitingOf(fixture.host, invokerId))?.length === 0, {
+            timeoutMs: WAIT_MS,
+        });
         await fixture.reopenHost();
         await fixture.startDelivery();
-        await settle();
+        await fixture.deliveredUpToMarker();
+        await untilIdleAndEmpty(fixture.host, invokerId);
 
         assert.equal(reportsSeenBy(fixture.invokerRequests(), "job A"), 1);
     });
@@ -338,22 +408,24 @@ describe("report delivery to the invoker of a Done job whose close failed", () =
         const releaseA = fixture.holdAnswerTo("job A");
         const parked: ParkedState = { waitingFor: "reports", continueOn };
         const prompts = continueOn === "all" ? ["job A", "job B"] : ["job A"];
-        await fixture.invoke(invokerId, prompts, parked);
+        const [idA] = (await fixture.invoke(invokerId, prompts, parked)) as [string];
         await parkConversation(fixture.host, invokerId, parked);
         const before = await readConversationMeta(fixture.host, invokerId);
-        setJobStatusCheck(fixture.host, async () => "done");
+        setJobStatusCheck(fixture.host, async (jobId) => (jobId === "job-1" ? "done" : "in_progress"));
         const errors: string[] = [];
         const recording = createLogger({ stream: { write: (line: string) => errors.push(line) !== 0 } });
         deliveries.push(await startReportDelivery(fixture.host, { logger: recording }));
-        return { fixture, invokerId, before, releaseA, errors };
+        return { fixture, invokerId, idA, before, releaseA, errors };
     }
 
     for (const continueOn of ["each", "all"] as const) {
         it(`leaves the parked invoker as it was and logs no failure when it continues on ${continueOn}`, async () => {
-            const { fixture, invokerId, before, releaseA, errors } = await parkedInvokerOfDoneJob(continueOn);
+            const { fixture, invokerId, idA, before, releaseA, errors } = await parkedInvokerOfDoneJob(continueOn);
             const requestsBefore = fixture.invokerRequests().length;
             releaseA();
-            await settle();
+            await untilRunEnded(fixture.host, idA);
+            await fixture.deliveredUpToMarker();
+            await untilIdleAndEmpty(fixture.host, invokerId);
 
             const after = await readConversationMeta(fixture.host, invokerId);
             assert.deepEqual(after?.parked, before?.parked);
@@ -365,12 +437,18 @@ describe("report delivery to the invoker of a Done job whose close failed", () =
     }
 
     it("leaves the parked invoker as it was while the job's section is held", async () => {
-        const { fixture, invokerId, before, releaseA } = await parkedInvokerOfDoneJob("each");
+        const { fixture, invokerId, idA, before, releaseA } = await parkedInvokerOfDoneJob("each");
         let openSection: () => void = () => {};
         const section = new Promise<void>((resolve) => (openSection = resolve));
         const held = inJobSection(fixture.host, "job-1", () => section);
         releaseA();
-        await settle();
+        await untilRunEnded(fixture.host, idA);
+        // Not an event: a delivery that waits for the held section is right here, and it holds the one delivery
+        // queue, so no later delivery can show how far it got.
+        await pause(
+            SECTION_REACH_MS,
+            "a delivery that waits for the held section is right here, and it holds the one delivery queue, so no later delivery can show how far it got",
+        );
 
         const during = await readConversationMeta(fixture.host, invokerId);
         openSection();
@@ -386,12 +464,12 @@ describe("report delivery while a close of the invoker's job is in progress", ()
         const invokerId = await fixture.startInvoker();
         const releaseA = fixture.holdAnswerTo("job A");
         const parked: ParkedState = { waitingFor: "reports", continueOn: "each" };
-        await fixture.invoke(invokerId, ["job A"], parked);
+        const [idA] = (await fixture.invoke(invokerId, ["job A"], parked)) as [string];
         await parkConversation(fixture.host, invokerId, parked);
         const before = await readConversationMeta(fixture.host, invokerId);
         const requestsBefore = fixture.invokerRequests().length;
         let status: JobStatus = "in_progress";
-        setJobStatusCheck(fixture.host, async () => status);
+        setJobStatusCheck(fixture.host, async (jobId) => (jobId === "job-1" ? status : "in_progress"));
         const errors: string[] = [];
         const recording = createLogger({ stream: { write: (line: string) => errors.push(line) !== 0 } });
         deliveries.push(await startReportDelivery(fixture.host, { logger: recording }));
@@ -404,11 +482,18 @@ describe("report delivery while a close of the invoker's job is in progress", ()
             status = "done";
         });
         releaseA();
-        await settle();
+        await untilRunEnded(fixture.host, idA);
+        // Not an event: the delivery waits for the held section, and it holds the one delivery queue, so no later
+        // delivery can show that it has reached the section.
+        await pause(
+            SECTION_REACH_MS,
+            "the delivery waits for the held section, and it holds the one delivery queue, so no later delivery can show that it has reached the section",
+        );
         const whileClosing = await readConversationMeta(fixture.host, invokerId);
         finishClose();
         await closing;
-        await settle();
+        await fixture.deliveredUpToMarker();
+        await untilIdleAndEmpty(fixture.host, invokerId);
 
         const after = await readConversationMeta(fixture.host, invokerId);
         assert.deepEqual(whileClosing?.parked, before?.parked, "not cleared outside the section while it is held");
@@ -459,7 +544,9 @@ describe("report entries", () => {
 
         const [invokedId] = (await fixture.invoke(invokerId, ["job A"])) as [string];
 
-        await until(() => reportsSeenBy(fixture.invokerRequests(), "job A") === 1, "the invoker to run on the report");
+        await until("the invoker to run on the report", () => reportsSeenBy(fixture.invokerRequests(), "job A") === 1, {
+            timeoutMs: WAIT_MS,
+        });
         await assertPlacedAsReportEntry(fixture.host, invokerId, invokedId, "job A");
     });
 
@@ -469,13 +556,19 @@ describe("report entries", () => {
         await fixture.startDelivery();
         const release = fixture.holdAnswerTo("busy work");
         await submitInput(fixture.host, invokerId, { content: "busy work", requestId: "busy", busyMode: "followUp" });
-        await until(() => fixture.invokerRequests().length === 2, "the invoker to start the busy run");
+        await until("the invoker to start the busy run", () => fixture.invokerRequests().length === 2, {
+            timeoutMs: WAIT_MS,
+        });
 
         const [invokedId] = (await fixture.invoke(invokerId, ["job A"])) as [string];
-        await until(async () => (await awaitingOf(fixture.host, invokerId))?.length === 0, "the report to be sent");
+        await until("the report to be sent", async () => (await awaitingOf(fixture.host, invokerId))?.length === 0, {
+            timeoutMs: WAIT_MS,
+        });
         release();
 
-        await until(() => reportsSeenBy(fixture.invokerRequests(), "job A") === 1, "the invoker to take the report");
+        await until("the invoker to take the report", () => reportsSeenBy(fixture.invokerRequests(), "job A") === 1, {
+            timeoutMs: WAIT_MS,
+        });
         await assertPlacedAsReportEntry(fixture.host, invokerId, invokedId, "job A");
     });
 
@@ -487,7 +580,9 @@ describe("report entries", () => {
         const [invokedId] = (await fixture.invoke(invokerId, ["job A"], parked)) as [string];
         await parkConversation(fixture.host, invokerId, parked);
 
-        await until(() => reportsSeenBy(fixture.invokerRequests(), "job A") === 1, "the run on the report");
+        await until("the run on the report", () => reportsSeenBy(fixture.invokerRequests(), "job A") === 1, {
+            timeoutMs: WAIT_MS,
+        });
         await assertPlacedAsReportEntry(fixture.host, invokerId, invokedId, "job A");
     });
 
@@ -500,7 +595,9 @@ describe("report entries", () => {
         const [idA] = (await fixture.invoke(invokerId, ["job A", "job B"], parked)) as [string, string];
         await parkConversation(fixture.host, invokerId, parked);
 
-        await until(async () => (await awaitingOf(fixture.host, invokerId))?.length === 1, "the first report");
+        await until("the first report", async () => (await awaitingOf(fixture.host, invokerId))?.length === 1, {
+            timeoutMs: WAIT_MS,
+        });
         const meta = await readConversationMeta(fixture.host, invokerId);
         assert.deepEqual(
             meta?.held.map(({ kind, actor, content }) => ({ kind, actor, content })),
@@ -522,10 +619,14 @@ describe("report entries", () => {
         const parked: ParkedState = { waitingFor: "reports", continueOn: "all" };
         const [idA, idB] = (await fixture.invoke(invokerId, ["job A", "job B"], parked)) as [string, string];
         await parkConversation(fixture.host, invokerId, parked);
-        await until(async () => (await awaitingOf(fixture.host, invokerId))?.length === 1, "the first report");
+        await until("the first report", async () => (await awaitingOf(fixture.host, invokerId))?.length === 1, {
+            timeoutMs: WAIT_MS,
+        });
         releaseB();
 
-        await until(() => reportsSeenBy(fixture.invokerRequests(), "job B") === 1, "the run on the last report");
+        await until("the run on the last report", () => reportsSeenBy(fixture.invokerRequests(), "job B") === 1, {
+            timeoutMs: WAIT_MS,
+        });
         const entries = await rawEntriesOf(fixture.host, invokerId);
         const reports = entries
             .filter((entry) => entry.kind === REPORT_KIND)
@@ -540,13 +641,18 @@ describe("report entries", () => {
         const fixture = await createFixture();
         const invokerId = await fixture.startInvoker();
         const [invokedId] = (await fixture.invoke(invokerId, ["job A"])) as [string];
-        await until(async () => (await fixture.host.conversationInfo(invokedId))?.busy === false, "its run");
+        await until("its run", async () => (await fixture.host.conversationInfo(invokedId))?.busy === false, {
+            timeoutMs: WAIT_MS,
+        });
         await fixture.reopenHost();
         await fixture.startDelivery();
-        await until(() => reportsSeenBy(fixture.invokerRequests(), "job A") === 1, "the report");
+        await until("the report", () => reportsSeenBy(fixture.invokerRequests(), "job A") === 1, {
+            timeoutMs: WAIT_MS,
+        });
         await fixture.reopenHost();
         await fixture.startDelivery();
-        await settle();
+        await fixture.deliveredUpToMarker();
+        await untilIdleAndEmpty(fixture.host, invokerId);
 
         await assertPlacedAsReportEntry(fixture.host, invokerId, invokedId, "job A");
     });

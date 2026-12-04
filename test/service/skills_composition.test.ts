@@ -3,31 +3,30 @@ import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
-import { type DaemonComponent, type RunningDaemon, runDaemon } from "../../src/daemon/daemon.ts";
+import type { DaemonComponent, RunningDaemon } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { internalHarness } from "../../src/host/harness_host.ts";
 import { manifestPath } from "../../src/skills/internal_folder.ts";
 import { createSkillsComponent, type SkillsComponent } from "../../src/skills/skills_component.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_TIMEOUT_MS = scaled(20_000);
 const quietLogger = createLogger({ stream: { write: () => true } });
 
-const envs: HermeticEnv[] = [];
 const daemons: RunningDaemon[] = [];
 
 afterEach(async () => {
     for (const daemon of daemons.splice(0)) await daemon.stop();
-    for (const env of envs.splice(0)) await env.dispose();
 });
 
 type Agents = Awaited<ReturnType<typeof createAgentsComponent>>;
 
 async function startReady(agents: Agents): Promise<HermeticEnv> {
     const env = await createHermeticEnv();
-    envs.push(env);
-    const daemon = runDaemon({
+    const daemon = runTestDaemon({
         flags: {
             configDir: env.configDir,
             stateDir: env.stateDir,
@@ -42,11 +41,7 @@ async function startReady(agents: Agents): Promise<HermeticEnv> {
         operations: agents.operations,
     });
     daemons.push(daemon);
-    const deadline = Date.now() + WAIT_TIMEOUT_MS;
-    while (daemon.phase() !== "ready") {
-        if (Date.now() > deadline) throw new Error("the daemon did not become ready");
-        await new Promise((resolve) => setTimeout(resolve, 10));
-    }
+    await until("the daemon to become ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_TIMEOUT_MS });
     return env;
 }
 

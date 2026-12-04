@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { appendFile, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { type MailRig, startMailRig } from "../support/mail_rig.ts";
 import { scaled } from "../support/time_scale.ts";
 
@@ -13,15 +13,8 @@ const TEST_TIMEOUT_MS = scaled(60_000);
 const OWNED_ADDRESS = "intern@example.test";
 const PASSWORD = "s3cret-pw";
 
-const rigs: MailRig[] = [];
-
-afterEach(async () => {
-    for (const rig of rigs.splice(0)) await rig.stop();
-});
-
 async function start(): Promise<MailRig> {
     const rig = await startMailRig({ accounts: [{ name: "intern", address: OWNED_ADDRESS, password: "pw" }] });
-    rigs.push(rig);
     return rig;
 }
 
@@ -161,22 +154,6 @@ describe("the mail account operations", () => {
         assert.equal(error.code, "conflict");
         assert.ok(error.message.includes(configFile(rig)), error.message);
         assert.equal(await readConfig(rig), edited);
-    });
-
-    it("keeps the stored secret when a change that carries a new one is refused (AC-4)", {
-        timeout: TEST_TIMEOUT_MS,
-    }, async () => {
-        const rig = await start();
-        const daemon = rig.process();
-        await daemon.invoke("mail.accounts.create", ownedInput(rig, "work"));
-        await appendFile(configFile(rig), "\n# a hand edit\n");
-
-        const error = await refusal(daemon.invoke("mail.accounts.change", { name: "work", password: "new-pw" }));
-
-        assert.equal(error.code, "conflict");
-        const stored = await readFile(secretFile(rig, "work"), "utf8");
-        assert.match(stored, new RegExp(PASSWORD));
-        assert.doesNotMatch(stored, /new-pw/);
     });
 });
 

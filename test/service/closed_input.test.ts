@@ -6,15 +6,15 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { type FauxProviderRegistration, fauxAssistantMessage, type Models } from "@earendil-works/pi-ai";
 import { getApiProvider, registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { createModels, createProvider } from "@earendil-works/pi-ai/models";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
-import { type RunningDaemon, runDaemon, type ServiceContext } from "../../src/daemon/daemon.ts";
+import type { ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
-import { type BusyMode, submissionState, submitInput } from "../../src/host/conversation_control.ts";
+import { type BusyMode, hasQueuedInput, submissionState, submitInput } from "../../src/host/conversation_control.ts";
 import { type HarnessHost, internalHarness, openHarnessHost } from "../../src/host/harness_host.ts";
 import { abortJobConversations } from "../../src/host/invocation.ts";
 import { ConversationClosedError, setJobStatusCheck, setSectionHook } from "../../src/host/job_section.ts";
@@ -30,39 +30,18 @@ import type { JobAuthor } from "../../src/jobs/job_model.ts";
 import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
 import type { Seat } from "../../src/roles/role_model.ts";
 import type { Caller } from "../../src/service/operations.ts";
+import { deferCleanup } from "../support/cleanup.ts";
 import { createFakeModel } from "../support/fake_model.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
+import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
-const SETTLE_PAUSE_MS = 100;
 const quietLogger = createLogger({ stream: { write: () => true } });
 const webCaller: Caller = { actor: { kind: "team_member", wayIn: "web interface" } };
 const author: JobAuthor = { kind: "team_member", wayIn: "web interface" };
 const steerActor: SeatActor = { kind: "team_member", wayIn: "web interface" };
-
-const envs: HermeticEnv[] = [];
-const hosts: HarnessHost[] = [];
-const fakes: { unregister(): void }[] = [];
-const daemons: RunningDaemon[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) await daemon.stop();
-    for (const host of hosts.splice(0)) await host.close();
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
-const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-async function waitFor(check: () => Promise<boolean>, what: string): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await check())) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-        await pause(POLL_MS);
-    }
-}
 
 function gate() {
     let open!: () => void;
@@ -89,9 +68,7 @@ function modelsFor(fake: ReturnType<typeof createFakeModel>): Models {
 
 async function openHostFixture() {
     const env = await createHermeticEnv();
-    envs.push(env);
     const fake = createFakeModel(() => "ok");
-    fakes.push(fake);
     const host = await openHarnessHost({
         databaseFile: join(env.root, "state.sqlite"),
         models: modelsFor(fake),
@@ -100,7 +77,7 @@ async function openHostFixture() {
         defaultCwd: process.cwd(),
         logger: quietLogger,
     });
-    hosts.push(host);
+    deferCleanup(() => host.close());
     const seat: Seat = {
         role: "developer",
         model: `${fake.getModel().provider}/${fake.getModel().id}`,
@@ -211,14 +188,15 @@ describe("input to the front desk after every job is Done", () => {
 
         const { submissionId } = await submitInput(host, id, { content: "hi", requestId: "r1", busyMode: "followUp" });
 
-        await waitFor(async () => (await submissionState(host, submissionId)).state === "done", "the desk's run");
+        await until("the desk's run", async () => (await submissionState(host, submissionId)).state === "done", {
+            timeoutMs: WAIT_MS,
+        });
     });
 });
 
 describe("a submit held in the section while the job is cancelled", () => {
-    it("settles unanswered or is refused, and the lead runs no model turn after the cancel", async () => {
+    it("settles unanswered or is refused, and the lead runs no model turn after the cancel", async (t) => {
         const env = await createHermeticEnv();
-        envs.push(env);
         const fake: FauxProviderRegistration = registerFauxProvider({ models: [{ id: "model-one", reasoning: true }] });
         let modelCalls = 0;
         fake.setResponses([
@@ -227,7 +205,7 @@ describe("a submit held in the section while the job is cancelled", () => {
                 return fauxAssistantMessage("done");
             },
         ]);
-        fakes.push(fake);
+        deferCleanup(() => fake.unregister());
         const provider = fake.getModel().provider;
         await writeFile(
             join(env.piAgentDir, "settings.json"),
@@ -236,7 +214,7 @@ describe("a submit held in the section while the job is cancelled", () => {
         const agents = await createAgentsComponent({ logger: quietLogger });
         const jobs = await createJobsComponent({ agents, logger: quietLogger, turnEndRule: false });
         let ctx: ServiceContext | undefined;
-        const daemon = runDaemon({
+        const daemon = runTestDaemon({
             flags: {
                 configDir: env.configDir,
                 stateDir: env.stateDir,
@@ -272,16 +250,16 @@ describe("a submit held in the section while the job is cancelled", () => {
                 return runtime.models;
             },
         });
-        daemons.push(daemon);
-        await waitFor(async () => daemon.phase() === "ready", "the daemon");
+        await until("the daemon", async () => daemon.phase() === "ready", { timeoutMs: WAIT_MS });
         const running = ctx as ServiceContext;
         const job = (await daemon.catalogue.invoke("jobs.create", { text: "do it" }, webCaller)) as {
             id: string;
             leadConversation: string;
         };
-        await waitFor(
-            async () => (await running.host.conversationInfo(job.leadConversation))?.busy === false,
+        await until(
             "idle lead",
+            async () => (await running.host.conversationInfo(job.leadConversation))?.busy === false,
+            { timeoutMs: WAIT_MS },
         );
         const callsBeforeSubmit = modelCalls;
         const reached = gate();
@@ -300,19 +278,54 @@ describe("a submit held in the section while the job is cancelled", () => {
             (error: unknown) => error,
         );
         await reached.opened;
-        const cancelling = cancelJob({ ctx: running, options: jobs.options }, job.id, "stop", author);
-        await pause(SETTLE_PAUSE_MS);
+        // After the Cancelled write the cancel reads the instance's front desk, then queues its section behind the held
+        // one with no further wait: once the first read after the write has answered and the microtasks have run, the
+        // cancel waits in the job's section.
+        const harness = internalHarness(running.host);
+        const snapshot = harness.snapshot.bind(harness);
+        let isCancelWritten = false;
+        const read = Promise.withResolvers<void>();
+        t.mock.method(harness, "snapshot", async (...args: Parameters<typeof snapshot>) => {
+            const isAfterWrite = isCancelWritten;
+            try {
+                return await snapshot(...args);
+            } finally {
+                if (isAfterWrite) read.resolve();
+            }
+        });
+        const options = {
+            ...jobs.options,
+            afterWrite: (point: string) => {
+                if (point === "job-cancelled") isCancelWritten = true;
+            },
+        };
+        const cancelling = cancelJob({ ctx: running, options }, job.id, "stop", author);
+        await read.promise;
+        await new Promise((resolve) => setImmediate(resolve));
         held.open();
         const outcome = await submitting;
         await cancelling;
-        await pause(SETTLE_PAUSE_MS);
 
         if (outcome instanceof Error) {
             assert.ok(outcome instanceof ConversationClosedError, String(outcome));
         } else {
-            const state = await submissionState(running.host, (outcome as { submissionId: string }).submissionId);
-            assert.equal(state.state, "unanswered");
+            // A model turn for the input would come before the submission settles.
+            const { submissionId } = outcome as { submissionId: string };
+            await until(
+                "the submission to settle",
+                async () => ["done", "unanswered"].includes((await submissionState(running.host, submissionId)).state),
+                { timeoutMs: WAIT_MS },
+            );
+            assert.equal((await submissionState(running.host, submissionId)).state, "unanswered");
         }
+        // An idle lead with nothing queued has run every model turn it was going to run.
+        await until(
+            "the lead to be idle with nothing queued",
+            async () =>
+                (await running.host.conversationInfo(job.leadConversation))?.busy === false &&
+                !(await hasQueuedInput(running.host, job.leadConversation)),
+            { timeoutMs: WAIT_MS },
+        );
         assert.equal(modelCalls, callsBeforeSubmit, "the lead ran no model turn after the cancel");
     });
 });

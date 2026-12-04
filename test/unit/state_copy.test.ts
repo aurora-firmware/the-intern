@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { chmod, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { type InstanceDirs, resolveInstanceDirs } from "../../src/daemon/state_layout.ts";
 import { importDatabase } from "../../src/host/database_import.ts";
 import { openHostDatabase } from "../../src/host/harness_host.ts";
@@ -23,17 +23,10 @@ const OWNER_ONLY_FILE = 0o600;
 const OWNER_ONLY_DIR = 0o700;
 const SECRET_TEXT = "sk-never-copied-secret";
 
-const envs: HermeticEnv[] = [];
-
-afterEach(async () => {
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
 type Instance = { env: HermeticEnv; dirs: InstanceDirs; jobNumbers: string[] };
 
 async function newInstance(options: { config?: boolean } = {}): Promise<Instance> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const dirs = resolveInstanceDirs({
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: {},
@@ -103,7 +96,6 @@ describe("takeCopy", () => {
         const { dirs, jobNumbers } = await newInstance();
         const name = await takeCopy(dirs, "0.0.9", "0.1.0", at("2026-11-22T10:30:00.000Z"));
         const target = await createHermeticEnv();
-        envs.push(target);
 
         await importDatabase({
             stateDir: target.stateDir,

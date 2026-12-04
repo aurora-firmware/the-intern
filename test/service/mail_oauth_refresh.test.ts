@@ -6,14 +6,14 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
-import { type FakeMailServer, startFakeMailServer } from "../support/fake_mail_server.ts";
+import { describe, it } from "node:test";
+import { startFakeMailServer } from "../support/fake_mail_server.ts";
 import { type MailRig, startMailRig } from "../support/mail_rig.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const TEST_TIMEOUT_MS = scaled(90_000);
 const WAIT_BOUND_MS = scaled(20_000);
-const POLL_INTERVAL_MS = 20;
 const OWNED_ADDRESS = "intern@example.test";
 const OTHER_ADDRESS = "other@example.test";
 const SENDER = "ann@example.test";
@@ -33,17 +33,8 @@ type AccountView = { name: string; status: string; lastError?: { message: string
 type Secret = { accessToken?: string; refreshToken?: string };
 type Job = { request: { text: string } };
 
-const rigs: MailRig[] = [];
-const servers: FakeMailServer[] = [];
-
-afterEach(async () => {
-    for (const rig of rigs.splice(0)) await rig.stop();
-    for (const server of servers.splice(0)) await server.stop();
-});
-
 async function start(): Promise<MailRig> {
     const rig = await startMailRig({ accounts: [], clockStart: new Date(CLOCK_START) });
-    rigs.push(rig);
     rig.server.addAccount({ address: OWNED_ADDRESS, login: OWNED_ADDRESS, password: PASSWORD });
     return rig;
 }
@@ -57,16 +48,6 @@ async function storedSecret(rig: MailRig, name: string): Promise<Secret> {
     }
 }
 
-async function until<T>(description: string, attempt: () => Promise<T | undefined> | T | undefined): Promise<T> {
-    const deadline = Date.now() + WAIT_BOUND_MS;
-    for (;;) {
-        const found = await attempt();
-        if (found !== undefined) return found;
-        if (Date.now() > deadline) assert.fail(`timed out waiting for ${description}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
-    }
-}
-
 async function account(rig: MailRig, name: string): Promise<AccountView> {
     const { accounts } = (await rig.process().invoke("mail.accounts.list", {})) as { accounts: AccountView[] };
     return accounts.find((candidate) => candidate.name === name) as AccountView;
@@ -76,7 +57,11 @@ const refreshRequests = (rig: MailRig) => rig.oauth.requests().filter((r) => r.b
 
 /** The fake server accepts the access token the daemon stored once the test tells it the token. */
 const acceptStoredToken = async (rig: MailRig, name: string): Promise<void> => {
-    const token = await until("the access token to be stored", async () => (await storedSecret(rig, name)).accessToken);
+    const token = await until(
+        "the access token to be stored",
+        async () => (await storedSecret(rig, name)).accessToken,
+        { timeoutMs: WAIT_BOUND_MS },
+    );
     rig.server.acceptToken(OWNED_ADDRESS, token);
 };
 
@@ -98,8 +83,10 @@ async function createMicrosoftAccount(rig: MailRig, name: string): Promise<void>
 }
 
 const intakeWatching = (rig: MailRig, name: string) =>
-    until(`intake of ${name} to watch the inbox`, () =>
-        new RegExp(`mail intake watching.*account=${name}`).test(rig.process().stderr()) ? true : undefined,
+    until(
+        `intake of ${name} to watch the inbox`,
+        () => (new RegExp(`mail intake watching.*account=${name}`).test(rig.process().stderr()) ? true : undefined),
+        { timeoutMs: WAIT_BOUND_MS },
     );
 
 /** Signs the account in through the device code flow and returns once it is `ready` and intake watches, with the clock's moment. */
@@ -108,16 +95,22 @@ async function signIn(rig: MailRig, name: string): Promise<number> {
     rig.oauth.enterCode(started.code);
     let clock = CLOCK_START + DEVICE_POLL_STEP_MS;
     await rig.setClock(new Date(clock));
-    await until("the first access token to be stored", async () => (await storedSecret(rig, name)).accessToken);
-    await acceptStoredToken(rig, name);
-    await until(`account ${name} to be ready`, async () => {
-        const { status } = await account(rig, name);
-        if (status === "ready") return true;
-        if (status !== "failing") return undefined;
-        clock += RETRY_STEP_MS;
-        await rig.setClock(new Date(clock));
-        return undefined;
+    await until("the first access token to be stored", async () => (await storedSecret(rig, name)).accessToken, {
+        timeoutMs: WAIT_BOUND_MS,
     });
+    await acceptStoredToken(rig, name);
+    await until(
+        `account ${name} to be ready`,
+        async () => {
+            const { status } = await account(rig, name);
+            if (status === "ready") return true;
+            if (status !== "failing") return undefined;
+            clock += RETRY_STEP_MS;
+            await rig.setClock(new Date(clock));
+            return undefined;
+        },
+        { timeoutMs: WAIT_BOUND_MS },
+    );
     await intakeWatching(rig, name);
     return clock;
 }
@@ -176,7 +169,6 @@ describe("a revoked sign-in (S-009 AC-004.3, REQ-005)", () => {
         const clock = await signIn(rig, "work");
         await intakeWatching(rig, "work");
         const otherServer = await startFakeMailServer();
-        servers.push(otherServer);
         otherServer.addAccount({ address: OTHER_ADDRESS, login: OTHER_ADDRESS, password: PASSWORD });
         await rig.process().invoke("mail.accounts.create", {
             name: "other",
@@ -202,8 +194,10 @@ describe("a revoked sign-in (S-009 AC-004.3, REQ-005)", () => {
         assert.equal((await account(rig, "work")).lastError?.message, REVOKED_MESSAGE);
         rig.deliver(OWNED_ADDRESS, rawMail(OWNED_ADDRESS, "for the revoked account"));
         otherServer.deliver(OTHER_ADDRESS, rawMail(OTHER_ADDRESS, "for the other account"));
-        await until("the other account's mail to become a job", async () =>
-            (await jobsOf(rig)).find((job) => /Subject: for the other account/.test(job.request.text)),
+        await until(
+            "the other account's mail to become a job",
+            async () => (await jobsOf(rig)).find((job) => /Subject: for the other account/.test(job.request.text)),
+            { timeoutMs: WAIT_BOUND_MS },
         );
         assert.equal(
             (await jobsOf(rig)).some((job) => /Subject: for the revoked account/.test(job.request.text)),

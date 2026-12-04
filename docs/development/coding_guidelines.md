@@ -176,6 +176,8 @@ client" changes by amending [ADR-005](../ai-team/decisions/ADR-005-commands-load
 - Tests are hermetic: temporary directories for state and runtime paths, an isolated pi agent folder, no dependence on
   the user's own pi configuration, a running daemon or inherited environment variables.
 - Tests are kept apart by folder (`test/unit`, `test/service`, `test/web`), as recorded in `tech_stack.md`.
+- A test never writes the cleanup of its environment, daemon or browser: the fixtures in `test/support` register their
+  own. `test/AGENTS.md`, "Fixtures clean up after themselves", says how.
 - A test sets up the order it needs and waits for states or events, never for a length of time; `test/AGENTS.md` has
   the rules and the bugs behind them.
 
@@ -190,7 +192,7 @@ how.
 - Erasable TypeScript only, and relative `.ts` imports between modules. The listener strips the types as it serves a
   file, so there is no build step.
 - Pages call Preact's `h()` and use no JSX. Write props as an object literal or `null`, so `tsc` checks every prop.
-- A module in `web/ui/` imports only other modules of `web/ui/`, `preact`, `preact/hooks` and the two browser-safe
+- A module in `web/ui/` imports only other modules of `web/ui/`, `preact`, `preact/hooks` and the three browser-safe
   client modules.
 - Worker code imports only by relative path, because a worker gets no import map.
 - Use no secure-context API: the service is plain HTTP. The browser tests open the pages at a non-loopback name, so a

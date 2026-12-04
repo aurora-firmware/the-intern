@@ -15,6 +15,7 @@ import { resolvePiAgentDir } from "../../src/models/model_runtime.ts";
 import type { JobView } from "../../src/service/job_operations.ts";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import type { HermeticEnv } from "../support/hermetic_env.ts";
+import { until, within } from "../support/wait.ts";
 
 const OWNER_ONLY_MODE = 0o700;
 const POLL_INTERVAL_MS = 500;
@@ -52,22 +53,11 @@ async function createLiveEnv(): Promise<HermeticEnv> {
     };
 }
 
-const sleep = (ms: number) => new Promise((resolveWait) => setTimeout(resolveWait, ms));
-
 async function entriesOf(daemon: DaemonProcess, conversationId: string): Promise<Entry[]> {
     const { entries } = (await daemon.invoke("conversations.entries", { conversationId, limit: ENTRIES_LIMIT })) as {
         entries: Entry[];
     };
     return entries;
-}
-
-async function untilTrue(description: string, check: () => Promise<boolean>): Promise<void> {
-    const deadline = Date.now() + WAIT_BOUND_MS;
-    while (Date.now() < deadline) {
-        if (await check()) return;
-        await sleep(POLL_INTERVAL_MS);
-    }
-    assert.fail(`Timed out waiting for ${description}`);
 }
 
 const isFinalAnswer = (entry: Entry): boolean =>
@@ -80,20 +70,15 @@ async function stopDaemon(daemon: DaemonProcess): Promise<void> {
 
 /** Waits for the daemon to exit after SIGTERM; a daemon that does not exit in time fails the run, never hangs it. */
 async function expectCleanExit(daemon: DaemonProcess): Promise<void> {
-    let timer: NodeJS.Timeout | undefined;
-    const deadline = new Promise<"timeout">((resolveWait) => {
-        timer = setTimeout(() => resolveWait("timeout"), STOP_BOUND_MS);
+    const outcome = await within(
+        daemon.exited,
+        STOP_BOUND_MS,
+        () => `the daemon to exit within ${STOP_BOUND_MS} ms of SIGTERM: ${daemon.stderr()}`,
+    ).catch((error) => {
+        daemon.kill9();
+        throw error;
     });
-    try {
-        const outcome = await Promise.race([daemon.exited, deadline]);
-        if (outcome === "timeout") {
-            daemon.kill9();
-            assert.fail(`the daemon did not exit within ${STOP_BOUND_MS} ms of SIGTERM: ${daemon.stderr()}`);
-        }
-        assert.equal(outcome.code, 0, `the daemon did not stop cleanly: ${daemon.stderr()}`);
-    } finally {
-        clearTimeout(timer);
-    }
+    assert.equal(outcome.code, 0, `the daemon did not stop cleanly: ${daemon.stderr()}`);
 }
 
 async function withDaemon(model: string, run: (daemon: DaemonProcess) => Promise<void>): Promise<void> {
@@ -118,10 +103,14 @@ async function startLead(daemon: DaemonProcess, role: string, text: string, mode
 
 /** A lead's first turn ends with `complete_job`, not a final answer entry: the job's status tells it is over. */
 async function untilJobDone(daemon: DaemonProcess, number: string): Promise<void> {
-    await untilTrue(`job ${number} to be done`, async () => {
-        const job = (await daemon.invoke("jobs.get", { job: number })) as JobView;
-        return job.status === "done";
-    });
+    await until(
+        `job ${number} to be done`,
+        async () => {
+            const job = (await daemon.invoke("jobs.get", { job: number })) as JobView;
+            return job.status === "done";
+        },
+        { timeoutMs: WAIT_BOUND_MS, pollMs: POLL_INTERVAL_MS },
+    );
 }
 
 async function liveSeatChangeAttributesAnswerToGp(model: string): Promise<void> {
@@ -166,22 +155,31 @@ type Invocations = { invoked: { role: string | null }[] };
 async function liveParkedInvocationDeliversBothReports(model: string): Promise<void> {
     await withDaemon(model, async (daemon) => {
         const { conversationId } = await startLead(daemon, "gp", INVOKE_PROMPT, model);
-        await untilTrue("two invoked bob agents", async () => {
-            const tree = (await daemon.invoke("conversations.invocations", { conversationId })) as Invocations;
-            return tree.invoked.filter((agent) => agent.role === "bob").length === 2;
-        });
-        await untilTrue("the gp agent to continue after both reports", async () => {
-            const entries = await entriesOf(daemon, conversationId);
-            const firstCall = entries.findIndex((entry) => entry.kind === "pi.assistant" && !isFinalAnswer(entry));
-            const afterCall = entries.slice(firstCall + 1);
-            const reports = afterCall.filter((entry) => entry.kind === "intern.report");
-            // The lead may end with `complete_job` instead of a final answer: any model turn after the last report
-            // shows it continued.
-            const lastReport = afterCall.findLastIndex((entry) => entry.kind === "intern.report");
-            return (
-                reports.length >= 2 && afterCall.slice(lastReport + 1).some((entry) => entry.kind === "pi.assistant")
-            );
-        });
+        await until(
+            "two invoked bob agents",
+            async () => {
+                const tree = (await daemon.invoke("conversations.invocations", { conversationId })) as Invocations;
+                return tree.invoked.filter((agent) => agent.role === "bob").length === 2;
+            },
+            { timeoutMs: WAIT_BOUND_MS, pollMs: POLL_INTERVAL_MS },
+        );
+        await until(
+            "the gp agent to continue after both reports",
+            async () => {
+                const entries = await entriesOf(daemon, conversationId);
+                const firstCall = entries.findIndex((entry) => entry.kind === "pi.assistant" && !isFinalAnswer(entry));
+                const afterCall = entries.slice(firstCall + 1);
+                const reports = afterCall.filter((entry) => entry.kind === "intern.report");
+                // The lead may end with `complete_job` instead of a final answer: any model turn after the last report
+                // shows it continued.
+                const lastReport = afterCall.findLastIndex((entry) => entry.kind === "intern.report");
+                return (
+                    reports.length >= 2 &&
+                    afterCall.slice(lastReport + 1).some((entry) => entry.kind === "pi.assistant")
+                );
+            },
+            { timeoutMs: WAIT_BOUND_MS, pollMs: POLL_INTERVAL_MS },
+        );
     });
 }
 

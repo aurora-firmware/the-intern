@@ -33,12 +33,14 @@ build step, bundler or generated output.
    template strings, with props as an object literal or `null`, so `tsc` checks every prop: `web/tsconfig.json` maps
    `preact` through `paths` to `web/types/preact.d.ts`, which declares a stricter `h` and is neither served nor shipped.
    Routing is a small hash router of our own.
-4. **A fixed table serves what lies outside `web/ui/`.** `static_files.ts` maps exactly four addresses:
+4. **A fixed table serves what lies outside `web/ui/`.** `static_files.ts` maps exactly five addresses (the fifth added
+   2026-12-01 by ADR-016, for CR-004's front desk notices):
 
    | Address | File |
    |---|---|
    | `/ui/client/client.ts` | `src/client/client.ts` |
    | `/ui/client/browser_transport.ts` | `src/client/browser_transport.ts` |
+   | `/ui/client/desk_notices.ts` | `src/client/desk_notices.ts` |
    | `/ui/vendor/preact.mjs` | `import.meta.resolve("preact")` |
    | `/ui/vendor/hooks.mjs` | `import.meta.resolve("preact/hooks")` |
 

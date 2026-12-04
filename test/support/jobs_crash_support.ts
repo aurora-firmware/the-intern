@@ -11,6 +11,7 @@ import { type DaemonProcess, type FakeScript, startDaemon } from "./daemon_proce
 import { createHermeticEnv, type HermeticEnv } from "./hermetic_env.ts";
 import { waitForJobStatus } from "./job_status.ts";
 import { scaled } from "./time_scale.ts";
+import { until } from "./wait.ts";
 
 export const TEST_TIMEOUT_MS = scaled(90_000);
 export const DAEMON_AUTHOR = { kind: "daemon" };
@@ -26,21 +27,8 @@ export type Listing = { id: string; jobId: string | null; isLead: boolean; statu
 export type JobView = { id: string; status: string; blockedReason?: string; leadConversation?: string };
 export type HistoryEntry = { field: string; old: unknown; new: unknown; author: unknown };
 
-const envs: HermeticEnv[] = [];
-const daemons: DaemonProcess[] = [];
-
-/** Kills every daemon a test started and removes its instance: call it from `afterEach`. */
-export async function disposeCrashTest(): Promise<void> {
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
-    for (const env of envs.splice(0)) await env.dispose();
-}
-
 export async function hermetic(): Promise<HermeticEnv> {
     const env = await createHermeticEnv();
-    envs.push(env);
     await writeFile(
         join(env.piAgentDir, "settings.json"),
         JSON.stringify({ defaultProvider: FAKE_PROVIDER, defaultModel: FAKE_MODEL }),
@@ -61,17 +49,7 @@ export function start(
         turnEndRule,
         ...(jobCrashAt !== undefined && { jobCrashAt }),
     });
-    daemons.push(daemon);
     return daemon;
-}
-
-export async function untilTrue(isWanted: () => Promise<boolean>, description: string): Promise<void> {
-    const deadline = Date.now() + WAIT_BOUND_MS;
-    while (Date.now() < deadline) {
-        if (await isWanted()) return;
-        await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
-    }
-    assert.fail(`Timed out waiting for ${description}`);
 }
 
 export const listingOf = async (daemon: DaemonProcess, conversationId: string) =>
@@ -110,7 +88,10 @@ export const steersWith = async (daemon: DaemonProcess, conversationId: string, 
     ).length;
 
 export const untilStatus = (daemon: DaemonProcess, conversationId: string, status: string) =>
-    untilTrue(async () => (await listingOf(daemon, conversationId)).status === status, `the lead to be ${status}`);
+    until(`the lead to be ${status}`, async () => (await listingOf(daemon, conversationId)).status === status, {
+        timeoutMs: WAIT_BOUND_MS,
+        pollMs: POLL_INTERVAL_MS,
+    });
 
 export async function createJob(daemon: DaemonProcess, text: string, idempotencyKey?: string): Promise<JobView> {
     const job = (await daemon.invoke("jobs.create", {

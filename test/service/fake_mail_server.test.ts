@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import net from "node:net";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import tls from "node:tls";
 import nodemailer, { type Transporter } from "nodemailer";
+import { deferCleanup } from "../support/cleanup.ts";
 import { type FakeMailServer, startFakeMailServer, TEST_CA_FILE } from "../support/fake_mail_server.ts";
 import { scaled } from "../support/time_scale.ts";
+import { startTimer } from "../support/wait.ts";
 
 const SETTLE_TIMEOUT_MS = scaled(10_000);
 /** A server command answers within a few event loop turns, so the watcher runs well past them. */
@@ -46,7 +48,7 @@ class RawClient {
     /** Resolves with everything received so far once it matches `wanted`; the match is then consumed. */
     async until(wanted: RegExp): Promise<string> {
         let isLate = false;
-        const timer = setTimeout(() => {
+        const cancelTimer = startTimer(() => {
             isLate = true;
             this.wake();
         }, SETTLE_TIMEOUT_MS);
@@ -62,7 +64,7 @@ class RawClient {
                 await new Promise<void>((resolve) => this.waiters.add(resolve));
             }
         } finally {
-            clearTimeout(timer);
+            cancelTimer();
         }
     }
 
@@ -84,22 +86,15 @@ class RawClient {
 }
 
 describe("fake mail server", () => {
-    const cleanups: (() => Promise<void> | void)[] = [];
-
-    afterEach(async () => {
-        for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
-    });
-
     async function start(options: Parameters<typeof startFakeMailServer>[0] = {}): Promise<FakeMailServer> {
         const server = await startFakeMailServer(options);
         server.addAccount(ACCOUNT);
-        cleanups.push(() => server.stop());
         return server;
     }
 
     async function signedIn(server: FakeMailServer): Promise<RawClient> {
         const client = await RawClient.connect(server.imapPort);
-        cleanups.push(() => client.close());
+        deferCleanup(() => client.close());
         await client.until(/^\* OK .*\r\n/);
         client.send(`a1 LOGIN ${ACCOUNT.login} ${ACCOUNT.password}`);
         await client.until(/^a1 OK .*\r\n/m);
@@ -174,7 +169,7 @@ describe("fake mail server", () => {
             ignoreTLS: true,
             auth: { user: ACCOUNT.login, pass: ACCOUNT.password },
         });
-        cleanups.push(() => transport.close());
+        deferCleanup(() => transport.close());
         return transport;
     }
 
@@ -214,7 +209,7 @@ describe("fake mail server", () => {
             const server = await start();
             const serverRuns = await watcher(server);
             const client = await RawClient.connect(server.smtpPort);
-            cleanups.push(() => client.close());
+            deferCleanup(() => client.close());
             await client.until(/^220 .*\r\n/m);
             server.pause();
 
@@ -231,7 +226,7 @@ describe("fake mail server", () => {
             const serverRuns = await watcher(server);
             server.pause();
             const client = await RawClient.connect(server.imapPort);
-            cleanups.push(() => client.close());
+            deferCleanup(() => client.close());
             await client.until(/^\* OK .*\r\n/);
 
             client.send("a1 CAPABILITY");
@@ -293,7 +288,7 @@ describe("fake mail server", () => {
                 servername: "localhost",
                 ...(trusted ? { ca: await readFile(TEST_CA_FILE) } : {}),
             });
-            cleanups.push(() => {
+            deferCleanup(() => {
                 secure.destroy();
             });
             await new Promise<void>((resolve, reject) => {
@@ -352,10 +347,8 @@ describe("fake mail server", () => {
                 auth: { user: ACCOUNT.login, pass: ACCOUNT.password },
             });
             const distrusting = nodemailer.createTransport({ host: "localhost", port: server.smtpPort, secure: true });
-            cleanups.push(
-                () => trusting.close(),
-                () => distrusting.close(),
-            );
+            deferCleanup(() => trusting.close());
+            deferCleanup(() => distrusting.close());
 
             assert.equal(await trusting.verify(), true);
             await assert.rejects(distrusting.verify(), (error: { code?: string }) => error.code === "ESOCKET");
@@ -370,10 +363,8 @@ describe("fake mail server", () => {
                 auth: { user: ACCOUNT.login, pass: ACCOUNT.password },
             });
             const distrusting = nodemailer.createTransport(options);
-            cleanups.push(
-                () => trusting.close(),
-                () => distrusting.close(),
-            );
+            deferCleanup(() => trusting.close());
+            deferCleanup(() => distrusting.close());
 
             assert.equal(await trusting.verify(), true);
             await assert.rejects(distrusting.verify(), (error: { code?: string }) => error.code === "ESOCKET");
@@ -388,7 +379,7 @@ describe("fake mail server", () => {
             const server = await start();
             server.acceptToken(ACCOUNT.login, "token-1");
             const client = await RawClient.connect(server.imapPort);
-            cleanups.push(() => client.close());
+            deferCleanup(() => client.close());
             await client.until(/^\* OK .*\r\n/);
 
             client.send(`a1 AUTHENTICATE XOAUTH2 ${xoauth2("token-2")}`);
@@ -411,10 +402,8 @@ describe("fake mail server", () => {
                 });
             const good = withToken("token-1");
             const bad = withToken("token-2");
-            cleanups.push(
-                () => good.close(),
-                () => bad.close(),
-            );
+            deferCleanup(() => good.close());
+            deferCleanup(() => bad.close());
 
             assert.equal(await good.verify(), true);
             await assert.rejects(bad.verify(), (error: { responseCode?: number }) => error.responseCode === 535);
@@ -485,7 +474,7 @@ describe("fake mail server", () => {
         async function greetingDelayMs(port: number): Promise<number> {
             const started = performance.now();
             const client = await RawClient.connect(port);
-            cleanups.push(() => client.close());
+            deferCleanup(() => client.close());
             await client.until(/^(\* OK|220) .*\r\n/);
             return performance.now() - started;
         }

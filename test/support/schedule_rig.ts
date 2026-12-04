@@ -5,22 +5,22 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
 import { getApiProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
-import { STOP_BOUND_MS } from "../../src/daemon/constants.ts";
-import { type RunningDaemon, runDaemon } from "../../src/daemon/daemon.ts";
+import type { Timings } from "../../src/daemon/constants.ts";
+import type { RunningDaemon } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
 import { createSchedulesComponent, type ScheduleClock } from "../../src/schedules/schedules_component.ts";
 import type { Caller } from "../../src/service/operations.ts";
 import { createFakeModel } from "./fake_model.ts";
 import { createHermeticEnv, type HermeticEnv } from "./hermetic_env.ts";
+import { runTestDaemon, stopTestDaemon } from "./in_process_daemon.ts";
 import { scaled } from "./time_scale.ts";
+import { until } from "./wait.ts";
 
 const WAIT_TIMEOUT_MS = scaled(20_000);
-const POLL_INTERVAL_MS = 10;
 /** `jobs.create` refuses the in-process way in, so calls are made as a team member at the command line. */
 const TEAM_MEMBER: Caller = { actor: { kind: "team_member", wayIn: "command line" } };
 
@@ -65,6 +65,8 @@ export type ScheduleRigOptions = {
     configToml: string | ((env: HermeticEnv) => string);
     /** The clock's first moment; a fixed local time by default. */
     startTime?: Date;
+    /** Durations the daemon is started with in place of the built-in ones, at each start. */
+    timings?: Partial<Timings>;
 };
 
 export type ScheduleRig = {
@@ -113,7 +115,7 @@ export async function startScheduleRig(options: ScheduleRigOptions): Promise<Sch
         const agents = await createAgentsComponent({ logger });
         const jobs = await createJobsComponent({ agents, logger, turnEndRule: false });
         const schedules = await createSchedulesComponent({ agents, jobs, logger, clock });
-        const daemon = runDaemon({
+        const daemon = runTestDaemon({
             flags: {
                 configDir: env.configDir,
                 stateDir: env.stateDir,
@@ -126,6 +128,7 @@ export async function startScheduleRig(options: ScheduleRigOptions): Promise<Sch
             sections: [...agents.sections, ...schedules.sections],
             components: [agents.component, jobs.component, schedules.component],
             operations: [...agents.operations, ...jobs.operations, ...schedules.operations],
+            ...(options.timings && { timings: options.timings }),
             prepareModels: (runtime) => {
                 const implementation = getApiProvider(fake.api);
                 assert.ok(implementation, "the fake model's api is registered");
@@ -142,15 +145,13 @@ export async function startScheduleRig(options: ScheduleRigOptions): Promise<Sch
         });
         current = daemon;
         exit = daemon.exited;
-        const deadline = Date.now() + WAIT_TIMEOUT_MS;
         let hasExited = false;
         daemon.exited.then(() => {
             hasExited = true;
         });
-        while (daemon.phase() !== "ready" && !hasExited) {
-            if (Date.now() > deadline) throw new Error("timed out waiting for the daemon to be ready or to exit");
-            await sleep(POLL_INTERVAL_MS);
-        }
+        await until("the daemon to be ready or to exit", () => daemon.phase() === "ready" || hasExited, {
+            timeoutMs: WAIT_TIMEOUT_MS,
+        });
     };
 
     const requireDaemon = (): RunningDaemon => {
@@ -158,7 +159,7 @@ export async function startScheduleRig(options: ScheduleRigOptions): Promise<Sch
         return current;
     };
     const stopCurrent = async (): Promise<void> => {
-        if (current) await Promise.race([current.stop(), sleep(STOP_BOUND_MS)]);
+        if (current) await stopTestDaemon(current);
     };
 
     await writeConfig(options.configToml);

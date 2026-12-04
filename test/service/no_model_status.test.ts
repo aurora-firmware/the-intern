@@ -1,38 +1,30 @@
 /**
  * `daemon.status` and the default model (S-002 REQ-003, AC-003.3; ADR-014): the daemon reports `noDefaultModel` while
  * pi agent's settings name no default, and follows `settings.json` in its isolated pi agent folder both ways without a
- * restart. The model runtime reads the folder again every 10 seconds, so each test waits for the state it expects.
+ * restart. The daemon starts with a short reading period of the folder, and each test waits for the state it expects.
  */
 import assert from "node:assert/strict";
 import { readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import type { DaemonStatus } from "../../src/service/status_operation.ts";
-import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { type DaemonProcess, SHORT_READ_PERIOD_MS, startDaemon } from "../support/daemon_process.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(30_000);
 const POLL_MS = 50;
 const FAKE_DEFAULT = JSON.stringify({ defaultProvider: "faux", defaultModel: "faux-1" });
 
-const envs: HermeticEnv[] = [];
-const daemons: DaemonProcess[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) {
-        daemon.signal("SIGTERM");
-        await daemon.exited;
-    }
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
 async function startWith(settings: string) {
     const env = await createHermeticEnv();
-    envs.push(env);
     await writeFile(join(env.piAgentDir, "settings.json"), settings);
-    const daemon = startDaemon({ hermetic: env, turnEndRule: false });
-    daemons.push(daemon);
+    const daemon = startDaemon({
+        hermetic: env,
+        turnEndRule: false,
+        timings: { piAgentReadPeriodMs: SHORT_READ_PERIOD_MS },
+    });
     await daemon.ready;
     return { env, daemon };
 }
@@ -41,11 +33,7 @@ const statusOf = async (daemon: DaemonProcess): Promise<DaemonStatus> =>
     (await daemon.invoke("daemon.status", {})) as DaemonStatus;
 
 async function untilStatus(daemon: DaemonProcess, what: string, isReached: (status: DaemonStatus) => boolean) {
-    const deadline = Date.now() + WAIT_MS;
-    while (!isReached(await statusOf(daemon))) {
-        if (Date.now() > deadline) assert.fail(`timed out waiting for ${what}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
+    await until(`${what}`, async () => isReached(await statusOf(daemon)), { timeoutMs: WAIT_MS, pollMs: POLL_MS });
 }
 
 describe("daemon.status noDefaultModel", () => {

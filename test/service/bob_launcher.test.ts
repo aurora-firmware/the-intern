@@ -5,41 +5,26 @@
 import assert from "node:assert/strict";
 import { stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
-import {
-    type FauxProviderRegistration,
-    type FauxResponseFactory,
-    fauxAssistantMessage,
-    fauxToolCall,
-} from "@earendil-works/pi-ai";
+import { describe, it } from "node:test";
+import { type FauxResponseFactory, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { getApiProvider, registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
-import { STOP_BOUND_MS } from "../../src/daemon/constants.ts";
-import { type RunningDaemon, runDaemon } from "../../src/daemon/daemon.ts";
+import type { RunningDaemon } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
 import { createLocalSocketComponent } from "../../src/listeners/local_socket.ts";
 import type { DaemonStatus } from "../../src/service/status_operation.ts";
+import { deferCleanup } from "../support/cleanup.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until, within } from "../support/wait.ts";
 
 const WAIT_MS = scaled(20_000);
 const OWNER_ONLY_MODE = 0o700;
 const PERMISSION_BITS = 0o777;
 const caller = { actor: { kind: "team_member" as const, wayIn: "command line" as const } };
-
-const fakes: FauxProviderRegistration[] = [];
-const envs: HermeticEnv[] = [];
-const daemons: RunningDaemon[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) {
-        await Promise.race([daemon.stop(), new Promise((resolve) => setTimeout(resolve, STOP_BOUND_MS))]);
-    }
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const env of envs.splice(0)) await env.dispose();
-});
 
 type Started = {
     env: HermeticEnv;
@@ -50,9 +35,8 @@ type Started = {
 // The fake model makes one bash call per job and keeps the text of its result.
 async function startDaemonWithFakeModel(): Promise<Started> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const fake = registerFauxProvider();
-    fakes.push(fake);
+    deferCleanup(() => fake.unregister());
     await writeFile(
         join(env.piAgentDir, "settings.json"),
         JSON.stringify({ defaultProvider: fake.getModel().provider, defaultModel: fake.getModel().id }),
@@ -60,7 +44,7 @@ async function startDaemonWithFakeModel(): Promise<Started> {
     const quiet = createLogger({ stream: { write: () => true } });
     const agents = await createAgentsComponent({ logger: quiet });
     const jobs = await createJobsComponent({ agents, logger: quiet });
-    const daemon = runDaemon({
+    const daemon = runTestDaemon({
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,
@@ -82,12 +66,7 @@ async function startDaemonWithFakeModel(): Promise<Started> {
             return runtime.models;
         },
     });
-    daemons.push(daemon);
-    const deadline = Date.now() + WAIT_MS;
-    while (daemon.phase() !== "ready") {
-        assert.ok(Date.now() < deadline, "the daemon became ready");
-        await new Promise((resolve) => setTimeout(resolve, 10));
-    }
+    await until("the daemon to become ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_MS });
     let jobNumber = 0;
     const runBash = async (command: string) => {
         let output = "";
@@ -114,10 +93,7 @@ async function startDaemonWithFakeModel(): Promise<Started> {
             caller,
         )) as { leadConversation?: string };
         assert.ok(created.leadConversation, "the job has a lead conversation");
-        await Promise.race([
-            answered,
-            new Promise((_, reject) => setTimeout(() => reject(new Error("the model saw no bash result")), WAIT_MS)),
-        ]);
+        await within(answered, WAIT_MS, "the model's bash result");
         return { output, conversationId: created.leadConversation };
     };
     return { env, daemon, runBash };

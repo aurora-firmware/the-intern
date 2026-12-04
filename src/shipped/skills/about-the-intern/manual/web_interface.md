@@ -76,13 +76,30 @@ The overview stays current without a reload. Times in the Board and the overview
 
 The Job page shows one job: its short number, title, description, definition of done, status, the Blocked reason while
 it is Blocked, where it came from, its related jobs with links, its worklog and history, and, once it is Done, its
-resolution and justification. A job you created on these pages shows the way in and the network address, and one
-created from the command line shows the way in. A job the front desk created for you shows the way in and
+resolution and justification. A Done job that has an [answer](jobs.md#the-answer) shows it first, before the
+justification, the worklog and the history. A job you created on these pages shows the way in and the network address,
+and one created from the command line shows the way in. A job the front desk created for you shows the way in and
 "through the front desk". A scheduled run shows the schedule entry and its fire time, as in "Schedule nightly-backups,
 fire time 2026-11-07T02:00:00.000+01:00". A run started with run now adds "on demand by" and the way in, with the
 network address for a run from these pages, or "through the front desk". A follow-up job shows the short number of the
-job it came from. The page stays current without
-a reload.
+job it came from. The page stays current without a reload.
+
+### The job's answer
+
+A Done job that has an answer shows an **Answer** section at the top of the page: the answer's text, then each file
+attached to it. A file shows its original path, the path the lead named when it attached the file, and its size in
+bytes, with two actions:
+
+- **Download** makes your browser download the copy The Intern kept when the job was completed, whatever the workspace
+  file holds now. Use it from another computer. It works only while the page is connected. If the service refuses, the
+  page shows its message, and you can select **Download** again.
+- **Copy path** puts the original path on the clipboard, to paste into a file manager on the machine where the file
+  is. If your browser won't copy it, the page shows the path selected in a read-only field with the shortcut to copy
+  it, Ctrl+C or Cmd+C on a Mac. The field goes away when you select something else.
+
+The page has no "show in folder" action, because a web page can't open a file manager. A job with no answer shows no
+**Answer** section: a cancelled job, a job you completed without an answer and a job completed before answers existed.
+See [Download an answer file](jobs.md#download-an-answer-file) for the download in other ways.
 
 ### Answer a Blocked job
 
@@ -99,11 +116,12 @@ confirmation before they send anything, as Stop does. If you decline, the page s
 is. If you confirm, the service decides: it refuses what a job's rules don't allow, such as a cancel with no
 justification or completing a job that has no definition of done, and the page shows the message and changes nothing.
 
-The **Mail text (Complete only)** box beside the justification is optional. When you select **Complete** with text in
-it, the service mails that text as the job's result reply, as [What The Intern sends](email.md#what-the-intern-sends)
-describes. It is sent only for a job that came by email and has the request mark, and only when the box has text.
-Without text, such a job sends no reply, and the history records that. **Cancel** never sends it. The justification
-stays for the team and is never mailed.
+The **Answer for the person who asked (Complete only)** box beside the justification is optional. When you select
+**Complete** with text in it, the job keeps that text as its answer, with no files, and the Job page shows it in the
+**Answer** section. For a job that came by email and has the request mark, the service also mails the text as the job's
+result reply, as [What The Intern sends](email.md#what-the-intern-sends) describes. Without text, the job has no answer
+and such a job sends no reply, and the history records that. **Cancel** never sends an answer. The justification stays
+for the team and is never mailed. See [Complete or cancel a job](jobs.md#complete-or-cancel-a-job).
 
 ### Email of a job
 
@@ -181,6 +199,21 @@ in `config.toml`. Then it keeps running. With no model, a message you send is ac
 **Notice** entry: "There is no default model: pi agent's settings name none. This conversation waits and runs once a
 model is available." The front desk answers once a model is available, and you send nothing again. The
 [no-model banner](#the-no-model-banner) is shown above the chat.
+
+The page also shows a notice for each job the front desk created, when the job is Done or Blocked, so you don't have to
+ask. See [Notices of the jobs it created](front_desk.md#notices-of-the-jobs-it-created). A notice is a card in the chat,
+at the time the job was Done or Blocked, among the front desk's entries by time. The front desk doesn't see it.
+
+- A **Done** notice names the job by its short number and says whether it was completed or cancelled. When the job has
+  an answer, the notice shows it and each attached file with its original path, its size, **Download** and
+  **Copy path**, as on the Job page.
+- A **Blocked** notice names the job and gives its Blocked reason, which is its question. Every block gets one. To
+  answer it, ask the front desk to pass your answer on, or answer on the Job page.
+
+A job you created directly and a run a schedule started get no notice. The page keeps no notices of its own: after a
+reload it rebuilds them from the jobs and puts each in its place, so none is lost. After the page reconnects, it shows
+once the notices of the jobs that were Done or Blocked while it was away, and none it already showed. See
+[The connection banner](#the-connection-banner).
 
 **Stop** ends the front desk's current answer, with no confirmation, because it ends only a chat turn. Messages still
 queued are dropped, and the page lists the ones you sent from this page. Under the chat, **Create a job** gives a job
@@ -385,6 +418,8 @@ a model, the service notices within 30 seconds, and the page removes the banner 
 - **No notifications.** It sends no pop-ups or sounds when a job blocks. Check the Board.
 - **No names on actions.** Nobody enters a name. The record shows the way in, `web interface`, and the network address
   and port of the browser's connection.
+- **No "show in folder".** A web page can't open a file manager. An answer's file has **Download** for the kept copy
+  and **Copy path** for the original path.
 - **No file browsing.** You can't open a workspace's files, except its `AGENTS.md` and `CLAUDE.md` and the skill files
   the [Skills panel](#the-skills-panel) lists. An agent's other file changes appear only in its tool calls and results.
 - **No creating or deleting skill folders or files.** You edit the text of files that exist.

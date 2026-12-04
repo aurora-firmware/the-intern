@@ -3,6 +3,8 @@ import type net from "node:net";
 import { fileURLToPath } from "node:url";
 import imapkit from "imapkit";
 import { SMTPServer } from "smtp-server";
+import { deferCleanup } from "./cleanup.ts";
+import { startTimer } from "./wait.ts";
 
 /** The test certificate authority, for a daemon child that trusts it through `NODE_EXTRA_CA_CERTS`. */
 export const TEST_CA_FILE = fileURLToPath(new URL("../fixtures/tls/ca.pem", import.meta.url));
@@ -40,6 +42,8 @@ export type FakeMailServer = {
     resume(): void;
     /** The number of IMAP and SMTP connections the server holds open. */
     openConnections(): number;
+    /** How many IMAP commands of this name, such as `NOOP`, the server has answered so far. */
+    commandsAnswered(name: string): number;
     setSlow(ms: number): void;
     refuseRecipient(address: string, answer: string): void;
     dropAfterData(on: boolean): void;
@@ -99,6 +103,11 @@ export async function startFakeMailServer(options: FakeMailOptions = {}): Promis
         },
     });
     const imapPort = await imap.start(0, LOOPBACK);
+    const answered = new Map<string, number>();
+    imap.on("command", (event: { command: string }) => {
+        const name = event.command.toUpperCase();
+        answered.set(name, (answered.get(name) ?? 0) + 1);
+    });
 
     const smtp = new SMTPServer({
         logger: false,
@@ -154,7 +163,7 @@ export async function startFakeMailServer(options: FakeMailOptions = {}): Promis
 
     function later(run: () => void): void {
         if (slowMs === 0) run();
-        else setTimeout(run, slowMs);
+        else startTimer(run, slowMs);
     }
 
     function dropConnection(sessionId: string): void {
@@ -174,6 +183,8 @@ export async function startFakeMailServer(options: FakeMailOptions = {}): Promis
         held.add(socket);
     }
     function track(socket: net.Socket): void {
+        // Send each write at once: a reply written in pieces would wait about 40 ms for the client's delayed ACK.
+        socket.setNoDelay(true);
         accepted.add(socket);
         socket.once("close", () => accepted.delete(socket));
     }
@@ -189,6 +200,15 @@ export async function startFakeMailServer(options: FakeMailOptions = {}): Promis
         }
     }
 
+    let stopping: Promise<void> | undefined;
+    const stop = (): Promise<void> => {
+        stopping ??= (async () => {
+            for (const connection of smtp.connections) connection._socket.destroy();
+            await Promise.all([imap.stop(), new Promise<void>((resolve) => smtp.close(resolve))]);
+        })();
+        return stopping;
+    };
+    deferCleanup(stop);
     return {
         imapPort,
         smtpPort,
@@ -230,6 +250,7 @@ export async function startFakeMailServer(options: FakeMailOptions = {}): Promis
             held.clear();
         },
         openConnections: () => accepted.size,
+        commandsAnswered: (name) => answered.get(name.toUpperCase()) ?? 0,
         setSlow(ms) {
             slowMs = ms;
             for (const rule of slowRules) rule.remove();
@@ -250,9 +271,6 @@ export async function startFakeMailServer(options: FakeMailOptions = {}): Promis
         dropAfterData(on) {
             shouldDropAfterData = on;
         },
-        async stop() {
-            for (const connection of smtp.connections) connection._socket.destroy();
-            await Promise.all([imap.stop(), new Promise<void>((resolve) => smtp.close(resolve))]);
-        },
+        stop,
     };
 }

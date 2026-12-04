@@ -5,13 +5,13 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { type FauxProviderRegistration, fauxAssistantMessage, type Message } from "@earendil-works/pi-ai";
+import { fauxAssistantMessage, type Message } from "@earendil-works/pi-ai";
 import { getApiProvider, registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
-import { type DaemonComponent, type RunningDaemon, runDaemon, type ServiceContext } from "../../src/daemon/daemon.ts";
+import type { DaemonComponent, ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { submitInput } from "../../src/host/conversation_control.ts";
 import { toConversationId } from "../../src/host/conversation_id.ts";
@@ -25,33 +25,24 @@ import {
     type SeatActor,
 } from "../../src/host/seating.ts";
 import { SKILLS_RECORD_KIND, setEnabledSkill } from "../../src/host/skill_set.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { deferCleanup } from "../support/cleanup.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
+import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 import { withoutTime } from "../support/without_time.ts";
 
 const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
 const quietLogger = createLogger({ stream: { write: () => true } });
 const DEFAULTS = ["alpha", "beta"];
 const defaultsOf = () => [...DEFAULTS];
 const NEW_SKILL = "gamma-skill";
 const teamMember: SeatActor = { kind: "team_member", wayIn: "cli" };
 
-const envs: HermeticEnv[] = [];
-const daemons: RunningDaemon[] = [];
-const fakes: FauxProviderRegistration[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) await daemon.stop();
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
 async function start() {
     const env = await createHermeticEnv();
-    envs.push(env);
     const fake = registerFauxProvider({ models: [{ id: "model-one", reasoning: true }] });
-    fakes.push(fake);
+    deferCleanup(() => fake.unregister());
     const requests: Message[][] = [];
     fake.setResponses([
         (context: { messages: Message[] }) => {
@@ -72,7 +63,7 @@ async function start() {
             captured = ctx;
         },
     };
-    const daemon = runDaemon({
+    const daemon = runTestDaemon({
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,
@@ -94,12 +85,7 @@ async function start() {
             return runtime.models;
         },
     });
-    daemons.push(daemon);
-    const deadline = Date.now() + WAIT_MS;
-    while (daemon.phase() !== "ready") {
-        if (Date.now() > deadline) throw new Error("the daemon did not become ready");
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
+    await until("the daemon to become ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_MS });
     const host = (captured as ServiceContext).host;
     let count = 0;
     const seatConversation = async (jobId: string | null) => {
@@ -258,11 +244,7 @@ describe("setEnabledSkill", () => {
         await setEnabledSkill(started.host, id, { name: NEW_SKILL, enable: true, actor: teamMember }, defaultsOf);
 
         await submitInput(started.host, id, { content: "hello", requestId: "r1", busyMode: "followUp" });
-        const deadline = Date.now() + WAIT_MS;
-        while (started.requests.length === 0) {
-            if (Date.now() > deadline) throw new Error("the model was not asked");
-            await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-        }
+        await until("the model to be asked", () => !(started.requests.length === 0), { timeoutMs: WAIT_MS });
 
         const texts = JSON.stringify(started.requests[0]);
         assert.match(texts, /hello/);

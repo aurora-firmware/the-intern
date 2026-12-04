@@ -1,21 +1,20 @@
 /**
  * The model runtime (S-002 Model runtime): models and credentials come from the service account's pi agent folder and
  * are used in place (S-002 REQ-018, ADR-002 decision 5). The folder is only read here, except that pi's own credential
- * store writes an OAuth refresh back to `auth.json` under its own lock. Every 10 seconds the folder is read again
- * (ADR-014 decision 6). No pi-durable import.
+ * store writes an OAuth refresh back to `auth.json` under its own lock. The folder is read again once every reading
+ * period, 10 seconds unless a test starts the daemon with a shorter one (S-001 REQ-027, ADR-014 decision 6). No
+ * pi-durable import.
  */
 import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { type CredentialStore, getSupportedThinkingLevels, InMemoryModelsStore } from "@earendil-works/pi-ai";
 import { closeOpenAICodexWebSocketSessions } from "@earendil-works/pi-ai/api/openai-codex-responses";
 import { getAgentDir, ModelRuntime } from "@earendil-works/pi-coding-agent";
+import { PI_AGENT_READ_PERIOD_MS } from "../daemon/constants.ts";
 import { type HarnessSettingsMapping, mapPiSettings } from "./settings_mapping.ts";
 
 export type ModelChoice = { model: string; thinkingLevel?: string };
 export type ModelChoiceCheck = { ok: true } | { ok: false; reason: string };
-
-/** How often the pi agent folder is read again. */
-const REREAD_PERIOD_MS = 10_000;
 
 export type InternModels = {
     /** The current pi `ModelRuntime`: a new one replaces it when the folder's files change. */
@@ -146,6 +145,8 @@ async function openRuntime(piAgentDir: string): Promise<ModelRuntime> {
 
 export type ModelRuntimeOptions = {
     piAgentDir: string;
+    /** The reading period: `PI_AGENT_READ_PERIOD_MS` unless a test starts the daemon with a shorter one. */
+    readPeriodMs?: number;
     /** Replaces the timer of the re-read, so a test fires it by hand. */
     schedule?: Schedule;
     /** Receives the error of a re-read that failed; the state stays as it was. */
@@ -153,11 +154,11 @@ export type ModelRuntimeOptions = {
 };
 
 /**
- * Opens the pi agent folder's model registry and settings, and reads the folder again every 10 seconds. A missing
- * `auth.json` leaves the registry without logins until the file appears.
+ * Opens the pi agent folder's model registry and settings, and reads the folder again once every reading period. A
+ * missing `auth.json` leaves the registry without logins until the file appears.
  */
 export async function createModelRuntime(options: ModelRuntimeOptions): Promise<InternModels> {
-    const { piAgentDir, schedule = intervalSchedule, onReadError } = options;
+    const { piAgentDir, readPeriodMs = PI_AGENT_READ_PERIOD_MS, schedule = intervalSchedule, onReadError } = options;
     let runtime = await openRuntime(piAgentDir);
     let state = await readFolder(piAgentDir);
     const harnessSettings = mapPiSettings(state.settings);
@@ -192,7 +193,7 @@ export async function createModelRuntime(options: ModelRuntimeOptions): Promise<
         }
     }
 
-    const stopTimer = schedule(reread, REREAD_PERIOD_MS);
+    const stopTimer = schedule(reread, readPeriodMs);
     return {
         get models() {
             return runtime;

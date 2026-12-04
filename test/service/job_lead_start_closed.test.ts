@@ -6,39 +6,31 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { type FauxProviderRegistration, fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { getApiProvider, registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
-import { type DaemonComponent, type RunningDaemon, runDaemon, type ServiceContext } from "../../src/daemon/daemon.ts";
+import type { DaemonComponent, RunningDaemon, ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
-import { hasSubmissionWithRequestId } from "../../src/host/conversation_control.ts";
+import { hasQueuedUserInput, hasSubmissionWithRequestId } from "../../src/host/conversation_control.ts";
 import { readConversationMeta } from "../../src/host/seating.ts";
 import { cancelJob } from "../../src/jobs/job_actions.ts";
 import type { JobAuthor } from "../../src/jobs/job_model.ts";
 import { createJobsComponent, type WritePoint } from "../../src/jobs/jobs_component.ts";
 import { leadStartRequestId } from "../../src/service/job_operations.ts";
 import type { Caller } from "../../src/service/operations.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { deferCleanup } from "../support/cleanup.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
+import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
 const quietLogger = createLogger({ stream: { write: () => true } });
 const caller: Caller = { actor: { kind: "team_member", wayIn: "command line" } };
 const teamMember: JobAuthor = { kind: "team_member", wayIn: "command line" };
 const CANCEL_JUSTIFICATION = "The team member changed their mind";
-
-const envs: HermeticEnv[] = [];
-const daemons: RunningDaemon[] = [];
-const fakes: FauxProviderRegistration[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) await daemon.stop();
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const env of envs.splice(0)) await env.dispose();
-});
 
 type JobResult = {
     id: string;
@@ -62,22 +54,17 @@ function newFake(): FauxProviderRegistration {
         return fauxAssistantMessage("done");
     };
     fake.setResponses([answer]);
-    fakes.push(fake);
+    deferCleanup(() => fake.unregister());
     return fake;
 }
 
 async function waitForDaemon(daemon: RunningDaemon): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (daemon.phase() !== "ready") {
-        if (Date.now() > deadline) throw new Error("the daemon did not become ready");
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
+    await until("the daemon to become ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_MS });
 }
 
 /** Starts a daemon whose jobs component cancels each job as a team member at the write point, when one is named. */
 async function start(cancelAt?: WritePoint): Promise<Started> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const fake = newFake();
     const provider = fake.getModel().provider;
     await writeFile(
@@ -105,7 +92,7 @@ async function start(cancelAt?: WritePoint): Promise<Started> {
             captured = ctx;
         },
     };
-    const daemon = runDaemon({
+    const daemon = runTestDaemon({
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,
@@ -127,7 +114,6 @@ async function start(cancelAt?: WritePoint): Promise<Started> {
             return runtime.models;
         },
     });
-    daemons.push(daemon);
     await waitForDaemon(daemon);
     const ctx = captured as ServiceContext;
     return {
@@ -156,15 +142,15 @@ async function cancelCount(started: Started, jobId: string): Promise<number> {
 }
 
 async function waitForInputs(started: Started, conversationId: string, count: number): Promise<string[]> {
-    const deadline = Date.now() + WAIT_MS;
-    for (;;) {
-        const inputs = await started.userInputs(conversationId);
-        if (inputs.length >= count || Date.now() > deadline) return inputs;
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
+    return until(
+        `${count} inputs of ${conversationId}`,
+        async () => {
+            const inputs = await started.userInputs(conversationId);
+            return inputs.length >= count ? inputs : undefined;
+        },
+        { timeoutMs: WAIT_MS },
+    );
 }
-
-const SETTLE_MS = 300;
 
 describe("a lead start for a job cancelled before its lead conversation is created", () => {
     it("creates no conversation, and jobs.create returns the job Done with resolution cancelled", async () => {
@@ -241,7 +227,17 @@ describe("a lead start that isn't interrupted", () => {
             true,
         );
         await waitForInputs(started, job.leadConversation, 1);
-        await new Promise((resolve) => setTimeout(resolve, SETTLE_MS));
+        // A second input would be queued or taken by a run, so an idle lead with an empty inbox has seen all of them.
+        const lead = job.leadConversation;
+        await until(
+            "the lead to be idle with nothing queued",
+            async () =>
+                !(
+                    (await started.ctx.host.conversationInfo(lead))?.busy !== false ||
+                    (await hasQueuedUserInput(started.ctx.host, lead))
+                ),
+            { timeoutMs: WAIT_MS },
+        );
         const inputs = await started.userInputs(job.leadConversation);
         assert.equal(inputs.length, 1);
         assert.match(inputs[0] ?? "", /plan the release/);

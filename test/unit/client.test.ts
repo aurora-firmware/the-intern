@@ -15,18 +15,16 @@ import {
     UnreachableError,
 } from "../../src/client/client.ts";
 import { defaultSocketPath, nodeTransport } from "../../src/client/node_transport.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
 
 const HOME = "/home/team";
 
 const LOOPBACK = "127.0.0.1";
 
-const envs: HermeticEnv[] = [];
 const servers: Server[] = [];
 
 afterEach(async () => {
     for (const server of servers.splice(0)) await closeServer(server);
-    for (const env of envs.splice(0)) await env.dispose();
 });
 
 function closeServer(server: Server): Promise<void> {
@@ -86,7 +84,6 @@ async function rejection(promise: Promise<unknown>): Promise<unknown> {
 describe("a call no daemon answers", () => {
     it("fails with UnreachableError naming the default socket path when no daemon runs on the instance", async () => {
         const env = await createHermeticEnv();
-        envs.push(env);
         const socketPath = defaultSocketPath({ env: env.env, homeDir: env.root });
         const client = createClient(nodeTransport({ socketPath }));
 

@@ -5,32 +5,29 @@
  * the first message of its job.
  */
 import assert from "node:assert/strict";
-import { writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
-import {
-    type FauxProviderRegistration,
-    type FauxResponseFactory,
-    fauxAssistantMessage,
-    fauxToolCall,
-} from "@earendil-works/pi-ai";
+import { describe, it } from "node:test";
+import { type FauxResponseFactory, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { getApiProvider, registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
-import { type RunningDaemon, runDaemon, type ServiceContext } from "../../src/daemon/daemon.ts";
+import type { ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
 import { createMailComponent } from "../../src/mail/mail_component.ts";
 import { MAIL_HEADERS } from "../../src/mail/mail_model.ts";
 import { parseMessage } from "../../src/mail/mime.ts";
 import type { Caller } from "../../src/service/operations.ts";
-import { type FakeMailServer, startFakeMailServer } from "../support/fake_mail_server.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { deferCleanup } from "../support/cleanup.ts";
+import { startFakeMailServer } from "../support/fake_mail_server.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
+import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const TEST_TIMEOUT_MS = scaled(90_000);
 const WAIT_MS = scaled(30_000);
-const POLL_MS = 10;
 const OWNED = "bob@example.test";
 const PASSWORD = "pw";
 const ANA = "ana@example.com";
@@ -51,31 +48,10 @@ const JUSTIFICATION = "Done for E-8 per S-4, the saved mail /var/lib/intern/mail
 const MAIL_QUESTION = "Which server do you mean?";
 const CLI_QUESTION = "Which environment should the fix go to?";
 const RESULT_REPLY = "The change is made.";
+const ATTACHED_NAME = "report.pdf";
 
 type Call = { name: string; arguments: Record<string, unknown>; id?: string };
 type JobView = { number: string; leadConversation: string };
-
-const envs: HermeticEnv[] = [];
-const daemons: RunningDaemon[] = [];
-const fakes: FauxProviderRegistration[] = [];
-const servers: FakeMailServer[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) await daemon.stop();
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const server of servers.splice(0)) await server.stop();
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
-async function until<T>(what: string, attempt: () => Promise<T | undefined> | T | undefined): Promise<T> {
-    const deadline = Date.now() + WAIT_MS;
-    for (;;) {
-        const found = await attempt();
-        if (found !== undefined) return found;
-        assert.ok(Date.now() < deadline, `timed out waiting for ${what}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
-}
 
 const textOf = (content: unknown): string =>
     typeof content === "string"
@@ -90,13 +66,17 @@ const call = (name: string, arguments_: Record<string, unknown>, id?: string): C
 const send = (id: string, to: string[], subject: string, text: string) =>
     call("mail_send", { account: "work", to, subject, text }, id);
 
-/** The steps of each lead, one for each of its model replies. */
-const SCRIPTS: Record<string, Call[]> = {
+/** The steps of each lead, one for each of its model replies; the result's answer attaches the file at `attached`. */
+const scriptsFor = (attached: string): Record<string, Call[]> => ({
     "A question": [call("block_job", { reason: EMAIL_QUESTION_REASON, mailText: MAIL_QUESTION }, "call-block-email")],
     "B result": [
         call("mark_request", { marked: true }, "call-mark"),
         call("update_job", { definitionOfDone: "The change is made" }, "call-define"),
-        call("complete_job", { justification: JUSTIFICATION, mailText: RESULT_REPLY }, "call-complete"),
+        call(
+            "complete_job",
+            { answer: RESULT_REPLY, justification: JUSTIFICATION, files: [attached] },
+            "call-complete",
+        ),
     ],
     "C notice question": [
         call("block_job", { reason: NOTICE_QUESTION_REASON, mailText: CLI_QUESTION }, "call-block-notice"),
@@ -111,16 +91,19 @@ const SCRIPTS: Record<string, Call[]> = {
             "call-draft",
         ),
     ],
-};
+});
 
 /** A daemon with the agents, jobs and mail components over a fake mail server that serves the owned account. */
 async function start() {
     const env = await createHermeticEnv();
-    envs.push(env);
     const server = await startFakeMailServer();
-    servers.push(server);
     server.addAccount({ address: OWNED, login: OWNED, password: PASSWORD });
     server.refuseRecipient(UNKNOWN, "550 5.1.1 no such user");
+    const attachedDir = join(env.root, "workspace-out");
+    const attached = join(attachedDir, ATTACHED_NAME);
+    await mkdir(attachedDir);
+    await writeFile(attached, "%PDF kept");
+    const SCRIPTS = scriptsFor(attached);
     await writeFile(
         join(env.configDir, "config.toml"),
         `[mail]\nnotice_to = "${OPS}"\nnotice_from = "work"\n\n` +
@@ -132,7 +115,7 @@ async function start() {
             `auth = "password_command"\npassword_command = ["printf", "%s", "${PASSWORD}"]\n`,
     );
     const fake = registerFauxProvider({ models: [{ id: "model-one", reasoning: true }] });
-    fakes.push(fake);
+    deferCleanup(() => fake.unregister());
     const respond: FauxResponseFactory = async (context) => {
         fake.appendResponses([respond]);
         const first = context.messages.find((message) => message.role === "user");
@@ -158,7 +141,7 @@ async function start() {
     const jobs = await createJobsComponent({ agents, logger, turnEndRule: false });
     const mail = await createMailComponent({ agents, jobs, logger });
     let captured: ServiceContext | undefined;
-    const daemon = runDaemon({
+    const daemon = runTestDaemon({
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,
@@ -191,10 +174,11 @@ async function start() {
             return runtime.models;
         },
     });
-    daemons.push(daemon);
-    await until("intake to watch the inbox", () => (log.join("").includes("mail intake watching") ? true : undefined));
+    await until("intake to watch the inbox", () => (log.join("").includes("mail intake watching") ? true : undefined), {
+        timeoutMs: WAIT_MS,
+    });
     const invoke = (op: string, input: unknown) => daemon.catalogue.invoke(op, input, commandLineCaller);
-    return { server, ctx: captured as ServiceContext, invoke };
+    return { server, ctx: captured as ServiceContext, invoke, attachedDir };
 }
 
 type World = Awaited<ReturnType<typeof start>>;
@@ -202,7 +186,15 @@ type World = Awaited<ReturnType<typeof start>>;
 const rawMail = (subject: string): string =>
     `From: ${ANA}\r\nTo: ${OWNED}\r\nSubject: ${subject}\r\nMessage-ID: <${subject.replaceAll(" ", "-")}@example.test>\r\n\r\nplease look\r\n`;
 
-type Scanned = { where: string; subject: string; text: string; headers: { name: string; value: string }[] };
+type Scanned = {
+    where: string;
+    subject: string;
+    text: string;
+    headers: { name: string; value: string }[];
+    attachmentNames: string[];
+    /** The message as written, every part of it. */
+    raw: string;
+};
 
 /** The header lines of a message as written, with folded lines joined. */
 function headersOf(raw: Buffer): { name: string; value: string }[] {
@@ -229,7 +221,14 @@ async function scan(world: World): Promise<Scanned[]> {
     return Promise.all(
         holders.map(async ({ where, raw }) => {
             const parsed = await parseMessage(raw);
-            return { where, subject: parsed.subject, text: parsed.text, headers: headersOf(raw) };
+            return {
+                where,
+                subject: parsed.subject,
+                text: parsed.text,
+                headers: headersOf(raw),
+                attachmentNames: parsed.attachments.map((attachment) => attachment.filename ?? ""),
+                raw: raw.toString("latin1"),
+            };
         }),
     );
 }
@@ -252,11 +251,16 @@ describe("no internals in mail", { timeout: TEST_TIMEOUT_MS }, () => {
             role: SORTER,
         })) as JobView;
         // The two question mails, the result reply, the three sends' mails and the two notices.
-        await until("every email to be received", () => (world.server.received().length >= 7 ? true : undefined));
-        await until("the draft and the copies in Sent", () =>
-            world.server.mailbox(OWNED, "Drafts").length >= 1 && world.server.mailbox(OWNED, "Sent").length >= 2
-                ? true
-                : undefined,
+        await until("every email to be received", () => (world.server.received().length >= 7 ? true : undefined), {
+            timeoutMs: WAIT_MS,
+        });
+        await until(
+            "the draft and the copies in Sent",
+            () =>
+                world.server.mailbox(OWNED, "Drafts").length >= 1 && world.server.mailbox(OWNED, "Sent").length >= 2
+                    ? true
+                    : undefined,
+            { timeoutMs: WAIT_MS },
         );
         const mails = await scan(world);
         const { jobs } = (await world.invoke("jobs.list", {})) as { jobs: JobView[] };
@@ -272,6 +276,11 @@ describe("no internals in mail", { timeout: TEST_TIMEOUT_MS }, () => {
             recipientsOf().filter((to) => to === ANA).length,
             4,
             "a question, the result reply and two sends",
+        );
+        // AC-016.1: the result reply's one attachment is under its name only.
+        assert.deepEqual(
+            mails.flatMap((mail) => mail.attachmentNames),
+            [ATTACHED_NAME],
         );
         const kinds = (pattern: RegExp) => mails.filter((mail) => pattern.test(mail.subject)).length;
         assert.ok(kinds(/^Email held back/) >= 1, "a held-back notice was sent");
@@ -302,6 +311,7 @@ describe("no internals in mail", { timeout: TEST_TIMEOUT_MS }, () => {
             ...["call-held", "call-refused", "call-plain", "call-draft"],
             world.ctx.dirs.mailDir,
             "message.eml",
+            world.attachedDir,
         ];
         // A conversation's ID is a short number, so it is looked for as a whole word and outside the Date, a clock reading.
         const conversations = new Set([cliJob.leadConversation, sendJob.leadConversation]);
@@ -318,6 +328,7 @@ describe("no internals in mail", { timeout: TEST_TIMEOUT_MS }, () => {
             assert.doesNotMatch(text, /\b[A-Z]{1,3}-\d+\b/, `${mail.where} holds a short number`);
             for (const internal of internals) {
                 assert.ok(!text.includes(internal), `${mail.where} holds "${internal}"`);
+                assert.ok(!mail.raw.includes(internal), `${mail.where} holds "${internal}" in a part`);
             }
         });
     });

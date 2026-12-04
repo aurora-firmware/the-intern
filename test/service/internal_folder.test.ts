@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { cp, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
-import { type RunningDaemon, runDaemon } from "../../src/daemon/daemon.ts";
+import { describe, it } from "node:test";
+import type { RunningDaemon } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import type { Caller } from "../../src/service/operations.ts";
 import type { FileChange } from "../../src/skills/file_store.ts";
@@ -10,11 +10,12 @@ import { DEFAULT_SHIPPED_ROOT } from "../../src/skills/internal_folder.ts";
 import { createSkillsComponent } from "../../src/skills/skills_component.ts";
 import type { FakeReply, FakeTranscript } from "../support/fake_model.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { startSkillsRig } from "../support/skills_rig.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_TIMEOUT_MS = scaled(10_000);
-const POLL_INTERVAL_MS = 10;
 const FOLDER_MODE = 0o700;
 const FILE_MODE = 0o600;
 const MODE_BITS = 0o777;
@@ -22,14 +23,6 @@ const CARRY_OUT_SKILL = "skills/carry-out-a-part/SKILL.md";
 const ABOUT_SKILL = "skills/about-the-intern/SKILL.md";
 
 const TEAM_MEMBER: Caller = { actor: { kind: "team_member", wayIn: "command line" } };
-
-const envs: HermeticEnv[] = [];
-const daemons: RunningDaemon[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) await daemon.stop();
-    for (const env of envs.splice(0)) await env.dispose();
-});
 
 type Fixture = {
     env: HermeticEnv;
@@ -41,7 +34,6 @@ type Fixture = {
 
 async function createFixture(): Promise<Fixture> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const shippedRoot = join(env.root, "shipped");
     await cp(DEFAULT_SHIPPED_ROOT, shippedRoot, { recursive: true });
     const logger = createLogger({ verbose: false, stream: { write: () => true } });
@@ -54,7 +46,7 @@ async function createFixture(): Promise<Fixture> {
             const skills = createSkillsComponent({ logger, shippedRoot });
             // No agents component runs here, so a stub stands in for the role catalog `skills.restore` asks.
             skills.connectAgents(() => ({ catalog: { list: () => [] } }) as never);
-            const daemon = runDaemon({
+            const daemon = runTestDaemon({
                 flags: {
                     configDir: env.configDir,
                     stateDir: env.stateDir,
@@ -74,19 +66,10 @@ async function createFixture(): Promise<Fixture> {
                 ],
                 operations: skills.operations,
             });
-            daemons.push(daemon);
-            await until(() => daemon.phase() === "ready", "the daemon to be ready");
+            await until("the daemon to be ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_TIMEOUT_MS });
             return daemon;
         },
     };
-}
-
-async function until(condition: () => boolean | Promise<boolean>, what: string): Promise<void> {
-    const deadline = Date.now() + WAIT_TIMEOUT_MS;
-    while (!(await condition())) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
-    }
 }
 
 async function restart(daemon: RunningDaemon, fixture: { start(): Promise<RunningDaemon> }): Promise<RunningDaemon> {
@@ -171,7 +154,6 @@ describe("the internal folder at startup", () => {
 
     it("knows the data directory only once startup step 3 has run", async () => {
         const env = await createHermeticEnv();
-        envs.push(env);
         const logger = createLogger({ verbose: false, stream: { write: () => true } });
         const skills = createSkillsComponent({ logger });
         assert.throws(() => skills.dataDir(), /before startup step 3/);
@@ -220,7 +202,6 @@ const listedSkill = async (rig: Awaited<ReturnType<typeof startSkillsRig>>, name
 /** A copy of the installed shipped text that also holds the `about-the-intern` skill. */
 async function shippedRootWithAboutSkill(): Promise<{ env: HermeticEnv; shippedRoot: string }> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const shippedRoot = join(env.root, "shipped");
     await cp(DEFAULT_SHIPPED_ROOT, shippedRoot, { recursive: true });
     await mkdir(join(shippedRoot, "skills/about-the-intern"), { recursive: true });
@@ -343,13 +324,15 @@ describe("an edited skill file after a restart", () => {
             const job = (await rig.invoke("jobs.create", { text: "begin", role: "gp" })) as {
                 leadConversation: string;
             };
-            await until(async () => (await rig.systemPrompts(job.leadConversation)).length > 0, "the first request");
+            await until("the first request", async () => (await rig.systemPrompts(job.leadConversation)).length > 0, {
+                timeoutMs: WAIT_TIMEOUT_MS,
+            });
             await rig.invoke("conversations.submit", {
                 conversationId: job.leadConversation,
                 content: "use it",
                 requestId: "use-it",
             });
-            await until(() => toolResults.length > 0, "the skill tool result");
+            await until("the skill tool result", () => toolResults.length > 0, { timeoutMs: WAIT_TIMEOUT_MS });
 
             assert.match(toolResults[0] as string, /Hand-edited carry text\./);
         } finally {

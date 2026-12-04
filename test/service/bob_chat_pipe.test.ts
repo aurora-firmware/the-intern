@@ -6,36 +6,26 @@ import { NOTICE_KIND } from "../../src/host/model_wait.ts";
 import type { DaemonStatus } from "../../src/service/status_operation.ts";
 import { type FakeModelServer, MODEL_ID, startFakeModelServer } from "../install/fake_model_server.ts";
 import { runBob, spawnBob } from "../support/bob_process.ts";
-import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
+import { type DaemonProcess, SHORT_READ_PERIOD_MS, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 import { withoutTime } from "../support/without_time.ts";
 
 const QUESTION = "what's blocked?";
 const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
 const BLOCKED_REASON = "which build is failing?";
 const ESCAPE = String.fromCharCode(27);
 
 type Fixture = { env: HermeticEnv; daemon: DaemonProcess };
 
-const envs: HermeticEnv[] = [];
-const daemons: DaemonProcess[] = [];
-
 afterEach(async () => {
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
     for (const server of servers.splice(0)) await server.close();
-    for (const env of envs.splice(0)) await env.dispose();
 });
 
 async function readyDaemon(): Promise<Fixture> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const daemon = startDaemon({ hermetic: env, script: "echo", turnEndRule: false });
-    daemons.push(daemon);
     await daemon.ready;
     return { env, daemon };
 }
@@ -51,7 +41,6 @@ const echoLastLine = (transcript: readonly { role: string; text: string }[]) =>
 /** A daemon whose isolated pi agent folder names no default model, so the front desk has none. */
 async function noModelDaemon(): Promise<Fixture> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const server = await startFakeModelServer(echoLastLine);
     servers.push(server);
     const models = {
@@ -66,8 +55,13 @@ async function noModelDaemon(): Promise<Fixture> {
     };
     await writeFile(join(env.piAgentDir, "models.json"), JSON.stringify(models));
     await writeFile(join(env.piAgentDir, "settings.json"), "{}");
-    const daemon = startDaemon({ hermetic: env, realModels: true, turnEndRule: false });
-    daemons.push(daemon);
+    // The tests name a default model while the daemon runs, so it reads the pi agent folder with a short period.
+    const daemon = startDaemon({
+        hermetic: env,
+        realModels: true,
+        turnEndRule: false,
+        timings: { piAgentReadPeriodMs: SHORT_READ_PERIOD_MS },
+    });
     await daemon.ready;
     return { env, daemon };
 }
@@ -86,20 +80,17 @@ async function deskEntries(daemon: DaemonProcess): Promise<DeskEntry[]> {
 }
 
 async function untilState(check: () => Promise<boolean>, description: string): Promise<void> {
-    const deadline = Date.now() + scaled(30_000);
-    while (!(await check())) {
-        assert.ok(Date.now() < deadline, `timed out waiting for ${description}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
+    await until(`${description}`, async () => await check(), { timeoutMs: scaled(30_000) });
 }
 
 async function blockedJob(daemon: DaemonProcess, text: string): Promise<void> {
     const created = (await daemon.invoke("jobs.create", { text })) as { id: string };
-    const deadline = Date.now() + WAIT_MS;
-    while (((await daemon.invoke("jobs.get", { job: created.id })) as { status: string }).status !== "in_progress") {
-        assert.ok(Date.now() < deadline, `timed out waiting for ${created.id} to start`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
+    await until(
+        `${created.id} to start`,
+        async () =>
+            ((await daemon.invoke("jobs.get", { job: created.id })) as { status: string }).status === "in_progress",
+        { timeoutMs: WAIT_MS },
+    );
     await daemon.invoke("test.blockJob", { job: created.id, reason: BLOCKED_REASON });
 }
 
@@ -139,7 +130,6 @@ describe("bob chat without a terminal", () => {
 
     it("exits 3 at once when no daemon runs in the runtime directory", async () => {
         const env = await createHermeticEnv();
-        envs.push(env);
         const result = await runBob(["chat"], { runtimeDir: env.runtimeDir, env: env.env, stdin: `${QUESTION}\n` });
         assert.equal(result.status, 3, result.stderr);
         assert.equal(result.stdout, "");

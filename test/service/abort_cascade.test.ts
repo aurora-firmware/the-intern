@@ -21,25 +21,19 @@ import type { Seat } from "../../src/roles/role_model.ts";
 import { conversationControlOperations } from "../../src/service/conversation_control_operations.ts";
 import { createCatalogue } from "../../src/service/operations.ts";
 import { createFakeModel } from "../support/fake_model.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
+import { until } from "../support/wait.ts";
 
-const POLL_ATTEMPTS = 400;
-const POLL_PAUSE_MS = 25;
-const SETTLE_PAUSE_MS = 300;
 const ctx = BACKGROUND_CONTEXT;
 
 type FakeModel = ReturnType<typeof createFakeModel>;
 
-const envs: HermeticEnv[] = [];
 const hosts: HarnessHost[] = [];
-const fakes: FakeModel[] = [];
 const deliveries: { stop(): void }[] = [];
 
 afterEach(async () => {
     for (const delivery of deliveries.splice(0)) delivery.stop();
     for (const host of hosts.splice(0)) await host.close();
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const env of envs.splice(0)) await env.dispose();
 });
 
 function modelsFor(fake: FakeModel): Models {
@@ -72,7 +66,8 @@ const waitTool = defineTool({
 });
 const waitExtension = defineExtension({ name: "wait", tools: [waitTool] });
 
-const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+/** Resolves once every microtask queued so far has run. */
+const afterMicrotasks = () => new Promise((resolve) => setImmediate(resolve));
 
 type Fixture = {
     readonly host: HarnessHost;
@@ -91,14 +86,12 @@ type Fixture = {
 // A prompt starting "idle" is answered at once; every other prompt calls the wait tool and keeps its conversation busy.
 async function openFixture(): Promise<Fixture> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const fake = createFakeModel((transcript) => {
         const hasToolResult = transcript.some((message) => message.role === "toolResult");
         const last = transcript.filter((message) => message.role === "user").at(-1)?.text ?? "";
         if (last.startsWith("idle") || hasToolResult) return "ok";
         return { toolCall: { name: "wait", arguments: {} } };
     });
-    fakes.push(fake);
     const openHost = async () => {
         const opened = await openHarnessHost({
             databaseFile: join(env.root, "state.sqlite"),
@@ -124,12 +117,11 @@ async function openFixture(): Promise<Fixture> {
     const actor: SeatActor = { kind: "agent", conversationId: "1", role: "lead" };
     const busy = async (id: string) => (await host.conversationInfo(id))?.busy === true;
     const waitUntilBusy = async (ids: string[]) => {
-        for (let attempt = 0; attempt < POLL_ATTEMPTS; attempt++) {
+        await until(`conversations ${ids.join(", ")} to all become busy`, async () => {
             const states = await Promise.all(ids.map(busy));
-            if (states.every(Boolean)) return;
-            await pause(POLL_PAUSE_MS);
-        }
-        assert.fail(`conversations ${ids.join(", ")} did not all become busy`);
+            if (states.every(Boolean)) return true;
+            return undefined;
+        });
     };
     const start = async (jobId: string, prompt: string) => {
         const { conversationId } = await createSeatedConversation(host, {
@@ -247,11 +239,17 @@ describe("abortJobConversations", () => {
         const ofJob = [lead, child as string];
         await fixture.waitUntilBusy([...ofJob, other]);
 
+        const watch = watchLookups(fixture.host);
+
         const aborted = await abortJobConversations(fixture.host, "job-1");
+        // An abort looks its conversation up first, so one of the other job's conversation, even one not waited
+        // for, has made its lookup once the microtasks have run.
+        await afterMicrotasks();
+        watch.restore();
 
         assert.deepEqual([...aborted].sort(), [...ofJob].sort());
         for (const id of ofJob) assert.equal(await fixture.busy(id), false);
-        await pause(SETTLE_PAUSE_MS);
+        assert.ok(!watch.looked.includes(other), "no abort looked up the other job's conversation");
         assert.equal(await fixture.busy(other), true);
     });
 
@@ -303,14 +301,19 @@ describe("abortJobConversations from the tool of a running conversation", () => 
         const [child] = await fixture.invoke(lead, "c1", ["child"]);
         await fixture.waitUntilBusy([lead, child as string]);
         const errors: unknown[] = [];
+        const watch = watchLookups(fixture.host);
 
         const aborted = await abortJobConversations(fixture.host, "job-1", {
             conversationId: lead,
             onError: (error) => errors.push(error),
         });
-        await pause(SETTLE_PAUSE_MS);
+        // An abort looks its conversation up first, so one of the own conversation, even one not waited for, has
+        // made its lookup once the microtasks have run.
+        await afterMicrotasks();
+        watch.restore();
 
         assert.deepEqual([...aborted].sort(), [lead, child as string].sort());
+        assert.ok(!watch.looked.includes(lead), "no abort looked up the own conversation");
         assert.equal(await fixture.busy(child as string), false);
         assert.equal(await fixture.busy(lead), true, "the own conversation's run is left to end by itself");
         assert.equal((await readConversationMeta(fixture.host, lead))?.closed, true);
@@ -325,7 +328,9 @@ describe("abortJobConversations from the tool of a running conversation", () => 
         const watch = watchLookups(fixture.host);
 
         await abortJobConversations(fixture.host, "job-1", { conversationId: lead, onError: () => {} });
-        await pause(SETTLE_PAUSE_MS);
+        // An abort looks its conversation up first, so one not waited for has made its lookup once the microtasks
+        // have run.
+        await afterMicrotasks();
         watch.restore();
 
         assert.deepEqual(watch.looked, [child as string]);
@@ -343,7 +348,9 @@ describe("abortJobConversations from the tool of a running conversation", () => 
             conversationId: lead,
             onError: (error) => errors.push(error),
         });
-        await pause(SETTLE_PAUSE_MS);
+        // A failed lookup rejects at once, so the error of an abort not waited for has reached onError once the
+        // microtasks have run.
+        await afterMicrotasks();
         watch.restore();
 
         assert.deepEqual([...aborted].sort(), [lead, failing as string, other as string].sort());
@@ -364,8 +371,27 @@ describe("abortJobConversations from the tool of a running conversation", () => 
     });
 });
 
+/**
+ * Waits until the report delivery has handed over the report of a conversation of another job, invoked now. Delivery
+ * takes the conversations one at a time, in the order their runs ended or their aborted marks were committed, so every
+ * delivery that an earlier abort set off has ended by then.
+ */
+async function deliveredUpToMarker(fixture: Fixture): Promise<void> {
+    const markerLead = await fixture.start("marker-job", "idle marker lead");
+    await createInvokedConversations(fixture.host, {
+        invokingId: markerLead,
+        callId: "marker",
+        agents: [{ seat: fixture.seat, contextMode: "clean", jobPrompt: "idle marker" }],
+        actor: fixture.actor,
+    });
+    await until(
+        "the marker's report to be delivered",
+        async () => (await readConversationMeta(fixture.host, markerLead))?.awaiting.length === 0,
+    );
+}
+
 async function assertNothingLeft(fixture: Fixture, ids: string[], inputsBefore: number[]) {
-    await pause(SETTLE_PAUSE_MS);
+    await deliveredUpToMarker(fixture);
     for (const [index, id] of ids.entries()) {
         const meta = await readConversationMeta(fixture.host, id);
         assert.equal(meta?.parked, null, `${id} is not parked`);
@@ -428,14 +454,6 @@ describe("conversations.abort", () => {
     });
 });
 
-async function waitFor(isDone: () => Promise<boolean>, what: string): Promise<void> {
-    for (let attempt = 0; attempt < POLL_ATTEMPTS; attempt++) {
-        if (await isDone()) return;
-        await pause(POLL_PAUSE_MS);
-    }
-    assert.fail(`timed out waiting for ${what}`);
-}
-
 // An invoked conversation that answered "ok" at once and then awaits the wait-tool conversation it invoked, so it is
 // not busy and has a last answer while its invoker still awaits it.
 async function invokeAnsweredAndWaiting(fixture: Fixture, invokerId: string, isParked: boolean) {
@@ -448,7 +466,7 @@ async function invokeAnsweredAndWaiting(fixture: Fixture, invokerId: string, isP
     const answeredId = answered as string;
     const [child] = await fixture.invoke(answeredId, "c2", ["child"], isParked);
     await fixture.waitUntilBusy([child as string]);
-    await waitFor(async () => !(await fixture.busy(answeredId)), "the invoked conversation to finish its run");
+    await until("the invoked conversation to finish its run", async () => !(await fixture.busy(answeredId)));
     return answeredId;
 }
 
@@ -462,8 +480,8 @@ describe("a lone abort of an invoked conversation with report delivery running",
         await abortWithAwaited(fixture.host, invoked as string);
 
         const text = `Conversation ${invoked} (developer) was aborted.`;
-        await waitFor(async () => (await fixture.reportsTo(lead, text)).length > 0, "the aborted report");
-        await pause(SETTLE_PAUSE_MS);
+        await until("the aborted report", async () => (await fixture.reportsTo(lead, text)).length > 0);
+        await deliveredUpToMarker(fixture);
         assert.equal((await fixture.reportsTo(lead, text)).length, 1);
         assert.deepEqual((await readConversationMeta(fixture.host, lead))?.awaiting, []);
     });
@@ -480,8 +498,8 @@ describe("a lone abort of an invoked conversation with report delivery running",
             await abortWithAwaited(fixture.host, answeredId);
 
             const text = `Conversation ${answeredId} (developer) was aborted.`;
-            await waitFor(async () => (await fixture.reportsTo(lead, text)).length > 0, "the aborted report");
-            await pause(SETTLE_PAUSE_MS);
+            await until("the aborted report", async () => (await fixture.reportsTo(lead, text)).length > 0);
+            await deliveredUpToMarker(fixture);
             const reports = await fixture.reportsTo(lead, text);
             assert.equal(reports.length, 1);
             assert.ok((reports[0] as string).includes("Its last answer:"));
@@ -503,7 +521,7 @@ describe("a lone abort of an invoked conversation with report delivery running",
         await abortWithAwaited(fixture.host, invoked as string);
 
         const text = `Conversation ${invoked} (developer) was aborted.`;
-        await waitFor(async () => (await fixture.reportsTo(lead, text)).length > 0, "the aborted report");
+        await until("the aborted report", async () => (await fixture.reportsTo(lead, text)).length > 0);
         for (const report of await fixture.reportsTo(lead, text)) assert.ok(!report.includes("Its last answer:"));
     });
 
@@ -517,7 +535,7 @@ describe("a lone abort of an invoked conversation with report delivery running",
         await abortWithAwaited(fixture.host, invoked as string);
 
         const text = `Conversation ${invoked} (developer) was aborted.`;
-        await waitFor(async () => (await fixture.reportsTo(lead, text)).length > 0, "the aborted report");
+        await until("the aborted report", async () => (await fixture.reportsTo(lead, text)).length > 0);
         const meta = await readConversationMeta(fixture.host, lead);
         assert.equal(meta?.parked, null);
         assert.deepEqual(meta?.awaiting, []);
@@ -530,13 +548,13 @@ describe("a lone abort of an invoked conversation with report delivery running",
         fixture.stopDelivery();
 
         await abortWithAwaited(fixture.host, answeredId);
-        await pause(SETTLE_PAUSE_MS);
+        // Only the stopped delivery hands reports over, so this shows where the reopen starts from, not an outcome.
         const text = `Conversation ${answeredId} (developer) was aborted.`;
         assert.equal((await fixture.reportsTo(lead, text)).length, 0);
         await fixture.reopen();
 
-        await waitFor(async () => (await fixture.reportsTo(lead, text)).length > 0, "the aborted report");
-        await pause(SETTLE_PAUSE_MS);
+        await until("the aborted report", async () => (await fixture.reportsTo(lead, text)).length > 0);
+        await deliveredUpToMarker(fixture);
         assert.equal((await fixture.reportsTo(lead, text)).length, 1);
         assert.deepEqual((await readConversationMeta(fixture.host, lead))?.awaiting, []);
     });
@@ -549,7 +567,7 @@ describe("a lone abort of an invoked conversation with report delivery running",
 
         await abortWithAwaited(fixture.host, lead);
 
-        await pause(SETTLE_PAUSE_MS);
+        await deliveredUpToMarker(fixture);
         assert.equal(await fixture.inputsOf(lead), before);
         assert.equal((await readConversationMeta(fixture.host, answeredId))?.aborted, false);
     });

@@ -1,22 +1,18 @@
 /**
  * The mail tools that sort and draft (S-009 REQ-011, REQ-010: AC-011.2, AC-010.2): `mail_move`, `mail_set_flags` and
- * `mail_save_draft`, on the fake model against the fake mail server, for an owned and a monitored account.
+ * `mail_save_draft`, on the fake model against the fake mail server, for an owned and a monitored account. The rules of
+ * the three tools are held in `test/unit/mail_sort_tools.test.ts`; this file keeps the two criteria whose Verification
+ * line asks for a service test, and the repeated tool call id as pi passes it.
  */
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
-import {
-    type FauxProviderRegistration,
-    type FauxResponseFactory,
-    fauxAssistantMessage,
-    fauxToolCall,
-    type Message,
-} from "@earendil-works/pi-ai";
+import { describe, it } from "node:test";
+import { type FauxResponseFactory, fauxAssistantMessage, fauxToolCall, type Message } from "@earendil-works/pi-ai";
 import { getApiProvider, registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
-import { type RunningDaemon, runDaemon, type ServiceContext } from "../../src/daemon/daemon.ts";
+import type { ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { createDeskComponent } from "../../src/desk/desk_component.ts";
 import { submitInput, waitForSubmission } from "../../src/host/conversation_control.ts";
@@ -25,31 +21,21 @@ import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
 import { createMailComponent } from "../../src/mail/mail_component.ts";
 import { composeMessage, parseMessage } from "../../src/mail/mime.ts";
 import type { Caller } from "../../src/service/operations.ts";
+import { deferCleanup } from "../support/cleanup.ts";
 import { type FakeMailServer, startFakeMailServer } from "../support/fake_mail_server.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
+import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const TEST_TIMEOUT_MS = scaled(60_000);
 const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
 const SCRIPT_INPUT = "script";
 const WORK = { name: "work", address: "bob@example.test" };
 const WATCH = { name: "watch", address: "inbox@example.test" };
 const PASSWORD = "s3cret";
 const quietLogger = createLogger({ stream: { write: () => true } });
 const cliCaller: Caller = { actor: { kind: "team_member", wayIn: "command line" } };
-
-const envs: HermeticEnv[] = [];
-const daemons: RunningDaemon[] = [];
-const fakes: FauxProviderRegistration[] = [];
-const servers: FakeMailServer[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) await daemon.stop();
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const server of servers.splice(0)) await server.stop();
-    for (const env of envs.splice(0)) await env.dispose();
-});
 
 type Call = { name: string; arguments: Record<string, unknown>; id?: string };
 type Seen = { text: string; isError: boolean };
@@ -71,20 +57,9 @@ function toolsOf(messages: Message[]): string[] {
     return [...inEffect.keys()];
 }
 
-const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-
-async function until(what: string, condition: () => Promise<boolean> | boolean): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await condition())) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-        await sleep(POLL_MS);
-    }
-}
-
 async function mailServer(address: string): Promise<FakeMailServer> {
     const server = await startFakeMailServer();
     server.addAccount({ address, login: address, password: PASSWORD });
-    servers.push(server);
     return server;
 }
 
@@ -107,11 +82,10 @@ password_command = ["${process.execPath}", "-e", "process.stdout.write('${passwo
 
 async function start() {
     const env = await createHermeticEnv();
-    envs.push(env);
     const workServer = await mailServer(WORK.address);
     const watchServer = await mailServer(WATCH.address);
     const fake = registerFauxProvider({ models: [{ id: "model-one", reasoning: true }] });
-    fakes.push(fake);
+    deferCleanup(() => fake.unregister());
     let script: Call[] = [];
     let step = 0;
     let results: Seen[] = [];
@@ -154,7 +128,7 @@ async function start() {
     const desk = await createDeskComponent({ agents, jobs, logger: quietLogger });
     const mail = await createMailComponent({ agents, jobs, logger: quietLogger });
     let captured: ServiceContext | undefined;
-    const daemon = runDaemon({
+    const daemon = runTestDaemon({
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,
@@ -189,8 +163,7 @@ async function start() {
             return runtime.models;
         },
     });
-    daemons.push(daemon);
-    await until("the daemon to be ready", () => daemon.phase() === "ready");
+    await until("the daemon to be ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_MS });
     const ctx = captured as ServiceContext;
     const invoke = (name: string, input: unknown) => daemon.catalogue.invoke(name, input, cliCaller);
     const statusOf = async (name: string) =>
@@ -198,7 +171,7 @@ async function start() {
             (account) => account.name === name,
         )?.status;
     for (const name of [WORK.name, WATCH.name])
-        await until(`${name} to be ready`, async () => (await statusOf(name)) === "ready");
+        await until(`${name} to be ready`, async () => (await statusOf(name)) === "ready", { timeoutMs: WAIT_MS });
     const job = (await invoke("jobs.create", { text: "probe" })) as { id: string };
     let turn = 0;
     const seatedKeys = new Set<string>();
@@ -312,71 +285,6 @@ describe("the mail tools that sort and draft", { timeout: TEST_TIMEOUT_MS }, () 
         assert.match(refused?.text ?? "", /Nowhere/);
         assert.deepEqual(await subjectsIn(started.workServer, WORK.address, "INBOX"), ["keep"]);
     });
-
-    it("leaves the same end state when a move is repeated (AC-5)", async () => {
-        const started = await start();
-        await deliverAll(started.workServer, WORK.address, ["one", "two"]);
-        const { conversationId } = await started.seat("sorter");
-        const [two] = (await inFolder(started, conversationId, WORK.name)).filter((m) => m.subject === "two");
-        const call = {
-            name: "mail_move",
-            arguments: {
-                account: WORK.name,
-                folder: "INBOX",
-                uidValidity: two?.uidValidity,
-                uids: [two?.uid],
-                target: "Trash",
-            },
-        };
-
-        await started.run(conversationId, [call]);
-        await started.run(conversationId, [call]);
-
-        assert.deepEqual(await subjectsIn(started.workServer, WORK.address, "Trash"), ["two"]);
-        assert.deepEqual(await subjectsIn(started.workServer, WORK.address, "INBOX"), ["one"]);
-    });
-
-    describe("mail_set_flags", () => {
-        async function flagged() {
-            const started = await start();
-            await deliverAll(started.workServer, WORK.address, ["one"]);
-            const { conversationId } = await started.seat("sorter");
-            const [target] = await inFolder(started, conversationId, WORK.name);
-            const set = (changes: Record<string, unknown>) => ({
-                name: "mail_set_flags",
-                arguments: {
-                    account: WORK.name,
-                    folder: "INBOX",
-                    uidValidity: target?.uidValidity,
-                    uids: [target?.uid],
-                    ...changes,
-                },
-            });
-            const flagsNow = () => started.workServer.mailbox(WORK.address, "INBOX")[0]?.flags.toSorted();
-            return { started, conversationId, set, flagsNow };
-        }
-
-        it("sets and clears seen, flagged and answered, and the same call again changes nothing more (AC-3, AC-5)", async () => {
-            const { started, conversationId, set, flagsNow } = await flagged();
-
-            await started.run(conversationId, [set({ seen: true, flagged: true, answered: true })]);
-            assert.deepEqual(flagsNow(), ["\\Answered", "\\Flagged", "\\Seen"]);
-            await started.run(conversationId, [set({ flagged: false }), set({ flagged: false })]);
-
-            assert.deepEqual(flagsNow(), ["\\Answered", "\\Seen"]);
-        });
-
-        it("refuses a call that names none of the three flags and sets no other flag (AC-3)", async () => {
-            const { started, conversationId, set, flagsNow } = await flagged();
-
-            const [none, other] = await started.run(conversationId, [set({}), set({ deleted: true })]);
-
-            assert.equal(none?.isError, true);
-            assert.equal(other?.isError, true);
-            assert.deepEqual(flagsNow(), []);
-        });
-    });
-
     describe("mail_save_draft", () => {
         async function drafter() {
             const started = await start();
@@ -411,45 +319,6 @@ describe("the mail tools that sort and draft", { timeout: TEST_TIMEOUT_MS }, () 
             assert.equal(held.length, 2);
             assert.notEqual(held[0]?.messageId, held[1]?.messageId);
             assert.deepEqual(started.workServer.received(), []);
-        });
-
-        it("composes the draft from the account with its reply headers and a named file (AC-4)", async () => {
-            const { started, conversationId, workspace, question, draft, drafts } = await drafter();
-            await writeFile(join(workspace, "answer.txt"), "attached");
-            const original = await parseMessage(started.workServer.mailbox(WORK.address, "INBOX")[0]?.raw ?? "");
-
-            const [saved] = await started.run(conversationId, [
-                draft({ attachments: ["answer.txt"], replyTo: question }, "call-1"),
-            ]);
-
-            assert.equal(saved?.isError, false, saved?.text);
-            const [held] = await drafts();
-            assert.equal(held?.from, WORK.address);
-            assert.deepEqual(held?.to, ["ann@example.test"]);
-            assert.equal(held?.text.trim(), "Here.");
-            assert.equal(held?.inReplyTo, original.messageId);
-            assert.deepEqual(held?.references, [original.messageId]);
-            assert.deepEqual(
-                held?.attachments.map((a) => [a.filename, Buffer.from(a.content).toString()]),
-                [["answer.txt", "attached"]],
-            );
-            assert.match(held?.messageId ?? "", /^<[0-9a-f]{32,}@example\.test>$/);
-            assert.ok(!(held?.messageId ?? "").includes(conversationId));
-            assert.ok(started.workServer.mailbox(WORK.address, "Drafts")[0]?.flags.includes("\\Draft"));
-        });
-
-        it("refuses a file that doesn't exist and a message that can't be replied to, and saves nothing (AC-4)", async () => {
-            const { started, conversationId, question, draft, drafts } = await drafter();
-
-            const [noFile, noMessage] = await started.run(conversationId, [
-                draft({ attachments: ["missing.txt"] }, "call-1"),
-                draft({ replyTo: { ...question, uid: 999 } }, "call-2"),
-            ]);
-
-            assert.equal(noFile?.isError, true);
-            assert.match(noFile?.text ?? "", /missing\.txt/);
-            assert.equal(noMessage?.isError, true);
-            assert.deepEqual(await drafts(), []);
         });
     });
 

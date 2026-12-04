@@ -15,6 +15,7 @@ import { resolvePiAgentDir } from "../../src/models/model_runtime.ts";
 import type { JobView } from "../../src/service/job_operations.ts";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import type { HermeticEnv } from "../support/hermetic_env.ts";
+import { until, within } from "../support/wait.ts";
 
 const OWNER_ONLY_MODE = 0o700;
 const POLL_INTERVAL_MS = 200;
@@ -109,13 +110,15 @@ async function entriesOf(daemon: DaemonProcess, conversationId: string): Promise
 
 /** Waits for a live `pi.tool` task: the tool call has started, so a kill lands during the long `bash` call. */
 async function untilToolTaskLive(daemon: DaemonProcess, conversationId: string): Promise<void> {
-    const deadline = Date.now() + WAIT_BOUND_MS;
-    while (Date.now() < deadline) {
-        const tasks = (await daemon.invoke("tasks.live", { conversationId })) as { kind: string }[];
-        if (tasks.some((task) => task.kind === "pi.tool")) return;
-        await new Promise((resolveWait) => setTimeout(resolveWait, POLL_INTERVAL_MS));
-    }
-    assert.fail("Timed out waiting for the bash tool task to be live");
+    await until(
+        "the bash tool task to be live",
+        async () => {
+            const tasks = (await daemon.invoke("tasks.live", { conversationId })) as { kind: string }[];
+            if (tasks.some((task) => task.kind === "pi.tool")) return true;
+            return undefined;
+        },
+        { timeoutMs: WAIT_BOUND_MS, pollMs: POLL_INTERVAL_MS },
+    );
 }
 
 function isFinalAnswer(entry: Entry): boolean {
@@ -142,20 +145,15 @@ async function stopDaemon(daemon: DaemonProcess): Promise<void> {
 
 /** Waits for the daemon to exit after SIGTERM; a daemon that does not exit in time fails the run, never hangs it. */
 async function expectCleanExit(daemon: DaemonProcess): Promise<void> {
-    let timer: NodeJS.Timeout | undefined;
-    const deadline = new Promise<"timeout">((resolveWait) => {
-        timer = setTimeout(() => resolveWait("timeout"), STOP_BOUND_MS);
+    const outcome = await within(
+        daemon.exited,
+        STOP_BOUND_MS,
+        () => `the daemon to exit within ${STOP_BOUND_MS} ms of SIGTERM: ${daemon.stderr()}`,
+    ).catch((error) => {
+        daemon.kill9();
+        throw error;
     });
-    try {
-        const outcome = await Promise.race([daemon.exited, deadline]);
-        if (outcome === "timeout") {
-            daemon.kill9();
-            assert.fail(`the daemon did not exit within ${STOP_BOUND_MS} ms of SIGTERM: ${daemon.stderr()}`);
-        }
-        assert.equal(outcome.code, 0, `the daemon did not stop cleanly: ${daemon.stderr()}`);
-    } finally {
-        clearTimeout(timer);
-    }
+    assert.equal(outcome.code, 0, `the daemon did not stop cleanly: ${daemon.stderr()}`);
 }
 
 async function withLiveEnv(run: (env: HermeticEnv) => Promise<void>): Promise<void> {
@@ -223,14 +221,12 @@ function clientOverSocket(env: HermeticEnv): Client {
     return createClient(nodeTransport({ socketPath }));
 }
 
-const sleep = (ms: number) => new Promise((resolveWait) => setTimeout(resolveWait, ms));
-
 /** Reads a feed one item at a time with a bound, keeping the read in flight when the bound passes. */
 function feedReader(feed: Feed) {
     let pending: Promise<IteratorResult<FeedItem, { end: string }>> | undefined;
     return async function next(boundMs: number): Promise<IteratorResult<FeedItem, { end: string }> | "timeout"> {
         pending ??= feed.next();
-        const outcome = await Promise.race([pending, sleep(boundMs).then(() => "timeout" as const)]);
+        const outcome = await within(pending, boundMs, "the next feed item").catch(() => "timeout" as const);
         if (outcome !== "timeout") pending = undefined;
         return outcome;
     };

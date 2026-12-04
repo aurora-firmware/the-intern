@@ -1,13 +1,13 @@
-import { afterEach, describe, it } from "node:test";
-import { setTimeout as sleep } from "node:timers/promises";
+import { describe, it } from "node:test";
 import type { Page } from "playwright-core";
 import { composeMessage } from "../../src/mail/mime.ts";
 import { launchBrowser, pageUrl } from "../support/browser.ts";
-import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
+import { startDaemon } from "../support/daemon_process.ts";
 import { TEST_CA_FILE } from "../support/fake_mail_server.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
-import { type MailRig, startMailRig } from "../support/mail_rig.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
+import { startMailRig } from "../support/mail_rig.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until, within } from "../support/wait.ts";
 
 const WAIT_MS = scaled(30_000);
 const TEST_TIMEOUT_MS = scaled(120_000);
@@ -37,29 +37,14 @@ const wordsRuledOut = (text: string): string[] =>
 
 type Job = { id: string; number: string };
 
-const envs: HermeticEnv[] = [];
-const daemons: DaemonProcess[] = [];
-const rigs: MailRig[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
-    for (const rig of rigs.splice(0)) await rig.stop();
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
 async function startBlockedJob(): Promise<{ port: number; job: Job }> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const daemon = startDaemon({
         hermetic: env,
         script: "block-with-reason",
         turnEndRule: true,
         networkListener: true,
     });
-    daemons.push(daemon);
     await daemon.ready;
     const job = (await daemon.invoke("jobs.create", { text: "which colour" })) as Job;
     await daemon.invoke("schedules.create", { name: "weekly", cron: "0 3 * * *", request: "Run the weekly review." });
@@ -113,36 +98,26 @@ const MAIL_CLOCK = "2026-03-02T09:00:00.000Z";
 const STOP_TIMEOUT_MS = scaled(20_000);
 const POLL_MS = 100;
 
-async function until<T>(description: string, attempt: () => Promise<T | undefined>): Promise<T> {
-    const deadline = Date.now() + WAIT_MS;
-    for (;;) {
-        const found = await attempt();
-        if (found !== undefined) return found;
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${description}`);
-        await sleep(POLL_MS);
-    }
-}
-
 /**
  * A daemon with a network listener, an owned mail account that is ready and one job that came by email with an
  * attachment. The rig's own daemon has no listener, so another takes its directories, as `mail_page` does.
  */
 async function startMailJob(): Promise<{ port: number; job: Job }> {
     const rig = await startMailRig({ accounts: [MAIL_ACCOUNT], clockStart: new Date(MAIL_CLOCK) });
-    rigs.push(rig);
     const first = rig.process();
     first.signal("SIGTERM");
-    await Promise.race([first.exited, sleep(STOP_TIMEOUT_MS, undefined, { ref: false })]);
+    await within(first.exited, STOP_TIMEOUT_MS, "the rig's daemon to stop").catch(() => undefined);
     const daemon = startDaemon({
         hermetic: { ...rig.env, env: { ...rig.env.env, NODE_EXTRA_CA_CERTS: TEST_CA_FILE } },
         mailClock: MAIL_CLOCK,
         oauthEndpoints: rig.oauth.endpoints,
         networkListener: true,
     });
-    daemons.push(daemon);
     await daemon.ready;
-    await until("intake to watch the inbox", async () =>
-        daemon.stderr().includes("mail intake watching") ? true : undefined,
+    await until(
+        "intake to watch the inbox",
+        async () => (daemon.stderr().includes("mail intake watching") ? true : undefined),
+        { timeoutMs: WAIT_MS, pollMs: POLL_MS },
     );
     const sent = await composeMessage({
         from: "ann@example.test",
@@ -152,10 +127,14 @@ async function startMailJob(): Promise<{ port: number; job: Job }> {
         attachments: [{ filename: "report.pdf", contentType: "application/pdf", content: Buffer.alloc(1024, 7) }],
     });
     rig.deliver(MAIL_ACCOUNT.address, sent.raw);
-    const job = await until("the job of the email", async () => {
-        const { jobs } = (await daemon.invoke("jobs.list", {})) as { jobs: Job[] };
-        return jobs[0];
-    });
+    const job = await until(
+        "the job of the email",
+        async () => {
+            const { jobs } = (await daemon.invoke("jobs.list", {})) as { jobs: Job[] };
+            return jobs[0];
+        },
+        { timeoutMs: WAIT_MS, pollMs: POLL_MS },
+    );
     return { port: await daemon.networkPort(), job };
 }
 

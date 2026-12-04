@@ -67,12 +67,16 @@ stack. It prints no counts. The full `spec` output goes to `.tmp/test-logs/unit.
 run overwrites its log, and the `ℹ pass` and `ℹ fail` counts are at the end of it. `npm run test:verbose` runs the
 three folders in the same order with the `spec` output on the terminal.
 
-Test waits and timeouts run at 2 to 4 times their written length, more on a busier machine; set `TEST_TIME_SCALE`
-(1 to 10) to choose the factor. Write a new wait or timeout as `scaled(ms)` from `test/support/time_scale.ts`.
+Test waits and timeouts run at 4 times their written length; set `TEST_TIME_SCALE` (1 to 10) to choose another
+factor. Write a new wait or timeout as `scaled(ms)` from `test/support/time_scale.ts`.
 
 `test/install/run_cycle.sh [test file ...]` runs the installation cycle against bundles it builds, in a privileged
 Docker container with systemd. `npm test` leaves it out.
 [docs/development/releasing.md](docs/development/releasing.md) says how to run it and how to cut a release.
+
+`npm run test:perf` times the web pages against S-006's speed budgets (AC-018.2, AC-019.4) in Chrome, and prints each
+value against its budget. A stopwatch on a shared machine measures its load, so `npm test` and `npm run check` leave it
+out; it runs before a release on a machine doing no other work, as `releasing.md` says.
 
 Before writing or changing a test, read `test/AGENTS.md`: how to keep a test from depending on timing or on an order
 it never set up.
@@ -158,6 +162,10 @@ code change alone.
 
 ### ai-team version
 
-`ai-team` is installed per project by `mise run setup:ai-team`, into the git-ignored `.tmp/tools`, at the released
-version pinned as `AI_TEAM_REF` in `mise.toml`. Bump that pin to move to a new release. Report errors at
-https://github.com/aurora-firmware/the-ai-team/issues.
+`ai-team` comes from the ai-team Claude Code plugin
+(`/plugin install ai-team --marketplace aurora-firmware/the-ai-team`), which runs the CLI release matching the plugin
+version through `uvx`. Since ai-team 2.0.0 the plugin also ships the agents and skills, as `ai-team:<name>` (the
+`ai-team:developer` agent, `/ai-team:dev-loop`); nothing is copied into the project. The git-ignored `.ai-team.toml`
+holds the four required settings: `[project] dir`, `[tracker] dir`, `[git] integration_branch` and
+`[git] release_branch`. After a plugin update, run `/ai-team:setup` to refresh the ai-team docs under
+`docs/ai-team/`. Report errors at https://github.com/aurora-firmware/the-ai-team/issues.

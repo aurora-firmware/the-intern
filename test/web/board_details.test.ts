@@ -1,8 +1,8 @@
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import type { Page } from "playwright-core";
 import { launchBrowser, pageUrl } from "../support/browser.ts";
-import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { startDaemon } from "../support/daemon_process.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { waitForJobStatus } from "../support/job_status.ts";
 import { scaled } from "../support/time_scale.ts";
 
@@ -16,18 +16,6 @@ const ISO_8601 = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
 
 type Job = { id: string; number: string };
 
-const envs: HermeticEnv[] = [];
-const daemons: DaemonProcess[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) {
-        daemon.releaseRuns();
-        daemon.kill9();
-        await daemon.exited;
-    }
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
 const card = (page: Page) => page.locator("main .board-column:has(h3:text-is('In progress')) .card");
 const lastChange = (page: Page) => card(page).getByText(/^Changed /);
 
@@ -36,9 +24,7 @@ describe("the Board's job details in chrome", () => {
         timeout: TEST_TIMEOUT_MS,
     }, async (t) => {
         const env = await createHermeticEnv();
-        envs.push(env);
         const daemon = startDaemon({ hermetic: env, script: "gated", turnEndRule: true, networkListener: true });
-        daemons.push(daemon);
         await daemon.ready;
         const job = (await daemon.invoke("jobs.create", { text: "paint the shed" })) as Job;
         await daemon.invoke("jobs.update", { job: job.id, title: "Paint the shed", description: FIRST_DESCRIPTION });

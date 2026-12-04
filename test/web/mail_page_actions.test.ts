@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
-import { setTimeout as sleep } from "node:timers/promises";
+import { describe, it } from "node:test";
 import type { Page } from "playwright-core";
 import { launchBrowser, pageUrl } from "../support/browser.ts";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import { TEST_CA_FILE } from "../support/fake_mail_server.ts";
 import { type MailRig, startMailRig } from "../support/mail_rig.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until, within } from "../support/wait.ts";
 
 const WAIT_MS = scaled(30_000);
 const POLL_MS = 100;
@@ -32,47 +32,26 @@ const RESULT = "main .mail-result";
 
 type Listed = { accounts: { name: string; status: string; allow: string[] }[] };
 
-const rigs: MailRig[] = [];
-const daemons: DaemonProcess[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
-    for (const rig of rigs.splice(0)) await rig.stop();
-});
-
 /** The rig's daemon has no network listener, so another with one takes its directories, as `mail_page` does. */
 async function startServer(
     accounts: (typeof GOOD)[] = [],
 ): Promise<{ rig: MailRig; daemon: DaemonProcess; port: number }> {
     const rig = await startMailRig({ accounts, clockStart: new Date(CLOCK_START) });
-    rigs.push(rig);
     const first = rig.process();
     first.signal("SIGTERM");
-    await Promise.race([first.exited, sleep(STOP_TIMEOUT_MS, undefined, { ref: false })]);
+    await within(first.exited, STOP_TIMEOUT_MS, "the rig's daemon to stop").catch(() => undefined);
     const daemon = startDaemon({
         hermetic: { ...rig.env, env: { ...rig.env.env, NODE_EXTRA_CA_CERTS: TEST_CA_FILE } },
         mailClock: CLOCK_START,
         oauthEndpoints: rig.oauth.endpoints,
         networkListener: true,
     });
-    daemons.push(daemon);
     await daemon.ready;
     return { rig, daemon, port: await daemon.networkPort() };
 }
 
 const listAccounts = async (daemon: DaemonProcess) =>
     ((await daemon.invoke("mail.accounts.list", {})) as Listed).accounts;
-
-async function until(describeWait: string, check: () => Promise<boolean>): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await check())) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${describeWait}`);
-        await sleep(POLL_MS);
-    }
-}
 
 const waitForText = (page: Page, selector: string, expected: string) =>
     page.waitForFunction(
@@ -177,16 +156,20 @@ describe("the Mail page actions in chrome", () => {
         rig.oauth.enterCode(code);
         let clock = Date.parse(CLOCK_START) + DEVICE_POLL_STEP_MS;
         await daemon.invoke("test.mail.clock.set", { time: new Date(clock).toISOString() });
-        await until("the account to be ready on the page", async () => {
-            const token = await storedAccessToken(rig, OWNED.name);
-            if (token === undefined) return false;
-            rig.server.acceptToken(OWNED.address, token);
-            const status = await textOf(page, `${card(OWNED.name)} .mail-status`);
-            if (status === "ready") return true;
-            clock += CLOCK_STEP_MS;
-            await daemon.invoke("test.mail.clock.set", { time: new Date(clock).toISOString() });
-            return false;
-        });
+        await until(
+            "the account to be ready on the page",
+            async () => {
+                const token = await storedAccessToken(rig, OWNED.name);
+                if (token === undefined) return false;
+                rig.server.acceptToken(OWNED.address, token);
+                const status = await textOf(page, `${card(OWNED.name)} .mail-status`);
+                if (status === "ready") return true;
+                clock += CLOCK_STEP_MS;
+                await daemon.invoke("test.mail.clock.set", { time: new Date(clock).toISOString() });
+                return false;
+            },
+            { timeoutMs: WAIT_MS, pollMs: POLL_MS },
+        );
         t.assert.equal(await isMarked(page), true);
     });
 

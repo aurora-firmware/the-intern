@@ -2,13 +2,11 @@
 import assert from "node:assert/strict";
 import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
-import type { FauxProviderRegistration } from "@earendil-works/pi-ai";
+import { describe, it } from "node:test";
 import { getApiProvider, registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
 import { loadConfig } from "../../src/config/config_file.ts";
-import { type RunningDaemon, runDaemon } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { networkSection } from "../../src/listeners/network_section.ts";
 import { rolesSection } from "../../src/roles/roles_section.ts";
@@ -21,37 +19,28 @@ import {
     shippedFileStates,
 } from "../../src/skills/internal_folder.ts";
 import { skillsSection } from "../../src/skills/skills_section.ts";
+import { deferCleanup } from "../support/cleanup.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
 const quietLogger = createLogger({ stream: { write: () => true } });
-
-const envs: HermeticEnv[] = [];
-const daemons: RunningDaemon[] = [];
-const fakes: FauxProviderRegistration[] = [];
-
-afterEach(async () => {
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const daemon of daemons.splice(0)) await daemon.stop();
-    for (const env of envs.splice(0)) await env.dispose();
-});
 
 async function startWith(configText: string | ((env: HermeticEnv) => Promise<string>)) {
     const env = await createHermeticEnv();
-    envs.push(env);
     const configFile = join(env.configDir, "config.toml");
     await writeFile(configFile, typeof configText === "string" ? configText : await configText(env));
     const fake = registerFauxProvider({ models: [{ id: "model-one", reasoning: true }] });
-    fakes.push(fake);
+    deferCleanup(() => fake.unregister());
     const provider = fake.getModel().provider;
     await writeFile(
         join(env.piAgentDir, "settings.json"),
         JSON.stringify({ defaultProvider: provider, defaultModel: "model-one" }),
     );
     const agents = await createAgentsComponent({ logger: quietLogger });
-    const daemon = runDaemon({
+    const daemon = runTestDaemon({
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,
@@ -73,12 +62,7 @@ async function startWith(configText: string | ((env: HermeticEnv) => Promise<str
             return runtime.models;
         },
     });
-    daemons.push(daemon);
-    const deadline = Date.now() + WAIT_MS;
-    while (daemon.phase() !== "ready") {
-        if (Date.now() > deadline) throw new Error("the daemon did not become ready");
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
+    await until("the daemon to become ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_MS });
     return { env, agents, configFile, read: () => readFile(configFile, "utf8") };
 }
 
@@ -92,7 +76,6 @@ async function makeSkill(root: string, name: string, owner = 0o700): Promise<str
 
 async function migrateText(configText: string, prepare: (root: string) => Promise<unknown> = async () => {}) {
     const env = await createHermeticEnv();
-    envs.push(env);
     await prepare(env.root);
     const configFile = join(env.configDir, "config.toml");
     await writeFile(configFile, configText.replaceAll("$ROOT", env.root));
@@ -238,7 +221,6 @@ describe("converting an older role's instructions at startup", () => {
 
     it("keeps a section the migration does not own, as the file holds it (AC-1)", async () => {
         const env = await createHermeticEnv();
-        envs.push(env);
         const configFile = join(env.configDir, "config.toml");
         await writeFile(
             configFile,
@@ -263,7 +245,6 @@ describe("converting an older role's instructions at startup", () => {
 
     it("fails without rewriting the file when it changed after step 1 read it (AC-4)", async () => {
         const env = await createHermeticEnv();
-        envs.push(env);
         const configFile = join(env.configDir, "config.toml");
         const original = '[roles.reviewer]\ninstructions = "Review."\ntools = ["read"]\n';
         await writeFile(configFile, original);

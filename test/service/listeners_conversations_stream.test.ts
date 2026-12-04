@@ -7,19 +7,20 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it, mock } from "node:test";
 import {
-    disposeFixtures,
     eventuallyEqual,
     type FeedEvent,
     type FeedStream,
+    FILLING_MODEL,
     type Fixture,
     LAGGING_END,
     LISTENERS,
-    loopingReply,
     loopUntilClosed,
+    NO_COMPACTION,
     nextEvent,
     openStalledFeeds,
     readToEnd,
     recordSubscriptionReads,
+    stallingReply,
     startFixture,
     type View,
 } from "../support/listeners_feed_fixture.ts";
@@ -32,7 +33,6 @@ type Wrapped = { conversationId: string; event: { seq?: number; view?: View } };
 
 afterEach(async () => {
     mock.restoreAll();
-    await disposeFixtures();
 });
 
 const wrapped = (event: FeedEvent) => event.data as Wrapped;
@@ -167,13 +167,14 @@ describe("the end of a feed stream for several conversations", { timeout: TEST_T
         }
     });
 
-    it("ends the others and sends one end with lagging when a stalled client leaves one subscription behind", async () => {
-        const fixture = await startFixture(loopingReply);
+    it("ends the others and sends one end with lagging when a stalled client leaves one subscription behind", async (t) => {
+        const fixture = await startFixture(stallingReply, FILLING_MODEL, NO_COMPACTION);
         const [quiet, looping] = [await fixture.idleConversation("quiet"), await fixture.idleConversation("looping")];
         const { streams, reads } = await openStalledFeeds(fixture, idsQuery("conversations", [quiet, looping]), 2);
 
         // Each stream reads two subscriptions, and its end closes both.
-        await loopUntilClosed(fixture, looping, { reads, subscriptions: 2 * LISTENERS.length });
+        const runs = await loopUntilClosed(fixture, looping, { reads, subscriptions: 2 * LISTENERS.length });
+        t.diagnostic(`the streams closed after ${runs} runs of the loop`);
         const endings = await Promise.all(streams.map(readToEnd));
 
         assert.deepEqual(endings, [

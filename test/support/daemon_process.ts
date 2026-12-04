@@ -7,17 +7,26 @@ import { fork } from "node:child_process";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import type { ProviderEndpoints } from "../../src/accounts/providers.ts";
+import type { Timings } from "../../src/daemon/constants.ts";
 import type { DeskCreatePoint } from "../../src/desk/desk_component.ts";
 import type { WritePoint } from "../../src/jobs/jobs_component.ts";
 import type { MailWritePoint } from "../../src/mail/mail_component.ts";
 import { ServiceError, type ServiceErrorCode } from "../../src/service/operations.ts";
 import type { DaemonStatus } from "../../src/service/status_operation.ts";
+import { deferCleanup } from "./cleanup.ts";
 import type { HermeticEnv } from "./hermetic_env.ts";
 import { guardProcess } from "./process_guard.ts";
 import { scaled } from "./time_scale.ts";
+import { within } from "./wait.ts";
 
 const CHILD_ENTRY = join(import.meta.dirname, "daemon_child.ts");
 const READY_POLL_TIMEOUT_MS = scaled(30_000);
+
+/**
+ * A reading period of the pi agent folder for a test that changes the folder while the daemon runs (S-001 AC-027.8):
+ * the test waits for the outcome, and the short period only keeps that wait short.
+ */
+export const SHORT_READ_PERIOD_MS = 200;
 
 /**
  * `handoff-clean`: a seated agent's first answer is a Clean handoff to `gp` with the note `CLEAN-NOTE`; the new agent's
@@ -99,6 +108,11 @@ export type StartDaemonOptions = {
      * `desk-steer` scripts is held back.
      */
     delayMs?: number;
+    /**
+     * Those slow answers wait until the test calls `releaseRuns()` instead of `delayMs`. Each child starts with its gate
+     * closed, so a child started again on the same instance holds them again until its own `releaseRuns()`.
+     */
+    holdSlowAnswers?: boolean;
     realModels?: boolean;
     /** Live tests only: the model new conversations use with `realModels`, instead of the pi agent folder's default. */
     model?: string;
@@ -148,6 +162,8 @@ export type StartDaemonOptions = {
     mailClock?: string;
     /** The OAuth endpoints the mail component uses, in place of the providers' own: the fake provider's. */
     oauthEndpoints?: ProviderEndpoints;
+    /** Durations the daemon is started with in place of the built-in ones, such as `SHORT_READ_PERIOD_MS`. */
+    timings?: Partial<Timings>;
 };
 
 export type DaemonProcess = {
@@ -155,7 +171,7 @@ export type DaemonProcess = {
     ready: Promise<void>;
     invoke(op: string, input: unknown): Promise<unknown>;
     release(): void;
-    /** Lets the answers of the `gated` script through, now and from then on. */
+    /** Lets the held answers through, now and from then on: those of the gated scripts and of `holdSlowAnswers`. */
     releaseRuns(): void;
     /** The port the network listener is in use on; rejects when it listens on none. */
     networkPort(): Promise<number>;
@@ -194,6 +210,10 @@ function childSwitches(options: StartDaemonOptions): string {
     return JSON.stringify(switches);
 }
 
+/**
+ * Starts a daemon child on `options.hermetic`. It is killed when the test that started it ends, or the file when
+ * started outside a test (`cleanup.ts`); a test that stops or kills it itself first is fine.
+ */
 export function startDaemon(options: StartDaemonOptions): DaemonProcess {
     const child = fork(CHILD_ENTRY, [childSwitches(options), ...directoryFlags(options.hermetic)], {
         env: options.hermetic.env,
@@ -251,18 +271,15 @@ export function startDaemon(options: StartDaemonOptions): DaemonProcess {
     }
 
     async function confirmReady(): Promise<void> {
-        const timer = setTimeout(
-            () => readyMessage.reject(new Error("The daemon child did not become ready")),
-            READY_POLL_TIMEOUT_MS,
-        );
-        try {
-            await readyMessage.promise;
-        } finally {
-            clearTimeout(timer);
-        }
+        await within(readyMessage.promise, READY_POLL_TIMEOUT_MS, "the daemon child to become ready");
         const status = (await invoke("daemon.status", {})) as DaemonStatus;
         if (status.phase !== "ready") throw new Error(`daemon.status reported ${status.phase} after the ready message`);
     }
+
+    deferCleanup(async () => {
+        if (!hasExited) child.kill("SIGKILL");
+        await exited;
+    });
 
     const ready = confirmReady();
     // A test that never awaits `ready` must not crash on the rejection of a child that exits early.

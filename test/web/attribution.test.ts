@@ -1,9 +1,10 @@
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import type { Page } from "playwright-core";
 import { launchBrowser, pageUrl } from "../support/browser.ts";
 import { type DaemonProcess, type FakeScript, startDaemon } from "../support/daemon_process.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(30_000);
 const TEST_TIMEOUT_MS = scaled(120_000);
@@ -18,22 +19,9 @@ type Observed = { remoteAddress?: string; remotePort?: number };
 type Origin = { kind: string; wayIn?: string; observed?: Observed; frontDesk?: string; jobId?: string };
 type Job = { id: string; number: string; leadConversation?: string; request: { origin: Origin } };
 
-const envs: HermeticEnv[] = [];
-const daemons: DaemonProcess[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
 async function startServer(script: FakeScript = "echo"): Promise<{ daemon: DaemonProcess; port: number }> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const daemon = startDaemon({ hermetic: env, script, turnEndRule: false, networkListener: true });
-    daemons.push(daemon);
     await daemon.ready;
     return { daemon, port: await daemon.networkPort() };
 }
@@ -83,16 +71,6 @@ describe("attribution of a job created from a browser on a loopback address in c
 
 const POLL_MS = 100;
 
-async function until<T>(describeWait: string, read: () => Promise<T | undefined>): Promise<T> {
-    const deadline = Date.now() + WAIT_MS;
-    for (;;) {
-        const value = await read();
-        if (value !== undefined) return value;
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${describeWait}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
-}
-
 const jobsOf = async (daemon: DaemonProcess): Promise<Job[]> =>
     ((await daemon.invoke("jobs.list", {})) as { jobs: Job[] }).jobs;
 const getJob = async (daemon: DaemonProcess, job: string): Promise<Job> =>
@@ -109,10 +87,14 @@ async function createFollowUp(daemon: DaemonProcess): Promise<{ original: Job; f
         requestId: "follow-up-1",
         busyMode: "followUp",
     });
-    const followUp = await until("the follow-up job", async () => {
-        const other = (await jobsOf(daemon)).find((job) => job.id !== original.id);
-        return other === undefined ? undefined : await getJob(daemon, other.id);
-    });
+    const followUp = await until(
+        "the follow-up job",
+        async () => {
+            const other = (await jobsOf(daemon)).find((job) => job.id !== original.id);
+            return other === undefined ? undefined : await getJob(daemon, other.id);
+        },
+        { timeoutMs: WAIT_MS, pollMs: POLL_MS },
+    );
     return { original, followUp };
 }
 
@@ -128,7 +110,10 @@ describe("the origin of a job the front desk or a lead created, shown in chrome"
         await page.waitForSelector(DESK_BOX, { timeout: WAIT_MS });
         await page.fill(DESK_BOX, "create job paint the fence");
         await page.click(DESK_SEND);
-        const job = await until("the front desk's job", async () => (await jobsOf(daemon))[0]);
+        const job = await until("the front desk's job", async () => (await jobsOf(daemon))[0], {
+            timeoutMs: WAIT_MS,
+            pollMs: POLL_MS,
+        });
         t.assert.equal(typeof (await getJob(daemon, job.id)).request.origin.frontDesk, "string");
 
         await page.goto(pageUrl(port, `/ui/#/jobs/${job.number}`));
@@ -171,10 +156,21 @@ describe("the origin of a job the front desk or a lead created, shown in chrome"
                 : route.continue(),
         );
 
+        const refused = page.waitForResponse(
+            (response) =>
+                response.url().endsWith("/operations/jobs.get") &&
+                (response.request().postData()?.includes(original.id) ?? false),
+            { timeout: WAIT_MS },
+        );
+
         await page.goto(pageUrl(port, `/ui/#/jobs/${followUp.number}`));
 
-        await page.waitForSelector(ORIGIN, { timeout: WAIT_MS });
-        await new Promise((resolve) => setTimeout(resolve, 1000));
+        await refused;
+        await page.waitForFunction(
+            ([selector, wanted]) => document.querySelector(selector)?.textContent === wanted,
+            [ORIGIN, "Follow-up of another job"] as [string, string],
+            { timeout: WAIT_MS },
+        );
         const text = await page.locator(ORIGIN).textContent();
         t.assert.equal(text, "Follow-up of another job");
         t.assert.equal(text?.includes(original.id), false);

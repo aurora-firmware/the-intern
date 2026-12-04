@@ -1,21 +1,16 @@
 /**
  * The job tools of Email (S-004 REQ-013, S-009 REQ-008, REQ-014, REQ-015): `mark_request`, and the `mailText` of
- * `block_job` and `complete_job`, on the fake model with a stub mail policy.
+ * `block_job`, and the answer of `complete_job`, on the fake model with a stub mail policy.
  */
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
-import {
-    type FauxProviderRegistration,
-    type FauxResponseFactory,
-    fauxAssistantMessage,
-    fauxToolCall,
-} from "@earendil-works/pi-ai";
+import { describe, it } from "node:test";
+import { type FauxResponseFactory, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { getApiProvider, registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
-import { type DaemonComponent, type RunningDaemon, runDaemon, type ServiceContext } from "../../src/daemon/daemon.ts";
+import type { DaemonComponent, ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { submitInput, waitForSubmission } from "../../src/host/conversation_control.ts";
 import { createSeatedConversation } from "../../src/host/seating.ts";
@@ -24,26 +19,18 @@ import { createJobsComponent, type JobsComponentOptions } from "../../src/jobs/j
 import { type MailDecision, type MailPolicy, setMailPolicy } from "../../src/jobs/mail_policy.ts";
 import { createJob, type JobView } from "../../src/service/job_operations.ts";
 import type { Caller } from "../../src/service/operations.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { deferCleanup } from "../support/cleanup.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
+import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
 const SCRIPT_INPUT = "script";
 const quietLogger = createLogger({ stream: { write: () => true } });
 const cliCaller: Caller = { actor: { kind: "team_member", wayIn: "command line" } };
 const OBSERVED = { account: "work", messageId: "<m3@example.test>", sender: "ann@example.test" };
 const emailCaller: Caller = { actor: { kind: "team_member", wayIn: "email", observed: OBSERVED } };
-
-const envs: HermeticEnv[] = [];
-const daemons: RunningDaemon[] = [];
-const fakes: FauxProviderRegistration[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) await daemon.stop();
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const env of envs.splice(0)) await env.dispose();
-});
 
 type Call = { name: string; arguments: Record<string, unknown> };
 type ToolResultSeen = { text: string; isError: boolean };
@@ -75,7 +62,6 @@ const REQUIRING: MailPolicy = {
 
 async function start() {
     const env = await createHermeticEnv();
-    envs.push(env);
     const fake = registerFauxProvider({ models: [{ id: "model-one", reasoning: true }] });
     let script: Call[] = [];
     let lastResults: ToolResultSeen[] = [];
@@ -93,7 +79,7 @@ async function start() {
         return fauxAssistantMessage([fauxToolCall(next.name, next.arguments as never)], { stopReason: "toolUse" });
     };
     fake.setResponses([respond]);
-    fakes.push(fake);
+    deferCleanup(() => fake.unregister());
     const provider = fake.getModel().provider;
     await writeFile(
         join(env.piAgentDir, "settings.json"),
@@ -108,7 +94,7 @@ async function start() {
             captured = ctx;
         },
     };
-    const daemon = runDaemon({
+    const daemon = runTestDaemon({
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,
@@ -130,12 +116,7 @@ async function start() {
             return runtime.models;
         },
     });
-    daemons.push(daemon);
-    const deadline = Date.now() + WAIT_MS;
-    while (daemon.phase() !== "ready") {
-        if (Date.now() > deadline) throw new Error("the daemon did not become ready");
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
+    await until("the daemon to become ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_MS });
     const ctx = captured as ServiceContext;
     const options: JobsComponentOptions = jobs.options;
     let turn = 0;
@@ -279,22 +260,31 @@ describe("mark_request", () => {
 });
 
 describe("complete_job and block_job with a mail text", () => {
-    it("refuses complete_job without a mail text, then completes with one", async () => {
+    it("refuses complete_job without an answer, then completes with one and asks the policy with its text", async () => {
         const started = await start();
-        setMailPolicy(started.ctx.host, REQUIRING);
+        const asked: (string | undefined)[] = [];
+        setMailPolicy(started.ctx.host, {
+            ...REQUIRING,
+            forComplete: async ({ mailText }) => {
+                asked.push(mailText);
+                return { kind: "none" };
+            },
+        });
         const job = await started.emailJob("saved-5");
         await started.ctx.jobStore.updateFields(job.id, { definitionOfDone: "answered" }, { kind: "daemon" });
         const lead = await started.seat(job.id, true);
 
         const refused = await started.run(lead, [{ name: "complete_job", arguments: { justification: "all done" } }]);
         assert.equal(refused.results[0]?.isError, true);
-        assert.match(refused.results[0]?.text ?? "", /mail text/);
+        assert.match(refused.results[0]?.text ?? "", /answer/);
         assert.equal((await started.ctx.jobStore.getJob(job.id)).status, "in_progress");
+        assert.deepEqual(asked, []);
 
         await started.run(lead, [
-            { name: "complete_job", arguments: { justification: "all done", mailText: "It is done." } },
+            { name: "complete_job", arguments: { justification: "all done", answer: "It is done." } },
         ]);
         assert.equal((await started.ctx.jobStore.getJob(job.id)).status, "done");
+        assert.deepEqual(asked, ["It is done."]);
     });
 
     it("refuses block_job without a mail text and the job stays In progress", async () => {

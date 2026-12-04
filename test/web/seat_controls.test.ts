@@ -1,10 +1,11 @@
-import { afterEach, describe, it, type TestContext } from "node:test";
+import { describe, it, type TestContext } from "node:test";
 import type { Page } from "playwright-core";
 import { launchBrowser, pageUrl } from "../support/browser.ts";
 import { type DaemonProcess, type FakeScript, startDaemon } from "../support/daemon_process.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
-import { startWebProxy, type WebProxy } from "../support/web_proxy.ts";
+import { until } from "../support/wait.ts";
+import { startWebProxy } from "../support/web_proxy.ts";
 
 const WAIT_MS = scaled(30_000);
 const ATTEMPT_MS = 5_000;
@@ -17,36 +18,13 @@ type Job = { id: string; number: string };
 type Entry = { id: string; kind: string };
 type Rig = { daemon: DaemonProcess; port: number; job: Job; lead: string };
 
-const envs: HermeticEnv[] = [];
-const daemons: DaemonProcess[] = [];
-const proxies: WebProxy[] = [];
-
-afterEach(async () => {
-    for (const proxy of proxies.splice(0)) await proxy.stop();
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
 const entriesOf = async (daemon: DaemonProcess, conversationId: string): Promise<Entry[]> =>
     ((await daemon.invoke("conversations.entries", { conversationId, limit: 500 })) as { entries: Entry[] }).entries;
-
-async function until(describeWait: string, check: () => Promise<boolean>): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await check())) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${describeWait}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
-}
 
 /** A job whose lead has answered once and is idle, so the conversation has something to compact and reset. */
 async function startRig(script: FakeScript): Promise<Rig> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const daemon = startDaemon({ hermetic: env, script, turnEndRule: false, networkListener: true });
-    daemons.push(daemon);
     await daemon.ready;
     const job = (await daemon.invoke("jobs.create", { text: "job one" })) as Job;
     const detail = (await daemon.invoke("jobs.get", { job: job.id })) as { leadConversation?: string };
@@ -57,9 +35,12 @@ async function startRig(script: FakeScript): Promise<Rig> {
         async () =>
             ((await daemon.invoke("conversations.get", { conversationId: lead })) as { status: string }).status ===
             "idle",
+        { timeoutMs: WAIT_MS, pollMs: POLL_MS },
     );
-    await until("the lead's answer", async () =>
-        (await entriesOf(daemon, lead)).some((e) => e.kind === "pi.assistant"),
+    await until(
+        "the lead's answer",
+        async () => (await entriesOf(daemon, lead)).some((e) => e.kind === "pi.assistant"),
+        { timeoutMs: WAIT_MS, pollMs: POLL_MS },
     );
     return { daemon, port: await daemon.networkPort(), job, lead };
 }
@@ -100,7 +81,6 @@ async function openPage(
 ) {
     const rig = await startRig(options.script ?? "echo");
     const proxy = options.isProxied || options.unavailableOnce !== undefined ? await startWebProxy() : undefined;
-    if (proxy !== undefined) proxies.push(proxy);
     if (options.unavailableOnce !== undefined) proxy?.forceUnavailable(options.unavailableOnce);
     const browser = await launchBrowser(t, "chrome", proxy && { proxyPort: proxy.port });
     if (browser === undefined) return undefined;
@@ -148,7 +128,10 @@ describe("compact, reset and change seat on the Job page in chrome", () => {
 
         await settingsOf(page, rig).locator(".compact-run").click();
 
-        await until("the compaction in the entries", async () => (await countOf(rig, "pi.compaction")) === before + 1);
+        await until("the compaction in the entries", async () => (await countOf(rig, "pi.compaction")) === before + 1, {
+            timeoutMs: WAIT_MS,
+            pollMs: POLL_MS,
+        });
         await page.waitForFunction(
             ([css, wanted]) => document.querySelectorAll(css).length === wanted,
             [`main details.activity[data-conversation="${rig.lead}"] .activity-compaction`, before + 1] as const,

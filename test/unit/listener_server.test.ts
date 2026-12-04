@@ -4,30 +4,30 @@ import { createServer, type IncomingMessage, request, type ServerResponse } from
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
+import { STOP_BOUND_MS } from "../../src/daemon/constants.ts";
 import type { FrontRequestContext, HttpFront } from "../../src/listeners/http_front.ts";
 import {
+    FLUSH_GRACE_MS,
     LISTENER_TIMEOUT_MS,
     type ListenerServer,
+    type ListenerServerOptions,
     type ListenTarget,
     startListenerServer,
 } from "../../src/listeners/listener_server.ts";
+import { deferCleanup } from "../support/cleanup.ts";
+import { scaled } from "../support/time_scale.ts";
 
 const SUBMISSIONS_WAIT_MAX_MS = 5 * 60 * 1000;
-const FLUSH_GRACE_MS = 1_000;
-const STOP_LIMIT_MS = 2_000;
+/** A grace that never ends within a test, so a stop that resolves can't have waited for it. */
+const ENDLESS_GRACE_MS = LISTENER_TIMEOUT_MS;
+/** A grace that ends at once, so a test needn't wait the default second for it. */
+const SHORT_GRACE_MS = 10;
+const STOP_TEST_TIMEOUT_MS = scaled(10_000);
 const LOOPBACK = "127.0.0.1";
 
 type Handler = (req: IncomingMessage, res: ServerResponse, ctx: FrontRequestContext) => Promise<void>;
 type Reply = { status: number; body: string };
-
-const servers: ListenerServer[] = [];
-const dirs: string[] = [];
-
-afterEach(async () => {
-    for (const server of servers.splice(0)) await server.stop();
-    for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true });
-});
 
 function stubFront(handle: Handler): HttpFront {
     return { handle };
@@ -50,13 +50,21 @@ const neverAnswer: Handler = () => new Promise(() => {});
 
 async function socketTarget(): Promise<{ path: string }> {
     const dir = await mkdtemp(join(tmpdir(), "bob-listener-"));
-    dirs.push(dir);
+    deferCleanup(() => rm(dir, { recursive: true, force: true }));
     return { path: join(dir, "listener.sock") };
 }
 
-async function start(handle: Handler, target: ListenTarget): Promise<ListenerServer> {
-    const server = await startListenerServer(stubFront(handle), target);
-    servers.push(server);
+async function start(
+    handle: Handler,
+    target: ListenTarget,
+    options: ListenerServerOptions = {},
+): Promise<ListenerServer> {
+    const server = await startListenerServer(stubFront(handle), target, options);
+    deferCleanup(async () => {
+        // A stop test that failed may have left a connection the grace never closed; close it so the file ends.
+        server.server.closeAllConnections();
+        await server.stop();
+    });
     return server;
 }
 
@@ -93,12 +101,6 @@ function recordingArrival(handle: Handler): { handle: Handler; arrived: Promise<
             return handle(req, res, ctx);
         },
     };
-}
-
-async function timed(action: () => Promise<void>): Promise<number> {
-    const startedAt = performance.now();
-    await action();
-    return performance.now() - startedAt;
 }
 
 describe("startListenerServer serving", () => {
@@ -185,20 +187,23 @@ describe("startListenerServer timeouts", () => {
     });
 });
 
-describe("startListenerServer stop", () => {
-    it("aborts the signal so a running call is answered, and resolves well within the limit", async () => {
+describe("startListenerServer stop", { timeout: STOP_TEST_TIMEOUT_MS }, () => {
+    it("keeps the grace below the daemon's stop bound", () => {
+        assert.ok(FLUSH_GRACE_MS < STOP_BOUND_MS, `the grace is ${FLUSH_GRACE_MS} ms`);
+    });
+
+    it("aborts the signal so a running call is answered, and resolves without waiting for the grace", async () => {
         const front = recordingArrival(answerUnavailableOnAbort);
-        const server = await start(front.handle, await socketTarget());
+        const server = await start(front.handle, await socketTarget(), { flushGraceMs: ENDLESS_GRACE_MS });
         const pending = send(server.address, "/operations/submissions.wait", { method: "POST" });
         await front.arrived;
 
-        const elapsed = await timed(() => server.stop());
+        await server.stop();
 
         assert.deepEqual(await pending, { status: 503, body: "stopping" });
-        assert.ok(elapsed < FLUSH_GRACE_MS, `stop took ${elapsed} ms`);
     });
 
-    it("closes a call that ignores the signal after the grace and resolves within the limit", async () => {
+    it("closes a call that ignores the signal when the default grace ends, and resolves", async () => {
         const front = recordingArrival(neverAnswer);
         const server = await start(front.handle, await socketTarget());
         const pending = send(server.address, "/operations/submissions.wait", { method: "POST" });
@@ -208,15 +213,14 @@ describe("startListenerServer stop", () => {
         );
         await front.arrived;
 
-        const elapsed = await timed(() => server.stop());
+        await server.stop();
 
         assert.equal(await outcome, "closed");
-        assert.ok(elapsed < STOP_LIMIT_MS, `stop took ${elapsed} ms`);
     });
 
-    it("closes a connection still uploading its body within the limit", async () => {
+    it("closes a connection still uploading its body when the grace ends, and resolves", async () => {
         const front = recordingArrival(neverAnswer);
-        const server = await start(front.handle, await socketTarget());
+        const server = await start(front.handle, await socketTarget(), { flushGraceMs: SHORT_GRACE_MS });
         const pending = send(server.address, "/operations/jobs.submit", {
             method: "POST",
             body: '{"partial":',
@@ -228,10 +232,9 @@ describe("startListenerServer stop", () => {
         );
         await front.arrived;
 
-        const elapsed = await timed(() => server.stop());
+        await server.stop();
 
         assert.equal(await outcome, "closed");
-        assert.ok(elapsed < STOP_LIMIT_MS, `stop took ${elapsed} ms`);
     });
 
     it("stops accepting connections", async () => {

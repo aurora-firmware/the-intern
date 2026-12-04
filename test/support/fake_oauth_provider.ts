@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
+import { deferCleanup } from "./cleanup.ts";
 
 export type FakeOAuthOptions = {
     /** How long an access token the provider hands out stays valid. */
@@ -175,6 +176,15 @@ export async function startFakeOAuthProvider(options: FakeOAuthOptions): Promise
         googleAuthorize: `${base}/google/auth`,
         googleToken: `${base}/google/token`,
     };
+    let stopping: Promise<void> | undefined;
+    const stop = (): Promise<void> => {
+        server.closeAllConnections();
+        stopping ??= new Promise<void>((resolve, reject) =>
+            server.close((error) => (error ? reject(error) : resolve())),
+        );
+        return stopping;
+    };
+    deferCleanup(stop);
 
     return {
         endpoints,
@@ -211,9 +221,6 @@ export async function startFakeOAuthProvider(options: FakeOAuthOptions): Promise
             const expiresAt = accessTokens.get(token);
             return expiresAt !== undefined && Date.now() < expiresAt;
         },
-        stop() {
-            server.closeAllConnections();
-            return new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
-        },
+        stop,
     };
 }

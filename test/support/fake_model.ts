@@ -16,13 +16,22 @@ import {
     registerFauxProvider,
     unregisterApiProviders,
 } from "@earendil-works/pi-ai/compat";
+import { deferCleanup } from "./cleanup.ts";
+import { startTimer } from "./wait.ts";
 
 export type FakeTranscript = readonly { role: "user" | "assistant" | "toolResult"; text: string }[];
 
 export type FakeReply = string | { toolCall: { name: string; arguments: Record<string, unknown> } };
 
+/** Starts a timer that calls `callback` after `ms`, and returns the function that stops it. */
+export type FakeTimer = (callback: () => void, ms: number) => () => void;
+
+const realTimer: FakeTimer = (callback, ms) => startTimer(callback, ms);
+
 export type FakeModelOptions = {
     delayMs?: (transcript: FakeTranscript) => number;
+    /** Starts the timer that holds an answer back for `delayMs`; a test passes its own to see if and when it is set. */
+    timer?: FakeTimer;
     /** Called with the transcript of each model request as it starts, before any delay or gate. */
     onRequest?: (transcript: FakeTranscript) => void;
     /**
@@ -39,6 +48,11 @@ export type FakeModelOptions = {
      * streams the rest, so a test can look at a partial answer while the turn is still running.
      */
     streamGate?: Promise<void>;
+    /**
+     * The size of the pieces an answer streams in, in tokens of four characters; pi-ai's default is 3 to 5. Larger
+     * pieces let an answer of megabytes stream in few events.
+     */
+    tokenSize?: { min: number; max: number };
 };
 
 function textOf(content: unknown): string {
@@ -63,15 +77,15 @@ function systemTextOf(context: TranscriptContext): string {
         .join("\n\n");
 }
 
-function waitUnlessAborted(delayMs: number, signal: AbortSignal | undefined): Promise<void> {
+function waitUnlessAborted(delayMs: number, signal: AbortSignal | undefined, timer: FakeTimer): Promise<void> {
     if (delayMs <= 0 || signal?.aborted) return Promise.resolve();
     return new Promise((resolve) => {
         const finish = (): void => {
-            clearTimeout(timer);
+            stopTimer();
             signal?.removeEventListener("abort", finish);
             resolve();
         };
-        const timer = setTimeout(finish, delayMs);
+        const stopTimer = timer(finish, delayMs);
         signal?.addEventListener("abort", finish, { once: true });
     });
 }
@@ -161,31 +175,33 @@ function pauseStreamsAfterFirstText(registration: FauxProviderRegistration, gate
  * queued step re-appends itself on every call, which makes the answer depend only on the transcript.
  *
  * `delayMs` holds the answer back; an abort ends the wait at once and the faux stream then reports the response as
- * aborted.
+ * aborted. The model is unregistered when the test that made it ends, or the file when made outside a test.
  */
 export function createFakeModel(
     reply: (transcript: FakeTranscript) => FakeReply,
     options: FakeModelOptions = {},
 ): FauxProviderRegistration {
-    const registration = registerFauxProvider();
+    const registration = registerFauxProvider(options.tokenSize ? { tokenSize: options.tokenSize } : {});
     const answerFromTranscript: FauxResponseFactory = async (context, streamOptions) => {
         registration.appendResponses([answerFromTranscript]);
         const transcript = toFakeTranscript(context);
         options.onRequest?.(transcript);
         options.onSystemPrompt?.(systemTextOf(context), streamOptions?.sessionId);
-        await waitUnlessAborted(options.delayMs?.(transcript) ?? 0, streamOptions?.signal);
+        await waitUnlessAborted(options.delayMs?.(transcript) ?? 0, streamOptions?.signal, options.timer ?? realTimer);
         if (options.gate && (options.isGated?.(transcript) ?? true))
             await untilOrAborted(options.gate, streamOptions?.signal);
         return messageFor(reply(transcript), transcript);
     };
     registration.setResponses([answerFromTranscript]);
-    if (options.streamGate === undefined) return registration;
+    if (options.streamGate === undefined) {
+        deferCleanup(() => registration.unregister());
+        return registration;
+    }
     const unregisterPause = pauseStreamsAfterFirstText(registration, options.streamGate);
-    return {
-        ...registration,
-        unregister() {
-            unregisterPause();
-            registration.unregister();
-        },
+    const unregister = () => {
+        unregisterPause();
+        registration.unregister();
     };
+    deferCleanup(unregister);
+    return { ...registration, unregister };
 }

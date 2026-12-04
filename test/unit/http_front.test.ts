@@ -369,14 +369,26 @@ describe("http front: routes", () => {
         assert.match(assertError(reply, 400, "invalid_input"), /GET \/feed/);
     });
 
+    it("refuses jobs.answer.read at the operation route with 400 invalid_input naming GET /jobs/<job>/answer/<n>", async () => {
+        const reply = await harness.call("/operations/jobs.answer.read", {
+            headers: JSON_TYPE,
+            body: JSON.stringify({ job: "C-1", file: 1 }),
+        });
+
+        assert.match(assertError(reply, 400, "invalid_input"), /GET \/jobs\/<job>\/answer\/<n>/);
+    });
+
     it("treats an operation named like an object property as an unknown operation", async () => {
         const reply = await harness.call("/operations/constructor", { headers: JSON_TYPE });
 
         assertError(reply, 404, "not_found");
     });
 
-    it("names GET /feed as the stream route of feed.subscribe", () => {
-        assert.deepEqual(STREAM_ROUTES, { "feed.subscribe": "GET /feed" });
+    it("names the stream route of each stream operation", () => {
+        assert.deepEqual(STREAM_ROUTES, {
+            "feed.subscribe": "GET /feed",
+            "jobs.answer.read": "GET /jobs/<job>/answer/<n>",
+        });
     });
 });
 

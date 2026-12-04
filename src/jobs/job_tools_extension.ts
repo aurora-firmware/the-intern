@@ -4,6 +4,9 @@
  * coordination extension, so it takes the host, the job store, the create function and the job actions as functions
  * that are bound once startup has reached them.
  */
+import { createReadStream } from "node:fs";
+import { stat } from "node:fs/promises";
+import { isAbsolute, resolve } from "node:path";
 import { type Static, Type } from "@earendil-works/pi-ai";
 import {
     defineExtension,
@@ -26,6 +29,8 @@ import { JobNotFoundError, JobRefusedError, type JobStore } from "./job_store.ts
 import { MailTextRequiredError } from "./mail_policy.ts";
 
 export const JOB_TOOLS_EXTENSION_NAME = "intern.jobs";
+
+const ANSWER_CHUNK_BYTES = 1024 * 1024;
 
 export type JobToolsOptions = {
     host(): HarnessHost;
@@ -79,12 +84,74 @@ async function refusable(tool: string, action: () => Promise<ToolExecutionResult
             error instanceof JobRefusedError ||
             error instanceof JobNotFoundError ||
             error instanceof ServiceError ||
-            error instanceof MailTextRequiredError
+            error instanceof MailTextRequiredError ||
+            error instanceof AnswerRefusal
         ) {
             return textResult(`${tool} was refused: ${error.message}`, true);
         }
         throw error;
     }
+}
+
+// An answer or an attached file that can't be kept is an error result for the agent and the job stays In progress.
+class AnswerRefusal extends Error {
+    constructor(message: string) {
+        super(message);
+        this.name = "AnswerRefusal";
+    }
+}
+
+const isRegularFile = async (file: string): Promise<boolean> => (await stat(file)).isFile();
+
+// Only a failure of the read is the file's; a failure of the store is a real failure and is thrown as it is.
+async function streamAnswerFile(store: JobStore, jobId: string, file: string, staged: string[]): Promise<void> {
+    const fail = (reason: string) => new AnswerRefusal(`The file ${file} ${reason}; the job stays In progress.`);
+    if (!(await isRegularFile(file).catch(() => false))) throw fail("is not a regular file you can read");
+    const id = await store.stageAnswerFile(jobId, file);
+    staged.push(id);
+    const stream = createReadStream(file, { highWaterMark: ANSWER_CHUNK_BYTES });
+    const chunks = stream[Symbol.asyncIterator]();
+    try {
+        for (;;) {
+            const next = await chunks.next().catch(() => {
+                throw fail("can't be read");
+            });
+            if (next.done === true) return;
+            await store.appendAnswerChunk(id, next.value as Uint8Array);
+        }
+    } finally {
+        // A failed store write leaves the stream paused; the manual iterator never closes the file on its own.
+        stream.destroy();
+    }
+}
+
+/** Keeps a copy of each file of the answer, in order, and returns the staged ids. A refusal leaves no staged row. */
+async function stageAnswerFiles(
+    options: JobToolsOptions,
+    jobId: string,
+    workspace: string | undefined,
+    paths: string[],
+) {
+    const store = options.jobStore();
+    const staged: string[] = [];
+    try {
+        for (const path of paths) {
+            if (!isAbsolute(path) && workspace === undefined) {
+                throw new AnswerRefusal(`The file ${path} can't be resolved: the conversation has no workspace.`);
+            }
+            const file = isAbsolute(path) ? path : resolve(workspace as string, path);
+            await streamAnswerFile(store, jobId, file, staged);
+        }
+    } catch (error) {
+        await store.removeStagedAnswerFiles(staged).catch((removeError: unknown) => {
+            options.actions().ctx.logger.error("could not remove the staged answer files", {
+                jobId,
+                cause: removeError instanceof Error ? removeError.message : String(removeError),
+            });
+        });
+        throw error;
+    }
+    return staged;
 }
 
 const readJobTool = (options: JobToolsOptions) =>
@@ -245,10 +312,17 @@ const completeJobTool = (options: JobToolsOptions) =>
         description:
             "Complete the job of this conversation, with the justification that its definition of done is met. " +
             "Only the job's lead can use it, the job needs a definition of done, and it must be the only tool call of " +
-            "its turn. Your run ends at this call. Give a mailText, the result reply, for a job with the request mark.",
+            "its turn. Your run ends at this call. Every job needs an answer, written for the person who asked: " +
+            "the result they will read, not the reasons you give in the justification. You may attach files.",
         parameters: Type.Object({
             justification: Type.String({ description: "Why the definition of done is met." }),
-            mailText: Type.Optional(Type.String({ description: "The text of the result reply email." })),
+            answer: Type.String({ description: "The answer, written for the person who asked." }),
+            files: Type.Optional(
+                Type.Array(Type.String(), {
+                    description:
+                        "Paths of files to keep with the answer; a relative path is relative to your workspace.",
+                }),
+            ),
         }),
         async execute(args, api, context) {
             const { jobId, conversationId, isLead, author } = await seatOf(options, api);
@@ -260,15 +334,17 @@ const completeJobTool = (options: JobToolsOptions) =>
                 return textResult("complete_job was refused: it must be the only tool call of its turn.", true);
             }
             const result = await refusable("complete_job", async () => {
-                const { justification, mailText } = args;
-                const done = await completeJob(
-                    options.actions(),
-                    jobId,
-                    justification,
-                    author,
-                    conversationId,
-                    mailText,
-                );
+                const { justification, answer, files } = args;
+                if (typeof answer !== "string" || answer.trim() === "") {
+                    throw new AnswerRefusal(
+                        "Give the answer, written for the person who asked; the job stays In progress.",
+                    );
+                }
+                const stagedFiles = await stageAnswerFiles(options, jobId, api.env?.cwd, files ?? []);
+                const done = await completeJob(options.actions(), jobId, justification, author, conversationId, {
+                    text: answer,
+                    stagedFiles,
+                });
                 return textResult(`${done.number} is Done.`);
             });
             return result.isError === true ? result : { ...result, control: { terminate: true } };

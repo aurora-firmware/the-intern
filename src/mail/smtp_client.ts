@@ -2,6 +2,7 @@ import { Socket } from "node:net";
 import { PassThrough } from "node:stream";
 import { createTransport } from "nodemailer";
 import type { Credential } from "../accounts/providers.ts";
+import { MAIL_CONNECTION_TIMEOUT_MS } from "../daemon/constants.ts";
 import type { MailSecurity } from "./mail_model.ts";
 
 export type SmtpOptions = {
@@ -11,6 +12,8 @@ export type SmtpOptions = {
     credential: Credential;
     /** An abort ends the connection a login check is making or using. Sending ignores it. */
     signal?: AbortSignal;
+    /** How long to wait for the connection, the greeting or an answer; `MAIL_CONNECTION_TIMEOUT_MS` by default. */
+    timeoutMs?: number;
 };
 
 export type SmtpEnvelope = { from: string; to: string[] };
@@ -32,8 +35,6 @@ export type SmtpOutcome =
 
 export type SmtpLoginCheck = { ok: true } | { ok: false; message: string };
 
-const TIMEOUT_MS = 30_000;
-
 type SmtpError = Error & {
     code?: string;
     command?: string;
@@ -43,6 +44,7 @@ type SmtpError = Error & {
 
 function transportFor(options: SmtpOptions, socket?: Socket) {
     const { credential } = options;
+    const timeoutMs = options.timeoutMs ?? MAIL_CONNECTION_TIMEOUT_MS;
     return createTransport({
         ...(socket !== undefined && { socket }),
         host: options.host,
@@ -56,10 +58,10 @@ function transportFor(options: SmtpOptions, socket?: Socket) {
                 : { type: "OAuth2", user: credential.user, accessToken: credential.accessToken },
         logger: false,
         debug: false,
-        connectionTimeout: TIMEOUT_MS,
-        greetingTimeout: TIMEOUT_MS,
-        socketTimeout: TIMEOUT_MS,
-        dnsTimeout: TIMEOUT_MS,
+        connectionTimeout: timeoutMs,
+        greetingTimeout: timeoutMs,
+        socketTimeout: timeoutMs,
+        dnsTimeout: timeoutMs,
     });
 }
 

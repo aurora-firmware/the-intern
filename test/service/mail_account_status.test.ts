@@ -3,24 +3,25 @@
  * an account whose server stops answering turns `failing`, retries at growing pauses and returns to `ready` while
  * another account goes on; a slow server keeps an account `connecting`; a certificate that doesn't verify and a failing
  * password command turn an account `failing` with the reason. The mail component runs on a clock the test moves, so the
- * retry times are read from the account's last check.
+ * retry times are read from the account's last check, and the outage test starts the daemon with a short connection
+ * timeout of the mail clients, so a check of a server that holds a connection fails without a long wait. The slow
+ * server holds its answers until the test has seen `connecting`, then answers, well within the connection timeout.
  */
 import assert from "node:assert/strict";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { startDaemon } from "../support/daemon_process.ts";
 import { type FakeMailServer, startFakeMailServer, TEST_CA_FILE } from "../support/fake_mail_server.ts";
 import { type FeedDelta, type FeedWatch, watchFeed } from "../support/feed_watch.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { type MailRig, startMailRig } from "../support/mail_rig.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
-// A server that holds a connection fails the product's check after its own 30 seconds of real time, so each failing
-// check of the outage test takes that long whatever the scale.
-const OUTAGE_TEST_TIMEOUT_MS = scaled(300_000);
 const TEST_TIMEOUT_MS = scaled(60_000);
-const FAILURE_BOUND_MS = scaled(90_000);
+// A server that holds a connection fails a check once the connection timeout has passed, in real time.
+const SHORT_CONNECTION_TIMEOUT_MS = 5_000;
+const FAILURE_BOUND_MS = scaled(30_000);
 const WAIT_BOUND_MS = scaled(20_000);
-const POLL_INTERVAL_MS = 10;
 const CLOCK_START = Date.parse("2026-03-02T09:00:00.000Z");
 const CHECK_INTERVAL_SECONDS = 600;
 const SECOND_MS = 1000;
@@ -30,40 +31,10 @@ const PASSWORD = "s3cret-pw";
 const FIRST_ADDRESS = "first@example.test";
 const SECOND_ADDRESS = "second@example.test";
 const SENDER = "ann@example.test";
-// Every command of a slow server waits this long, so a check takes several of them.
-const SLOW_ANSWER_MS = 1500;
 const COMMAND_OUTPUT = "top-secret-output";
 
 type AccountStatus = { name: string; status: string; lastError?: { message: string; at: string }; lastCheck?: string };
 type Job = { request: { text: string } };
-
-const rigs: MailRig[] = [];
-const servers: FakeMailServer[] = [];
-const envs: HermeticEnv[] = [];
-const stops: (() => Promise<unknown>)[] = [];
-const watches: FeedWatch[] = [];
-
-afterEach(async () => {
-    for (const watch of watches.splice(0)) watch.close();
-    for (const stop of stops.splice(0).reverse()) await stop();
-    for (const rig of rigs.splice(0)) await rig.stop();
-    for (const server of servers.splice(0)) await server.stop();
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
-async function until<T>(
-    description: string,
-    attempt: () => Promise<T | undefined> | T | undefined,
-    boundMs = WAIT_BOUND_MS,
-): Promise<T> {
-    const deadline = Date.now() + boundMs;
-    for (;;) {
-        const found = await attempt();
-        if (found !== undefined) return found;
-        if (Date.now() > deadline) assert.fail(`timed out waiting for ${description}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
-    }
-}
 
 type Invoker = { invoke(op: string, input: unknown): Promise<unknown> };
 
@@ -83,7 +54,7 @@ const waitForStatus = (daemon: Invoker, name: string, status: string, boundMs = 
             const found = await statusOf(daemon, name);
             return found.status === status ? found : undefined;
         },
-        boundMs,
+        { timeoutMs: boundMs },
     );
 
 function ownedInput(server: FakeMailServer, name: string, address: string, extra: Record<string, unknown> = {}) {
@@ -105,8 +76,11 @@ function ownedInput(server: FakeMailServer, name: string, address: string, extra
 }
 
 async function startRig(): Promise<MailRig> {
-    const rig = await startMailRig({ accounts: [], clockStart: new Date(CLOCK_START) });
-    rigs.push(rig);
+    const rig = await startMailRig({
+        accounts: [],
+        clockStart: new Date(CLOCK_START),
+        timings: { mailConnectionTimeoutMs: SHORT_CONNECTION_TIMEOUT_MS },
+    });
     return rig;
 }
 
@@ -114,25 +88,30 @@ const rawMail = (to: string, subject: string): string =>
     `From: ${SENDER}\r\nTo: ${to}\r\nSubject: ${subject}\r\nMessage-ID: <${subject.replaceAll(" ", "-")}@example.test>\r\n\r\nbody\r\n`;
 
 async function waitForJobAbout(daemon: Invoker, subject: string): Promise<void> {
-    await until(`a job about ${subject}`, async () => {
-        const { jobs } = (await daemon.invoke("jobs.list", {})) as { jobs: Job[] };
-        return jobs.find((job) => job.request.text.includes(subject)) ? true : undefined;
-    });
+    await until(
+        `a job about ${subject}`,
+        async () => {
+            const { jobs } = (await daemon.invoke("jobs.list", {})) as { jobs: Job[] };
+            return jobs.find((job) => job.request.text.includes(subject)) ? true : undefined;
+        },
+        { timeoutMs: WAIT_BOUND_MS },
+    );
 }
 
 const intakeWatching = (daemon: { stderr(): string }, name: string) =>
-    until(`intake of ${name} to watch the inbox`, () =>
-        new RegExp(`mail intake watching.*account=${name}`).test(daemon.stderr()) ? true : undefined,
+    until(
+        `intake of ${name} to watch the inbox`,
+        () => (new RegExp(`mail intake watching.*account=${name}`).test(daemon.stderr()) ? true : undefined),
+        { timeoutMs: WAIT_BOUND_MS },
     );
 
 describe("an account whose server stops answering for an hour of test time (S-009 AC-005.1)", () => {
     it("shows it failing with the error, retries at growing pauses of at most 30 minutes, takes in mail for the other account and returns it to ready", {
-        timeout: OUTAGE_TEST_TIMEOUT_MS,
+        timeout: scaled(120_000),
     }, async () => {
         const rig = await startRig();
         const daemon = rig.process();
         const secondServer = await startFakeMailServer();
-        servers.push(secondServer);
         rig.server.addAccount({ address: FIRST_ADDRESS, login: FIRST_ADDRESS, password: PASSWORD });
         secondServer.addAccount({ address: SECOND_ADDRESS, login: SECOND_ADDRESS, password: PASSWORD });
         await daemon.invoke("mail.accounts.create", ownedInput(rig.server, "first", FIRST_ADDRESS));
@@ -179,7 +158,7 @@ describe("an account whose server stops answering for an hour of test time (S-00
                     const found = await statusOf(daemon, "first");
                     return found.lastCheck !== lastCheck ? found : undefined;
                 },
-                FAILURE_BOUND_MS,
+                { timeoutMs: FAILURE_BOUND_MS },
             );
             assert.equal(next.status, "failing");
             assert.equal(next.lastCheck, new Date(dueAt).toISOString(), "the retry ran at the time it was due");
@@ -200,10 +179,8 @@ type Fixture = { server: FakeMailServer; env: HermeticEnv; daemon: ReturnType<ty
 
 async function startFixture(options: { security?: "none" | "tls"; trustAuthority: boolean }): Promise<Fixture> {
     const server = await startFakeMailServer(options.security ? { security: options.security } : {});
-    servers.push(server);
     server.addAccount({ address: FIRST_ADDRESS, login: FIRST_ADDRESS, password: PASSWORD });
     const env = await createHermeticEnv();
-    envs.push(env);
     const fixture = { server, env, daemon: launch(env, options.trustAuthority) };
     await fixture.daemon.ready;
     return fixture;
@@ -211,22 +188,15 @@ async function startFixture(options: { security?: "none" | "tls"; trustAuthority
 
 function launch(env: HermeticEnv, trustAuthority: boolean): ReturnType<typeof startDaemon> {
     const hermetic = trustAuthority ? { ...env, env: { ...env.env, NODE_EXTRA_CA_CERTS: TEST_CA_FILE } } : env;
-    const daemon = startDaemon({
+    return startDaemon({
         hermetic,
         mailClock: new Date(CLOCK_START).toISOString(),
         networkListener: true,
     });
-    stops.push(async () => {
-        daemon.signal("SIGTERM");
-        await daemon.exited;
-    });
-    return daemon;
 }
 
 async function watchStatusFeed(daemon: ReturnType<typeof startDaemon>): Promise<FeedWatch> {
-    const watch = await watchFeed(await daemon.networkPort());
-    watches.push(watch);
-    return watch;
+    return watchFeed(await daemon.networkPort());
 }
 
 const isStatusDelta = (name: string, status: string) => (delta: FeedDelta) => {
@@ -239,7 +209,7 @@ describe("an account checked against a slow server (S-009 AC-005.2)", () => {
         timeout: TEST_TIMEOUT_MS,
     }, async () => {
         const { server, daemon } = await startFixture({ trustAuthority: false });
-        server.setSlow(SLOW_ANSWER_MS);
+        server.pause();
         const feed = await watchStatusFeed(daemon);
         const connecting = feed.nextDelta(isStatusDelta("slow", "connecting"));
         const ready = feed.nextDelta(isStatusDelta("slow", "ready"));
@@ -248,6 +218,7 @@ describe("an account checked against a slow server (S-009 AC-005.2)", () => {
 
         assert.equal((await statusOf(daemon, "slow")).status, "connecting");
         const first = await connecting;
+        server.resume();
         const second = await ready;
         assert.ok(first.delta.seq < second.delta.seq, "connecting reached the feed before ready");
         assert.equal((await statusOf(daemon, "slow")).status, "ready");
@@ -261,7 +232,7 @@ describe("an account checked against a slow server (S-009 AC-005.2)", () => {
         await waitForStatus(daemon, "slow", "ready");
         daemon.signal("SIGTERM");
         await daemon.exited;
-        server.setSlow(SLOW_ANSWER_MS);
+        server.pause();
 
         const restarted = launch(env, false);
         await restarted.ready;
@@ -269,6 +240,7 @@ describe("an account checked against a slow server (S-009 AC-005.2)", () => {
         const ready = feed.nextDelta(isStatusDelta("slow", "ready"));
 
         assert.equal((await statusOf(restarted, "slow")).status, "connecting");
+        server.resume();
         await ready;
         assert.equal((await statusOf(restarted, "slow")).status, "ready");
     });
@@ -284,18 +256,22 @@ it("sends connecting and then ready to the feed after a restart", {
     await waitForStatus(daemon, "slow", "ready");
     daemon.signal("SIGTERM");
     await daemon.exited;
-    server.setSlow(SLOW_ANSWER_MS);
+    server.pause();
 
     const restarted = launch(env, false);
     await restarted.ready;
     const feed = await watchStatusFeed(restarted);
     const seen: string[] = [];
-    await feed.nextDelta((delta) => {
+    // The first waiter notes every status delta of the account and takes only `ready`, so the second sees `connecting`.
+    const ready = feed.nextDelta((delta) => {
         const change = delta as FeedDelta & { name?: string; status?: string };
         if (change.type !== "mail_account_status" || change.name !== "slow") return false;
         seen.push(change.status ?? "");
         return change.status === "ready";
     });
+    await feed.nextDelta(isStatusDelta("slow", "connecting"));
+    server.resume();
+    await ready;
 
     assert.deepEqual(seen, ["connecting", "ready"]);
 });

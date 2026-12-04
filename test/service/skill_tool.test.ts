@@ -6,25 +6,18 @@ import assert from "node:assert/strict";
 import { chmod, mkdir, readFile, rename, symlink, writeFile } from "node:fs/promises";
 import { constants } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { getSystemErrorMessage } from "node:util";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import {
-    type FauxProviderRegistration,
-    type FauxResponseFactory,
-    fauxAssistantMessage,
-    fauxToolCall,
-} from "@earendil-works/pi-ai";
+import { type FauxResponseFactory, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { getApiProvider, registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { createModels, createProvider } from "@earendil-works/pi-ai/models";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
-import { STOP_BOUND_MS } from "../../src/daemon/constants.ts";
-import { type RunningDaemon, runDaemon } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { createDeskComponent } from "../../src/desk/desk_component.ts";
 import { submitInput, waitForSubmission } from "../../src/host/conversation_control.ts";
 import { toConversationId } from "../../src/host/conversation_id.ts";
-import { type HarnessHost, internalHarness, openHarnessHost } from "../../src/host/harness_host.ts";
+import { internalHarness, openHarnessHost } from "../../src/host/harness_host.ts";
 import {
     conversationMetaDoc,
     createSeatedConversation,
@@ -39,9 +32,12 @@ import {
     SKILL_TOOL_EXTENSION_NAME,
     SKILL_TOOL_NAME,
 } from "../../src/skills/skill_tool_extension.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { deferCleanup } from "../support/cleanup.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
+import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { type SkillsRig, startSkillsRig } from "../support/skills_rig.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const EACCES = constants.errno.EACCES;
 const ELOOP = constants.errno.ELOOP;
@@ -53,20 +49,6 @@ const actor: SeatActor = { kind: "team_member", wayIn: "cli" };
 
 type ToolResultSeen = { text: string; isError: boolean };
 type ModelContext = Parameters<FauxResponseFactory>[0];
-
-const fakes: FauxProviderRegistration[] = [];
-const envs: HermeticEnv[] = [];
-const hosts: HarnessHost[] = [];
-const daemons: RunningDaemon[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) {
-        await Promise.race([daemon.stop(), new Promise((resolve) => setTimeout(resolve, STOP_BOUND_MS))]);
-    }
-    for (const host of hosts.splice(0)) await host.close();
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const env of envs.splice(0)) await env.dispose();
-});
 
 const lastResultOf = (context: ModelContext): ToolResultSeen | undefined =>
     context.messages
@@ -94,7 +76,6 @@ async function writeSkill(folder: string, name: string, body = `Body of ${name}.
 // The fake model makes the one call it is given and records the result the next request carries.
 async function createFixture() {
     const env = await createHermeticEnv();
-    envs.push(env);
     const skills = join(env.root, "skills");
     const workspace = join(env.root, "workspace");
     await mkdir(workspace);
@@ -114,7 +95,7 @@ async function createFixture() {
         return fauxAssistantMessage("noted");
     };
     fake.setResponses([respond]);
-    fakes.push(fake);
+    deferCleanup(() => fake.unregister());
     const implementation = getApiProvider(fake.api);
     assert.ok(implementation);
     const models = createModels();
@@ -145,7 +126,7 @@ async function createFixture() {
         defaultCwd: process.cwd(),
         logger: createLogger({ stream: { write: () => true } }),
     });
-    hosts.push(host);
+    deferCleanup(() => host.close());
     const model = `${fake.getModel().provider}/${fake.getModel().id}`;
     const seatWith = async (enabled: string[], role = "gp") =>
         (
@@ -385,14 +366,13 @@ describe("the skill tool extension", () => {
 describe("the skill tool in the front desk", () => {
     it("returns the SKILL.md of about-the-intern to the front desk's model", async () => {
         const env = await createHermeticEnv();
-        envs.push(env);
         const searchPath = join(env.root, "search-path");
         await mkdir(searchPath, { mode: 0o700 });
         await chmod(searchPath, 0o700);
         await writeSkill(searchPath, "about-the-intern", "What the intern is.\n");
         await writeFile(join(env.configDir, "config.toml"), `[skills]\npaths = ["${searchPath}"]\n`);
         const fake = registerFauxProvider();
-        fakes.push(fake);
+        deferCleanup(() => fake.unregister());
         let seen: ToolResultSeen | undefined;
         const afterCall: FauxResponseFactory = async (context) => {
             seen = lastResultOf(context);
@@ -411,7 +391,7 @@ describe("the skill tool in the front desk", () => {
         const agents = await createAgentsComponent({ logger: quiet });
         const jobs = await createJobsComponent({ agents, logger: quiet });
         const desk = await createDeskComponent({ agents, jobs, logger: quiet });
-        const daemon = runDaemon({
+        const daemon = runTestDaemon({
             flags: {
                 configDir: env.configDir,
                 stateDir: env.stateDir,
@@ -438,12 +418,7 @@ describe("the skill tool in the front desk", () => {
                 return runtime.models;
             },
         });
-        daemons.push(daemon);
-        const deadline = Date.now() + WAIT_MS;
-        while (daemon.phase() !== "ready") {
-            assert.ok(Date.now() < deadline, "the daemon became ready");
-            await new Promise((resolve) => setTimeout(resolve, 10));
-        }
+        await until("the daemon to become ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_MS });
         const caller = { actor: { kind: "team_member" as const, wayIn: "command line" as const } };
         const { conversationId } = (await daemon.catalogue.invoke("desk.get", {}, caller)) as {
             conversationId: string;
@@ -472,11 +447,6 @@ describe("the skill tool in the front desk", () => {
 
 describe("the files.read operation on an enabled skill's file", () => {
     let rig: SkillsRig | undefined;
-
-    afterEach(async () => {
-        await rig?.stop();
-        rig = undefined;
-    });
 
     it("returns the text and a version of a SKILL.md that is a symbolic link to a readable file outside the skill folder", async () => {
         rig = await startSkillsRig();

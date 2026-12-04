@@ -12,6 +12,7 @@ for scope.
 | [tech_stack.md](tech_stack.md) | The recorded answers to the "Decisions needed" of the development infrastructure components in S-000: language, tools, checks, tests, continuous integration, release, manual. | You need to know which tool or setting is in use, or whether a question is still open. |
 | [coding_guidelines.md](coding_guidelines.md) | The project-specific rules for writing code. | You write or review code. |
 | [writing_style.md](writing_style.md) | How to write documents, tasks, reviews and commit messages: words, sentences, layout and the manual's tone. | You write or review any text. |
+| [timed_requirements.md](timed_requirements.md) | The three forms a requirement that names a duration takes: a period or bound the product keeps, an order of events, or a speed budget, and how each is verified. | You write a requirement or a test that names a duration. |
 | [release_form.md](release_form.md) | The comparison of the ways to release The Intern and the reasons for the form the product owner chose. | You want to know why a release is a bundle per platform. |
 | [releasing.md](releasing.md) | How to cut a release, build a bundle locally and run the installation cycle against local bundles. | You cut a release, or you work on installation, upgrades or the installation cycle. |
 | [local_runs.md](local_runs.md) | How to run your own instance, apart from a team's, and how to inspect it. | You want to run the service by hand against a real model. |

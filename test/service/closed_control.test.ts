@@ -5,7 +5,7 @@
  */
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { type Models, Type } from "@earendil-works/pi-ai";
 import { getApiProvider } from "@earendil-works/pi-ai/compat";
 import { createModels, createProvider } from "@earendil-works/pi-ai/models";
@@ -18,36 +18,17 @@ import { createSeatedConversation, readConversationMeta, type SeatActor } from "
 import type { Seat } from "../../src/roles/role_model.ts";
 import { conversationControlOperations } from "../../src/service/conversation_control_operations.ts";
 import { type Caller, createCatalogue, ServiceError } from "../../src/service/operations.ts";
+import { deferCleanup } from "../support/cleanup.ts";
 import { createFakeModel, type FakeReply } from "../support/fake_model.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
 const BUSY_DELAY_MS = 400;
 const caller: Caller = { actor: { kind: "team_member" } };
 const actor: SeatActor = { kind: "agent", conversationId: "1", role: "lead" };
 const BUSY_MODES = ["followUp", "steer", "reject"];
-
-const envs: HermeticEnv[] = [];
-const hosts: HarnessHost[] = [];
-const fakes: { unregister(): void }[] = [];
-
-afterEach(async () => {
-    for (const host of hosts.splice(0)) await host.close();
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
-const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-async function waitFor(check: () => Promise<boolean>, what: string): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await check())) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-        await pause(POLL_MS);
-    }
-}
 
 function gate() {
     let open!: () => void;
@@ -73,12 +54,13 @@ function modelsFor(fake: ReturnType<typeof createFakeModel>): Models {
 }
 
 // A tool that ignores the abort and ends only when the test opens its gate, so an abort has a run to wait for.
-function stubbornExtension(release: Promise<void>, started: () => void) {
+function stubbornExtension(release: Promise<void>, started: () => void, signalled: () => void) {
     const tool = defineTool({
         name: "stubborn",
         description: "Ends only when released",
         parameters: Type.Object({}),
-        execute: async () => {
+        execute: async (_input, _api, toolContext) => {
+            toolContext.abortSignal?.addEventListener("abort", signalled);
             started();
             await release;
             return { output: [{ type: "text", text: "released" }] };
@@ -87,23 +69,33 @@ function stubbornExtension(release: Promise<void>, started: () => void) {
     return defineExtension({ name: "stubborn", tools: [tool] });
 }
 
-type FixtureOptions = { reply?: FakeReply; delayMs?: number; release?: Promise<void>; onToolStarted?: () => void };
+type FixtureOptions = {
+    reply?: FakeReply;
+    delayMs?: number;
+    release?: Promise<void>;
+    onToolStarted?: () => void;
+    onToolAbortSignalled?: () => void;
+};
 
 async function openFixture(options: FixtureOptions = {}) {
     const env = await createHermeticEnv();
-    envs.push(env);
     const fake = createFakeModel(() => options.reply ?? "ok", { delayMs: () => options.delayMs ?? 0 });
-    fakes.push(fake);
     const logger = createLogger({ stream: { write: () => true } });
     const host = await openHarnessHost({
         databaseFile: join(env.root, "state.sqlite"),
         models: modelsFor(fake),
         harnessSettings: {},
-        extensions: [stubbornExtension(options.release ?? Promise.resolve(), options.onToolStarted ?? (() => {}))],
+        extensions: [
+            stubbornExtension(
+                options.release ?? Promise.resolve(),
+                options.onToolStarted ?? (() => {}),
+                options.onToolAbortSignalled ?? (() => {}),
+            ),
+        ],
         defaultCwd: process.cwd(),
         logger,
     });
-    hosts.push(host);
+    deferCleanup(() => host.close());
     const seat: Seat = {
         role: "developer",
         model: `${fake.getModel().provider}/${fake.getModel().id}`,
@@ -212,10 +204,12 @@ describe("conversations.abort waiting for the aborted run", () => {
     it("lets a job abort of the same job commit its closed marks", async () => {
         const release = gate();
         const toolStarted = gate();
+        const abortSignalled = gate();
         const { host, lead, call } = await openFixture({
             reply: { toolCall: { name: "stubborn", arguments: {} } },
             release: release.opened,
             onToolStarted: toolStarted.open,
+            onToolAbortSignalled: abortSignalled.open,
         });
         const id = await lead("job-1");
         await submitInput(host, id, { content: "go", requestId: "r1", busyMode: "followUp" });
@@ -224,7 +218,8 @@ describe("conversations.abort waiting for the aborted run", () => {
         const aborting = (call("conversations.abort", { conversationId: id }) as Promise<unknown>).then(() => {
             isAborted = true;
         });
-        await pause(BUSY_DELAY_MS);
+        // The run is told to stop: the abort has reached its wait, which ends only when the test opens the gate.
+        await abortSignalled.opened;
         assert.equal(isAborted, false, "the abort still waits for the run");
         let isClosedWhileWaiting = false;
 
@@ -248,7 +243,9 @@ describe("control operations on an open conversation", () => {
         await call("submissions.withdraw", { submissionId: queued.submissionId });
         assert.equal((await submissionState(host, queued.submissionId)).state, "unanswered");
         await call("conversations.abort", { conversationId: id });
-        await waitFor(async () => (await host.conversationInfo(id))?.busy === false, "the aborted run");
+        await until("the aborted run", async () => (await host.conversationInfo(id))?.busy === false, {
+            timeoutMs: WAIT_MS,
+        });
         await call("conversations.reset", { conversationId: id });
         await call("conversations.compact", { conversationId: id });
 

@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { createServer, type Server } from "node:net";
+import { createServer } from "node:net";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { runBob, spawnBob } from "../support/bob_process.ts";
+import { deferCleanup } from "../support/cleanup.ts";
 import { exitWithin } from "../support/exit_deadline.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { hasScript, runInPty } from "../support/pty.ts";
@@ -35,17 +36,12 @@ describe("exitWithin", () => {
 });
 
 const SHORT_DEADLINE_MS = 300;
-const servers: Server[] = [];
-
-afterEach(() => {
-    for (const server of servers.splice(0)) server.close();
-});
 
 /** A runtime directory whose socket accepts connections and never answers, so any `bob` command that calls waits. */
 async function silentDaemon() {
     const env = await createHermeticEnv();
     const server = createServer((socket) => socket.on("error", () => {}));
-    servers.push(server);
+    deferCleanup(() => server.close());
     await new Promise<void>((resolve) => server.listen(join(env.runtimeDir, "bob.sock"), resolve));
     return env;
 }

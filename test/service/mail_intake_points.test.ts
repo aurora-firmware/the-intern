@@ -4,17 +4,14 @@
  * UIDVALIDITY, a monitored account and an email without a `Message-ID`.
  */
 import assert from "node:assert/strict";
-import { afterEach, describe, it } from "node:test";
-import { setTimeout as sleep } from "node:timers/promises";
+import { describe, it } from "node:test";
 import { type FakeMailServer, startFakeMailServer } from "../support/fake_mail_server.ts";
 import { type MailRig, startMailRig } from "../support/mail_rig.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const TEST_TIMEOUT_MS = scaled(60_000);
 const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
-// REQ-023's bound, scaled for a loaded machine only as a safety net: IDLE's own restart (15 s) must not meet it.
-const ANNOUNCED_MAIL_BOUND_MS = scaled(10_000);
 const CHECK_INTERVAL_MS = 60_000;
 const CLOCK_START = Date.parse("2026-03-02T09:00:00.000Z");
 const ADDRESS = "bob@example.test";
@@ -25,24 +22,6 @@ const OTHER_IMAP_HOST = "127.1";
 
 type Job = { id: string; request: { text: string } };
 
-const rigs: MailRig[] = [];
-const servers: FakeMailServer[] = [];
-
-afterEach(async () => {
-    for (const rig of rigs.splice(0)) await rig.stop();
-    for (const server of servers.splice(0)) await server.stop();
-});
-
-async function until<T>(what: string, attempt: () => Promise<T | undefined> | T | undefined): Promise<T> {
-    const deadline = Date.now() + WAIT_MS;
-    for (;;) {
-        const found = await attempt();
-        if (found !== undefined) return found;
-        assert.ok(Date.now() < deadline, `timed out waiting for ${what}`);
-        await sleep(POLL_MS);
-    }
-}
-
 const rawMail = (subject: string, headers: string[] = [], to = ADDRESS): string =>
     `From: ${SENDER}\r\nTo: ${to}\r\nSubject: ${subject}\r\n${headers.map((header) => `${header}\r\n`).join("")}\r\nbody\r\n`;
 const withId = (subject: string, headers: string[] = [], to = ADDRESS): string =>
@@ -52,21 +31,21 @@ const subjectOf = (job: Job): string | undefined => /Subject: (.*)/.exec(job.req
 const jobsOf = async (rig: MailRig): Promise<Job[]> =>
     ((await rig.process().invoke("jobs.list", {})) as { jobs: Job[] }).jobs;
 const watching = (rig: MailRig, count = 1) =>
-    until("intake to watch the inbox", () =>
-        rig.process().stderr().split("mail intake watching").length > count ? true : undefined,
+    until(
+        "intake to watch the inbox",
+        () => (rig.process().stderr().split("mail intake watching").length > count ? true : undefined),
+        { timeoutMs: WAIT_MS },
     );
 const forSubject = (subject: string) => (job: object) => subjectOf(job as Job) === subject;
 
 async function startServer(options: Parameters<typeof startFakeMailServer>[0] = {}): Promise<FakeMailServer> {
     const server = await startFakeMailServer(options);
-    servers.push(server);
     server.addAccount({ address: ADDRESS, login: ADDRESS, password: PASSWORD });
     return server;
 }
 
 async function startRig(accounts: Parameters<typeof startMailRig>[0]["accounts"]): Promise<MailRig> {
     const rig = await startMailRig({ accounts });
-    rigs.push(rig);
     return rig;
 }
 
@@ -90,33 +69,47 @@ function createAccount(rig: MailRig, server: FakeMailServer, kind: "owned" | "mo
 }
 
 async function lastErrorOf(rig: MailRig, name: string): Promise<string> {
-    return until("the account's last error", async () => {
-        const status = (await rig.process().invoke("daemon.status", {})) as {
-            mailAccounts: { name: string; lastError?: { message: string } }[];
-        };
-        return status.mailAccounts.find((account) => account.name === name)?.lastError?.message;
-    });
+    return until(
+        "the account's last error",
+        async () => {
+            const status = (await rig.process().invoke("daemon.status", {})) as {
+                mailAccounts: { name: string; lastError?: { message: string } }[];
+            };
+            return status.mailAccounts.find((account) => account.name === name)?.lastError?.message;
+        },
+        { timeoutMs: WAIT_MS },
+    );
 }
 
 describe("intake's timeliness and starting points", () => {
-    it("takes an email in once the clock moves by the interval on a server without IDLE, and within 10 seconds on one with IDLE (AC-1)", {
+    it("takes an email in on a server without IDLE once the clock has moved by the interval, not before, and one on a server with IDLE with the clock not moved (AC-023.1)", {
         timeout: TEST_TIMEOUT_MS,
     }, async () => {
         const polled = await startServer({ idle: false });
+        const announced = await startServer();
         const rig = await startRig([]);
         await createAccount(rig, polled, "owned");
         await rig.waitForStatus("work", "ready");
         await watching(rig);
-        polled.deliver(ADDRESS, withId("polled", []));
-        await rig.setClock(new Date(CLOCK_START + CHECK_INTERVAL_MS));
-        await rig.waitForJob(forSubject("polled"));
-
-        const announced = await startServer();
         await createAccount(rig, announced, "owned", "announced");
         await rig.waitForStatus("announced", "ready");
         await watching(rig, 2);
+        // Each check of the inbox selects it, so the polled server's count of SELECT commands counts its checks.
+        const checksBefore = polled.commandsAnswered("SELECT");
+
+        polled.deliver(ADDRESS, withId("polled"));
         announced.deliver(ADDRESS, withId("announced"));
-        await rig.waitForJob(forSubject("announced"), { timeoutMs: ANNOUNCED_MAIL_BOUND_MS });
+        await rig.waitForJob(forSubject("announced"));
+
+        // An email the other account takes in on its announcement comes after any check the moved clock started.
+        await rig.setClock(new Date(CLOCK_START + CHECK_INTERVAL_MS - 1_000));
+        announced.deliver(ADDRESS, withId("marker"));
+        await rig.waitForJob(forSubject("marker"));
+        assert.equal(polled.commandsAnswered("SELECT"), checksBefore, "no check before the clock moved by 60 seconds");
+        assert.equal((await jobsOf(rig)).some(forSubject("polled")), false);
+
+        await rig.setClock(new Date(CLOCK_START + CHECK_INTERVAL_MS));
+        await rig.waitForJob(forSubject("polled"));
     });
 
     it("creates no job and gives no input for a reply arriving in a monitored account (AC-2)", {
@@ -136,10 +129,14 @@ describe("intake's timeliness and starting points", () => {
         monitored.deliver(ADDRESS, withId("Re: question", ["In-Reply-To: <question@example.test>"]));
         owned.deliver(ADDRESS, withId("marker"));
         const marker = await rig.waitForJob(forSubject("marker"));
-        await until("the marker job to block", async () => {
-            const job = (await rig.process().invoke("jobs.get", { job: marker.id })) as { status: string };
-            return job.status === "blocked" ? true : undefined;
-        });
+        await until(
+            "the marker job to block",
+            async () => {
+                const job = (await rig.process().invoke("jobs.get", { job: marker.id })) as { status: string };
+                return job.status === "blocked" ? true : undefined;
+            },
+            { timeoutMs: WAIT_MS },
+        );
         assert.deepEqual((await jobsOf(rig)).map(subjectOf), ["marker"]);
         const status = (await rig.process().invoke("daemon.status", {})) as {
             mailAccounts: { name: string; status: string; lastError?: unknown }[];

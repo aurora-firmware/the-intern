@@ -4,18 +4,17 @@
  * same instance. `desk.get` names the front desk; steering it is a `conversations.submit` as a team member's.
  */
 import assert from "node:assert/strict";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { type DaemonProcess, type FakeScript, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { waitForJobStatus } from "../support/job_status.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
-const POLL_INTERVAL_MS = 10;
 const WAIT_BOUND_MS = scaled(30_000);
 const TEST_TIMEOUT_MS = scaled(90_000);
 const SETTLE_TIMEOUT_MS = scaled(30_000);
 const LIMIT = 200;
-const SLOW_DELAY_MS = 3_000;
 const LEAD_MESSAGE = "from-desk";
 const DESK_INPUT = "what is the status";
 
@@ -23,20 +22,8 @@ type Entry = { kind: string; data: unknown };
 type Listing = { id: string; isFrontDesk: boolean; status: string };
 type JobView = { id: string; status: string; leadConversation?: string };
 
-const envs: HermeticEnv[] = [];
-const daemons: DaemonProcess[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
 async function hermetic(): Promise<HermeticEnv> {
     const env = await createHermeticEnv();
-    envs.push(env);
     return env;
 }
 
@@ -49,18 +36,9 @@ function start(
         killOnSteer?: boolean;
     } = {},
 ): DaemonProcess {
-    const daemon = startDaemon({ hermetic: env, script, delayMs: SLOW_DELAY_MS, turnEndRule: false, ...options });
-    daemons.push(daemon);
+    // `desk-steer`'s answer after its tool result waits for `releaseRuns()`, so a run lasts until the test lets it end.
+    const daemon = startDaemon({ hermetic: env, script, holdSlowAnswers: true, turnEndRule: false, ...options });
     return daemon;
-}
-
-async function untilTrue(isWanted: () => Promise<boolean>, description: string): Promise<void> {
-    const deadline = Date.now() + WAIT_BOUND_MS;
-    while (Date.now() < deadline) {
-        if (await isWanted()) return;
-        await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
-    }
-    assert.fail(`Timed out waiting for ${description}`);
 }
 
 async function entriesOf(daemon: DaemonProcess, conversationId: string): Promise<Entry[]> {
@@ -101,9 +79,10 @@ async function submitToDesk(daemon: DaemonProcess, content: string): Promise<{ d
 
 /** Waits until the desk's run has taken the input and has not answered, which is the span of its model request. */
 async function untilDeskRunning(daemon: DaemonProcess, deskId: string): Promise<void> {
-    await untilTrue(
-        async () => (await countOf(daemon, deskId, ofKind("intern.steer", DESK_INPUT))) === 1,
+    await until(
         "the desk's input",
+        async () => (await countOf(daemon, deskId, ofKind("intern.steer", DESK_INPUT))) === 1,
+        { timeoutMs: WAIT_BOUND_MS },
     );
     assert.equal(
         await countOf(daemon, deskId, (entry) => entry.kind === "pi.assistant"),
@@ -184,6 +163,13 @@ describe("kill -9 during the front desk's send_to_conversation call", () => {
 
         const second = start(env, "desk-steer");
         await second.ready;
+        // The desk's answer after its tool result waits until the lead has answered the steer it placed.
+        await until(
+            "the lead to answer the desk's message",
+            async () => (await countOf(second, leadId, ofKind("pi.assistant", `echo: ${LEAD_MESSAGE}`))) > 0,
+            { timeoutMs: WAIT_BOUND_MS },
+        );
+        second.releaseRuns();
 
         assert.deepEqual(await second.invoke("submissions.wait", { submissionId, timeoutMs: SETTLE_TIMEOUT_MS }), {
             state: "done",
@@ -217,10 +203,11 @@ describe("kill -9 while the front desk runs and a Done job has a running convers
         const leadId = await createJob(first);
         const { deskId, submissionId } = await submitToDesk(first, DESK_INPUT);
         await untilDeskRunning(first, deskId);
-        await untilTrue(
+        await until(
+            "the lead to run",
             async () =>
                 ((await first.invoke("conversations.get", { conversationId: leadId })) as Listing).status === "running",
-            "the lead to run",
+            { timeoutMs: WAIT_BOUND_MS },
         );
         const [jobId] = ((await first.invoke("jobs.list", {})) as { jobs: JobView[] }).jobs.map((job) => job.id);
         await first.invoke("jobs.update", { job: jobId, definitionOfDone: "the work is stopped" });

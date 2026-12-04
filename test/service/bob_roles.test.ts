@@ -1,11 +1,20 @@
+/**
+ * `bob roles`, `bob workspaces` and `bob models` as a child process against a test daemon (S-005 REQ-012): the tests
+ * that need the daemon's own behaviour, shaping a role and a workspace with the real `--json` round trip of roles show
+ * (AC-012.1), the service refusing to remove bob (AC-012.1), the models of models.list (AC-012.2), a reader that closes
+ * standard output early, and the conflict forced between reading and changing a role's instructions. The option
+ * mapping and the refusals `bob` makes itself are unit tests over a fake daemon socket in
+ * `test/unit/roles_commands.test.ts`.
+ */
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createServer, type RequestListener, request } from "node:http";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { localSocketPath } from "../../src/daemon/state_layout.ts";
 import { runBob } from "../support/bob_process.ts";
+import { deferCleanup } from "../support/cleanup.ts";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 
@@ -15,24 +24,9 @@ const BOB_ENTRY = join(import.meta.dirname, "..", "..", "src", "cli", "bob.ts");
 type Fixture = { env: HermeticEnv; daemon: DaemonProcess };
 type RoleView = { name: string; instructions: string; tools: string[]; workspace?: string; model?: string };
 
-const envs: HermeticEnv[] = [];
-const daemons: DaemonProcess[] = [];
-const closers: (() => Promise<void>)[] = [];
-
-afterEach(async () => {
-    for (const close of closers.splice(0)) await close();
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
 async function readyDaemon(): Promise<Fixture> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const daemon = startDaemon({ hermetic: env, script: "echo", turnEndRule: false });
-    daemons.push(daemon);
     await daemon.ready;
     return { env, daemon };
 }
@@ -42,7 +36,7 @@ const roleFile = (fixture: Fixture, name: string) => join(fixture.env.dataDir, "
 // Answers `bob` from a socket of its own and forwards each call to the daemon; once the daemon has answered the
 // call of `operation`, `afterAnswer` runs before the answer is passed on, so a test can act between two calls of `bob`.
 async function proxyFor(
-    fixture: Fixture,
+    fixture: Pick<Fixture, "env">,
     operation: string,
     afterAnswer: () => Promise<void>,
     upstream = localSocketPath(fixture.env.runtimeDir),
@@ -67,16 +61,16 @@ async function proxyFor(
         req.on("end", () => forwarded.end(Buffer.concat(body)));
     });
     await new Promise<void>((resolve) => server.listen(localSocketPath(runtimeDir), resolve));
-    closers.push(() => new Promise((resolve) => server.close(() => resolve())));
+    deferCleanup(() => new Promise<void>((resolve) => server.close(() => resolve())));
     return runtimeDir;
 }
 
 // A stand-in for the daemon on a socket of its own; `onRequest` answers each call.
-async function stubDaemon(fixture: Fixture, onRequest: RequestListener): Promise<string> {
+async function stubDaemon(fixture: Pick<Fixture, "env">, onRequest: RequestListener): Promise<string> {
     const runtimeDir = await ownerOnlyFolder(fixture, "stub-runtime");
     const server = createServer(onRequest);
     await new Promise<void>((resolve) => server.listen(localSocketPath(runtimeDir), resolve));
-    closers.push(() => new Promise((resolve) => server.close(() => resolve())));
+    deferCleanup(() => new Promise<void>((resolve) => server.close(() => resolve())));
     return localSocketPath(runtimeDir);
 }
 
@@ -94,7 +88,7 @@ function statusThrough(runtimeDir: string, path: string): Promise<number | undef
 const bob = (fixture: Fixture, args: string[]) =>
     runBob(args, { runtimeDir: fixture.env.runtimeDir, env: fixture.env.env });
 
-async function ownerOnlyFolder(fixture: Fixture, name: string): Promise<string> {
+async function ownerOnlyFolder(fixture: Pick<Fixture, "env">, name: string): Promise<string> {
     const path = join(fixture.env.root, name);
     await mkdir(path, { mode: OWNER_ONLY_MODE });
     return path;
@@ -145,25 +139,6 @@ describe("bob roles, workspaces and models", () => {
         assert.doesNotMatch(workspacesAfterUnregister.stdout, new RegExp(folder));
     });
 
-    it("passes the repeatable tool option to roles.create", async () => {
-        const fixture = await readyDaemon();
-
-        const created = await bob(fixture, [
-            "roles",
-            "create",
-            "tooled",
-            "--instructions",
-            "Work.",
-            "--tool",
-            "read",
-            "--tool",
-            "bash",
-        ]);
-
-        assert.equal(created.status, 0, created.stderr);
-        assert.deepEqual((await roleNamed(fixture, "tooled"))?.tools, ["read", "bash"]);
-    });
-
     it("exits 1 with the service's refusal when removing the bob role", async () => {
         const fixture = await readyDaemon();
 
@@ -173,16 +148,6 @@ describe("bob roles, workspaces and models", () => {
         assert.match(removed.stderr, /bob/);
         assert.equal(removed.stdout, "");
         assert.ok(await roleNamed(fixture, "bob"));
-    });
-
-    it("exits 1 naming the role when roles show names a role the list does not hold", async () => {
-        const fixture = await readyDaemon();
-
-        const shown = await bob(fixture, ["roles", "show", "nobody"]);
-
-        assert.equal(shown.status, 1);
-        assert.equal(shown.stdout, "");
-        assert.match(shown.stderr, /no role named "nobody"/);
     });
 
     it("prints the models and thinking levels models.list returns, and exactly its answer with --json", async () => {
@@ -221,16 +186,6 @@ describe("bob roles, workspaces and models", () => {
         assert.equal(stderr, "");
     });
 
-    it("changes the instructions file and exits 0 when roles change gives instructions", async () => {
-        const fixture = await readyDaemon();
-        await bob(fixture, ["roles", "create", "scout", "--instructions", "Look things up."]);
-
-        const changed = await bob(fixture, ["roles", "change", "scout", "--instructions", "Look harder."]);
-
-        assert.equal(changed.status, 0, changed.stderr);
-        assert.equal(await readFile(roleFile(fixture, "scout"), "utf8"), "Look harder.");
-    });
-
     it("exits 1 with the conflict refusal and keeps the hand edit when the file changes after the token is read", async () => {
         const fixture = await readyDaemon();
         await bob(fixture, ["roles", "create", "scout", "--instructions", "Look things up."]);
@@ -248,32 +203,12 @@ describe("bob roles, workspaces and models", () => {
         assert.match(changed.stderr, /scout\.md/);
         assert.equal(await readFile(roleFile(fixture, "scout"), "utf8"), "Edited by hand.");
     });
-
-    it("exits 1 naming the role when roles change with instructions names an unknown role", async () => {
-        const fixture = await readyDaemon();
-
-        const changed = await bob(fixture, ["roles", "change", "nobody", "--instructions", "Work."]);
-
-        assert.equal(changed.status, 1);
-        assert.equal(changed.stdout, "");
-        assert.match(changed.stderr, /nobody/);
-    });
-
-    it("prints that the instructions are missing when roles show names a role whose file is gone", async () => {
-        const fixture = await readyDaemon();
-        await bob(fixture, ["roles", "create", "scout", "--instructions", "Look things up."]);
-        await rm(roleFile(fixture, "scout"));
-
-        const shown = await bob(fixture, ["roles", "show", "scout"]);
-
-        assert.equal(shown.status, 0, shown.stderr);
-        assert.match(shown.stdout, /Instructions: missing/);
-    });
 });
 
 describe("the proxy of the bob roles tests", () => {
     it("answers 502 when the daemon drops the connection instead of leaving the call waiting", async () => {
-        const fixture = await readyDaemon();
+        // The proxy forwards to the stub alone, so no daemon starts.
+        const fixture = { env: await createHermeticEnv() };
         const stub = await stubDaemon(fixture, (req) => req.socket.destroy());
         const runtimeDir = await proxyFor(fixture, "roles.list", async () => {}, stub);
 

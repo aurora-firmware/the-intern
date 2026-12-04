@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { chmod, cp, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { afterEach, describe, it } from "node:test";
-import { acquireOwnership, type OwnershipHandle, readOwnerLock } from "../../src/daemon/ownership.ts";
+import { describe, it } from "node:test";
+import { acquireOwnership, readOwnerLock } from "../../src/daemon/ownership.ts";
 import { type InstanceDirs, resolveInstanceDirs } from "../../src/daemon/state_layout.ts";
 import { openHostDatabase } from "../../src/host/harness_host.ts";
 import { programLayout } from "../../src/install/program_layout.ts";
@@ -15,25 +15,17 @@ import {
     upgradesDir,
 } from "../../src/install/state_copy.ts";
 import { createJobStore, migrateJobStore } from "../../src/jobs/job_store.ts";
+import { deferCleanup } from "../support/cleanup.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 
 const SECRET_TEXT = "sk-never-copied-secret";
 const COPIED_AT = new Date("2026-11-22T10:30:00.000Z");
 const CHECKOUT_BOB = resolve(import.meta.dirname, "..", "..", "src", "cli", "bob.ts");
 
-const envs: HermeticEnv[] = [];
-const handles: OwnershipHandle[] = [];
-
-afterEach(async () => {
-    for (const handle of handles.splice(0)) await handle.release();
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
 type Instance = { env: HermeticEnv; dirs: InstanceDirs };
 
 async function newInstance(options: { config?: boolean; database?: boolean } = {}): Promise<Instance> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const dirs = resolveInstanceDirs({
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: {},
@@ -262,7 +254,7 @@ describe("importCopy", () => {
     async function heldTarget(): Promise<{ target: Instance; token: string }> {
         const target = await newInstance({ database: false, config: false });
         const handle = await acquireOwnership(target.dirs.stateDir);
-        handles.push(handle);
+        deferCleanup(() => handle.release());
         const lock = await readOwnerLock(target.dirs.stateDir);
         assert.ok(lock, "the test process holds the owner lock");
         return { target, token: lock.token };

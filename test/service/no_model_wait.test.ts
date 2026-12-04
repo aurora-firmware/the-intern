@@ -25,33 +25,23 @@ import { REPORT_KIND, startReportDelivery } from "../../src/host/reports.ts";
 import { changeSeat, createSeatedConversation, readConversationMeta, type SeatActor } from "../../src/host/seating.ts";
 import { localSocketPath } from "../../src/listeners/socket_path.ts";
 import type { Seat } from "../../src/roles/role_model.ts";
-import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
+import { deferCleanup } from "../support/cleanup.ts";
+import { startDaemon } from "../support/daemon_process.ts";
 import { createFakeModel } from "../support/fake_model.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 type FakeModel = ReturnType<typeof createFakeModel>;
 
 const WAIT_MS = scaled(30_000);
-const POLL_MS = 20;
 const ANSWER = "answered";
 const context = BACKGROUND_CONTEXT;
 const actor: SeatActor = { kind: "daemon" };
-const envs: HermeticEnv[] = [];
-const hosts: HarnessHost[] = [];
-const fakes: FakeModel[] = [];
 const deliveries: { stop(): void }[] = [];
-const childDaemons: DaemonProcess[] = [];
 
 afterEach(async () => {
-    for (const child of childDaemons.splice(0)) {
-        child.signal("SIGTERM");
-        await child.exited;
-    }
     for (const delivery of deliveries.splice(0)) delivery.stop();
-    for (const host of hosts.splice(0)) await host.close();
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const env of envs.splice(0)) await env.dispose();
 });
 
 function modelsFor(fake: FakeModel): Models {
@@ -69,23 +59,13 @@ function modelsFor(fake: FakeModel): Models {
     return models;
 }
 
-async function until(condition: () => boolean | Promise<boolean>, what: string): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await condition())) {
-        if (Date.now() > deadline) assert.fail(`timed out waiting for ${what}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
-}
-
 async function fixture(options: { isDelivering?: boolean } = {}) {
     const { isDelivering = true } = options;
     const env = await createHermeticEnv();
-    envs.push(env);
     const requests: string[] = [];
     const fake = createFakeModel(() => ANSWER, {
         onRequest: (transcript) => requests.push(transcript.at(-1)?.text ?? ""),
     });
-    fakes.push(fake);
     const host = await openHarnessHost({
         databaseFile: join(env.root, "state.sqlite"),
         models: modelsFor(fake),
@@ -94,7 +74,7 @@ async function fixture(options: { isDelivering?: boolean } = {}) {
         defaultCwd: process.cwd(),
         logger: createLogger({ stream: { write: () => true } }),
     });
-    hosts.push(host);
+    deferCleanup(() => host.close());
     host.resume();
     if (isDelivering) {
         deliveries.push(await startReportDelivery(host, { logger: createLogger({ stream: { write: () => true } }) }));
@@ -139,8 +119,9 @@ async function fixture(options: { isDelivering?: boolean } = {}) {
             actor,
         });
         await until(
-            async () => (await readConversationMeta(host, invokerId))?.awaiting.length === 0,
             "the drain report",
+            async () => (await readConversationMeta(host, invokerId))?.awaiting.length === 0,
+            { timeoutMs: WAIT_MS },
         );
     };
     return { host, requests, modelName, seat, send, seatWith, drainRunEnds, fake, actor };
@@ -163,7 +144,7 @@ describe("a run that ends with no_model", () => {
         const id = await seat(null);
 
         await waitNoModel(host, await send(id, "first"));
-        await until(async () => (await noticesOf(host, id)).length === 1, "the notice");
+        await until("the notice", async () => (await noticesOf(host, id)).length === 1, { timeoutMs: WAIT_MS });
         await drainRunEnds();
 
         const meta = await readConversationMeta(host, id);
@@ -186,7 +167,7 @@ describe("a run that ends with no_model", () => {
         const id = await seat(null);
         const first = await send(id, "first");
         await waitNoModel(host, first);
-        await until(async () => (await noticesOf(host, id)).length === 1, "the notice");
+        await until("the notice", async () => (await noticesOf(host, id)).length === 1, { timeoutMs: WAIT_MS });
 
         const second = await send(id, "second");
         await waitNoModel(host, second);
@@ -207,7 +188,9 @@ describe("a run that ends with no_model", () => {
         const { host, seat, send, seatWith, modelName, drainRunEnds } = await fixture();
         const id = await seat(modelName);
         await send(id, "early");
-        await until(async () => (await kindsOf(host, id)).includes("pi.assistant"), "the answer");
+        await until("the answer", async () => (await kindsOf(host, id)).includes("pi.assistant"), {
+            timeoutMs: WAIT_MS,
+        });
         await (await requireConversation(host, id)).waitForIdle(context);
         await changeSeat(host, id, { seat: seatWith(null), actor });
 
@@ -223,7 +206,9 @@ describe("a run that ends with no_model", () => {
         const { host, seat, send, seatWith, modelName } = await fixture({ isDelivering: false });
         const id = await seat(modelName);
         await send(id, "early");
-        await until(async () => (await kindsOf(host, id)).includes("pi.assistant"), "the answer");
+        await until("the answer", async () => (await kindsOf(host, id)).includes("pi.assistant"), {
+            timeoutMs: WAIT_MS,
+        });
         await (await requireConversation(host, id)).waitForIdle(context);
         await changeSeat(host, id, { seat: seatWith(null), actor });
         await waitNoModel(host, await send(id, "late"));
@@ -269,7 +254,9 @@ describe("a run that ends with no_model", () => {
         const isHandled = await handleNoModelEnd(host, id);
 
         assert.equal(isHandled, true);
-        await until(async () => (await kindsOf(host, id)).includes("pi.assistant"), "the answer");
+        await until("the answer", async () => (await kindsOf(host, id)).includes("pi.assistant"), {
+            timeoutMs: WAIT_MS,
+        });
         assert.deepEqual(requests, ["first"]);
         assert.equal((await noticesOf(host, id)).length, 0);
         assert.equal((await readConversationMeta(host, id))?.waitingForModel, undefined);
@@ -282,7 +269,9 @@ describe("a run that ends with no_model", () => {
 
         await waitNoModel(host, await send(waiting, "first"));
         await send(running, "work");
-        await until(async () => (await kindsOf(host, running)).includes("pi.assistant"), "the answer");
+        await until("the answer", async () => (await kindsOf(host, running)).includes("pi.assistant"), {
+            timeoutMs: WAIT_MS,
+        });
         await drainRunEnds();
 
         assert.equal((await noticesOf(host, running)).length, 0);
@@ -299,7 +288,7 @@ describe("a run that ends with no_model", () => {
             agents: [{ seat: seatWith(null), contextMode: "clean", jobPrompt: "invoked work" }],
             actor: someActor,
         })) as [string];
-        await until(async () => (await noticesOf(host, invokedId)).length === 1, "the notice");
+        await until("the notice", async () => (await noticesOf(host, invokedId)).length === 1, { timeoutMs: WAIT_MS });
         // An earlier answer gives a report something to deliver, so a missing guard shows.
         await internalHarness(host).commit(
             (tx) =>
@@ -323,10 +312,8 @@ type WireEntry = { kind: string };
 // A daemon whose pi agent folder is missing, so no default model exists and the front desk and every lead have none.
 async function startDaemonWithNoModel() {
     const env = await createHermeticEnv();
-    envs.push(env);
     await rm(env.piAgentDir, { recursive: true });
     const child = startDaemon({ hermetic: env, realModels: true, networkListener: true });
-    childDaemons.push(child);
     await child.ready;
     return {
         commandLine: createClient(nodeTransport({ socketPath: localSocketPath(env.runtimeDir) })),
@@ -360,13 +347,16 @@ describe("a daemon with no default model", () => {
 
         await submitAt(commandLine, conversationId, "from the command line");
         await until(
-            async () => (await kindsAt(commandLine, conversationId)).includes(NOTICE_KIND),
             "the desk's notice",
+            async () => (await kindsAt(commandLine, conversationId)).includes(NOTICE_KIND),
+            { timeoutMs: WAIT_MS },
         );
         await submitAt(webInterface, conversationId, "from the web interface");
         // The run ends are handled in order, so the lead's notice comes after any second notice of the desk.
         const job = (await commandLine.invoke("jobs.create", { text: "drain" })) as { leadConversation: string };
-        await until(async () => (await kindsAt(commandLine, job.leadConversation)).includes(NOTICE_KIND), "the drain");
+        await until("the drain", async () => (await kindsAt(commandLine, job.leadConversation)).includes(NOTICE_KIND), {
+            timeoutMs: WAIT_MS,
+        });
 
         assert.deepEqual(await kindsAt(commandLine, conversationId), ["intern.steer", NOTICE_KIND, "intern.steer"]);
     });
@@ -375,7 +365,11 @@ describe("a daemon with no default model", () => {
         const { commandLine } = await startDaemonWithNoModel();
 
         const job = (await commandLine.invoke("jobs.create", { text: "do it" })) as { leadConversation: string };
-        await until(async () => (await kindsAt(commandLine, job.leadConversation)).includes(NOTICE_KIND), "the notice");
+        await until(
+            "the notice",
+            async () => (await kindsAt(commandLine, job.leadConversation)).includes(NOTICE_KIND),
+            { timeoutMs: WAIT_MS },
+        );
 
         assert.deepEqual(await kindsAt(commandLine, job.leadConversation), ["pi.user", NOTICE_KIND]);
         const lead = (await commandLine.invoke("conversations.get", { conversationId: job.leadConversation })) as {

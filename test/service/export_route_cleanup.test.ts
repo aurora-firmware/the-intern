@@ -1,35 +1,26 @@
 import assert from "node:assert/strict";
 import { readdir, stat, writeFile } from "node:fs/promises";
-import { createServer, type IncomingMessage, request, type Server } from "node:http";
+import { createServer, type IncomingMessage, request } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { createExportRoute } from "../../src/listeners/export_route.ts";
 import { type Caller, ServiceError } from "../../src/service/operations.ts";
-import { type ExportDaemon, startExportDaemon, waitFor, webCaller } from "../support/export_daemon.ts";
+import { deferCleanup } from "../support/cleanup.ts";
+import { type ExportDaemon, startExportDaemon, webCaller } from "../support/export_daemon.ts";
+import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const NOTE_BYTES = 1_000_000;
 const NOTE_COUNT = 24;
 const GROUP_AND_OTHER_BITS = 0o077;
-
-const daemons: ExportDaemon[] = [];
-const servers: Server[] = [];
-
-afterEach(async () => {
-    for (const server of servers.splice(0)) {
-        server.closeAllConnections();
-        await new Promise((resolve) => server.close(resolve));
-    }
-    for (const daemon of daemons.splice(0)) await daemon.stop();
-});
 
 async function daemonWithLargeDatabase(): Promise<{
     daemon: ExportDaemon;
     job: { id: string; leadConversation: string };
 }> {
     const daemon = await startExportDaemon();
-    daemons.push(daemon);
     const job = (await daemon.daemon.catalogue.invoke("jobs.create", { text: "do it" }, webCaller)) as {
         id: string;
         leadConversation: string;
@@ -89,7 +80,9 @@ describe("the export route's temporary copy", () => {
 
         response.destroy();
 
-        await waitFor(async () => (await downloads(daemon.env.stateDir)).length === 0, "the copy to be removed");
+        await until("the copy to be removed", async () => (await downloads(daemon.env.stateDir)).length === 0, {
+            timeoutMs: scaled(20_000),
+        });
         const info = await daemon.ctx().host.conversationInfo(job.leadConversation);
         assert.equal(info?.busy, true, "the run goes on");
     });
@@ -100,7 +93,9 @@ describe("the export route's temporary copy", () => {
 
         await drain(response);
 
-        await waitFor(async () => (await downloads(daemon.env.stateDir)).length === 0, "the copy to be removed");
+        await until("the copy to be removed", async () => (await downloads(daemon.env.stateDir)).length === 0, {
+            timeoutMs: scaled(20_000),
+        });
     });
 });
 
@@ -121,7 +116,10 @@ async function serveRoute(
         res.once("close", () => closed.resolve());
         void route(req, res);
     });
-    servers.push(server);
+    deferCleanup(async () => {
+        server.closeAllConnections();
+        await new Promise((resolve) => server.close(resolve));
+    });
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     return { target: { host: "127.0.0.1", port: (server.address() as AddressInfo).port }, closed: closed.promise };
 }
@@ -129,7 +127,6 @@ async function serveRoute(
 describe("the export route when the copy cannot be made", () => {
     it("answers with the error body, sends no file and leaves no copy", async () => {
         const daemon = await startExportDaemon();
-        daemons.push(daemon);
         const stateDir = daemon.env.stateDir;
         const { target } = await serveRoute(async (name, input) => {
             if (name === "daemon.status") return { phase: "ready", instance: { stateDir } };
@@ -146,14 +143,15 @@ describe("the export route when the copy cannot be made", () => {
         assert.equal(response.statusCode, 500);
         assert.equal(response.headers["content-type"], "application/json; charset=utf-8");
         assert.equal(JSON.parse(Buffer.concat(chunks).toString()).error.code, "internal");
-        await waitFor(async () => (await downloads(stateDir)).length === 0, "the copy to be removed");
+        await until("the copy to be removed", async () => (await downloads(stateDir)).length === 0, {
+            timeoutMs: scaled(20_000),
+        });
     });
 });
 
 describe("the export route when the client leaves before the copy exists", () => {
     it("leaves no copy although the response closed before the folder was made", async () => {
         const daemon = await startExportDaemon();
-        daemons.push(daemon);
         const stateDir = daemon.env.stateDir;
         const statusGate = Promise.withResolvers<void>();
         const { target, closed } = await serveRoute(async (name, input) => {
@@ -167,15 +165,18 @@ describe("the export route when the client leaves before the copy exists", () =>
         const call = request({ ...target, method: "GET", path: "/export" });
         call.once("error", () => {});
         call.end();
-        await waitFor(() => call.socket !== undefined && call.socket !== null, "the request to be sent");
+        await until("the request to be sent", () => call.socket !== undefined && call.socket !== null, {
+            timeoutMs: scaled(20_000),
+        });
 
         call.destroy();
         await closed;
         statusGate.resolve();
 
-        await waitFor(
-            async () => (await readdir(join(stateDir, "exports")).catch(() => ["none"])).length === 0,
+        await until(
             "the folder to be made and removed",
+            async () => (await readdir(join(stateDir, "exports")).catch(() => ["none"])).length === 0,
+            { timeoutMs: scaled(20_000) },
         );
     });
 });

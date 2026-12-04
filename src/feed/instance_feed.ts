@@ -13,7 +13,7 @@ import { type InstanceEvent, watchConversationMeta, watchInstance } from "../hos
 import type { ConversationMeta, SeatSummary } from "../host/seating.ts";
 import { readConversationMeta } from "../host/seating.ts";
 import type { JobStatus } from "../jobs/job_model.ts";
-import type { Job, JobChange, JobStore } from "../jobs/job_store.ts";
+import type { Job, JobAnswer, JobChange, JobStore } from "../jobs/job_store.ts";
 import { type ConversationListing, conversationStatus } from "../service/conversation_read_operations.ts";
 import type { FileChange, FileChangeHub } from "../skills/file_store.ts";
 import { createSubscription, FEED_MAX_PENDING, type Subscription } from "./observation_feed.ts";
@@ -46,7 +46,12 @@ export type InstanceDelta = { seq: number } & (
     | { type: "job_changed"; number: string; fields: Extract<JobChange, { type: "job_changed" }>["fields"] }
     | { type: "job_worklog_added"; number: string; entry: Extract<JobChange, { type: "worklog_added" }>["entry"] }
     | { type: "job_status_changed"; number: string; old: JobStatus; new: JobStatus; blockedReason?: string }
-    | { type: "job_done"; number: string; resolution: Extract<JobChange, { type: "job_done" }>["resolution"] }
+    | {
+          type: "job_done";
+          number: string;
+          resolution: Extract<JobChange, { type: "job_done" }>["resolution"];
+          answer?: JobAnswer;
+      }
     | { type: "job_related_changed"; numbers: [string, string] }
     | { type: "schedule_fire_skipped"; entry: string; dueTime: string; reason: string; openRun?: string }
 );
@@ -184,7 +189,12 @@ export async function createInstanceFeed(options: {
             }
             case "job_done":
                 jobsByNumber.delete(change.number);
-                publish({ type: "job_done", number: change.number, resolution: change.resolution });
+                publish({
+                    type: "job_done",
+                    number: change.number,
+                    resolution: change.resolution,
+                    ...(change.answer !== undefined && { answer: change.answer }),
+                });
                 return;
             case "related_changed":
                 publish({ type: "job_related_changed", numbers: change.numbers });

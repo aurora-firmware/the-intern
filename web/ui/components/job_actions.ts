@@ -81,13 +81,13 @@ const FINISH_WORDS: Record<FinishOperation, { question: string; confirm: string 
 /**
  * Complete or cancel with a justification, after one confirmation in a native dialog. Nothing is checked before
  * sending: an empty justification is sent as it is and the service refuses it (S-006 REQ-013, REQ-004).
- * Complete alone sends the mail text, and only when it is filled.
+ * Complete alone sends the answer, and only when it is filled.
  */
 const FinishForm = ({ number }: { number: string }) => {
     const connected = useContext(isConnected);
     const dialog = useRef<HTMLDialogElement>(null);
     const [justification, setJustification] = useState("");
-    const [mailText, setMailText] = useState("");
+    const [answer, setAnswer] = useState("");
     const [asked, setAsked] = useState<FinishOperation>("jobs.complete");
     const { sending, failure, run } = useCall();
     const ask = (operation: FinishOperation) => () => {
@@ -96,11 +96,11 @@ const FinishForm = ({ number }: { number: string }) => {
     };
     const confirm = async () => {
         dialog.current?.close();
-        const sendsMailText = asked === "jobs.complete" && mailText !== "";
-        const input = { job: number, justification, ...(sendsMailText ? { mailText } : {}) };
+        const sendsAnswer = asked === "jobs.complete" && answer !== "";
+        const input = { job: number, justification, ...(sendsAnswer ? { answer } : {}) };
         if (await run(() => pageClient().invoke(asked, input))) {
             setJustification("");
-            setMailText("");
+            setAnswer("");
         }
     };
     const button = (cls: string, label: string, operation: FinishOperation) =>
@@ -122,8 +122,8 @@ const FinishForm = ({ number }: { number: string }) => {
         h(
             "label",
             null,
-            "Mail text (Complete only)",
-            h("textarea", { name: "mailText", value: mailText, onInput: (event: Event) => setMailText(textOf(event)) }),
+            "Answer for the person who asked (Complete only)",
+            h("textarea", { name: "answer", value: answer, onInput: (event: Event) => setAnswer(textOf(event)) }),
         ),
         failure !== undefined ? h(RefusalMessage, { error: failure.error }) : null,
         button("job-complete", "Complete", "jobs.complete"),

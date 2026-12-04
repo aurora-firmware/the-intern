@@ -1,14 +1,16 @@
 import { existsSync } from "node:fs";
 import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import type { Page } from "playwright-core";
 import { launchBrowser, pageUrl } from "../support/browser.ts";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { holdNextRead } from "../support/hold_read.ts";
+import { pageUntil } from "../support/page_wait.ts";
 import { scaled } from "../support/time_scale.ts";
-import { startWebProxy, type WebProxy } from "../support/web_proxy.ts";
+import { until } from "../support/wait.ts";
+import { startWebProxy } from "../support/web_proxy.ts";
 
 const WAIT_MS = scaled(30_000);
 const POLL_MS = 100;
@@ -30,24 +32,9 @@ type Role = {
 
 const roleCard = (name: string) => `main .role[data-role="${name}"]`;
 
-const envs: HermeticEnv[] = [];
-const daemons: DaemonProcess[] = [];
-const proxies: WebProxy[] = [];
-
-afterEach(async () => {
-    for (const proxy of proxies.splice(0)) await proxy.stop();
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
 async function startServer(): Promise<{ daemon: DaemonProcess; port: number; env: HermeticEnv }> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const daemon = startDaemon({ hermetic: env, script: "echo", turnEndRule: false, networkListener: true });
-    daemons.push(daemon);
     await daemon.ready;
     return { daemon, port: await daemon.networkPort(), env };
 }
@@ -63,24 +50,23 @@ type Entry = { kind: string };
 /** The text of the system entry a new job's lead stores when it is seated, which holds the role's instructions. */
 async function seatedInstructions(daemon: DaemonProcess, text: string): Promise<string> {
     const job = (await daemon.invoke("jobs.create", { text })) as { id: string };
-    const deadline = Date.now() + WAIT_MS;
-    for (;;) {
-        const detail = (await daemon.invoke("jobs.get", { job: job.id })) as { leadConversation?: string };
-        if (detail.leadConversation !== undefined) {
-            const { entries } = (await daemon.invoke("conversations.entries", {
-                conversationId: detail.leadConversation,
-                limit: 50,
-            })) as { entries: Entry[] };
-            const system = entries.find((entry) => entry.kind === "pi.system");
-            if (system !== undefined) return JSON.stringify(system);
-        }
-        if (Date.now() > deadline) throw new Error("the new lead stored no system entry");
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
+    return until(
+        "the new lead to store a system entry",
+        async () => {
+            const detail = (await daemon.invoke("jobs.get", { job: job.id })) as { leadConversation?: string };
+            if (detail.leadConversation !== undefined) {
+                const { entries } = (await daemon.invoke("conversations.entries", {
+                    conversationId: detail.leadConversation,
+                    limit: 50,
+                })) as { entries: Entry[] };
+                const system = entries.find((entry) => entry.kind === "pi.system");
+                if (system !== undefined) return JSON.stringify(system);
+            }
+            return undefined;
+        },
+        { timeoutMs: WAIT_MS, pollMs: POLL_MS },
+    );
 }
-
-const waitFor = (page: Page, condition: string) =>
-    page.waitForFunction(condition, undefined, { timeout: WAIT_MS, polling: POLL_MS });
 
 async function openRoles(page: Page, port: number): Promise<void> {
     await page.goto(pageUrl(port, "/ui/#/roles"));
@@ -100,11 +86,11 @@ describe("the Roles page in chrome", () => {
 
         await page.fill(`${roleCard("gp")} textarea[name="instructions"]`, "Do it my way.");
         await page.click(`${roleCard("gp")} .role-save`);
-        await waitFor(page, `document.querySelector('${roleCard("gp")}')?.dataset.changed === "true"`);
+        await pageUntil(page, `document.querySelector('${roleCard("gp")}')?.dataset.changed === "true"`);
         t.assert.equal((await roleOf(daemon, "gp"))?.instructions, "Do it my way.");
 
         await page.click(`${roleCard("gp")} .role-restore`);
-        await waitFor(page, `document.querySelector('${roleCard("gp")}')?.dataset.changed === "false"`);
+        await pageUntil(page, `document.querySelector('${roleCard("gp")}')?.dataset.changed === "false"`);
         const restored = await roleOf(daemon, "gp");
         t.assert.equal(restored?.instructions, shipped);
         t.assert.equal(restored?.changed, false);
@@ -124,11 +110,11 @@ describe("the Roles page in chrome", () => {
 
         await page.fill(`${bob} textarea[name="instructions"]`, "SEATING-MARKER-7431");
         await page.click(`${bob} .role-save`);
-        await waitFor(page, `document.querySelector('${bob}')?.dataset.changed === "true"`);
+        await pageUntil(page, `document.querySelector('${bob}')?.dataset.changed === "true"`);
         t.assert.match(await seatedInstructions(daemon, "first job"), /SEATING-MARKER-7431/);
 
         await page.click(`${bob} .role-restore`);
-        await waitFor(page, `document.querySelector('${bob}')?.dataset.changed === "false"`);
+        await pageUntil(page, `document.querySelector('${bob}')?.dataset.changed === "false"`);
         const afterRestore = await seatedInstructions(daemon, "second job");
         t.assert.doesNotMatch(afterRestore, /SEATING-MARKER-7431/);
         t.assert.equal(afterRestore.includes(JSON.stringify(shipped.slice(0, 40)).slice(1, -1)), true);
@@ -165,7 +151,7 @@ describe("the Roles page in chrome", () => {
         t.assert.equal((await roleOf(daemon, "reviewer"))?.instructions, "Review the work.");
 
         await page.click(`${roleCard("reviewer")} .role-remove`);
-        await waitFor(page, `document.querySelector('${roleCard("reviewer")}') === null`);
+        await pageUntil(page, `document.querySelector('${roleCard("reviewer")}') === null`);
         t.assert.equal(await roleOf(daemon, "reviewer"), undefined);
     });
 
@@ -209,7 +195,7 @@ describe("the Roles page in chrome", () => {
 
         await page.fill(`${roleCard("gp")} textarea[name="instructions"]`, "Do it my way.");
         await page.click(`${roleCard("gp")} .role-save`);
-        await waitFor(page, `document.querySelector('${roleCard("gp")}')?.dataset.changed === "true"`);
+        await pageUntil(page, `document.querySelector('${roleCard("gp")}')?.dataset.changed === "true"`);
 
         t.assert.equal(typeof token, "string");
         t.assert.equal(bodies[0]?.instructionsVersion, token);
@@ -231,7 +217,7 @@ describe("the Roles page in chrome", () => {
 
         await page.fill(`${roleCard("gp")} textarea[name="tools"]`, "read");
         await page.click(`${roleCard("gp")} .role-save`);
-        await waitFor(page, `document.querySelector('${roleCard("gp")}')?.dataset.changed === "true"`);
+        await pageUntil(page, `document.querySelector('${roleCard("gp")}')?.dataset.changed === "true"`);
 
         t.assert.equal("instructions" in (bodies[0] ?? {}), false);
         t.assert.equal("instructionsVersion" in (bodies[0] ?? {}), false);
@@ -406,7 +392,6 @@ describe("the Roles page in chrome", () => {
     it("reads the roles again on a new instance snapshot", { timeout: TEST_TIMEOUT_MS }, async (t) => {
         const { daemon, port } = await startServer();
         const proxy = await startWebProxy();
-        proxies.push(proxy);
         const browser = await launchBrowser(t, "chrome", { proxyPort: proxy.port });
         if (browser === undefined) return;
         const page = await browser.newPage();
@@ -431,7 +416,7 @@ describe("the Roles page in chrome", () => {
         daemon.kill9();
         await daemon.exited;
 
-        await waitFor(page, `document.querySelector(${JSON.stringify(BANNER)}) !== null`);
+        await pageUntil(page, `document.querySelector(${JSON.stringify(BANNER)}) !== null`);
         for (const selector of [
             `${roleCard("gp")} .role-save`,
             `${roleCard("gp")} .role-restore`,
@@ -477,7 +462,7 @@ describe("the Skills and instructions section of the Roles page in chrome", () =
 
         await page.fill(`${SECTION} input[name="searchPath"]`, second);
         await page.click(`${SECTION} .search-path-add`);
-        await waitFor(page, `document.querySelectorAll(${JSON.stringify(`${SECTION} .search-path`)}).length === 2`);
+        await pageUntil(page, `document.querySelectorAll(${JSON.stringify(`${SECTION} .search-path`)}).length === 2`);
         const shown = await page
             .locator(`${SECTION} .search-path`)
             .evaluateAll((rows) => rows.map((row) => (row as HTMLElement).dataset.path));
@@ -500,11 +485,11 @@ describe("the Skills and instructions section of the Roles page in chrome", () =
         if (browser === undefined) return;
         const page = await browser.newPage();
         await openRoles(page, port);
-        await waitFor(page, `document.querySelector(${JSON.stringify(shippedSkill)})?.dataset.edited === "true"`);
+        await pageUntil(page, `document.querySelector(${JSON.stringify(shippedSkill)})?.dataset.edited === "true"`);
 
         await page.click(`${shippedSkill} .skill-restore`);
 
-        await waitFor(page, `document.querySelector(${JSON.stringify(shippedSkill)})?.dataset.edited === "false"`);
+        await pageUntil(page, `document.querySelector(${JSON.stringify(shippedSkill)})?.dataset.edited === "false"`);
         const after = (await daemon.invoke("skills.list", { role: "gp" })) as { skills: SkillEntry[] };
         t.assert.equal(after.skills.find((entry) => entry.name === SKILL)?.edited, false);
     });
@@ -528,11 +513,11 @@ describe("the Skills and instructions section of the Roles page in chrome", () =
 
         await box.check({ timeout: WAIT_MS });
 
-        const deadline = Date.now() + WAIT_MS;
-        while (!((await roleOf(daemon, "gp"))?.skills ?? []).includes(checked) && Date.now() < deadline) {
-            await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-        }
-        t.assert.equal(((await roleOf(daemon, "gp"))?.skills ?? []).includes(checked), true);
+        await until(
+            `the role to list ${checked}`,
+            async () => ((await roleOf(daemon, "gp"))?.skills ?? []).includes(checked),
+            { timeoutMs: WAIT_MS, pollMs: POLL_MS },
+        );
     });
 
     it("shows the common prompt in the editor", { timeout: TEST_TIMEOUT_MS }, async (t) => {

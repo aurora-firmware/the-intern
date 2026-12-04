@@ -10,7 +10,7 @@ import { getApiProvider } from "@earendil-works/pi-ai/compat";
 import { createModels, createProvider } from "@earendil-works/pi-ai/models";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
 import { STOP_BOUND_MS } from "../../src/daemon/constants.ts";
-import { type DaemonComponent, type RunningDaemon, runDaemon } from "../../src/daemon/daemon.ts";
+import type { DaemonComponent, RunningDaemon } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { createLocalSocketComponent } from "../../src/listeners/local_socket.ts";
 import { createNetworkListenerComponent } from "../../src/listeners/network_listener.ts";
@@ -19,10 +19,11 @@ import { localSocketPath } from "../../src/listeners/socket_path.ts";
 import { type AnyOperation, defineOperation } from "../../src/service/operations.ts";
 import { createFakeModel } from "../support/fake_model.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_TIMEOUT_MS = scaled(10_000);
-const POLL_INTERVAL_MS = 10;
 const RUN_DELAY_MS = 60_000;
 const STOP_TEST_TIMEOUT_MS = STOP_BOUND_MS + 10_000;
 const LOOPBACK = "127.0.0.1";
@@ -32,21 +33,10 @@ const caller = { actor: { kind: "team_member" as const } };
 type FakeModel = ReturnType<typeof createFakeModel>;
 type Answer = { status: number; body: string };
 
-const fakes: FakeModel[] = [];
-const envs: HermeticEnv[] = [];
-const daemons: RunningDaemon[] = [];
-
 afterEach(async () => {
     mock.restoreAll();
     syncBuiltinESMExports();
-    for (const daemon of daemons.splice(0)) await Promise.race([daemon.stop(), sleep(STOP_BOUND_MS)]);
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const env of envs.splice(0)) await env.dispose();
 });
-
-function sleep(ms: number): Promise<void> {
-    return new Promise((resolve) => setTimeout(resolve, ms));
-}
 
 function modelsFor(fake: FakeModel): Models {
     const implementation = getApiProvider(fake.api);
@@ -79,9 +69,7 @@ type Fixture = {
 
 async function createFixture(): Promise<Fixture> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const fake = createFakeModel(() => "ok", { delayMs: () => RUN_DELAY_MS });
-    fakes.push(fake);
     const lines: string[] = [];
     const logger = createLogger({ verbose: true, stream: { write: (chunk) => lines.push(String(chunk)) } });
     return {
@@ -90,7 +78,7 @@ async function createFixture(): Promise<Fixture> {
         modelId: `${fake.getModel().provider}/${fake.getModel().id}`,
         configure: (text) => writeFile(join(env.configDir, "config.toml"), text),
         start(components, agents, extra = []) {
-            const daemon = runDaemon({
+            const daemon = runTestDaemon({
                 flags: {
                     configDir: env.configDir,
                     stateDir: env.stateDir,
@@ -105,18 +93,9 @@ async function createFixture(): Promise<Fixture> {
                 prepareModels: () => modelsFor(fake),
                 components,
             });
-            daemons.push(daemon);
             return daemon;
         },
     };
-}
-
-async function until(condition: () => boolean, what: string): Promise<void> {
-    const deadline = Date.now() + WAIT_TIMEOUT_MS;
-    while (!condition()) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-        await sleep(POLL_INTERVAL_MS);
-    }
 }
 
 async function exists(path: string): Promise<boolean> {
@@ -188,7 +167,7 @@ describe("network listener", () => {
         const listener = createNetworkListenerComponent({ freePort: true });
 
         const daemon = fixture.start([listener]);
-        await until(() => daemon.phase() === "ready", "the daemon to be ready");
+        await until("the daemon to be ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_TIMEOUT_MS });
 
         assert.equal(listener.address(), undefined);
         assert.deepEqual(listens, []);
@@ -200,7 +179,7 @@ describe("network listener", () => {
         const listener = createNetworkListenerComponent({ freePort: true });
 
         const daemon = fixture.start([listener]);
-        await until(() => daemon.phase() === "ready", "the daemon to be ready");
+        await until("the daemon to be ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_TIMEOUT_MS });
         const { host, port } = addressIn(listener);
         const answer = await call({ host, port }, "POST", "/operations/daemon.status", {});
 
@@ -228,7 +207,7 @@ describe("network listener", () => {
             },
         });
         const daemon = fixture.start([listener], undefined, [probe as AnyOperation<never>]);
-        await until(() => daemon.phase() === "ready", "the daemon to be ready");
+        await until("the daemon to be ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_TIMEOUT_MS });
         const { host, port } = addressIn(listener);
 
         const forged = request({
@@ -295,17 +274,16 @@ describe("network listener", () => {
         await fixture.configure(`[network]\naddress = "${LOOPBACK}"\nport = 8080\n`);
         const listener = createNetworkListenerComponent({ freePort: true });
         const daemon = fixture.start([listener]);
-        await until(() => daemon.phase() === "ready", "the daemon to be ready");
+        await until("the daemon to be ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_TIMEOUT_MS });
         const target = addressIn(listener);
+        // The front writes a feed's headers once it has subscribed, so the stream is live once they arrive.
         const stream = await open(target, "GET", "/feed?scope=instance");
         const streamBody = readAll(stream);
-        await sleep(200);
 
-        const stoppedAt = Date.now();
         const exitStatus = await daemon.stop();
 
+        // Status 0, not the 1 of a shutdown that overran: the daemon stopped within the stop bound.
         assert.equal(exitStatus, 0);
-        assert.ok(Date.now() - stoppedAt <= STOP_BOUND_MS, "the daemon stopped within the stop bound");
         assert.match(await streamBody, /event: end\ndata: {"reason":"stopped"}\n\n$/);
         await assert.rejects(call(target, "POST", "/operations/daemon.status", {}));
     });
@@ -316,7 +294,9 @@ describe("network listener", () => {
         const agents = await createAgentsComponent({ logger: createLogger({ stream: { write: () => true } }) });
         const first = createNetworkListenerComponent({ freePort: true });
         const firstDaemon = fixture.start([agents.component, first], agents);
-        await until(() => firstDaemon.phase() === "ready", "the first daemon to be ready");
+        await until("the first daemon to be ready", () => firstDaemon.phase() === "ready", {
+            timeoutMs: WAIT_TIMEOUT_MS,
+        });
         await firstDaemon.catalogue.invoke(
             "roles.create",
             { name: "reviewer", instructions: "Review the work.", tools: ["read"], skills: [] },
@@ -336,7 +316,9 @@ describe("network listener", () => {
         const secondAgents = await createAgentsComponent({ logger: createLogger({ stream: { write: () => true } }) });
         const second = createNetworkListenerComponent({ freePort: true });
         const secondDaemon = fixture.start([secondAgents.component, second], secondAgents);
-        await until(() => secondDaemon.phase() === "ready", "the second daemon to be ready");
+        await until("the second daemon to be ready", () => secondDaemon.phase() === "ready", {
+            timeoutMs: WAIT_TIMEOUT_MS,
+        });
 
         const { host, port } = addressIn(second);
         assert.equal(host, LOOPBACK);

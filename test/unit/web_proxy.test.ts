@@ -3,6 +3,7 @@ import { once } from "node:events";
 import { createServer, type IncomingMessage, request, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, it } from "node:test";
+import { until } from "../support/wait.ts";
 import { startWebProxy, type WebProxy } from "../support/web_proxy.ts";
 
 const LOOPBACK_ADDRESS = "127.0.0.1";
@@ -69,14 +70,6 @@ async function openFeed(proxy: WebProxy, upstream: Upstream) {
     return { state, closed };
 }
 
-async function until(condition: () => boolean): Promise<void> {
-    const deadline = Date.now() + 5_000;
-    while (!condition()) {
-        assert.ok(Date.now() < deadline, "condition was not met in time");
-        await new Promise((resolve) => setTimeout(resolve, 5));
-    }
-}
-
 describe("web proxy", () => {
     let proxy: WebProxy;
     let upstream: Upstream;
@@ -132,12 +125,12 @@ describe("web proxy", () => {
 
     it("passes feed events on as they arrive and counts their bytes", async () => {
         const feed = await openFeed(proxy, upstream);
-        await until(() => feed.state.text === SNAPSHOT_EVENT);
+        await until("the feed to show the snapshot", () => feed.state.text === SNAPSHOT_EVENT);
         assert.equal(proxy.feedBytes(), Buffer.byteLength(SNAPSHOT_EVENT));
 
-        await until(() => upstream.feeds.length === 1);
+        await until("the upstream to hold one feed", () => upstream.feeds.length === 1);
         upstream.feeds[0]?.write(DELTA_EVENT);
-        await until(() => feed.state.text === SNAPSHOT_EVENT + DELTA_EVENT);
+        await until("the feed to show the delta", () => feed.state.text === SNAPSHOT_EVENT + DELTA_EVENT);
 
         assert.equal(proxy.feedBytes(), Buffer.byteLength(SNAPSHOT_EVENT + DELTA_EVENT));
     });
@@ -150,12 +143,15 @@ describe("web proxy", () => {
 
     it("drops feed events after dropFeedEvents until forceFeedEnd", async () => {
         const feed = await openFeed(proxy, upstream);
-        await until(() => feed.state.text === SNAPSHOT_EVENT);
-        await until(() => upstream.feeds.length === 1);
+        await until("the feed to show the snapshot", () => feed.state.text === SNAPSHOT_EVENT);
+        await until("the upstream to hold one feed", () => upstream.feeds.length === 1);
 
         proxy.dropFeedEvents();
         upstream.feeds[0]?.write(DELTA_EVENT);
-        await until(() => proxy.feedBytes() === Buffer.byteLength(SNAPSHOT_EVENT + DELTA_EVENT));
+        await until(
+            "the proxy to carry the snapshot and the delta",
+            () => proxy.feedBytes() === Buffer.byteLength(SNAPSHOT_EVENT + DELTA_EVENT),
+        );
         assert.equal(feed.state.text, SNAPSHOT_EVENT);
 
         proxy.forceFeedEnd("lagging");
@@ -165,7 +161,7 @@ describe("web proxy", () => {
 
     it("writes an end event with the reason on the open feed streams and closes them", async () => {
         const feed = await openFeed(proxy, upstream);
-        await until(() => feed.state.text === SNAPSHOT_EVENT);
+        await until("the feed to show the snapshot", () => feed.state.text === SNAPSHOT_EVENT);
 
         proxy.forceFeedEnd("stopped");
         await feed.closed;
@@ -179,7 +175,7 @@ describe("web proxy", () => {
 
         const feed = await openFeed(proxy, upstream);
 
-        await until(() => feed.state.text === SNAPSHOT_EVENT);
+        await until("the feed to show the snapshot", () => feed.state.text === SNAPSHOT_EVENT);
     });
 
     it("answers a call of the operation 503 unavailable once, then forwards later calls", async () => {

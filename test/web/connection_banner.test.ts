@@ -1,10 +1,11 @@
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import type { Page } from "playwright-core";
 import { type BrowserName, launchBrowser, pageUrl } from "../support/browser.ts";
 import { type DaemonProcess, freeLoopbackPort, startDaemon } from "../support/daemon_process.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
-import { startWebProxy, type WebProxy } from "../support/web_proxy.ts";
+import { until } from "../support/wait.ts";
+import { startWebProxy } from "../support/web_proxy.ts";
 
 const BROWSERS: BrowserName[] = ["chrome", "msedge", "firefox"];
 const WAIT_MS = scaled(20_000);
@@ -12,29 +13,11 @@ const BANNER = ".connection-banner";
 const FEED_MODULE = "./feed_connection.ts";
 const OTHER_VERSION = "99.0.0";
 
-const envs: HermeticEnv[] = [];
-const daemons: DaemonProcess[] = [];
-const proxies: WebProxy[] = [];
-
-afterEach(async () => {
-    for (const proxy of proxies.splice(0)) {
-        await proxy.stop();
-    }
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
-    for (const env of envs.splice(0)) {
-        await env.dispose();
-    }
-});
-
 type Rig = { port: number; stop(): Promise<void>; start(): Promise<void> };
 
 /** A daemon on one fixed address, which `stop` kills and `start` launches again on the same address and state. */
 async function startRig(): Promise<Rig> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const port = await freeLoopbackPort();
     let current: DaemonProcess | undefined;
     const rig: Rig = {
@@ -51,7 +34,6 @@ async function startRig(): Promise<Rig> {
                 networkListener: true,
                 fixedPort: port,
             });
-            daemons.push(current);
             await current.ready;
         },
     };
@@ -114,7 +96,6 @@ for (const name of BROWSERS) {
         it("tells the instance snapshot listeners, with no banner, when the feed ends lagging", async (t) => {
             const rig = await startRig();
             const proxy = await startWebProxy();
-            proxies.push(proxy);
             const browser = await launchBrowser(t, name, { proxyPort: proxy.port });
             if (browser === undefined) {
                 return;
@@ -131,7 +112,6 @@ for (const name of BROWSERS) {
         it("shows the banner at once, tells the worker and shows no refusal message when a call through pageClient fails as unavailable", async (t) => {
             const rig = await startRig();
             const proxy = await startWebProxy();
-            proxies.push(proxy);
             const browser = await launchBrowser(t, name, { proxyPort: proxy.port });
             if (browser === undefined) {
                 return;
@@ -155,9 +135,10 @@ for (const name of BROWSERS) {
             t.assert.equal(code, "unavailable");
             await waitForBanner(page, true);
             // The failed call itself and the worker's check made at once because the tab told it.
-            while (statusCalls() < before + 2) {
-                await new Promise((resolve) => setTimeout(resolve, 50));
-            }
+            await until("the worker's status check", () => statusCalls() >= before + 2, {
+                timeoutMs: WAIT_MS,
+                pollMs: 50,
+            });
             t.assert.equal(await page.locator(".refusal").count(), 0);
             // The service answers again, so the banner goes.
             await waitForBanner(page, false);

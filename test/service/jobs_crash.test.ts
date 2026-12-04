@@ -4,7 +4,7 @@
  * after `ready` see the state the repair left, since startup repairs jobs before the daemon is ready.
  */
 import assert from "node:assert/strict";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { REMINDER_TEXT } from "../../src/jobs/turn_end_rule.ts";
 import type { DaemonProcess } from "../support/daemon_process.ts";
 import type { HermeticEnv } from "../support/hermetic_env.ts";
@@ -15,7 +15,6 @@ import {
     createJob,
     createStartedJob,
     DAEMON_AUTHOR,
-    disposeCrashTest,
     type Entry,
     entriesOf,
     hermetic,
@@ -30,15 +29,14 @@ import {
     untilInProgress,
     untilKilled,
     untilStatus,
-    untilTrue,
     userInputsWith,
 } from "../support/jobs_crash_support.ts";
+import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const REASON = "which build is failing?";
 const ANSWER = "the answer that reached the lead";
 const RULE_4 = { rule: 4, did: "Closed and aborted the conversations of the Done job" };
-
-afterEach(disposeCrashTest);
 
 /** The rules of the job's `repair` history entries, each of which the daemon must have authored. */
 async function repairsOf(daemon: DaemonProcess, job: string): Promise<number[]> {
@@ -81,9 +79,10 @@ const echoesOf = async (daemon: DaemonProcess, conversationId: string, text: str
         (entry) => entry.kind === "pi.assistant" && JSON.stringify(entry.data).includes(`echo: ${text}`),
     ).length;
 async function untilLeadAnswered(daemon: DaemonProcess, leadId: string): Promise<void> {
-    await untilTrue(
-        async () => (await entriesOf(daemon, leadId)).some((entry) => entry.kind === "pi.assistant"),
+    await until(
         "the lead's answer",
+        async () => (await entriesOf(daemon, leadId)).some((entry) => entry.kind === "pi.assistant"),
+        { timeoutMs: scaled(30_000) },
     );
     await untilStatus(daemon, leadId, "idle");
 }
@@ -215,7 +214,9 @@ describe("kill -9 after input reached the lead of a Blocked job and before the r
         assert.equal(stored.blockedReason, undefined);
         assert.notEqual((await listingOf(second, leadId)).status, "parked");
         assert.deepEqual(await repairsOf(second, job.id), [3]);
-        await untilTrue(async () => (await echoesOf(second, leadId, ANSWER)) === 1, "the lead to take the answer");
+        await until("the lead to take the answer", async () => (await echoesOf(second, leadId, ANSWER)) === 1, {
+            timeoutMs: scaled(30_000),
+        });
     });
 
     it("resumes the job and unparks an idle lead that took the answer before the kill", {
@@ -242,7 +243,9 @@ describe("kill -9 after input reached the lead of a Blocked job and before the r
         assert.notEqual((await listingOf(second, leadId)).status, "parked");
         assert.deepEqual(await repairsOf(second, job.id), [3]);
         // The unparked lead answers the input in a run of the second daemon, once its prompt is read.
-        await untilTrue(async () => (await echoesOf(second, leadId, ANSWER)) > 0, "the lead to answer");
+        await until("the lead to answer", async () => (await echoesOf(second, leadId, ANSWER)) > 0, {
+            timeoutMs: scaled(30_000),
+        });
         await untilStatus(second, leadId, "idle");
         assert.equal(await echoesOf(second, leadId, ANSWER), 1, "the lead took the answer once");
     });
@@ -299,7 +302,9 @@ describe("kill -9 after a complete or cancel write and before the aborts", () =>
         const first = start(env, "invoke-parked", "job-completed");
         await first.ready;
         const job = await createStartedJob(first, "complete me with work in flight");
-        await untilTrue(async () => (await conversationsOf(first, job.id)).length === 3, "both invoked conversations");
+        await until("both invoked conversations", async () => (await conversationsOf(first, job.id)).length === 3, {
+            timeoutMs: scaled(30_000),
+        });
         await first.invoke("jobs.update", { job: job.id, definitionOfDone: "the work is stopped" });
         const completing = first
             .invoke("jobs.complete", { job: job.id, justification: "done early" })
@@ -328,7 +333,9 @@ describe("kill -9 between a job's closed-mark commits and the aborts", () => {
         const first = start(env, "invoke-parked", "conversations-closed");
         await first.ready;
         const job = await createStartedJob(first, "cancel me with work in flight");
-        await untilTrue(async () => (await conversationsOf(first, job.id)).length === 3, "both invoked conversations");
+        await until("both invoked conversations", async () => (await conversationsOf(first, job.id)).length === 3, {
+            timeoutMs: scaled(30_000),
+        });
         const cancelling = first
             .invoke("jobs.cancel", { job: job.id, justification: "no longer needed" })
             .catch(() => undefined);
@@ -449,7 +456,9 @@ describe("kill -9 as a lead's turn ends with its job In progress", () => {
         await second.ready;
 
         assert.equal((await jobOf(second, job.id)).status, "in_progress");
-        await untilTrue(async () => (await steersWith(second, leadId, REMINDER_TEXT)) === 1, "the reminder");
+        await until("the reminder", async () => (await steersWith(second, leadId, REMINDER_TEXT)) === 1, {
+            timeoutMs: scaled(30_000),
+        });
         assert.deepEqual(await repairsOf(second, job.id), []);
     });
 });
@@ -484,7 +493,9 @@ describe("kill -9 after a team member's abort stopped a lead, before the turn-en
         await first.ready;
         const job = await createStartedJob(first, "stop the parked lead");
         const leadId = job.leadConversation as string;
-        await untilTrue(async () => (await conversationsOf(first, job.id)).length === 3, "both invoked conversations");
+        await until("both invoked conversations", async () => (await conversationsOf(first, job.id)).length === 3, {
+            timeoutMs: scaled(30_000),
+        });
         await first.invoke("jobs.update", { job: job.id, definitionOfDone: "the report is filed" });
         await first.invoke("conversations.abort", { conversationId: leadId });
         for (const { id } of await conversationsOf(first, job.id)) await assertNoRun(first, id);

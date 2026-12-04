@@ -10,6 +10,8 @@ import { findCreatedConversation } from "../host/idempotency.ts";
 import { readConversationMeta } from "../host/seating.ts";
 import { EDITABLE_FIELDS, type JobAuthor, type JobChange, type JobStatus, type Letter } from "../jobs/job_model.ts";
 import {
+    AnswerFileNotFoundError,
+    type AnswerFileRead,
     type HistoryEntry,
     type Job,
     JobNotFoundError,
@@ -39,11 +41,13 @@ type ListInput = {
     letter?: Letter;
     relatedTo?: string;
     mailAccount?: string;
+    frontDesk?: true;
     limit?: number;
     cursor?: string;
 };
 type ChangesInput = { limit?: number; cursor?: string };
 type UpdateInput = { job: string; fields: Record<string, unknown> };
+type AnswerReadInput = { job: string; file: number };
 type PairInput = { job: string; other: string };
 
 export function asRecord(raw: unknown): Record<string, unknown> {
@@ -94,6 +98,10 @@ function parseList(raw: unknown): ListInput {
     if (record.letter !== undefined) input.letter = parseOneOf<Letter>(record, "letter", LETTERS);
     if (record.relatedTo !== undefined) input.relatedTo = requireString(record, "relatedTo");
     if (record.mailAccount !== undefined) input.mailAccount = requireString(record, "mailAccount");
+    if (record.frontDesk !== undefined) {
+        if (record.frontDesk !== true) throw new Error("frontDesk must be true");
+        input.frontDesk = true;
+    }
     if (record.cursor !== undefined) input.cursor = requireString(record, "cursor");
     return input;
 }
@@ -106,6 +114,15 @@ function parseUpdate(raw: unknown): UpdateInput {
         if (fields[name] !== undefined && typeof fields[name] !== "string") throw new Error(`${name} must be a string`);
     }
     return { job, fields };
+}
+
+function parseAnswerRead(raw: unknown): AnswerReadInput {
+    const record = asRecord(raw);
+    const { file } = record;
+    if (typeof file !== "number" || !Number.isInteger(file) || file < 1) {
+        throw new Error("file must be a whole number from 1");
+    }
+    return { job: requireString(record, "job"), file };
 }
 
 function parsePair(raw: unknown): PairInput {
@@ -142,7 +159,8 @@ export async function refusing<T>(action: Promise<T>): Promise<T> {
         return await action;
     } catch (error) {
         if (error instanceof JobRefusedError) throw new ServiceError(error.code, error.message);
-        if (error instanceof JobNotFoundError) throw new ServiceError("not_found", error.message);
+        if (error instanceof JobNotFoundError || error instanceof AnswerFileNotFoundError)
+            throw new ServiceError("not_found", error.message);
         if (error instanceof RangeError) throw new ServiceError("invalid_input", error.message);
         throw error;
     }
@@ -194,6 +212,15 @@ export function jobRecordOperations(_options: JobsComponentOptions) {
             if (detail.mailAccount === undefined) return detail;
             const email = await mailPolicyOf(ctx.host)?.emailDetails(detail);
             return email === undefined ? detail : { ...detail, email };
+        },
+    });
+    const answerRead = defineOperation<ServiceContext, AnswerReadInput, AnswerFileRead>({
+        name: "jobs.answer.read",
+        kind: "read",
+        parse: parseAnswerRead,
+        async run(ctx, input) {
+            await refuseFrontDesk(ctx.host, input.job);
+            return refusing(ctx.jobStore.readAnswerFile(input.job, input.file));
         },
     });
     const list = defineOperation<ServiceContext, ListInput, { jobs: Job[]; cursor?: string }>({
@@ -271,6 +298,7 @@ export function jobRecordOperations(_options: JobsComponentOptions) {
     // biome-ignore lint/suspicious/noExplicitAny: heterogeneous operations cannot share a narrower type
     const operations: Operation<ServiceContext, any, any>[] = [
         get,
+        answerRead,
         list,
         counts,
         changesList,

@@ -26,7 +26,7 @@ export const RESUMED_NOTE = "A team member resumed the job.";
 
 type ResumeInput = { job: string; text?: string };
 type FinishInput = { job: string; justification: string };
-type CompleteInput = FinishInput & { mailText?: string };
+type CompleteInput = FinishInput & { answer?: string };
 
 // The steer's actor is the author, who is a team member or an agent: authorOf refuses a job source.
 function actorOfAuthor(author: JobAuthor) {
@@ -50,10 +50,10 @@ function parseFinish(raw: unknown): FinishInput {
 function parseComplete(raw: unknown): CompleteInput {
     const input: CompleteInput = parseFinish(raw);
     const record = asRecord(raw);
-    // An empty text is a string: the mail policy decides what a blank text means.
-    if (record.mailText !== undefined) {
-        if (typeof record.mailText !== "string") throw new Error("mailText must be a string");
-        input.mailText = record.mailText;
+    // An empty text is a string: the mail policy decides what a blank answer means.
+    if (record.answer !== undefined) {
+        if (typeof record.answer !== "string") throw new Error("answer must be a string");
+        input.answer = record.answer;
     }
     return input;
 }
@@ -105,7 +105,14 @@ export function jobActionOperations(options: JobsComponentOptions) {
             await refuseFrontDesk(ctx.host, input.job);
             const author = await authorOf(caller, ctx.host);
             return refusing(
-                completeJob({ ctx, options }, input.job, input.justification, author, undefined, input.mailText),
+                completeJob(
+                    { ctx, options },
+                    input.job,
+                    input.justification,
+                    author,
+                    undefined,
+                    input.answer === undefined ? undefined : { text: input.answer },
+                ),
             );
         },
     });

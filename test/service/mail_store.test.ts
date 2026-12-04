@@ -1,26 +1,16 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { openHostDatabase } from "../../src/host/harness_host.ts";
 import { createJobStore, migrateJobStore, type NewJob } from "../../src/jobs/job_store.ts";
 import type { MailStoreFunctions, NewMessage } from "../../src/mail/mail_store.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
-
-type Db = Awaited<ReturnType<typeof openHostDatabase>>;
-
-const envs: HermeticEnv[] = [];
-const databases: Db[] = [];
-
-afterEach(async () => {
-    for (const db of databases.splice(0)) await db.close();
-    for (const env of envs.splice(0)) await env.dispose();
-});
+import { deferCleanup } from "../support/cleanup.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
 
 async function openStore() {
     const env = await createHermeticEnv();
-    envs.push(env);
     const db = await openHostDatabase(join(env.dataDir, "bob.sqlite"));
-    databases.push(db);
+    deferCleanup(() => db.close());
     await migrateJobStore(db);
     return { db, store: createJobStore(db) };
 }
@@ -165,7 +155,7 @@ describe("mail store", () => {
                         from: "bob@example.org",
                         to: [],
                         subject: "Hi",
-                        text: "result reply not sent: no mail text",
+                        text: "result reply not sent: no answer",
                     },
                 ],
                 ["mail", null, { mail: "sent", from: "bob@example.org", to: ["z@example.net"], subject: "Hi" }],

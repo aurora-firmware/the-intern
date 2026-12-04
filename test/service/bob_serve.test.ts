@@ -1,31 +1,20 @@
 import assert from "node:assert/strict";
-import { type ChildProcess, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { createClient } from "../../src/client/client.ts";
 import { nodeTransport } from "../../src/client/node_transport.ts";
-import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
+import { deferCleanup } from "../support/cleanup.ts";
+import { startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { guardProcess } from "../support/process_guard.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const BOB_ENTRY = join(import.meta.dirname, "..", "..", "src", "cli", "bob.ts");
 const WAIT_TIMEOUT_MS = scaled(20_000);
 const USAGE_EXIT_STATUS = 2;
-
-const envs: HermeticEnv[] = [];
-const children: ChildProcess[] = [];
-const daemons: DaemonProcess[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
-    for (const child of children.splice(0)) child.kill("SIGKILL");
-    for (const env of envs.splice(0)) await env.dispose();
-});
 
 type Running = {
     stdout: () => string;
@@ -41,7 +30,7 @@ function run(args: string[], hermeticEnv: HermeticEnv): Running {
         stdio: ["ignore", "pipe", "pipe"],
     });
     guardProcess(child, hermeticEnv.root);
-    children.push(child);
+    deferCleanup(() => child.kill("SIGKILL"));
     let stdout = "";
     let stderr = "";
     child.stdout.on("data", (chunk) => {
@@ -57,11 +46,7 @@ function run(args: string[], hermeticEnv: HermeticEnv): Running {
         signal: (name) => child.kill(name),
         exit,
         async untilStderr(text) {
-            const deadline = Date.now() + WAIT_TIMEOUT_MS;
-            while (!stderr.includes(text)) {
-                if (Date.now() > deadline) throw new Error(`timed out waiting for "${text}" in: ${stderr}`);
-                await new Promise((resolve) => setTimeout(resolve, 20));
-            }
+            await until(`"${text}" in: ${stderr}`, () => stderr.includes(text), { timeoutMs: WAIT_TIMEOUT_MS });
         },
     };
 }
@@ -84,7 +69,6 @@ const DEFAULT_MODEL_SETTINGS = JSON.stringify({ defaultProvider: "openai", defau
 /** The pi agent default is what the front desk is seated with at startup, so every daemon needs one to be ready. */
 async function hermetic(hasDefaultModel = true): Promise<HermeticEnv> {
     const env = await createHermeticEnv();
-    envs.push(env);
     if (hasDefaultModel) await writeFile(join(env.piAgentDir, "settings.json"), DEFAULT_MODEL_SETTINGS);
     return env;
 }
@@ -195,7 +179,6 @@ describe("bob serve", () => {
             const env = await hermetic();
             await writeFile(join(env.configDir, "config.toml"), NIGHTLY);
             const daemon = startDaemon({ hermetic: env, script: "echo", scheduleClock: "2026-03-10T10:07:00.000Z" });
-            daemons.push(daemon);
             await daemon.ready;
             const nextDue = async () =>
                 Date.parse(((await daemon.invoke("schedules.list", {})) as Listed).schedules[0]?.nextDueTime ?? "");

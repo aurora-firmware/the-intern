@@ -9,17 +9,16 @@ import { ClientError, UnreachableError } from "../../src/client/client.ts";
 import { MAX_SUBMISSION_WAIT_MS } from "../../src/daemon/constants.ts";
 import type { Caller, Catalogue } from "../../src/service/operations.ts";
 import {
-    cleanupFixtures,
     type Fixture,
     LISTENERS,
     type Listener,
     readUntilEnd,
     startFixture,
     TEST_TIMEOUT_MS,
-    until,
 } from "../support/client_fixture.ts";
 import type { FakeTranscript } from "../support/fake_model.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const UNKNOWN_CONVERSATION = { conversationId: "999" };
 const UNKNOWN_CONVERSATION_FEED = { scope: "conversation", conversationId: "999" } as const;
@@ -33,7 +32,6 @@ const WATCHED_ROLE = { name: "watched", instructions: "Watch.", tools: ["read"],
 
 afterEach(async () => {
     mock.restoreAll();
-    await cleanupFixtures();
 });
 
 async function rejection(promise: Promise<unknown>): Promise<unknown> {
@@ -151,7 +149,7 @@ async function heldSubmission(fixture: Fixture, listener: Listener): Promise<str
     const conversationId = created.leadConversation;
     const isIdle = async () =>
         ((await fixture.invoke("conversations.get", { conversationId })) as { status: string }).status === "idle";
-    await until(isIdle, `conversation ${conversationId} to be idle`);
+    await until(`conversation ${conversationId} to be idle`, isIdle, { timeoutMs: scaled(20_000) });
     const submit = { conversationId, content: HOLD_INPUT, requestId: "held-request" };
     return ((await fixture.invoke("conversations.submit", submit)) as { submissionId: string }).submissionId;
 }

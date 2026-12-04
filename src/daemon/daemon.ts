@@ -1,7 +1,7 @@
 /**
  * The daemon's startup and shutdown (S-002 Lifecycle, REQ-002 to REQ-005, REQ-007). Startup is eight steps in a fixed
  * order. A failing step is logged with its number, name and cause, the earlier steps are undone, and `exited` settles
- * with 1. Shutdown undoes the same steps in reverse and settles with 0, or with 1 when it overruns `STOP_BOUND_MS`. A
+ * with 1. Shutdown undoes the same steps in reverse and settles with 0, or with 1 when it overruns the stop bound. A
  * storage failure runs the shutdown without closing the host and settles with 1. `runDaemon` never throws.
  */
 
@@ -39,7 +39,7 @@ import { type Catalogue, createCatalogue, type DaemonPhase, type Operation } fro
 import { runtimeReadOperations } from "../service/runtime_read_operations.ts";
 import { type StatusSources, statusOperation } from "../service/status_operation.ts";
 import { createFileChangeHub, type FileChangeHub } from "../skills/file_store.ts";
-import { STOP_BOUND_MS, WORKER_THREAD_COUNT } from "./constants.ts";
+import { DEFAULT_TIMINGS, type Timings, WORKER_THREAD_COUNT } from "./constants.ts";
 import type { Logger } from "./logger.ts";
 import { acquireOwnership } from "./ownership.ts";
 import { isReportableStateDir, readStartupReport, type StartupReport, writeStartupReport } from "./startup_report.ts";
@@ -71,6 +71,8 @@ export type ServiceContext = {
     jobStore: JobStore;
     fileChanges: FileChangeHub;
     accountStatus?: AccountStatusHub;
+    /** The durations the daemon was started with. */
+    timings: Timings;
 };
 
 export type DaemonComponent = {
@@ -108,6 +110,10 @@ export type DaemonOptions = {
     operations?: readonly Operation<ServiceContext, any, any>[];
     /** Test-only: replaces the built-in worker-thread count. */
     workerThreadCount?: number;
+    /** Test-only: replaces durations of `DEFAULT_TIMINGS`, so a test waits for an outcome, not a length of time. */
+    timings?: Partial<Timings>;
+    /** Test-only: replaces the timer of the stop bound, so a test chooses when the bound passes. */
+    startStopBound?: StopBoundTimer;
     /** Test-only: replaces the models handed to the harness, to use the fake model. */
     prepareModels?: (models: InternModels) => Models;
     /** Test-only: replaces the SQLite storage, to make it fail. */
@@ -118,9 +124,21 @@ export type DaemonOptions = {
     accountStatus?: AccountStatusHub;
 };
 
+/** Calls `onPassed` once `boundMs` has passed, unless the returned function cancels it first. */
+export type StopBoundTimer = (onPassed: () => void, boundMs: number) => () => void;
+
+const realStopBoundTimer: StopBoundTimer = (onPassed, boundMs) => {
+    const timer = setTimeout(onPassed, boundMs);
+    return () => clearTimeout(timer);
+};
+
 export type RunningDaemon = {
     catalogue: Catalogue;
     phase(): DaemonPhase;
+    /**
+     * Reports "stopping" and starts the shutdown, or joins the one already running, before it returns: the promise it
+     * returns does no more work, it waits for that shutdown and settles with `exited`'s status.
+     */
     stop(): Promise<number>;
     exited: Promise<number>;
 };
@@ -186,6 +204,7 @@ export function runDaemon(options: DaemonOptions): RunningDaemon {
     const components = options.components ?? [];
     const sections = options.sections ?? [];
     const workerThreadCount = options.workerThreadCount ?? WORKER_THREAD_COUNT;
+    const timings: Timings = { ...DEFAULT_TIMINGS, ...options.timings };
     const startedAt = new Date();
     const versions = runningVersions();
     const undoStack: Undo[] = [];
@@ -211,7 +230,7 @@ export function runDaemon(options: DaemonOptions): RunningDaemon {
         noDefaultModel: () => (modelRuntime?.noDefaultModel() ? { piAgentDir } : null),
     };
     // The operations are rejected by phase until ready, so the context is complete by the time any of them runs.
-    const context = { status, dirs, logger } as ServiceContext;
+    const context = { status, dirs, logger, timings } as ServiceContext;
     const catalogue = createCatalogue(
         [
             statusOperation,
@@ -296,6 +315,7 @@ export function runDaemon(options: DaemonOptions): RunningDaemon {
     }> {
         const models = await createModelRuntime({
             piAgentDir,
+            readPeriodMs: timings.piAgentReadPeriodMs,
             onReadError: (error) => logger.error("could not read the pi agent folder again", { cause: error.message }),
         });
         undoStack.push(() => models.close());
@@ -415,7 +435,7 @@ export function runDaemon(options: DaemonOptions): RunningDaemon {
     let shutdownInFlight: Promise<void> | undefined;
 
     /**
-     * Undoes everything within `STOP_BOUND_MS`: shutdown that code stalls by ignoring its abort ends with status 1.
+     * Undoes everything within the stop bound: shutdown that code stalls by ignoring its abort ends with status 1.
      * The first request decides the status; a later request waits for that shutdown instead of starting another.
      */
     function shutDown(successStatus: number): Promise<void> {
@@ -425,14 +445,15 @@ export function runDaemon(options: DaemonOptions): RunningDaemon {
     }
 
     async function undoWithinBound(successStatus: number): Promise<void> {
-        let boundTimer: NodeJS.Timeout | undefined;
+        const startBound = options.startStopBound ?? realStopBoundTimer;
+        let cancelBound = () => {};
         const bound = new Promise<"overran">((resolve) => {
-            boundTimer = setTimeout(() => resolve("overran"), STOP_BOUND_MS);
+            cancelBound = startBound(() => resolve("overran"), timings.stopBoundMs);
         });
         const outcome = await Promise.race([undoAll().then(() => "finished" as const), bound]);
-        clearTimeout(boundTimer);
+        cancelBound();
         if (outcome === "overran") {
-            logger.error("shutdown did not finish within the bound", { boundMs: STOP_BOUND_MS });
+            logger.error("shutdown did not finish within the bound", { boundMs: timings.stopBoundMs });
             resolveExit(1);
             return;
         }
@@ -495,9 +516,8 @@ export function runDaemon(options: DaemonOptions): RunningDaemon {
     return {
         catalogue,
         phase: () => phase,
-        async stop() {
-            await shutDown(0);
-            return exited;
+        stop() {
+            return shutDown(0).then(() => exited);
         },
         exited,
     };

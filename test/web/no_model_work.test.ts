@@ -6,13 +6,15 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import type { Page } from "playwright-core";
-import { type FakeModelServer, MODEL_ID, startFakeModelServer } from "../install/fake_model_server.ts";
+import { MODEL_ID, startFakeModelServer } from "../install/fake_model_server.ts";
 import { launchBrowser, pageUrl } from "../support/browser.ts";
-import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
+import { deferCleanup } from "../support/cleanup.ts";
+import { type DaemonProcess, SHORT_READ_PERIOD_MS, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(30_000);
 const TEST_TIMEOUT_MS = scaled(180_000);
@@ -25,27 +27,13 @@ const STEER_KIND = "intern.steer";
 const NO_DEFAULT = "{}";
 const LOOPBACK_DEFAULT = JSON.stringify({ defaultProvider: "loopback", defaultModel: MODEL_ID });
 
-const envs: HermeticEnv[] = [];
-const daemons: DaemonProcess[] = [];
-const servers: FakeModelServer[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
-    for (const server of servers.splice(0)) await server.close();
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
 type Rig = { env: HermeticEnv; daemon: DaemonProcess; port: number };
 type Status = { noDefaultModel: { message: string } | null };
 
 async function startNoModelDaemon(): Promise<Rig> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const server = await startFakeModelServer(() => "ok");
-    servers.push(server);
+    deferCleanup(() => server.close());
     const models = {
         providers: {
             loopback: {
@@ -58,8 +46,14 @@ async function startNoModelDaemon(): Promise<Rig> {
     };
     await writeFile(join(env.piAgentDir, "models.json"), JSON.stringify(models));
     await writeFile(join(env.piAgentDir, "settings.json"), NO_DEFAULT);
-    const daemon = startDaemon({ hermetic: env, realModels: true, turnEndRule: false, networkListener: true });
-    daemons.push(daemon);
+    // The tests change the folder while the daemon runs, so it reads the folder with a short period.
+    const daemon = startDaemon({
+        hermetic: env,
+        realModels: true,
+        turnEndRule: false,
+        networkListener: true,
+        timings: { piAgentReadPeriodMs: SHORT_READ_PERIOD_MS },
+    });
     await daemon.ready;
     return { env, daemon, port: await daemon.networkPort() };
 }
@@ -67,11 +61,11 @@ async function startNoModelDaemon(): Promise<Rig> {
 /** Rewrites the folder's settings to name a default model, then waits until `daemon.status` shows that it noticed. */
 async function nameDefaultModel(rig: Rig): Promise<void> {
     await writeFile(join(rig.env.piAgentDir, "settings.json"), LOOPBACK_DEFAULT);
-    const deadline = Date.now() + WAIT_MS;
-    while (((await rig.daemon.invoke("daemon.status", {})) as Status).noDefaultModel !== null) {
-        if (Date.now() > deadline) throw new Error("the daemon did not notice the change of the default model");
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
+    await until(
+        "the daemon did not notice the change of the default model",
+        async () => ((await rig.daemon.invoke("daemon.status", {})) as Status).noDefaultModel === null,
+        { timeoutMs: WAIT_MS, pollMs: POLL_MS },
+    );
 }
 
 const waitOptions = { timeout: WAIT_MS, polling: POLL_MS };

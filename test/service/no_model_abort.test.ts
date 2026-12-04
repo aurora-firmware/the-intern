@@ -2,12 +2,12 @@
  * An abort and a close end the wait for a model (ADR-014 decision 7, ADR-001 decision 4; S-001 REQ-008, REQ-026,
  * REQ-027; S-004 REQ-023). The input stays in the transcript, its submission keeps reason `no_model`, and no run
  * answers it when the folder comes to name a default model. The tests run a daemon on the fake model with one worker
- * thread and rewrite `settings.json` in its isolated pi agent folder.
+ * thread and a short reading period of its isolated pi agent folder, and rewrite `settings.json` in that folder.
  */
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { createLogger } from "../../src/daemon/logger.ts";
@@ -18,7 +18,7 @@ import { NOTICE_KIND } from "../../src/host/model_wait.ts";
 import { conversationMetaDoc } from "../../src/host/seating.ts";
 import { REMINDER_TEXT } from "../../src/jobs/turn_end_rule.ts";
 import { leadStartRequestId } from "../../src/service/job_operations.ts";
-import { type DaemonProcess, type FakeScript, startDaemon } from "../support/daemon_process.ts";
+import { type DaemonProcess, type FakeScript, SHORT_READ_PERIOD_MS, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { waitForJobStatus } from "../support/job_status.ts";
 import {
@@ -29,9 +29,9 @@ import {
     STOPPED_REASON,
     steersWith,
     TEST_TIMEOUT_MS,
-    untilTrue,
 } from "../support/jobs_crash_support.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const FAKE_MODEL = "faux/faux-1";
 const WAIT_MS = scaled(30_000);
@@ -39,27 +39,20 @@ const ABORTED_TEXT = "aborted input";
 const CANCELLED_TEXT = "cancelled job";
 const PROBE_TEXT = "probe job";
 
-const envs: HermeticEnv[] = [];
-const daemons: DaemonProcess[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
 async function hermeticWithNoDefault(): Promise<HermeticEnv> {
     const env = await createHermeticEnv();
-    envs.push(env);
     await writeFile(join(env.piAgentDir, "settings.json"), "{}");
     return env;
 }
 
 function boot(env: HermeticEnv, script: FakeScript = "echo"): DaemonProcess {
-    const daemon = startDaemon({ hermetic: env, script, turnEndRule: true, workerThreads: 1 });
-    daemons.push(daemon);
+    const daemon = startDaemon({
+        hermetic: env,
+        script,
+        turnEndRule: true,
+        workerThreads: 1,
+        timings: { piAgentReadPeriodMs: SHORT_READ_PERIOD_MS },
+    });
     return daemon;
 }
 
@@ -67,7 +60,9 @@ const kindsOf = async (daemon: DaemonProcess, conversationId: string): Promise<s
     (await entriesOf(daemon, conversationId)).map((entry) => entry.kind);
 
 const untilNotice = (daemon: DaemonProcess, conversationId: string) =>
-    untilTrue(async () => (await kindsOf(daemon, conversationId)).includes(NOTICE_KIND), "the notice");
+    until("the notice", async () => (await kindsOf(daemon, conversationId)).includes(NOTICE_KIND), {
+        timeoutMs: scaled(30_000),
+    });
 
 async function createJob(daemon: DaemonProcess, text: string, role?: string) {
     return (await daemon.invoke("jobs.create", { text, ...(role !== undefined && { role }) })) as {
@@ -90,7 +85,9 @@ async function nameDefaultModelAndAwaitProbe(env: HermeticEnv, daemon: DaemonPro
         join(env.piAgentDir, "settings.json"),
         JSON.stringify({ defaultProvider: "faux", defaultModel: "faux-1" }),
     );
-    await untilTrue(async () => (await requestsFor(daemon, PROBE_TEXT)) > 0, "the probe lead to be answered");
+    await until("the probe lead to be answered", async () => (await requestsFor(daemon, PROBE_TEXT)) > 0, {
+        timeoutMs: scaled(30_000),
+    });
 }
 
 async function stop(daemon: DaemonProcess): Promise<void> {

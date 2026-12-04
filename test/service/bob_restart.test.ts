@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { type BobChild, spawnBob } from "../support/bob_process.ts";
 import { type DaemonProcess, type FakeScript, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { hasScript, type PtySession, runInPty } from "../support/pty.ts";
 import { renderTerminal } from "../support/screen_renderer.ts";
 import { scaled } from "../support/time_scale.ts";
+import { pause, until, within } from "../support/wait.ts";
 
 const CTRL_C = "\x03";
 const CTRL_D = "\x04";
@@ -16,43 +17,12 @@ const LONG_LINE = "tell me everything about the running jobs please";
 const PROMPT = "> ";
 const UNREACHABLE_NOTICE = "The Intern isn't reachable; trying again";
 const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
 const SKIP_REASON = "util-linux `script` is missing";
-
-const envs: HermeticEnv[] = [];
-const daemons: DaemonProcess[] = [];
-const children: BobChild[] = [];
-const sessions: PtySession[] = [];
-
-afterEach(async () => {
-    for (const session of sessions.splice(0)) {
-        session.kill();
-        await session.exited;
-    }
-    for (const child of children.splice(0)) {
-        child.signal("SIGKILL");
-        await child.exited;
-    }
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
-    for (const env of envs.splice(0)) await env.dispose();
-});
 
 async function readyDaemon(env: HermeticEnv, script: FakeScript = "gated"): Promise<DaemonProcess> {
     const daemon = startDaemon({ hermetic: env, script, turnEndRule: false });
-    daemons.push(daemon);
     await daemon.ready;
     return daemon;
-}
-
-async function until(isDone: () => Promise<boolean>, what: string): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await isDone())) {
-        assert.ok(Date.now() < deadline, `timed out waiting for ${what}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
 }
 
 async function entriesText(daemon: DaemonProcess): Promise<string> {
@@ -63,11 +33,14 @@ async function entriesText(daemon: DaemonProcess): Promise<string> {
 // The text output has no marker of a subscription, so probe jobs are created until one shows as a line.
 async function waitUntilFollowing(daemon: DaemonProcess, follow: BobChild): Promise<void> {
     const before = occurrences(follow.stdout(), " created ");
-    await until(async () => {
-        await daemon.invoke("jobs.create", { text: "probe" });
-        await new Promise((resolve) => setTimeout(resolve, 200));
-        return occurrences(follow.stdout(), " created ") > before;
-    }, "the follow to print a probe job");
+    await until(
+        "the follow to print a probe job",
+        async () => {
+            await daemon.invoke("jobs.create", { text: "probe" });
+            return occurrences(follow.stdout(), " created ") > before;
+        },
+        { timeoutMs: WAIT_MS },
+    );
 }
 
 function occurrences(text: string, part: string): number {
@@ -79,16 +52,15 @@ type Scenario = { env: HermeticEnv; chat: PtySession; follow: BobChild; restarte
 /** Runs a chat with a line waiting and a follow, kills the daemon, and starts it again on the same directories. */
 async function restartWhileWaiting(): Promise<Scenario> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const first = await readyDaemon(env);
     const chat = runInPty(["chat"], { runtimeDir: env.runtimeDir });
-    sessions.push(chat);
     const follow = spawnBob(["follow"], { runtimeDir: env.runtimeDir, env: env.env });
-    children.push(follow);
     await chat.waitFor("output", PROMPT);
 
     chat.write(`${LINE}\r`);
-    await until(async () => (await entriesText(first)).includes(LINE), "the line to reach the front desk");
+    await until("the line to reach the front desk", async () => (await entriesText(first)).includes(LINE), {
+        timeoutMs: WAIT_MS,
+    });
     await waitUntilFollowing(first, follow);
 
     first.kill9();
@@ -117,26 +89,18 @@ async function assistantEntryCount(daemon: DaemonProcess): Promise<number> {
 }
 
 async function exitedWithin(child: BobChild, what: string): Promise<number | null> {
-    let timer: NodeJS.Timeout | undefined;
-    const deadline = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error(`${what} did not exit; stderr ${child.stderr()}`)), WAIT_MS);
-    });
-    try {
-        return await Promise.race([child.exited, deadline]);
-    } finally {
-        clearTimeout(timer);
-    }
+    return within(child.exited, WAIT_MS, () => `${what} to exit; stderr ${child.stderr()}`);
 }
 
 describe("piped bob chat across a daemon restart", () => {
     it("prints a notice, waits for the daemon and prints the answer once, with the line admitted once", async () => {
         const env = await createHermeticEnv();
-        envs.push(env);
         const first = await readyDaemon(env);
         const chat = spawnBob(["chat"], { runtimeDir: env.runtimeDir, env: env.env });
-        children.push(chat);
         chat.write(`${LINE}\n`);
-        await until(async () => (await entriesText(first)).includes(LINE), "the line to reach the front desk");
+        await until("the line to reach the front desk", async () => (await entriesText(first)).includes(LINE), {
+            timeoutMs: WAIT_MS,
+        });
 
         first.kill9();
         await first.exited;
@@ -158,13 +122,13 @@ const SECOND_DURING_OUTAGE = "and now?";
 /** An open chat whose daemon was killed: the notice is on standard error and the line `LINE` was admitted before. */
 async function chatInOutage(): Promise<{ env: HermeticEnv; chat: PtySession; first: DaemonProcess }> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const first = await readyDaemon(env);
     const chat = runInPty(["chat"], { runtimeDir: env.runtimeDir });
-    sessions.push(chat);
     await chat.waitFor("output", PROMPT);
     chat.write(`${LINE}\r`);
-    await until(async () => (await entriesText(first)).includes(LINE), "the line to reach the front desk");
+    await until("the line to reach the front desk", async () => (await entriesText(first)).includes(LINE), {
+        timeoutMs: WAIT_MS,
+    });
     first.kill9();
     await first.exited;
     await chat.waitFor("stderr", UNREACHABLE_NOTICE);
@@ -172,15 +136,7 @@ async function chatInOutage(): Promise<{ env: HermeticEnv; chat: PtySession; fir
 }
 
 async function ptyExitedWithin(session: PtySession): Promise<number | null> {
-    let timer: NodeJS.Timeout | undefined;
-    const deadline = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error(`bob chat did not exit; stderr ${session.stderr()}`)), WAIT_MS);
-    });
-    try {
-        return await Promise.race([session.exited, deadline]);
-    } finally {
-        clearTimeout(timer);
-    }
+    return within(session.exited, WAIT_MS, () => `bob chat to exit; stderr ${session.stderr()}`);
 }
 
 describe("bob chat used during a daemon outage", {
@@ -191,7 +147,8 @@ describe("bob chat used during a daemon outage", {
 
         chat.write(`${TYPED_DURING_OUTAGE}\r`);
         chat.write(`${SECOND_DURING_OUTAGE}\r`);
-        await new Promise((resolve) => setTimeout(resolve, 1500));
+        // The line editor echoes a line as it reads it, and takes the Enter written with it in the same read.
+        await chat.waitFor("output", SECOND_DURING_OUTAGE);
         assert.equal(await Promise.race([chat.exited, Promise.resolve("running")]), "running", chat.stderr());
         const restarted = await readyDaemon(env);
         restarted.releaseRuns();
@@ -208,7 +165,12 @@ describe("bob chat used during a daemon outage", {
 
         chat.write(`${TYPED_DURING_OUTAGE}\r`);
         chat.write(CTRL_C);
-        await new Promise((resolve) => setTimeout(resolve, 1500));
+        // Not an event: the chat shows nothing when it takes Ctrl-C during an outage, so its retries of the abort are
+        // hidden.
+        await pause(
+            1500,
+            "the chat shows nothing when it takes Ctrl-C during an outage, so its retries of the abort are hidden",
+        );
         assert.equal(await Promise.race([chat.exited, Promise.resolve("running")]), "running", chat.stderr());
         await readyDaemon(env);
         await chat.waitFor("stderr", `Dropped, not answered: ${TYPED_DURING_OUTAGE}`);
@@ -240,7 +202,8 @@ describe("bob chat used during a daemon outage", {
         const { chat } = await chatInOutage();
 
         chat.write(CTRL_C);
-        await new Promise((resolve) => setTimeout(resolve, 300));
+        // Not an event: the chat shows nothing when it takes Ctrl-C during an outage.
+        await pause(300, "the chat shows nothing when it takes Ctrl-C during an outage");
         chat.write(CTRL_D);
 
         assert.equal(await ptyExitedWithin(chat), 0, chat.stderr());
@@ -256,17 +219,18 @@ describe("bob chat waiting for an answer after Ctrl-D", {
         lines: readonly string[] = [LINE],
     ): Promise<{ chat: PtySession; daemon: DaemonProcess }> {
         const env = await createHermeticEnv();
-        envs.push(env);
         const daemon = await readyDaemon(env);
         const chat = runInPty(["chat"], { runtimeDir: env.runtimeDir });
-        sessions.push(chat);
         await chat.waitFor("output", PROMPT);
         for (const line of lines) {
             chat.write(`${line}\r`);
-            await until(async () => (await entriesText(daemon)).includes(line), `${line} to reach the front desk`);
+            await until(`${line} to reach the front desk`, async () => (await entriesText(daemon)).includes(line), {
+                timeoutMs: WAIT_MS,
+            });
         }
         chat.write(CTRL_D);
-        await new Promise((resolve) => setTimeout(resolve, 500));
+        // Not an event: nothing shows that the chat has taken Ctrl-D and begun to wait for the answers.
+        await pause(500, "nothing shows that the chat has taken Ctrl-D and begun to wait for the answers");
         assert.equal(await Promise.race([chat.exited, Promise.resolve("running")]), "running", chat.stderr());
         return { chat, daemon };
     }
@@ -288,7 +252,16 @@ describe("bob chat waiting for an answer after Ctrl-D", {
         assert.equal(await ptyExitedWithin(chat), 0, chat.stderr());
         assert.ok(chat.stderr().includes(`Dropped, not answered: ${LINE}`), chat.stderr());
         daemon.releaseRuns();
-        await new Promise((resolve) => setTimeout(resolve, 500));
+        // A turn the abort missed would answer now and then go idle, so idle comes after any answer it gives.
+        const { conversationId } = (await daemon.invoke("desk.get", {})) as { conversationId: string };
+        await until(
+            "the front desk to be idle",
+            async () => {
+                const { status } = (await daemon.invoke("conversations.get", { conversationId })) as { status: string };
+                return status === "idle";
+            },
+            { timeoutMs: WAIT_MS },
+        );
         assert.equal((await entriesText(daemon)).includes(`echo: ${LINE}`), false, "the aborted turn didn't answer");
     });
 });
@@ -298,21 +271,27 @@ describe("bob chat dropping several lines on Ctrl-C during the Ctrl-D wait", {
 }, () => {
     it("names every line it dropped, the last one too, before it exits 0", async () => {
         const env = await createHermeticEnv();
-        envs.push(env);
         const daemon = await readyDaemon(env);
         const lines = ["first line", "second line", "third line", "fourth line"];
         const chat = runInPty(["chat"], { runtimeDir: env.runtimeDir });
-        sessions.push(chat);
         await chat.waitFor("output", PROMPT);
         chat.write(`${lines[0]}\r`);
-        await until(async () => (await entriesText(daemon)).includes(lines[0] as string), "the first line to run");
-        // The others queue behind the running turn: they are not entries until it ends, so give each time to be sent.
+        await until("the first line to run", async () => (await entriesText(daemon)).includes(lines[0] as string), {
+            timeoutMs: WAIT_MS,
+        });
+        // The others queue behind the running turn and are not entries until it ends. The chat sends lines one at a
+        // time in the order it read them, and the line editor echoes each as it reads it.
         for (const line of lines.slice(1)) {
             chat.write(`${line}\r`);
-            await new Promise((resolve) => setTimeout(resolve, 300));
+            await chat.waitFor("output", line);
         }
         chat.write(CTRL_D);
-        await new Promise((resolve) => setTimeout(resolve, 600));
+        // Not an event: nothing shows that the chat has sent the lines and begun to wait for the answers, which is
+        // when it starts to take Ctrl-C as the signal.
+        await pause(
+            600,
+            "nothing shows that the chat has sent the lines and begun to wait for the answers, which is when it starts to take Ctrl-C as the signal",
+        );
 
         chat.write(CTRL_C);
 
@@ -328,10 +307,8 @@ describe("bob chat restarted in the middle of an answer", {
     // the whole answer that follows; the screen shows each of the two once.
     it("shows the interrupted part and the whole answer, each once, when the daemon starts the response again", async () => {
         const env = await createHermeticEnv();
-        envs.push(env);
         const first = await readyDaemon(env, "streaming-gated");
         const chat = runInPty(["chat"], { runtimeDir: env.runtimeDir });
-        sessions.push(chat);
         await chat.waitFor("output", PROMPT);
         chat.write(`${LONG_LINE}\r`);
         await chat.waitFor("output", "echo: tell");
@@ -342,7 +319,8 @@ describe("bob chat restarted in the middle of an answer", {
         const restarted = await readyDaemon(env, "streaming-gated");
         restarted.releaseRuns();
         await chat.waitFor("output", `echo: ${LONG_LINE}`);
-        await new Promise((resolve) => setTimeout(resolve, 300));
+        // Not an event: nothing shows that the chat has drawn every live delta the daemon sent.
+        await pause(300, "nothing shows that the chat has drawn every live delta the daemon sent");
         chat.write(CTRL_D);
 
         assert.equal(await ptyExitedWithin(chat), 0, chat.stderr());
@@ -363,12 +341,10 @@ describe("bob chat and bob follow across a daemon restart", {
 
         assert.ok(chat.stderr().includes(UNREACHABLE_NOTICE), chat.stderr());
         assert.ok(follow.stderr().includes(UNREACHABLE_NOTICE), follow.stderr());
-        const stillRunning = await Promise.race([
-            chat.exited.then(() => false),
-            follow.exited.then(() => false),
-            new Promise<boolean>((resolve) => setTimeout(() => resolve(true), 300)),
-        ]);
-        assert.ok(stillRunning, "neither command exits");
+        // The follow printing a job created now shows it outlived the restart; the chat printed the answer after it.
+        await waitUntilFollowing(restarted, follow);
+        assert.equal(await isStillRunning(follow), true, "bob follow exits");
+        assert.equal(await Promise.race([chat.exited, Promise.resolve("running")]), "running", "bob chat exits");
         chat.write(CTRL_D);
         assert.equal(await chat.exited, 0, chat.stderr());
     });
@@ -379,8 +355,11 @@ describe("bob chat and bob follow across a daemon restart", {
 
         restarted.releaseRuns();
         await chat.waitFor("output", `echo: ${LINE}`);
-        await until(async () => occurrences(await entriesText(restarted), `echo: ${LINE}`) > 0, "the answer entry");
-        await new Promise((resolve) => setTimeout(resolve, 500));
+        await until("the answer entry", async () => occurrences(await entriesText(restarted), `echo: ${LINE}`) > 0, {
+            timeoutMs: WAIT_MS,
+        });
+        // Not an event: nothing shows that the chat has drawn every live delta the daemon sent.
+        await pause(500, "nothing shows that the chat has drawn every live delta the daemon sent");
         chat.write(CTRL_D);
 
         assert.equal(await chat.exited, 0, chat.stderr());
@@ -391,10 +370,14 @@ describe("bob chat and bob follow across a daemon restart", {
         const { follow, restarted } = await restartWhileWaiting();
         const before = occurrences(follow.stdout(), " created ");
 
-        await until(async () => {
-            await restarted.invoke("jobs.create", { text: "after the restart" });
-            return occurrences(follow.stdout(), " created ") > before;
-        }, "the follow to print a job created after the restart");
+        await until(
+            "the follow to print a job created after the restart",
+            async () => {
+                await restarted.invoke("jobs.create", { text: "after the restart" });
+                return occurrences(follow.stdout(), " created ") > before;
+            },
+            { timeoutMs: WAIT_MS },
+        );
 
         assert.equal(await Promise.race([follow.exited, Promise.resolve("running")]), "running");
     });
@@ -413,12 +396,16 @@ async function startSleepingRun(daemon: DaemonProcess): Promise<void> {
         content: LONG_SLEEP_SECONDS,
         requestId: "request-sleep",
     });
-    await until(async () => {
-        const { entries } = (await daemon.invoke("conversations.entries", { conversationId })) as {
-            entries: { kind: string; data: unknown }[];
-        };
-        return entries.some((entry) => JSON.stringify(entry.data).includes("toolCall"));
-    }, "the sleeping tool call");
+    await until(
+        "the sleeping tool call",
+        async () => {
+            const { entries } = (await daemon.invoke("conversations.entries", { conversationId })) as {
+                entries: { kind: string; data: unknown }[];
+            };
+            return entries.some((entry) => JSON.stringify(entry.data).includes("toolCall"));
+        },
+        { timeoutMs: WAIT_MS },
+    );
 }
 
 const ANY_OUTAGE_NOTICE = /The Intern (isn't reachable|is starting or stopping); trying again/;
@@ -426,10 +413,8 @@ const ANY_OUTAGE_NOTICE = /The Intern (isn't reachable|is starting or stopping);
 describe("bob follow across a daemon that stops and starts again", () => {
     it("prints a notice when the daemon is stopped with SIGTERM, waits, and goes on after it starts again", async () => {
         const env = await createHermeticEnv();
-        envs.push(env);
         const stopping = await readyDaemon(env, "bash-sleep");
         const follow = spawnBob(["follow"], { runtimeDir: env.runtimeDir, env: env.env });
-        children.push(follow);
         await waitUntilFollowing(stopping, follow);
         await startSleepingRun(stopping);
 
@@ -445,13 +430,12 @@ describe("bob follow across a daemon that stops and starts again", () => {
 
     it("prints the starting-or-stopping notice for a daemon that answers unavailable, and resumes when it is ready", async () => {
         const env = await createHermeticEnv();
-        envs.push(env);
         const starting = startDaemon({ hermetic: env, script: "bash-sleep", turnEndRule: false, holdStart: true });
-        daemons.push(starting);
         // The socket opens while the start is held, and the daemon answers unavailable on it until it is released.
-        await until(async () => existsSync(join(env.runtimeDir, "bob.sock")), "the held daemon to open its socket");
+        await until("the held daemon to open its socket", async () => existsSync(join(env.runtimeDir, "bob.sock")), {
+            timeoutMs: WAIT_MS,
+        });
         const follow = spawnBob(["follow"], { runtimeDir: env.runtimeDir, env: env.env });
-        children.push(follow);
 
         await follow.waitFor("stderr", UNAVAILABLE_NOTICE);
         assert.equal(await Promise.race([follow.exited, Promise.resolve("running")]), "running");
@@ -467,8 +451,9 @@ describe("bob follow across a daemon that stops and starts again", () => {
 /** A daemon whose start is held: it opens its socket and answers `unavailable` on it until the test releases it. */
 async function heldDaemon(env: HermeticEnv): Promise<DaemonProcess> {
     const held = startDaemon({ hermetic: env, script: "echo", turnEndRule: false, holdStart: true });
-    daemons.push(held);
-    await until(async () => existsSync(join(env.runtimeDir, "bob.sock")), "the held daemon to open its socket");
+    await until("the held daemon to open its socket", async () => existsSync(join(env.runtimeDir, "bob.sock")), {
+        timeoutMs: WAIT_MS,
+    });
     return held;
 }
 
@@ -479,25 +464,23 @@ async function isStillRunning(child: BobChild): Promise<boolean> {
 describe("the following commands started while the daemon is starting", () => {
     it("makes bob follow keep trying, with the notice, when the daemon goes away after answering unavailable", async () => {
         const env = await createHermeticEnv();
-        envs.push(env);
         const held = await heldDaemon(env);
         const follow = spawnBob(["follow"], { runtimeDir: env.runtimeDir, env: env.env });
-        children.push(follow);
         await follow.waitFor("stderr", UNAVAILABLE_NOTICE);
 
         held.kill9();
         await held.exited;
-        await new Promise((resolve) => setTimeout(resolve, 1500));
+        // A follow that kept trying prints the events of the next daemon; one that gave up prints nothing more.
+        const next = await readyDaemon(env);
+        await waitUntilFollowing(next, follow);
 
         assert.equal(await isStillRunning(follow), true, follow.stderr());
     });
 
     it("makes piped bob chat wait for the daemon, with the notice, and answer once it is ready", async () => {
         const env = await createHermeticEnv();
-        envs.push(env);
         const held = await heldDaemon(env);
         const chat = spawnBob(["chat"], { runtimeDir: env.runtimeDir, env: env.env });
-        children.push(chat);
         chat.write(`${LINE}\n`);
         chat.endInput();
 
@@ -512,10 +495,8 @@ describe("the following commands started while the daemon is starting", () => {
 
     it("makes bob jobs follow wait for the daemon, with the notice, and go on once it is ready", async () => {
         const env = await createHermeticEnv();
-        envs.push(env);
         const held = await heldDaemon(env);
         const follow = spawnBob(["jobs", "follow", "J-1"], { runtimeDir: env.runtimeDir, env: env.env });
-        children.push(follow);
 
         await follow.waitFor("stderr", UNAVAILABLE_NOTICE);
         assert.equal(await isStillRunning(follow), true, follow.stderr());
@@ -531,10 +512,8 @@ describe("the following commands started while the daemon is starting", () => {
         skip: !hasScript() && !process.env.CI ? SKIP_REASON : false,
     }, async () => {
         const env = await createHermeticEnv();
-        envs.push(env);
         const held = await heldDaemon(env);
         const chat = runInPty(["chat"], { runtimeDir: env.runtimeDir });
-        sessions.push(chat);
 
         await chat.waitFor("stderr", UNAVAILABLE_NOTICE);
         held.release();
@@ -549,9 +528,7 @@ describe("the following commands started with no daemon", () => {
     for (const args of [["chat"], ["follow"], ["jobs", "follow", "J-1"]]) {
         it(`makes bob ${args.join(" ")} say the daemon isn't running and exit 3`, async () => {
             const env = await createHermeticEnv();
-            envs.push(env);
             const child = spawnBob(args, { runtimeDir: env.runtimeDir, env: env.env });
-            children.push(child);
             child.endInput();
 
             assert.equal(await child.exited, 3, child.stderr());

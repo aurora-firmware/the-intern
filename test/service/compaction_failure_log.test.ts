@@ -1,47 +1,25 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
-const POLL_INTERVAL_MS = 20;
 const WAIT_BOUND_MS = scaled(30_000);
 const TEST_TIMEOUT_MS = scaled(90_000);
 const ENTRIES_LIMIT = 200;
 
 type Entry = { kind: string };
 
-const envs: HermeticEnv[] = [];
-const daemons: DaemonProcess[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
-async function untilTrue(isWanted: () => Promise<boolean>, description: string): Promise<void> {
-    const deadline = Date.now() + WAIT_BOUND_MS;
-    while (Date.now() < deadline) {
-        if (await isWanted()) return;
-        await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
-    }
-    assert.fail(`Timed out waiting for ${description}`);
-}
-
 async function startFailingSummaryDaemon(): Promise<DaemonProcess> {
     const env = await createHermeticEnv();
-    envs.push(env);
     await writeFile(
         join(env.piAgentDir, "settings.json"),
         JSON.stringify({ defaultProvider: "faux", defaultModel: "faux-1" }),
     );
     const daemon = startDaemon({ hermetic: env, script: "long-output-failing-summary" });
-    daemons.push(daemon);
     await daemon.ready;
     return daemon;
 }
@@ -60,27 +38,42 @@ describe("a compaction that fails", () => {
             })) as { entries: Entry[] };
             return entries.map((entry) => entry.kind);
         };
-        await untilTrue(async () => (await entryKinds()).includes("pi.tool-result"), "the 1 MiB tool result");
+        await until("the 1 MiB tool result", async () => (await entryKinds()).includes("pi.tool-result"), {
+            timeoutMs: WAIT_BOUND_MS,
+        });
         // The first run ends at its failed compaction and the turn-end rule blocks the job, which parks the lead. The
         // second input goes to the parked lead, so it is not queued behind the first run.
-        await untilTrue(async () => {
-            const { status } = (await daemon.invoke("conversations.get", { conversationId })) as { status: string };
-            return status === "parked";
-        }, "the lead to be parked");
+        await until(
+            "the lead to be parked",
+            async () => {
+                const { status } = (await daemon.invoke("conversations.get", { conversationId })) as { status: string };
+                return status === "parked";
+            },
+            { timeoutMs: WAIT_BOUND_MS },
+        );
 
         await daemon.invoke("conversations.submit", { conversationId, content: "second", requestId: "r2" });
 
-        await untilTrue(async () => {
-            try {
-                const state = (await daemon.invoke("test.submissionState", { conversationId, requestId: "r2" })) as {
-                    state: string;
-                };
-                return state.state === "unanswered";
-            } catch {
-                return false;
-            }
-        }, "the second input to settle unanswered");
-        await untilTrue(async () => daemon.stderr().includes("ERROR"), "an ERROR line on standard error");
+        await until(
+            "the second input to settle unanswered",
+            async () => {
+                try {
+                    const state = (await daemon.invoke("test.submissionState", {
+                        conversationId,
+                        requestId: "r2",
+                    })) as {
+                        state: string;
+                    };
+                    return state.state === "unanswered";
+                } catch {
+                    return false;
+                }
+            },
+            { timeoutMs: WAIT_BOUND_MS },
+        );
+        await until("an ERROR line on standard error", async () => daemon.stderr().includes("ERROR"), {
+            timeoutMs: WAIT_BOUND_MS,
+        });
         const errorLine =
             daemon
                 .stderr()

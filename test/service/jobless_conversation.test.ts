@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
-import { type FauxProviderRegistration, fauxAssistantMessage, type Message } from "@earendil-works/pi-ai";
+import { fauxAssistantMessage, type Message } from "@earendil-works/pi-ai";
 import { getApiProvider, registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
-import { type DaemonComponent, type RunningDaemon, runDaemon, type ServiceContext } from "../../src/daemon/daemon.ts";
+import type { DaemonComponent, RunningDaemon, ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { submitInput } from "../../src/host/conversation_control.ts";
 import { abortJobConversations } from "../../src/host/invocation.ts";
@@ -18,25 +18,20 @@ import { REMINDER_TEXT } from "../../src/jobs/turn_end_rule.ts";
 import type { Seat } from "../../src/roles/role_model.ts";
 import { DEFAULT_LEAD_ROLE } from "../../src/roles/shipped_roles.ts";
 import { type Caller, ServiceError } from "../../src/service/operations.ts";
-import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { deferCleanup } from "../support/cleanup.ts";
+import { createHermeticEnv } from "../support/hermetic_env.ts";
+import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
-const SETTLE_MS = 300;
 const quietLogger = createLogger({ stream: { write: () => true } });
 const webCaller: Caller = { actor: { kind: "team_member", wayIn: "web interface" } };
 
-const envs: HermeticEnv[] = [];
-const daemons: RunningDaemon[] = [];
-const fakes: FauxProviderRegistration[] = [];
 const gates: (() => void)[] = [];
 
 afterEach(async () => {
     for (const release of gates.splice(0)) release();
-    for (const daemon of daemons.splice(0)) await daemon.stop();
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const env of envs.splice(0)) await env.dispose();
 });
 
 type Booted = { daemon: RunningDaemon; ctx: ServiceContext; seatFor(role: string): Seat; stop(): Promise<void> };
@@ -46,24 +41,13 @@ type Rig = {
     boot(): Promise<Booted>;
 };
 
-async function waitFor(check: () => Promise<boolean> | boolean, what: string): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await check())) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
-}
-
-const settle = () => new Promise((resolve) => setTimeout(resolve, SETTLE_MS));
-
 const abortion = (signal: AbortSignal | undefined): Promise<void> =>
     new Promise((resolve) => signal?.addEventListener("abort", () => resolve(), { once: true }));
 
 async function createRig(): Promise<Rig> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const fake = registerFauxProvider({ models: [{ id: "model-one", reasoning: true }] });
-    fakes.push(fake);
+    deferCleanup(() => fake.unregister());
     let gate: Promise<void> | undefined;
     const answer = async (_context: { messages: Message[] }, options?: { signal?: AbortSignal }) => {
         fake.appendResponses([answer]);
@@ -101,7 +85,7 @@ async function createRig(): Promise<Rig> {
                     captured = ctx;
                 },
             };
-            const daemon = runDaemon({
+            const daemon = runTestDaemon({
                 flags: {
                     configDir: env.configDir,
                     stateDir: env.stateDir,
@@ -128,8 +112,7 @@ async function createRig(): Promise<Rig> {
                     return runtime.models;
                 },
             });
-            daemons.push(daemon);
-            await waitFor(() => daemon.phase() === "ready", "the daemon to become ready");
+            await until("the daemon to become ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_MS });
             return {
                 daemon,
                 ctx: captured as ServiceContext,
@@ -187,16 +170,17 @@ describe("a conversation with no job", () => {
         const hold = rig.hold();
         await send(booted.ctx, jobless, "hello");
         await send(booted.ctx, job.leadConversation, "more");
-        await waitFor(
-            async () => (await isBusy(booted.ctx, jobless)) && (await isBusy(booted.ctx, job.leadConversation)),
+        await until(
             "both to be busy",
+            async () => (await isBusy(booted.ctx, jobless)) && (await isBusy(booted.ctx, job.leadConversation)),
+            { timeoutMs: WAIT_MS },
         );
 
         const aborted = await abortJobConversations(booted.ctx.host, job.id);
 
         assert.ok(aborted.includes(job.leadConversation));
         assert.ok(!aborted.includes(jobless));
-        await waitFor(() => isIdle(booted.ctx, job.leadConversation), "the job's lead to stop");
+        await until("the job's lead to stop", () => isIdle(booted.ctx, job.leadConversation), { timeoutMs: WAIT_MS });
         assert.equal(await isBusy(booted.ctx, jobless), true);
         assert.equal((await readConversationMeta(booted.ctx.host, jobless))?.aborted, false);
         hold.release();
@@ -207,14 +191,23 @@ describe("a conversation with no job", () => {
         const jobless = await seatJobless(booted, "front-desk");
 
         await send(booted.ctx, jobless, "hello");
-        await waitFor(() => isIdle(booted.ctx, jobless), "the turn to end");
-        await settle();
+        await until("the turn to end", () => isIdle(booted.ctx, jobless), { timeoutMs: WAIT_MS });
+        // The rule checks the ends of turns one at a time, in order. A job with no definition of done whose lead's turn
+        // ends after this one is blocked by the rule only once the rule has checked this turn.
+        const probe = (await booted.daemon.catalogue.invoke("jobs.create", { text: "do it" }, webCaller)) as {
+            id: string;
+        };
+        await until(
+            "the rule to block the probe job",
+            async () => (await booted.ctx.jobStore.getJob(probe.id)).status === "blocked",
+            { timeoutMs: WAIT_MS },
+        );
 
         const { entries } = await booted.ctx.host.readEntries(jobless, { limit: 1000 });
         assert.equal(entries.filter((entry) => entry.kind === STEER_RECORD_KIND).length, 0);
         assert.equal(JSON.stringify(entries).includes(REMINDER_TEXT), false);
         const jobs = await booted.ctx.jobStore.listJobs({ limit: 100 });
-        for (const { id } of jobs.jobs) {
+        for (const { id } of jobs.jobs.filter((job) => job.id !== probe.id)) {
             const history = await booted.ctx.jobStore.listHistory(id, { limit: 100 });
             assert.equal(history.entries.filter((entry) => entry.field === "reminder").length, 0);
         }

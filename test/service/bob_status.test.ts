@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import type { DaemonStatus } from "../../src/service/status_operation.ts";
 import { runBob } from "../support/bob_process.ts";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
@@ -8,22 +8,9 @@ import { scaled } from "../support/time_scale.ts";
 
 const SETTLE_TIMEOUT_MS = scaled(20_000);
 
-const envs: HermeticEnv[] = [];
-const daemons: DaemonProcess[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
 async function readyDaemon(): Promise<{ env: HermeticEnv; daemon: DaemonProcess }> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const daemon = startDaemon({ hermetic: env });
-    daemons.push(daemon);
     await daemon.ready;
     return { env, daemon };
 }
@@ -72,7 +59,6 @@ describe("bob status", () => {
 
     it("says it isn't running and exits 3 when no daemon runs in the runtime directory", async () => {
         const env = await createHermeticEnv();
-        envs.push(env);
 
         const result = await runBob(["status"], { runtimeDir: env.runtimeDir, env: env.env });
 

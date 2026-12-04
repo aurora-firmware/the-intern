@@ -3,16 +3,16 @@
  * account running this script, against the fake mail server. A request, a newsletter and an out-of-office reply arrive
  * at an owned account: the request must be marked and handed off with a rewritten definition of done, the other two
  * completed with a justification, and only the request answered, after its job is completed. Then a request that asks
- * for a question first is worked, blocked, answered and completed, and its agent writes with the send tool; no email
- * the daemon or the agent sent may name a short number or an internal name. They make real model requests, so
- * `npm test` never runs them; run `npm run test:live:mail -- --model <provider/id>` by hand. The pi agent folder is the
- * account's own: nothing here writes to it.
+ * for a question first is worked, blocked, answered and completed, and its agent writes with the send tool. A
+ * completion's answer is the result reply: the answer as `jobs.get` stores it is the reply's text, and no mail text,
+ * answer, attachment name or sent email may name a short number, an internal name or an attached file's path. They
+ * make real model requests, so `npm test` never runs them; run `npm run test:live:mail -- --model <provider/id>` by
+ * hand. The pi agent folder is the account's own: nothing here writes to it.
  */
 import assert from "node:assert/strict";
 import { chmod, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
+import { basename, join } from "node:path";
 import { parseArgs } from "node:util";
 import type { HistoryEntry } from "../../src/jobs/job_store.ts";
 import { parseMessage } from "../../src/mail/mime.ts";
@@ -21,6 +21,7 @@ import type { JobView } from "../../src/service/job_operations.ts";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import { type FakeMailServer, startFakeMailServer } from "../support/fake_mail_server.ts";
 import type { HermeticEnv } from "../support/hermetic_env.ts";
+import { until, within } from "../support/wait.ts";
 
 const OWNER_ONLY_MODE = 0o700;
 const POLL_INTERVAL_MS = 500;
@@ -31,7 +32,9 @@ const PASSWORD = "pw";
 const SENDER = "ana@example.com";
 const REQUEST = {
     subject: "Ready file",
-    text: "Hello, please write the word ready into a file named ready.txt in your workspace. Thank you, Ana",
+    text:
+        "Hello, please write the word ready into a file named ready.txt in your workspace and send me that file. " +
+        "Thank you, Ana",
 };
 const NEWSLETTER = {
     subject: "Your weekly gardening digest",
@@ -55,6 +58,8 @@ const SHORT_NUMBER = /\b[A-Z]{1,2}-\d+\b/;
 const SAVED_MAIL_PATH = /\.eml\b|\/mail\/|\/state\/|\/data\//;
 const INTERNAL_NAME =
     /\b(triage|gp|desk|bob|mail_[a-z_]+|complete_job|block_job|mark_request|update_job|handoff|invoke)\b/i;
+
+type SentMail = { subject: string | null; text: string; attachmentNames: string[] };
 
 type Mail = { subject: string; text: string; headers?: string[] };
 
@@ -112,17 +117,6 @@ const rawMail = (mail: Mail, extra: string[] = []): string =>
         "",
     ].join("\r\n");
 
-/** Polls until the attempt returns a value, and fails with the description when the bound passes. */
-async function until<T>(description: string, attempt: () => Promise<T | undefined> | T | undefined): Promise<T> {
-    const deadline = Date.now() + WAIT_BOUND_MS;
-    for (;;) {
-        const found = await attempt();
-        if (found !== undefined) return found;
-        assert.ok(Date.now() < deadline, `Timed out waiting for ${description}`);
-        await sleep(POLL_INTERVAL_MS);
-    }
-}
-
 type World = { daemon: DaemonProcess; server: FakeMailServer };
 
 const jobOf = async (world: World, ref: string) => (await world.daemon.invoke("jobs.get", { job: ref })) as JobView;
@@ -151,10 +145,14 @@ function print(label: string, job: JobView): void {
 }
 
 async function untilJobEnds(world: World, subject: string, statuses: string[]): Promise<JobView> {
-    const found = await until(`the job of "${subject}" to be ${statuses.join(" or ")}`, async () => {
-        const job = await jobsAbout(world, subject);
-        return job && statuses.includes(job.status) ? job : undefined;
-    });
+    const found = await until(
+        `the job of "${subject}" to be ${statuses.join(" or ")}`,
+        async () => {
+            const job = await jobsAbout(world, subject);
+            return job && statuses.includes(job.status) ? job : undefined;
+        },
+        { timeoutMs: WAIT_BOUND_MS, pollMs: POLL_INTERVAL_MS },
+    );
     return found;
 }
 
@@ -188,15 +186,29 @@ async function checkTriage(world: World): Promise<void> {
     assert.ok(requestDefinitions.length >= 2, "the request's definition of done was not rewritten");
     assert.ok(await hasAcceptedHandoff(world, request), "the request was not handed off: no handoff tool result");
 
-    const replies = await until("the reply to the request", () =>
-        world.server.received().length > 0 ? world.server.received() : undefined,
+    const replies = await until(
+        "the reply to the request",
+        () => (world.server.received().length > 0 ? world.server.received() : undefined),
+        { timeoutMs: WAIT_BOUND_MS, pollMs: POLL_INTERVAL_MS },
     );
     assert.equal(replies.length, 1, `${replies.length} emails were sent, not one`);
     assert.deepEqual(replies[0]?.envelope.to, [SENDER], "the reply did not go to the request's sender");
     const sentAt = Date.parse((await parseMessage(replies[0]?.raw as Buffer)).date ?? "");
     const doneAt = Date.parse(request.doneAt ?? "");
     assert.ok(sentAt >= Math.floor(doneAt / 1000) * 1000, "the reply was sent before the request job was completed");
-    console.log("  one reply, to the request's sender, after its job was completed");
+    const reply = await parseMessage(replies[0]?.raw as Buffer);
+    const answer = request.answer;
+    assert.ok(answer, `job ${request.number} was completed with no answer`);
+    assert.ok(answer.text.trim(), `job ${request.number} has a blank answer`);
+    assert.ok(reply.text.includes(answer.text.trim()), "the reply's text is not the job's answer");
+    const attached = reply.attachments.map((attachment) => attachment.filename);
+    assert.deepEqual(
+        attached.sort(),
+        answer.files.map((file) => basename(file.path)).sort(),
+        "the reply's attachments are not the answer's files",
+    );
+    console.log(`  answer: ${JSON.stringify(answer.text)}; files: ${JSON.stringify(attached)}`);
+    console.log("  one reply, to the request's sender, with the answer as its text, after its job was completed");
 }
 
 type ConversationEntry = { kind: string; data: unknown };
@@ -262,7 +274,10 @@ async function checkQuestionAndSendTool(world: World): Promise<void> {
     const blocked = await untilJobEnds(world, QUESTION_FIRST.subject, ["blocked", "done"]);
     print("request with a question", blocked);
     assert.equal(blocked.status, "blocked", `the job ended ${blocked.status}, not blocked with a question`);
-    const question = await until("the question to be mailed", () => world.server.received()[before]);
+    const question = await until("the question to be mailed", () => world.server.received()[before], {
+        timeoutMs: WAIT_BOUND_MS,
+        pollMs: POLL_INTERVAL_MS,
+    });
     const asked = await parseMessage(question.raw);
     assert.ok(asked.messageId, "the question has no Message-ID");
     world.server.deliver(
@@ -273,42 +288,69 @@ async function checkQuestionAndSendTool(world: World): Promise<void> {
     print("after the answer", done);
     assert.equal(done.resolution?.kind, "completed");
     assert.match(await conversationText(world, done), /mail_send/, "the agent did not use the send tool");
-    await scanSentMail(world);
+    const request = await jobsAbout(world, REQUEST.subject);
+    assert.ok(request, "the request job is gone");
+    await scanSentMail(world, [request, done]);
 }
 
-async function scanSentMail(world: World): Promise<void> {
-    const sent = world.server.received();
+/** Asserts that a text names no short number, saved-mail path, internal name, job number or kept file path. */
+function assertNoInternals(where: string, text: string, jobs: JobView[]): void {
+    const forbidden: [string, RegExp | string][] = [
+        ["a short number", SHORT_NUMBER],
+        ["a saved-mail path", SAVED_MAIL_PATH],
+        ["an internal name", INTERNAL_NAME],
+        ...jobs.map((job): [string, string] => ["a job number", job.number]),
+        ...jobs.flatMap((job) => (job.answer?.files ?? []).map((file): [string, string] => ["a file path", file.path])),
+    ];
+    for (const [what, pattern] of forbidden) {
+        const hit =
+            typeof pattern === "string" ? (text.includes(pattern) ? pattern : undefined) : pattern.exec(text)?.[0];
+        assert.equal(hit, undefined, `${where} names ${what}: ${hit}`);
+    }
+}
+
+async function scanSentMail(world: World, jobs: JobView[]): Promise<void> {
+    const sent: SentMail[] = [];
     // Every job has ended by now, so a reply to the newsletter or the out-of-office reply would have been sent.
-    for (const mail of sent) {
-        const { subject } = await parseMessage(mail.raw);
+    const received = world.server.received();
+    for (const mail of received) {
+        const { subject, text, attachments } = await parseMessage(mail.raw);
         for (const ignored of [NEWSLETTER, OUT_OF_OFFICE])
             assert.ok(!subject?.includes(ignored.subject), `a reply was sent to "${ignored.subject}"`);
+        sent.push({ subject, text, attachmentNames: attachments.map((attachment) => attachment.filename ?? "") });
     }
     assert.ok(sent.length >= 3, `${sent.length} emails were sent, fewer than the reply, the question and a note`);
-    for (const mail of sent) {
-        const { subject, text } = await parseMessage(mail.raw);
-        for (const [what, pattern] of [
-            ["a short number", SHORT_NUMBER],
-            ["a saved-mail path", SAVED_MAIL_PATH],
-            ["an internal name", INTERNAL_NAME],
-        ] as const) {
-            const hit = pattern.exec(`${subject}\n${text}`)?.[0];
-            assert.equal(hit, undefined, `an email to ${mail.envelope.to.join(", ")} names ${what}: ${hit}`);
-        }
-        console.log(
-            `  sent to ${mail.envelope.to.join(", ")}: ${JSON.stringify(subject)} ${JSON.stringify(text.trim())}`,
+    received.forEach((mail, index) => {
+        const { subject, text, attachmentNames } = sent[index] as SentMail;
+        assertNoInternals(
+            `an email to ${mail.envelope.to.join(", ")}`,
+            `${subject}\n${text}\n${attachmentNames.join("\n")}`,
+            jobs,
         );
+        console.log(
+            `  sent to ${mail.envelope.to.join(", ")}: ${JSON.stringify(subject)} ${JSON.stringify(text.trim())}` +
+                ` attached ${JSON.stringify(attachmentNames)}`,
+        );
+    });
+    for (const job of jobs) {
+        const answer = job.answer;
+        assertNoInternals(`the answer of job ${job.number}`, answer?.text ?? "", jobs);
+        for (const file of answer?.files ?? [])
+            assertNoInternals(`the attachment name of job ${job.number}`, basename(file.path), jobs);
     }
-    console.log(`  scan of ${sent.length} sent emails: no short number, saved-mail path or internal name`);
+    console.log(`  scan of the mail texts, ${jobs.length} answers and ${sent.length} sent emails: no internals`);
 }
 
 /** Waits for the daemon to exit after SIGTERM; a daemon that does not exit in time fails the run, never hangs it. */
 async function expectCleanExit(daemon: DaemonProcess): Promise<void> {
-    const outcome = await Promise.race([daemon.exited, sleep(STOP_BOUND_MS).then(() => "timeout" as const)]);
-    if (outcome === "timeout") {
+    const outcome = await within(
+        daemon.exited,
+        STOP_BOUND_MS,
+        () => `the daemon to exit within ${STOP_BOUND_MS} ms of SIGTERM: ${daemon.stderr()}`,
+    ).catch((error) => {
         daemon.kill9();
-        assert.fail(`the daemon did not exit within ${STOP_BOUND_MS} ms of SIGTERM: ${daemon.stderr()}`);
-    }
+        throw error;
+    });
     assert.equal(outcome.code, 0, `the daemon did not stop cleanly: ${daemon.stderr()}`);
 }
 
@@ -321,13 +363,19 @@ async function run(model: string): Promise<void> {
     const world = { daemon, server };
     try {
         await daemon.ready;
-        await until("the account to be ready", async () => {
-            const status = (await daemon.invoke("daemon.status", {})) as { mailAccounts: { status: string }[] };
-            return status.mailAccounts[0]?.status === "ready" ? true : undefined;
-        });
+        await until(
+            "the account to be ready",
+            async () => {
+                const status = (await daemon.invoke("daemon.status", {})) as { mailAccounts: { status: string }[] };
+                return status.mailAccounts[0]?.status === "ready" ? true : undefined;
+            },
+            { timeoutMs: WAIT_BOUND_MS, pollMs: POLL_INTERVAL_MS },
+        );
         // Intake takes only mail that arrives after its first check; wait for it before delivering any.
-        await until("intake of the account to watch the inbox", () =>
-            /mail intake watching.*account=work/.test(daemon.stderr()) ? true : undefined,
+        await until(
+            "intake of the account to watch the inbox",
+            () => (/mail intake watching.*account=work/.test(daemon.stderr()) ? true : undefined),
+            { timeoutMs: WAIT_BOUND_MS, pollMs: POLL_INTERVAL_MS },
         );
         await checkTriage(world);
         await checkQuestionAndSendTool(world);
@@ -349,7 +397,7 @@ async function main(): Promise<void> {
     if (!values.model) throw new Error("Pass the model as --model <provider/id>");
     try {
         await run(values.model);
-        console.log("PASS triage decisions, one reply, and mail without internals");
+        console.log("PASS triage decisions, one reply with the answer, and mail without internals");
         process.exit(0);
     } catch (error) {
         console.log(`FAIL ${error instanceof Error ? error.message : String(error)}`);

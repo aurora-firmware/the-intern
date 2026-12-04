@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { type ChildProcess, spawn, spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, afterEach, before, describe, it } from "node:test";
+import { after, before, describe, it } from "node:test";
 import { launchdService, renderPlist } from "../../src/install/launchd_service.ts";
 import { programLayout } from "../../src/install/program_layout.ts";
 import {
@@ -12,6 +12,7 @@ import {
     type ServiceRecord,
     ServiceRefusedError,
 } from "../../src/install/service_manager.ts";
+import { deferCleanup } from "../support/cleanup.ts";
 
 const USER = "ada";
 const LABEL = "com.aurora-firmware.the-intern";
@@ -32,14 +33,9 @@ setInterval(() => {}, 1000);
 
 let scratch: string;
 let counter = 0;
-const children: ChildProcess[] = [];
 
 before(async () => {
     scratch = await mkdtemp(join(tmpdir(), "launchd-service-"));
-});
-
-afterEach(() => {
-    for (const child of children.splice(0)) child.kill("SIGKILL");
 });
 
 after(async () => {
@@ -308,7 +304,7 @@ describe("stop and start", () => {
         const child = spawn(process.execPath, ["--input-type=module", "-e", LOCK_HOLDING_CHILD, stateDir], {
             stdio: ["ignore", "pipe", "inherit"],
         });
-        children.push(child);
+        deferCleanup(() => child.kill("SIGKILL"));
         await new Promise<void>((resolve) => child.stdout?.once("data", () => resolve()));
         const exited = new Promise((resolve) => child.once("exit", resolve));
 

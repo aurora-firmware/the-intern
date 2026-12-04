@@ -10,27 +10,31 @@ import { afterEach, describe, it, mock } from "node:test";
 import { MAX_SUBMISSION_WAIT_MS } from "../../src/daemon/constants.ts";
 import { FEED_MAX_PENDING } from "../../src/feed/observation_feed.ts";
 import { LISTENER_TIMEOUT_MS } from "../../src/listeners/listener_server.ts";
+import { deferCleanup } from "../support/cleanup.ts";
 import type { FakeTranscript } from "../support/fake_model.ts";
 import {
-    disposeFixtures,
     type Entry,
     eventuallyEqual,
     type FeedEvent,
     type FeedStream,
+    FILLING_BYTES,
+    FILLING_MODEL,
+    FILLING_STEPS,
     type Fixture,
     haveClosed,
     LAGGING_END,
     LISTENERS,
     type Listener,
     LOOP_INPUT,
-    LOOP_STEPS,
     loopingReplyOf,
     loopUntilClosed,
+    NO_COMPACTION,
     nextEvent,
     openStalledFeeds,
     readToEnd,
     recordSubscriptionReads,
     runLoops,
+    STALLING_STEPS,
     type StalledFeeds,
     startFixture,
     type View,
@@ -47,8 +51,8 @@ const STALL_TEST_TIMEOUT_MS = scaled(180_000);
  */
 const PADDED_STEPS = 16;
 const PADDED_BYTES = 1024 * 1024;
-/** A run longer than the model's context window would be cut short by a compaction. */
-const NO_COMPACTION = { compaction: { enabled: false } };
+/** The label of a conversation that repeats the runs of an observed one without a subscriber. */
+const CONTROL = "control";
 /** Node's default `keepAliveTimeout`, the idle timeout a listener left at its defaults would apply. */
 const NODE_DEFAULT_IDLE_TIMEOUT_MS = 5000;
 /** Longer than Node's default idle timeout; the full 5-minute wait is not run in `npm test`. */
@@ -59,12 +63,8 @@ const HOLD_DELAY_MS = scaled(120_000);
 const TAG_HEADER = "x-test-request";
 const REQUEST_START_CHANNEL = "http.server.request.start";
 
-const recorders: { stop(): void }[] = [];
-
 afterEach(async () => {
     mock.restoreAll();
-    for (const recorder of recorders.splice(0)) recorder.stop();
-    await disposeFixtures();
 });
 
 /** Holds the answer to `HOLD_INPUT` back for `HOLD_DELAY_MS`; any other input is answered at once. */
@@ -238,57 +238,71 @@ function highestPulled(reads: readonly unknown[]): number {
 }
 
 describe("a feed client that stops reading", { timeout: STALL_TEST_TIMEOUT_MS }, () => {
-    it("ends the stalled stream over each listener with lagging after a run that finished unread, with the entries of a run without a subscriber", async () => {
-        // The steps of each run in the observed conversation, in order: a full run, or one that ends a step after its
-        // stream closes, well within the flush a closed stream gets. The control conversation then makes the same runs.
-        const stepsOfRuns: number[] = [];
-        let isControl = false;
-        let controlRuns = 0;
-        let thisRun = 0;
-        let stalled: StalledFeeds | undefined;
+    it("ends the stalled stream over each listener with lagging after a run that finished unread, with the entries of a run without a subscriber", async (t) => {
+        // Each listener's stream watches an observed conversation of its own, and a control conversation of the same
+        // listener makes the same runs without a subscriber. The steps of each observed run, in order: a full run, or
+        // one that ends a step after its stream closes, well within the flush a closed stream gets.
+        const stepsOfRuns = new Map<Listener, number[]>(LISTENERS.map((listener) => [listener, []]));
+        const stalledOver = new Map<Listener, StalledFeeds>();
         const fixture = await startFixture(
-            loopingReplyOf(({ step }) => {
-                if (step === 0) {
-                    thisRun = isControl ? controlRuns++ : stepsOfRuns.push(LOOP_STEPS) - 1;
-                } else if (!isControl && stalled !== undefined && haveClosed(stalled.reads, 1)) {
-                    stepsOfRuns[thisRun] = Math.min(stepsOfRuns[thisRun] ?? LOOP_STEPS, step);
-                }
-                return stepsOfRuns[thisRun] ?? LOOP_STEPS;
-            }),
-            {},
+            loopingReplyOf(
+                ({ firstInput, run, step }) => {
+                    const listener = LISTENERS.find((name) => firstInput.includes(name));
+                    assert.ok(listener, `the conversation of "${firstInput}" is one of a listener`);
+                    const steps = stepsOfRuns.get(listener) ?? [];
+                    if (firstInput.includes(CONTROL)) return steps[run - 1] ?? 0;
+                    if (step === 0) steps[run - 1] = STALLING_STEPS;
+                    const stalled = stalledOver.get(listener);
+                    if (step > 0 && stalled !== undefined && haveClosed(stalled.reads, 1)) {
+                        steps[run - 1] = Math.min(steps[run - 1] ?? STALLING_STEPS, step);
+                    }
+                    return steps[run - 1] ?? STALLING_STEPS;
+                },
+                { padBytes: FILLING_BYTES, paddedSteps: FILLING_STEPS },
+            ),
+            FILLING_MODEL,
             NO_COMPACTION,
         );
-        const control = await fixture.idleConversation("control");
-        const observed = await fixture.idleConversation("observed");
+        const observed = new Map<Listener, string>();
+        const control = new Map<Listener, string>();
+        for (const listener of LISTENERS) {
+            observed.set(listener, await fixture.idleConversation(`observed over the ${listener}`));
+            control.set(listener, await fixture.idleConversation(`${CONTROL} for the ${listener}`));
+        }
         // Over each listener alone: a stream that closed in an earlier run would be cut off before it is read again.
         const endings = [];
-        let runs = 0;
         for (const listener of LISTENERS) {
-            const query = `?scope=conversation&id=${observed}`;
-            stalled = await openStalledFeeds(fixture, query, 1, { isHeld: true, listeners: [listener] });
-            runs += await loopUntilClosed(fixture, observed, {
-                reads: stalled.reads,
-                subscriptions: 1,
-                runsBefore: runs,
-            });
+            const conversationId = observed.get(listener) ?? "";
+            const query = `?scope=conversation&id=${conversationId}`;
+            const stalled = await openStalledFeeds(fixture, query, 1, { isHeld: true, listeners: [listener] });
+            stalledOver.set(listener, stalled);
+            const runs = await loopUntilClosed(fixture, conversationId, { reads: stalled.reads, subscriptions: 1 });
+            t.diagnostic(`the stream over the ${listener} closed after ${runs} runs of the loop`);
             assert.equal(stalled.streams[0]?.unread(), 0, `the run over the ${listener} ended with nothing read`);
             stalled.resume();
             endings.push(...(await Promise.all(stalled.streams.map(readToEnd))));
         }
-        isControl = true;
-        await runLoops(fixture, control, runs);
+        await Promise.all(
+            LISTENERS.map((listener) =>
+                runLoops(fixture, control.get(listener) ?? "", stepsOfRuns.get(listener)?.length ?? 0),
+            ),
+        );
 
         assert.deepEqual(endings, [
             { last: LAGGING_END, how: "ended" },
             { last: LAGGING_END, how: "ended" },
         ]);
-        assert.deepEqual(loopShape(await fixture.entries(observed)), loopShape(await fixture.entries(control)));
+        for (const listener of LISTENERS) {
+            const shapeOf = async (conversations: Map<Listener, string>) =>
+                loopShape(await fixture.entries(conversations.get(listener) ?? ""));
+            assert.deepEqual(await shapeOf(observed), await shapeOf(control), `the runs watched over the ${listener}`);
+        }
     });
 
     it("finishes a run that fills the connection's socket buffers while the stream is still open and unread", async () => {
         const fixture = await startFixture(
-            loopingReplyOf(() => PADDED_STEPS, PADDED_BYTES),
-            {},
+            loopingReplyOf(() => PADDED_STEPS, { padBytes: PADDED_BYTES }),
+            FILLING_MODEL,
             NO_COMPACTION,
         );
         const observed = await fixture.idleConversation("observed");
@@ -327,7 +341,7 @@ function recordServers(): { serverOf(tag: string): Server; stop(): void } {
         },
         stop: () => unsubscribe(REQUEST_START_CHANNEL, onRequest),
     };
-    recorders.push(recorder);
+    deferCleanup(() => recorder.stop());
     return recorder;
 }
 

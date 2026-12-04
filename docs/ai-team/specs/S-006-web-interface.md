@@ -1,7 +1,7 @@
 ---
 id: S-006
 title: Web interface
-version: '0.11'
+version: '0.13'
 status: approved  # draft | review | approved | superseded
 created: '2026-11-06'
 author: planner
@@ -38,7 +38,9 @@ and the shared vocabulary of `docs/system_overview.html`. It adds these terms:
 | Live activity | What a conversation does as it happens: messages, tool calls and results, and the agents it invokes. |
 | Stop | The action that aborts a conversation, with S-001's cascade. |
 | Redirect | The action that sends a team member's words to a running agent, to take into account after its current tool round. |
-| Answer | Text a team member gives a Blocked job through `jobs.resume`, delivered to its lead agent (S-004 REQ-006). |
+| Answer | Text a team member gives a Blocked job through `jobs.resume`, delivered to its lead agent (S-004 REQ-006). This spec refines the shared term: "answer" alone keeps this meaning here, and the shared Answer is always written "the job's answer". |
+| Job's answer | The Answer of the shared vocabulary and S-004 REQ-025: the text a job's lead writes for the person who asked, apart from the justification, with the files it attaches, each kept as a copy in the job record. |
+| Front desk notice | A notice the Front desk page shows in the chat when a job the front desk created is Done or Blocked. It is built from the instance feed and the jobs, not from the front desk's transcript, and the front desk agent doesn't see it (REQ-008). |
 | Connection banner | The notice a page shows while it can't reach the service. |
 | Export download | The file of the whole saved state that a browser receives from the Status page. |
 | Overview | The summary of the work REQ-025 lists, on one page: the count of jobs in each status, the most recent job changes and the next schedule fires. |
@@ -76,6 +78,9 @@ Journeys, in priority order:
 9. **Reach the service before signing in to pi.** With no pi login, the pages load, every page says that there is no
    default model, and work sent from the browser waits until a team member signs in to pi. Delivered by REQ-011,
    REQ-023.
+10. **Read what came back.** They read a Done job's answer first on its Job page, download its attached files or copy
+    their paths, and read in the front desk's chat the job's answer or question of each job the front desk created
+    (CR-004). Delivered by REQ-003, REQ-008, REQ-014.
 
 ## Exclusions
 
@@ -100,6 +105,8 @@ What this specification explicitly does NOT cover:
   `bob export` stays as it is.
 - **Pages for schedules and knowledge sources.** Each of those specs adds its own.
 - **Any setting of its own.** The web interface adds no configuration.
+- **A "show in folder" action for an attached file.** A web page can't open a file manager itself, so the pages offer
+  Copy path instead (REQ-003; product owner, 2026-12-01, CR-004).
 
 ## Alternatives Considered
 
@@ -165,16 +172,17 @@ these addresses must do.
 ### Service calls consumed
 
 Every page calls the service through the client library for browsers (S-003 REQ-009). This table names the
-operations and feed each page relies on; S-004 v0.20 adds `jobs.counts` and `jobs.changes.list` for the overview. No page calls anything else, apart from the export route below and the
-operations S-008 adds for its Skills panel, file editing and the Roles page's Skills and instructions section, which
-S-008 Interfaces lists and this table names.
+operations and feed each page relies on; S-004 v0.20 adds `jobs.counts` and `jobs.changes.list` for the overview. No
+page calls anything else, apart from the export route and the answer file route below and the operations S-008 adds
+for its Skills panel, file editing and the Roles page's Skills and instructions section, which S-008 Interfaces lists
+and this table names.
 
 | Page | Reads | Actions |
 |---|---|---|
 | Every page | `daemon.status`, to check the connection and the version (ADR-007 decisions 6 and 9), and whether a default model is available, for the no-model banner (REQ-023); the instance feed (`GET /feed?scope=instance`), for the count of Blocked jobs and whether an agent is running (REQ-024); `conversations.get`, to learn a new conversation's job, lead flag and seat for the instance view the pages share (ADR-007 decision 11) | — |
 | Board | `jobs.list`, instance feed (`GET /feed?scope=instance`) | — |
-| Job page | `jobs.get`, `jobs.history.list`, `jobs.worklog.list`, `conversations.get`, `conversations.entries`, `conversations.invocations`, `models.list`, `roles.list`, `workspaces.list`, instance feed, the job's conversations on the shared stream (`GET /feed?scope=conversations`, S-003 REQ-006; ADR-007); for the Skills panel, `skills.list`, `instructions.list` and `files.read` (S-008 REQ-013) | `jobs.update`, `jobs.complete`, `jobs.cancel`, `jobs.resume`, `jobs.relate`, `jobs.unrelate`, `conversations.submit`, `conversations.abort`, `conversations.compact`, `conversations.reset`, `conversations.seat`; for the Skills panel, `skills.enable`, `skills.disable` and `files.write` (S-008 REQ-013) |
-| Front desk | `desk.get`, `conversations.entries`, `submissions.get`, conversation feed, which reaches the page on the shared stream (`GET /feed?scope=conversations`, S-003 REQ-006; ADR-007) | `conversations.submit`, `conversations.abort`, `jobs.create` |
+| Job page | `jobs.get`, `jobs.history.list`, `jobs.worklog.list`, `conversations.get`, `conversations.entries`, `conversations.invocations`, `models.list`, `roles.list`, `workspaces.list`, instance feed, the job's conversations on the shared stream (`GET /feed?scope=conversations`, S-003 REQ-006; ADR-007); for the Skills panel, `skills.list`, `instructions.list` and `files.read` (S-008 REQ-013) | `jobs.update`, `jobs.complete`, `jobs.cancel`, `jobs.resume`, `jobs.relate`, `jobs.unrelate`, `conversations.submit`, `conversations.abort`, `conversations.compact`, `conversations.reset`, `conversations.seat`; for the Skills panel, `skills.enable`, `skills.disable` and `files.write` (S-008 REQ-013); Download of a file of the job's answer through the answer file route (S-003 REQ-017) |
+| Front desk | `desk.get`, `conversations.entries`, `submissions.get`, conversation feed, which reaches the page on the shared stream (`GET /feed?scope=conversations`, S-003 REQ-006; ADR-007); for the front desk notices, the instance feed (S-004 REQ-015), `jobs.list` with `frontDesk` `true` and `jobs.get` (S-004 REQ-014, REQ-025) | `conversations.submit`, `conversations.abort`, `jobs.create`; Download of a file of a job's answer through the answer file route (S-003 REQ-017) |
 | Roles | `roles.list`, `models.list`, `workspaces.list`, instance feed; for the Skills panel and the Skills and instructions section, `skills.list`, `skills.paths.list`, `instructions.list` and `files.read` (S-008 REQ-013) | `roles.create`, `roles.change`, `roles.remove`, `roles.restore`; for the Skills panel and the Skills and instructions section, `skills.enable`, `skills.disable`, `skills.paths.add`, `skills.paths.remove`, `skills.restore`, `instructions.restore` and `files.write` (S-008 REQ-013) |
 | Workspaces | `workspaces.list`, instance feed | `workspaces.register`, `workspaces.unregister` |
 | Status | `daemon.status`, `usage.get`, `models.list`, `conversations.list`, instance feed | Export download |
@@ -195,6 +203,11 @@ the job is no longer Blocked, is refused `conflict`. `conversations.submit` is f
 
 The export download uses a new route on the network listener, `GET /export`. S-003 REQ-016 owns its contract. This spec
 owns the page that calls it (REQ-012).
+
+### The answer file route
+
+The Download of a file of a job's answer uses the network listener's answer file route (S-003 REQ-017), which owns its
+contract. This spec owns the pages that call it (REQ-003, REQ-008).
 
 ### Attribution
 
@@ -229,6 +242,16 @@ Blocked job
   feed reports the block → the job stands out on the board                          REQ-002
   open the job → Blocked reason shown → answer sent → In progress, no reload        REQ-003, REQ-004
   unknown job address → the page says so and links to the board                     REQ-001
+
+Done job
+  the job's answer and its files read before the justification, worklog, history    REQ-003
+  each file: original path and size → Download (kept copy) or Copy path             REQ-003
+  no answer (cancelled, completed without one, or before CR-004) → none shown       REQ-003
+
+Front desk notices
+  a job the front desk created is Done or Blocked → a notice in the chat, no reload REQ-008
+  reload → notices rebuilt from the jobs, each in its place by time                 REQ-008
+  reconnect or lagging feed → missed notices shown once                             REQ-014
 
 Live following
   job page → current entries → live activity from the conversation feed             REQ-005
@@ -354,11 +377,45 @@ resolution and justification once Done, worklog and history, and SHALL keep them
 that came by email, the Job page SHALL also show the mail account, the sender, the subject, the saved message, the name
 and size of each attachment with no download, the job thread and the request mark (S-009 REQ-018).
 
+When a Done job has an answer (S-004 REQ-025), the Job page SHALL let a team member read the job's answer, and reach its
+attached files, before the justification, the worklog and the history (product owner, 2026-12-01, CR-004). As CR-003
+rules, this states the information and its order of reading, not the layout. Each attached file SHALL show its
+original path and its size, with two actions:
+
+- **Download**, for a team member on another device: the browser downloads the kept copy through the answer file route
+  (S-003 REQ-017).
+- **Copy path**, for a team member on the machine: puts the file's original path on the clipboard, to paste into a file
+  manager.
+
+The page reaches a kept copy only through the job record and serves no workspace file, so the exclusion of workspace
+file browsing and S-009 REQ-018's rule for email attachments stay as they are. A Done job with no answer (cancelled,
+completed by a team member without one, or completed before the answer existed) SHALL show as any Done job, with no
+answer.
+
 #### AC-003.1 — A finished job
 
 - **Given:** a job completed on the fake model, with worklog entries
 - **When:** a team member opens its page
 - **Then:** every field named above is shown, with the resolution and justification
+
+**Verification:** test — a browser test.
+
+#### AC-003.2 — The job's answer first, and its files
+
+- **Given:** a job completed on the fake model with an answer attaching two files, and with worklog entries
+- **When:** a team member opens its page, downloads the first file and presses Copy path on the second
+- **Then:** the page shows the job's answer and each file with its original path and size; in the page's text, the
+  answer and its files come before the justification, the worklog and the history; the downloaded file is identical to
+  the first file at completion; and the clipboard holds the second file's original path
+
+**Verification:** test — a browser test reading the page's text in order, not where it sits, with the browser's
+download and clipboard.
+
+#### AC-003.3 — A Done job with no answer
+
+- **Given:** a cancelled job, and a job a team member completed without an answer
+- **When:** a team member opens each page
+- **Then:** each shows its resolution and justification and no answer, with no error
 
 **Verification:** test — a browser test.
 
@@ -368,8 +425,8 @@ The Job page SHALL let a team member answer a Blocked job (S-004 REQ-006), edit 
 of done (S-004 REQ-004), complete it or cancel it with a justification (S-004 REQ-005), and relate it to another job or
 remove a relation (S-004 REQ-009). The Job page SHALL show the job's related jobs, with links. An answer SHALL go
 through `jobs.resume` with its text, so a second answer, once the job is no longer Blocked, is refused `conflict`.
-The complete action SHALL take an optional mail text, passed as `jobs.complete`'s `mailText`, which the daemon sends
-as the result reply for a job with the request mark (S-009 REQ-015).
+The complete action SHALL take an optional job's answer, text with no files, passed as `jobs.complete`'s `answer`
+(S-004 REQ-025), which the daemon sends as the result reply for a job with the request mark (S-009 REQ-015).
 
 Complete and Cancel, which end the job, SHALL each ask for one confirmation, as Stop does (product owner, 2026-11-27,
 CR-003). The confirmation checks nothing itself (REQ-013): declining SHALL send nothing and change nothing, and after
@@ -401,10 +458,11 @@ sessions judge this (REQ-026), not a browser test.
 
 - **Given:** two jobs In progress, the first with a definition of done and the second without one
 - **When:** a team member relates them, removes the relation, presses Complete on the first with a justification and
-  declines the confirmation, presses it again and confirms, and tries to complete the second, confirming
+  a job's answer and declines the confirmation, presses it again and confirms, and tries to complete the second,
+  confirming
 - **Then:** the related job and its link appear and then go; after the decline the first stays In progress; after the
-  confirmation it shows Done with the resolution `completed`; and the second shows the service's refusal and stays In
-  progress
+  confirmation it shows Done with the resolution `completed` and the job's answer; and the second shows the service's
+  refusal and stays In progress
 
 **Verification:** test — a browser test.
 
@@ -560,6 +618,24 @@ turn. Messages still queued at that point SHALL be dropped, and the page SHALL n
 and still holds. The page SHALL also let a team member create a job directly, with its text and an optional title
 (S-004 REQ-003).
 
+The page SHALL show a front desk notice for each job the front desk created with its create job tool, whose origin
+names the front desk (S-004 REQ-003, REQ-021), at the time the instance feed reports the job Done or Blocked (S-004
+REQ-015) (product owner, 2026-12-01, CR-004):
+
+- A Done notice names the job by its short number and says how it ended, completed or cancelled, with the job's answer
+  when it has one, each attached file with its original path and size, and Download and Copy path as on the Job page
+  (REQ-003). A cancelled job, a job a team member completed without an answer, and a job completed before the answer
+  existed get the notice without one.
+- A Blocked notice names the job and gives its question: the job's Blocked reason, as the feed's status change carries
+  it, for every block of the job, the daemon's own blocks included.
+
+After a reload the page SHALL rebuild the notices from those jobs and show each in its place, by time, among the front
+desk's entries it shows, so no notice is lost; the page holds no notice of its own (REQ-017). A job a team member
+created directly, and a schedule run the front desk started, get no notice: their answers stay with the job (S-004
+REQ-025). Nothing is written into the front desk's transcript, and the front desk takes no model turn for a notice
+(S-001 REQ-020). A team member answers a Blocked question by asking the front desk to pass the answer on (S-001
+REQ-022).
+
 #### AC-008.1 — Chat creates a job
 
 - **Given:** a front desk on the fake model that creates a job when asked
@@ -584,6 +660,29 @@ and still holds. The page SHALL also let a team member create a job directly, wi
   message gets an answer
 
 **Verification:** test — a browser test.
+
+#### AC-008.4 — Notices of the front desk's jobs
+
+- **Given:** the Front desk page open, with a front desk on the fake model that creates a job when asked
+- **When:** the front desk creates `W-n`, its lead blocks it with a reason, a team member answers it, and its lead
+  completes it with a job's answer attaching a file; a job created directly on the page completes too
+- **Then:** with no reload, the page shows a Blocked notice for `W-n` with the reason, then a Done notice saying it
+  completed, with the job's answer and the file's original path and size, Download and Copy path; the download is
+  identical to the file at completion; no notice shows for the direct job; and the front desk's transcript holds no
+  notice
+
+**Verification:** test — a browser test reading the page's text, not where it sits.
+
+#### AC-008.5 — Notices after a reload
+
+- **Given:** jobs the front desk created: one completed with a job's answer, one cancelled, one a team member completed
+  without an answer, and one Blocked; and the Front desk page open
+- **When:** the page is reloaded
+- **Then:** it shows, each in its place by time among the front desk's entries, a Done notice saying completed with the
+  job's answer, a Done notice saying cancelled and one saying completed, both with no answer, and a Blocked notice with
+  the reason
+
+**Verification:** test — a browser test reading the page's text, not where it sits.
 
 ### REQ-009 — Roles
 
@@ -699,7 +798,9 @@ Following S-005 REQ-015, a feed that ends with `stopped`, and an `unavailable` a
 count as a page that can't reach the service. `unavailable` and unreachable are connection state, not a refusal under
 REQ-013. A feed that ends with `lagging` SHALL be subscribed again with no banner. Each new subscription starts from a
 fresh snapshot. For each conversation it shows, the page SHALL then read `conversations.entries` from the last entry it
-showed and show what it missed, once, before the new deltas.
+showed and show what it missed, once, before the new deltas. Because the instance feed doesn't replay missed events
+(S-002 REQ-015), the Front desk page SHALL then show, once, the front desk notices (REQ-008) of the jobs that were Done
+or Blocked in between, and none it already showed (CR-004).
 
 #### AC-014.1 — A daemon restart
 
@@ -727,6 +828,16 @@ showed and show what it missed, once, before the new deltas.
   page recovers as AC-014.1 states
 
 **Verification:** test — a browser test stopping a test daemon, and one with the `unavailable` answer forced.
+
+#### AC-014.4 — Notices missed while away
+
+- **Given:** the Front desk page open, and two jobs the front desk created, In progress
+- **When:** the page's instance feed ends with `lagging`, and before it subscribes again one job is completed with a
+  job's answer and the other is blocked
+- **Then:** with no reload and no banner, once it has subscribed again the page shows the Done notice with the job's
+  answer and the Blocked notice with the reason, once each, and no notice twice
+
+**Verification:** test — a browser test with the feed's end forced.
 
 ### REQ-015 — Who did it
 
@@ -926,29 +1037,43 @@ not yet sent, whose loss costs nothing else. Every read and action SHALL go thro
 
 ### REQ-018 — Timeliness
 
-A change SHALL appear on the Board and the Job page within 2 seconds of the service reporting it, on the team's network
-with the daemon under normal work.
+A change the service reports SHALL appear on the Board and the Job page from the feed event alone: with no reload, no
+action by the team member and no wait for a timer. On the team's network with the daemon under normal work, it SHALL
+appear within 2 seconds of the service reporting it. The 2 seconds are a speed budget: a machine that does other work
+can't hold them, so a demonstration shows them and no test in `npm test` measures them.
 
-#### AC-018.1 — Within 2 seconds
+#### AC-018.1 — From the feed event
 
 - **Given:** the Board and a Job page open, with a test daemon on loopback
 - **When:** a job's status changes
+- **Then:** both pages show the change after the feed event, with no reload and nothing done in the page
+
+**Verification:** test — a browser test that waits for the feed event, then for the change on both pages.
+
+#### AC-018.2 — Within 2 seconds
+
+- **Given:** the Board and a Job page open, with a test daemon on loopback on a machine doing no other work
+- **When:** a job's status changes
 - **Then:** both pages show it within 2 seconds of the feed event
 
-**Verification:** test — a browser test measuring the time from the event to the page.
+**Verification:** demonstration — `npm run test:perf`, run before a release on a machine doing no other work and
+recorded in the release form (`docs/development/releasing.md`).
 
 ### REQ-019 — Scale
 
 The Board SHALL stay usable with 500 jobs, and a Job page SHALL stay responsive with long activity. Usable and
 responsive here mean that the page opens within 3 seconds on loopback, and that an interaction, such as opening a job
-or expanding an output, answers within 500 milliseconds. What the service sends a page for a new activity entry SHALL be
+or expanding an output, answers within 500 milliseconds. These times are speed budgets, shown by a demonstration
+(AC-019.4). What keeps a page within them is tested as bounds on its work: a Job page SHALL open on the newest activity
+entries, reading no more than one page of 500 entries before it shows them, and SHALL show a long output collapsed
+until a team member expands it (REQ-005). What the service sends a page for a new activity entry SHALL be
 bounded by what the entry adds, not by the length of the conversation.
 
 #### AC-019.1 — A full board
 
 - **Given:** a daemon with 500 jobs
 - **When:** a team member opens the Board and opens a job from it
-- **Then:** both meet the times above
+- **Then:** the Board shows all 500 jobs, and the click opens that job's page
 
 **Verification:** test — a browser test.
 
@@ -956,9 +1081,10 @@ bounded by what the entry adds, not by the length of the conversation.
 
 - **Given:** a job with 2,000 activity entries, some with long output
 - **When:** a team member opens its page and expands one output
-- **Then:** both meet the times above
+- **Then:** the page shows the newest entries after reading no more than 500 of the 2,000; the long output is
+  collapsed, the page holding a small part of it; expanding it shows the whole output
 
-**Verification:** test — a browser test.
+**Verification:** test — a browser test counting the entries the page reads and the text it holds.
 
 #### AC-019.3 — Long activity with a run writing
 
@@ -969,6 +1095,16 @@ bounded by what the entry adds, not by the length of the conversation.
   from what the entry adds
 
 **Verification:** test — a browser test measuring the data received on the feed connection.
+
+#### AC-019.4 — The times
+
+- **Given:** a daemon with 500 jobs, and a job with 2,000 activity entries, some with long output, on a machine doing
+  no other work
+- **When:** a team member opens the Board, opens a job from it, opens the long job's page and expands one output
+- **Then:** each page opens within 3 seconds, and the click and the expanding each answer within 500 milliseconds
+
+**Verification:** demonstration — `npm run test:perf`, run before a release on a machine doing no other work and
+recorded in the release form (`docs/development/releasing.md`).
 
 ### REQ-020 — Readable and keyboard-usable
 
@@ -1097,6 +1233,10 @@ None. The web interface adds no setting. The existing `[network]` section of `co
   already gives the Blocked jobs, the conversations' statuses and each lead's seat (S-002 REQ-014; S-004 REQ-015). A
   job's last change is its `updatedAt`, which `jobs.list` returns (S-004 Interfaces, the job fields); the feed's job
   deltas carry no time.
+- **CR-004's sources.** S-004 v0.21 gives a job's answer through `jobs.get` and the "job done" delta (S-004 REQ-025),
+  and S-003 v0.10 adds the answer file route (S-003 REQ-017). Copy path must work on pages served over plain HTTP,
+  outside a secure context, where the browser's clipboard interface isn't offered (ADR-007 decision 8); Feature
+  Architecture chooses how.
 - **Team members for the sessions (REQ-026).** At least one team session needs team members' time; the product owner
   arranges it.
 
@@ -1119,6 +1259,9 @@ None. The web interface adds no setting. The existing `[network]` section of `co
    AC-012.1.
 7. The usability review has run on the pages with CR-003's requirements, a team session has followed it, and the product
    owner has closed both (REQ-026). Measured by the records of AC-026.1 and AC-026.2.
+8. A Done job's answer is read first on its Job page with its files downloadable, and the answers and questions of the
+   jobs the front desk created appear in its chat, after a reload too (REQ-003, REQ-008, REQ-014). Measured by the
+   browser tests in CI.
 
 ## Implementation Order
 
@@ -1143,6 +1286,9 @@ None. The web interface adds no setting. The existing `[network]` section of `co
    the confirmations of Complete and Cancel; then the usability review skill, its first run and a team session.
    Delivers REQ-002's details, REQ-004's confirmations, REQ-005's times and tool outcomes, REQ-024, REQ-025 and
    REQ-026. Depends on phase 6 and S-007.
+8. **The job's answer (CR-004).** The job's answer and its files on the Job page, read first, with Download and Copy
+   path; the complete action's answer; the front desk notices, rebuilt after a reload and a reconnect. Delivers REQ-003,
+   REQ-004 and REQ-008's changes and REQ-014's notices. Depends on phase 7, S-004 phase 9 and S-003 phase 8.
 
 ## Open Questions
 
@@ -1178,3 +1324,7 @@ Both were for the Architect, and Feature Architecture resolved them. Neither cha
 | 2026-11-27 | v0.11. What needs a team member, and their feedback (CR-003). New REQ-024 with AC-024.1 and AC-024.2: every page, later specs' pages included, shows how many jobs are Blocked, reaches them in one step, and shows whether any agent is running, current without a reload. New REQ-025 with AC-025.1 and AC-025.2: one page gives the overview, the count per status, Done included, the most recent changes (created, blocked, answered, completed, cancelled; not a start or an edit) with links, and the next schedule fires linking to the Schedules page, more on request. REQ-002 changed and new AC-002.4: each job on the Board shows its lead's role, when it last changed and the start of its description. REQ-004 changed, AC-004.2 and AC-004.3 changed: Complete and Cancel each ask for one confirmation; declining sends nothing, and after confirming the service decides; the job's state is readable without its controls in the way, judged by REQ-026. REQ-005 changed and new AC-005.5: on the Job page and the Front desk, entry times in the browser's local time, never an ISO string, and each tool call's name and outcome without its arguments or result. New quality REQ-026 with AC-026.1 and AC-026.2: the usability review skill and team sessions accept the pages, with tracked records the product owner closes; browser tests check only that the information is present and current. Definitions (Overview, Usability review, Team session), journey 1, Exclusions (phones, tablets and narrow screens), Alternatives Considered, Interfaces (the "Every page" row adds the instance feed; a row for the overview's page), Workflow, Assumptions, Success Criterion 7 and Implementation Order phase 7 follow. No identifier retired. REQ-016 is unchanged. | CR-003, approved by the product owner on 2026-11-27, with the Architect's consistency review of the same day. The product owner's rule: requirements state the information the pages make available, never their layout. | CR-003's tasks |
 | 2026-11-27 | v0.11, same version, revised on the planning branch after the Architect's consistency review (corrections C1 to C6). REQ-024 and AC-024.2: an agent is running while any conversation of the instance, the front desk included, has the status `running` (S-002 REQ-014), a parked lead counting through its running invoked agent and a conversation waiting for a worker thread not counting; a page opened during a run shows it. Assumptions, CR-003's sources: the feed gives each lead's seat, and a job's last change is `updatedAt` from `jobs.list`. Alternatives Considered: layouts are rejected as requirements only and stay design direction. AC-025.1: the second job is To do in the Given, and the Given holds more changes than the overview first shows. AC-025.2: the new entry is due first and shows in soonest-first order. REQ-026, AC-026.1 and AC-026.2: each finding names the file name of its step's screenshot; the checklist and the sessions cover REQ-004's state readable without the controls in the way; AC-026.1 is verified by the record, and the screenshots where the run kept them. Product owner decision, 2026-11-27: team sessions cover at least journeys 1 to 4 (REQ-026, AC-026.2). No identifier added or retired. | Architect's consistency review of CR-003's amendments, 2026-11-27; product owner decision of the same day. | CR-003's tasks |
 | 2026-11-27 | v0.11, same version, revised on the planning branch with CR-003's Feature Architecture (Spec finding SF1). Interfaces, Service calls consumed, the "Every page" row: every page also relies on `conversations.get`, to learn a new conversation's job, lead flag and seat for the instance view the pages share (ADR-007 decision 11). No behaviour change; no identifier added, changed or retired. | CR-003 Feature Architecture, ADR-007 decision 11, 2026-11-27. | CR-003's tasks |
+| 2026-12-01 | v0.12. A job's answer and the front desk notices (CR-004). REQ-003 changed: the Job page lets a team member read a Done job's answer, and reach its attached files, before the justification, the worklog and the history; each file shows its original path and size with Download, through S-003's answer file route, and Copy path; a Done job without an answer shows none. New AC-003.2 and AC-003.3. REQ-004 and AC-004.3 changed: the complete action takes an optional job's answer, text with no files, as `jobs.complete`'s `answer`, in place of a mail text. REQ-008 changed: the Front desk page shows a notice when a job the front desk created is Done, with how it ended and the job's answer and files, or Blocked, with its Blocked reason, for every block; it rebuilds them after a reload in their place by time; a job created directly and a schedule run get none; nothing reaches the front desk's transcript. New AC-008.4 and AC-008.5. REQ-014 changed: after a reconnect or a lagging feed the Front desk page shows the notices it missed, once; new AC-014.4. Definitions (Answer refined, new Job's answer and Front desk notice), journey 10, Exclusions (no "show in folder" action), Interfaces (Service calls consumed: the sentence on calls outside the operations, the Job page and Front desk rows; new The answer file route), Workflow, Assumptions (CR-004's sources, Copy path outside a secure context), Success Criterion 8 and Implementation Order (phase 8) follow. No identifier retired. | CR-004, approved by the product owner on 2026-12-01 (Download and Copy path, the same day), with the Architect's consistency review (corrections C1, C2, C3, C8, C9, C18, C20, C22). | CR-004's tasks |
+| 2026-12-01 | v0.12, same version, revised on the planning branch with CR-004's Feature Architecture (ADR-016). Interfaces, Service calls consumed, the Front desk row: the front desk notices are read with `jobs.list` with `frontDesk` `true` and `jobs.get`. No behaviour change; no identifier added, changed or retired. | CR-004 Feature Architecture, ADR-016 decision 6, Spec finding 5, 2026-12-01. | CR-004's tasks |
+| 2026-12-03 | v0.13. REQ-018: a change appears from the feed event alone, which AC-018.1 tests; the 2 seconds are a speed budget that the new AC-018.2 shows by demonstration. REQ-019: the 3 seconds and the 500 milliseconds are speed budgets that the new AC-019.4 shows by demonstration; AC-019.1 and AC-019.2 test the bounds that keep a page within them (all 500 jobs shown, at most 500 entries read before the page shows them, long output collapsed until expanded). No behaviour changes. | Product owner, 2026-12-03, after the test review of 2026-12-02: a requirement that names a duration says whether it is a period the product keeps, an order of events or a speed budget, so that no test measures or waits out wall-clock time. | The test rewrite on `chore/testable-timing-requirements` |
+| 2026-12-04 | spec-truth reconciliation — PASS | S-006 v0.13 checked after CR-004's reconciliation against ed00f06d (REQ-018 from the feed event alone, AC-018.1; REQ-019 bounds, AC-019.1 and AC-019.2; speed budgets AC-018.2 and AC-019.4 by demonstration with `npm run test:perf`), B-072 (live notices on the Front desk page, REQ-008) and B-073 (test only); no drift. The 0.18.0 demonstration result is in the release form | none |

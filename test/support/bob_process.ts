@@ -1,7 +1,9 @@
 import { spawn } from "node:child_process";
 import { join } from "node:path";
+import { deferCleanup } from "./cleanup.ts";
 import { DEFAULT_EXIT_DEADLINE_MS, exitWithin } from "./exit_deadline.ts";
 import { scaled } from "./time_scale.ts";
+import { until } from "./wait.ts";
 
 const BOB_ENTRY = join(import.meta.dirname, "..", "..", "src", "cli", "bob.ts");
 
@@ -59,9 +61,11 @@ export type BobChild = {
 };
 
 const DEFAULT_WAIT_FOR_MS = scaled(20_000);
-const WAIT_FOR_POLL_MS = 10;
 
-/** Starts `node src/cli/bob.ts` as a child that keeps running; the test reads its output as it arrives. */
+/**
+ * Starts `node src/cli/bob.ts` as a child that keeps running; the test reads its output as it arrives. A child still
+ * running when the test ends is killed then.
+ */
 export function spawnBob(
     args: readonly string[],
     options: { runtimeDir?: string; env?: NodeJS.ProcessEnv; cwd?: string; deadlineMs?: number } = {},
@@ -84,19 +88,19 @@ export function spawnBob(
     });
     // A test that never awaits `exited` must not turn the deadline into an unhandled rejection.
     exited.catch(() => {});
+    deferCleanup(async () => {
+        if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+        await exited.catch(() => {});
+    });
     return {
         stdout: () => output.stdout,
         stderr: () => output.stderr,
         async waitFor(stream, text, timeoutMs = DEFAULT_WAIT_FOR_MS) {
-            const deadline = Date.now() + timeoutMs;
-            while (!output[stream].includes(text)) {
-                if (Date.now() > deadline) {
-                    throw new Error(
-                        `timed out waiting for ${JSON.stringify(text)} on ${stream}; got ${output[stream]}`,
-                    );
-                }
-                await new Promise((resolve) => setTimeout(resolve, WAIT_FOR_POLL_MS));
-            }
+            await until(
+                () => `${JSON.stringify(text)} on ${stream}; got ${output[stream]}`,
+                () => output[stream].includes(text),
+                { timeoutMs },
+            );
         },
         write: (text) => {
             child.stdin.write(text);

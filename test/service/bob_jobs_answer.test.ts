@@ -1,34 +1,21 @@
 import assert from "node:assert/strict";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { runBob } from "../support/bob_process.ts";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
 const ANSWER_TEXT = "use the staging database";
 const BLOCKED_REASON = "which database should I use?";
 
 type JobView = { id: string; number: string; status: string; leadConversation?: string };
 type Fixture = { env: HermeticEnv; daemon: DaemonProcess };
 
-const envs: HermeticEnv[] = [];
-const daemons: DaemonProcess[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
 async function readyDaemon(): Promise<Fixture> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const daemon = startDaemon({ hermetic: env, turnEndRule: false });
-    daemons.push(daemon);
     await daemon.ready;
     return { env, daemon };
 }
@@ -36,11 +23,9 @@ async function readyDaemon(): Promise<Fixture> {
 const getJob = async (daemon: DaemonProcess, job: string) => (await daemon.invoke("jobs.get", { job })) as JobView;
 
 async function waitForStatus(daemon: DaemonProcess, job: string, status: string): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while ((await getJob(daemon, job)).status !== status) {
-        assert.ok(Date.now() < deadline, `timed out waiting for ${job} to be ${status}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
+    await until(`${job} to be ${status}`, async () => (await getJob(daemon, job)).status === status, {
+        timeoutMs: WAIT_MS,
+    });
 }
 
 async function startedJob(daemon: DaemonProcess): Promise<JobView> {

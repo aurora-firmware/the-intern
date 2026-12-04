@@ -4,43 +4,25 @@
  * single-line format on one line, and indent the lines of multi-line data.
  */
 import assert from "node:assert/strict";
-import { afterEach, describe, it } from "node:test";
-import { type BobChild, runBob, spawnBob } from "../support/bob_process.ts";
+import { describe, it } from "node:test";
+import { runBob, spawnBob } from "../support/bob_process.ts";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const ESC = String.fromCharCode(27);
 const BEL = String.fromCharCode(7);
 const CLIPBOARD_WRITE = `${ESC}]52;c;ZXZpbA==${BEL}`;
 const FORGED_DONE = "C-1 done (complete): all good";
 const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
 
 type Fixture = { env: HermeticEnv; daemon: DaemonProcess };
 type JobView = { id: string; number: string; status: string };
 
-const envs: HermeticEnv[] = [];
-const daemons: DaemonProcess[] = [];
-const children: BobChild[] = [];
-
-afterEach(async () => {
-    for (const child of children.splice(0)) {
-        child.signal("SIGKILL");
-        await child.exited;
-    }
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
 async function readyDaemon(): Promise<Fixture> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const daemon = startDaemon({ hermetic: env, turnEndRule: false });
-    daemons.push(daemon);
     await daemon.ready;
     return { env, daemon };
 }
@@ -53,11 +35,11 @@ async function inProgressJob(daemon: DaemonProcess): Promise<JobView> {
         text: `request${CLIPBOARD_WRITE}`,
         title: `title${CLIPBOARD_WRITE}\n${FORGED_DONE}`,
     })) as JobView;
-    const deadline = Date.now() + WAIT_MS;
-    while (((await daemon.invoke("jobs.get", { job: created.id })) as JobView).status !== "in_progress") {
-        assert.ok(Date.now() < deadline, `timed out waiting for ${created.number} to start`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
+    await until(
+        `${created.number} to start`,
+        async () => ((await daemon.invoke("jobs.get", { job: created.id })) as JobView).status === "in_progress",
+        { timeoutMs: WAIT_MS },
+    );
     return created;
 }
 
@@ -123,15 +105,20 @@ describe("text commands with hostile data", () => {
             env: env.env,
             deadlineMs: WAIT_MS * 2,
         });
-        children.push(follow);
         await follow.waitFor("stdout", `${job.number} In progress`);
 
-        const deadline = Date.now() + WAIT_MS;
-        while (!follow.stdout().includes("worklog:")) {
-            assert.ok(Date.now() < deadline, `timed out waiting for the worklog line; got ${follow.stdout()}`);
-            await daemon.invoke("jobs.worklog.add", { job: job.id, text: `note\n${FORGED_DONE}${CLIPBOARD_WRITE}` });
-            await new Promise((resolve) => setTimeout(resolve, 200));
-        }
+        await until(
+            () => `the worklog line; got ${follow.stdout()}`,
+            async () => {
+                if (follow.stdout().includes("worklog:")) return true;
+                await daemon.invoke("jobs.worklog.add", {
+                    job: job.id,
+                    text: `note\n${FORGED_DONE}${CLIPBOARD_WRITE}`,
+                });
+                return false;
+            },
+            { timeoutMs: WAIT_MS, pollMs: 200 },
+        );
 
         const text = follow.stdout();
         assert.ok(!text.includes(ESC) && !text.includes(BEL), JSON.stringify(text));

@@ -1,68 +1,68 @@
 import assert from "node:assert/strict";
-import { chmod, readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { afterEach, describe, it } from "node:test";
-import { type FauxProviderRegistration, fauxAssistantMessage } from "@earendil-works/pi-ai";
+import { describe, it } from "node:test";
+import { type FauxResponseFactory, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { getApiProvider, registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { CURRENT_SQLITE_SCHEMA_VERSION } from "@earendil-works/pi-durable/storage/sqlite";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
-import { type RunningDaemon, runDaemon } from "../../src/daemon/daemon.ts";
+import type { DaemonComponent, RunningDaemon, ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { OwnershipRefusedError } from "../../src/daemon/ownership.ts";
 import { STARTUP_REPORT_FILE } from "../../src/daemon/startup_report.ts";
+import { submitInput, waitForSubmission } from "../../src/host/conversation_control.ts";
 import { ImportRefusedError, importDatabase } from "../../src/host/database_import.ts";
+import { createSeatedConversation } from "../../src/host/seating.ts";
+import { JOB_TOOL_NAMES } from "../../src/jobs/job_model.ts";
 import { JOB_SCHEMA_VERSION } from "../../src/jobs/job_store.ts";
 import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
 import type { Caller } from "../../src/service/operations.ts";
+import { deferCleanup } from "../support/cleanup.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { startTimer, until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
 const OWNER_ONLY = 0o600;
 const DATABASE_NAME = "the-intern.sqlite";
+const SCRIPT_INPUT = "script";
 const quietLogger = createLogger({ stream: { write: () => true } });
 const webCaller: Caller = { actor: { kind: "team_member", wayIn: "web interface" } };
-
-const envs: HermeticEnv[] = [];
-const daemons: RunningDaemon[] = [];
-const fakes: FauxProviderRegistration[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) await daemon.stop();
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const env of envs.splice(0)) await env.dispose();
-});
 
 type Job = { id: string; number: string; leadConversation: string; related?: string[] };
 type Instance = {
     env: HermeticEnv;
     daemon: RunningDaemon;
     invoke<T = unknown>(name: string, input: unknown): Promise<T>;
+    /** Completes a new In progress job through its lead's complete tool, with an answer that attaches the file. */
+    completeWithFile(file: { name: string; content: string }, answer: string): Promise<string>;
     stop(): Promise<void>;
 };
 
-async function waitFor(check: () => Promise<boolean> | boolean, what: string): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await check())) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
-}
-
 async function newEnv(): Promise<HermeticEnv> {
     const env = await createHermeticEnv();
-    envs.push(env);
     return env;
 }
 
 async function startInstance(env: HermeticEnv): Promise<Instance> {
     const fake = registerFauxProvider({ models: [{ id: "model-one", reasoning: true }] });
-    fakes.push(fake);
-    const answer = async () => {
+    deferCleanup(() => fake.unregister());
+    let scriptedCall: { name: string; arguments: Record<string, unknown> } | undefined;
+    const answer: FauxResponseFactory = async (context) => {
         fake.appendResponses([answer]);
+        const scripted = context.messages.some(
+            (message) => message.role === "user" && JSON.stringify(message.content).includes(SCRIPT_INPUT),
+        );
+        const alreadyCalled = context.messages.some((message) => message.role === "toolResult");
+        if (scripted && scriptedCall && !alreadyCalled) {
+            return fauxAssistantMessage([fauxToolCall(scriptedCall.name, scriptedCall.arguments as never)], {
+                stopReason: "toolUse",
+            });
+        }
         return fauxAssistantMessage("done");
     };
     fake.setResponses([answer]);
@@ -73,13 +73,20 @@ async function startInstance(env: HermeticEnv): Promise<Instance> {
     );
     const agents = await createAgentsComponent({ logger: quietLogger });
     const jobs = await createJobsComponent({ agents, logger: quietLogger, turnEndRule: false });
-    const daemon = runDaemon({
+    let captured: ServiceContext | undefined;
+    const probe: DaemonComponent = {
+        name: "probe",
+        start: async (ctx) => {
+            captured = ctx;
+        },
+    };
+    const daemon = runTestDaemon({
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,
         logger: quietLogger,
         sections: agents.sections,
-        components: [agents.component, jobs.component],
+        components: [agents.component, jobs.component, probe],
         operations: [...agents.operations, ...jobs.operations],
         prepareModels: (runtime) => {
             const implementation = getApiProvider(fake.api);
@@ -95,15 +102,49 @@ async function startInstance(env: HermeticEnv): Promise<Instance> {
             return runtime.models;
         },
     });
-    daemons.push(daemon);
-    await waitFor(() => daemon.phase() === "ready", "the daemon to become ready");
+    await until("the daemon to become ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_MS });
     return {
         env,
         daemon,
         invoke: <T>(name: string, input: unknown) => daemon.catalogue.invoke(name, input, webCaller) as Promise<T>,
+        async completeWithFile(file, answerText) {
+            const ctx = captured as ServiceContext;
+            const workspace = await mkdtemp(join(tmpdir(), "bob-import-workspace-"));
+            deferCleanup(() => rm(workspace, { recursive: true, force: true }));
+            await writeFile(join(workspace, file.name), file.content);
+            const { job } = await ctx.jobStore.insertJob({
+                letter: "C",
+                requestText: "renew the certificate",
+                origin: { kind: "request", wayIn: "command line" },
+                leadStart: {},
+            });
+            const daemonAuthor = { kind: "daemon" } as const;
+            await ctx.jobStore.applyAction(job.id, "start", {}, daemonAuthor);
+            await ctx.jobStore.updateFields(job.id, { definitionOfDone: "renewed" }, daemonAuthor);
+            const seat = { ...agents.runtime().catalog.seatFor("gp"), tools: [...JOB_TOOL_NAMES], workspace };
+            const { conversationId } = await createSeatedConversation(ctx.host, {
+                scope: "job-import-test",
+                key: job.id,
+                job: { jobId: job.id, isLead: true, origin: { kind: "request", wayIn: "command line" }, depth: 0 },
+                seat,
+                actor: { kind: "team_member", wayIn: "command line" },
+            });
+            scriptedCall = {
+                name: "complete_job",
+                arguments: { justification: "renewed", answer: answerText, files: [file.name] },
+            };
+            const submission = await submitInput(ctx.host, conversationId, {
+                content: SCRIPT_INPUT,
+                requestId: "import-script",
+                busyMode: "reject",
+            });
+            await waitForSubmission(ctx.host, submission.submissionId, WAIT_MS);
+            scriptedCall = undefined;
+            assert.equal((await ctx.jobStore.getJob(job.id)).status, "done");
+            return job.id;
+        },
         stop: async () => {
             await daemon.stop();
-            daemons.splice(daemons.indexOf(daemon), 1);
         },
     };
 }
@@ -116,12 +157,16 @@ async function exportedFile(): Promise<{ file: string; jobs: Job[]; leadEntries:
     await source.invoke("jobs.worklog.add", { job: first.id, text: "a note" });
     await source.invoke("jobs.relate", { job: first.number, other: second.number });
     for (const job of [first, second]) {
-        await waitFor(async () => {
-            const info = await source.invoke<{ status: string }>("conversations.get", {
-                conversationId: job.leadConversation,
-            });
-            return info.status === "idle";
-        }, "the lead to be idle");
+        await until(
+            "the lead to be idle",
+            async () => {
+                const info = await source.invoke<{ status: string }>("conversations.get", {
+                    conversationId: job.leadConversation,
+                });
+                return info.status === "idle";
+            },
+            { timeoutMs: WAIT_MS },
+        );
     }
     const file = join(source.env.root, "export.sqlite");
     const leadEntries = await entryCount(source, first.leadConversation);
@@ -169,6 +214,38 @@ async function snapshot(directory: string): Promise<Record<string, string>> {
 }
 
 describe("the import step", () => {
+    it("returns the answer and the kept file of a job from an export, as at completion", async () => {
+        const content = "report at completion";
+        const source = await startInstance(await newEnv());
+        const jobId = await source.completeWithFile({ name: "report.pdf", content }, "The certificate is renewed.");
+        const file = join(source.env.root, "export.sqlite");
+        await source.invoke("jobs.export", { path: file });
+        await source.stop();
+        const target = await newEnv();
+
+        await importDatabase({ stateDir: target.stateDir, file });
+        const instance = await startInstance(target);
+
+        const shown = await instance.invoke<{ answer: { text: string; files: { path: string; size: number }[] } }>(
+            "jobs.get",
+            { job: jobId },
+        );
+        assert.equal(shown.answer.text, "The certificate is renewed.");
+        assert.deepEqual(
+            shown.answer.files.map((kept) => ({ path: kept.path.split("/").pop(), size: kept.size })),
+            [{ path: "report.pdf", size: content.length }],
+        );
+        const read = await instance.invoke<{ name: string; size: number; content: AsyncIterable<Uint8Array> }>(
+            "jobs.answer.read",
+            { job: jobId, file: 1 },
+        );
+        const chunks: Uint8Array[] = [];
+        for await (const chunk of read.content) chunks.push(chunk);
+        assert.equal(read.name, "report.pdf");
+        assert.equal(read.size, content.length);
+        assert.equal(Buffer.concat(chunks).toString("utf8"), content);
+    });
+
     it("restores every job of an export into a new instance and continues its counter", async () => {
         const { file, jobs, leadEntries } = await exportedFile();
         const target = await newEnv();
@@ -213,6 +290,10 @@ describe("the import step", () => {
         older.exec("DROP TABLE intern_schedule_skips");
         older.exec("ALTER TABLE intern_jobs DROP COLUMN schedule_entry");
         older.exec("ALTER TABLE intern_jobs DROP COLUMN schedule_fired_at");
+        older.exec("DROP INDEX intern_jobs_by_front_desk");
+        older.exec("DROP TABLE intern_answer_chunks");
+        older.exec("DROP TABLE intern_answer_files");
+        older.exec("ALTER TABLE intern_jobs DROP COLUMN answer_text");
         older.exec("UPDATE intern_schema SET version = 2");
         older.close();
         const target = await newEnv();
@@ -353,21 +434,17 @@ describe("the import step", () => {
         const file = versionOnlyFile(join(target.root, "export.sqlite"), { job: 1, durable: 1 });
         const lines: string[] = [];
         let meanwhile: number | undefined;
-        // A daemon that wrongly starts is stopped here, and the wait for its exit ends at the deadline.
-        const deadline = (daemon: RunningDaemon) =>
+        // A daemon that wrongly starts is stopped when the test ends, and the wait for its exit ends at the deadline.
+        const deadline = (_daemon: RunningDaemon) =>
             new Promise<undefined>((resolve) => {
-                const timer = setTimeout(() => {
-                    daemons.push(daemon);
-                    resolve(undefined);
-                }, WAIT_MS);
-                timer.unref();
+                startTimer(() => resolve(undefined), WAIT_MS, { unref: true });
             });
 
         await importDatabase(
             { stateDir: target.stateDir, file },
             {
                 whileOwned: async () => {
-                    const daemon = runDaemon({
+                    const daemon = runTestDaemon({
                         flags: {
                             configDir: target.configDir,
                             stateDir: target.stateDir,

@@ -8,8 +8,12 @@ import { PassThrough } from "node:stream";
 import { afterEach, describe, it } from "node:test";
 import { runTerminalChat } from "../../src/cli/chat_terminal.ts";
 import type { CommandIo } from "../../src/cli/command_line.ts";
+import { noticeLines } from "../../src/cli/job_text.ts";
 import { type Client, UnreachableError } from "../../src/client/client.ts";
+import type { DeskNotice } from "../../src/client/desk_notices.ts";
 import { renderTerminal } from "../support/screen_renderer.ts";
+import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const DESK_ID = "desk-1";
 const SCREEN_COLUMNS = 40;
@@ -37,12 +41,13 @@ function clientWithFailingCatchUp(failures: number) {
         },
         async invoke(name) {
             if (name === "desk.get") return { conversationId: DESK_ID };
+            if (name === "jobs.list") return { jobs: [] };
             entriesReads++;
             if (entriesReads > 1 && entriesReads <= 1 + failures) throw new UnreachableError("/run/bob.sock", "gone");
             return { entries: [] };
         },
-        subscribe: async function* () {
-            yield { snapshot: "s" };
+        subscribe: async function* (scope) {
+            yield { snapshot: scope.scope === "instance" ? { jobs: [] } : "s" };
             await new Promise<never>(() => {});
             return { end: "unsubscribed" };
         },
@@ -55,12 +60,10 @@ describe("runTerminalChat", () => {
         const io = terminalIo();
         const script = clientWithFailingCatchUp(1);
         const finished = runTerminalChat(() => script.client, io, { reset: false, json: false });
-        const outcome = await Promise.race([
-            finished,
-            new Promise<string>((resolve) => setTimeout(() => resolve("running"), 200)),
-        ]);
+        await until("the failing catch-up read", () => !(script.entriesReads() < 2), { timeoutMs: scaled(5000) });
+        // The failed read ends the chat through promises only, so it has done so before the next turn of the event loop.
+        const outcome = await Promise.race([finished, flush().then(() => "running")]);
         assert.equal(outcome, "running");
-        assert.ok(script.entriesReads() >= 2, "the failing catch-up read ran");
 
         (io.stdin as PassThrough).end();
 
@@ -83,6 +86,44 @@ const liveWith = (content: unknown[], timestamp: number) => ({
 
 const openChats: PassThrough[] = [];
 
+/**
+ * Lets everything the chat does with what it was just given run to its end. Keys and feed items reach the screen
+ * through promises and stream callbacks only, and all of those run before the next macrotask, so one turn of the event
+ * loop is enough: it is not a length of time.
+ */
+const flush = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
+
+/** A feed the test pushes items on by hand, and a way to know the chat has finished with every item pushed. */
+function handFedQueue() {
+    const queue: unknown[] = [];
+    const idleWaiters: (() => void)[] = [];
+    let wake = () => {};
+    let isParked = false;
+    return {
+        push(item: unknown) {
+            queue.push(item);
+            isParked = false;
+            wake();
+        },
+        /** The items as the daemon's feed yields them; the chat asks for the next one only after it handled the last. */
+        async *items(): AsyncGenerator<never, never> {
+            for (;;) {
+                while (queue.length > 0) yield queue.shift() as never;
+                isParked = true;
+                for (const waiter of idleWaiters.splice(0)) waiter();
+                await new Promise<void>((resolve) => {
+                    wake = resolve;
+                });
+            }
+        },
+        /** Resolves once the feed has been asked for an item it doesn't have: every item pushed so far was handled. */
+        async drained() {
+            if (!isParked) await new Promise<void>((resolve) => idleWaiters.push(resolve));
+            await flush();
+        },
+    };
+}
+
 // A test that fails before it leaves must not keep the chat, and so the run, alive.
 afterEach(() => {
     for (const stdin of openChats.splice(0)) stdin.end();
@@ -91,8 +132,7 @@ afterEach(() => {
 /** A chat on a feed the test feeds by hand; `entries` is what `conversations.entries` returns. */
 function chatOnScriptedFeed(reportedColumns = SCREEN_COLUMNS) {
     const entries: Entry[] = [];
-    const queue: unknown[] = [];
-    let wake = () => {};
+    const feedQueue = handFedQueue();
     const client: Client = {
         subscribeConversations: () => {
             throw new Error("this test never subscribes to several conversations");
@@ -101,15 +141,15 @@ function chatOnScriptedFeed(reportedColumns = SCREEN_COLUMNS) {
             if (name === "desk.get") return { conversationId: DESK_ID };
             if (name === "conversations.submit") return { submissionId: "s-1" };
             if (name === "submissions.wait") return { state: "done" };
+            if (name === "jobs.list") return { jobs: [] };
             return { entries: [...entries] };
         },
-        subscribe: async function* () {
-            for (;;) {
-                while (queue.length > 0) yield queue.shift() as never;
-                await new Promise<void>((resolve) => {
-                    wake = resolve;
-                });
+        subscribe: async function* (scope) {
+            if (scope.scope === "instance") {
+                yield { snapshot: { jobs: [] } };
+                await new Promise<never>(() => {});
             }
+            return yield* feedQueue.items();
         },
     };
     const io = terminalIo();
@@ -132,22 +172,23 @@ function chatOnScriptedFeed(reportedColumns = SCREEN_COLUMNS) {
             (io.stdin as PassThrough).write(keys);
         },
         async seeRow(text: string) {
-            const deadline = Date.now() + 5000;
-            while (!renderTerminal(screen, { columns: SCREEN_COLUMNS, height: SCREEN_ROWS }).rows.includes(text)) {
-                assert.ok(Date.now() < deadline, `timed out waiting for the row ${JSON.stringify(text)} in ${screen}`);
-                await new Promise((resolve) => setTimeout(resolve, 5));
-            }
+            await until(
+                `the row ${JSON.stringify(text)} in ${screen}`,
+                () => renderTerminal(screen, { columns: SCREEN_COLUMNS, height: SCREEN_ROWS }).rows.includes(text),
+                { timeoutMs: scaled(5000) },
+            );
         },
         feed(item: unknown) {
-            queue.push(item);
-            wake();
+            feedQueue.push(item);
         },
+        /** Resolves when the chat has handled every item fed so far and drawn the result. */
+        drained: () => feedQueue.drained(),
+        /** Resolves when the chat has handled the keys typed so far and drawn the result. */
+        settled: flush,
         async see(text: string) {
-            const deadline = Date.now() + 5000;
-            while (!screen.includes(text)) {
-                assert.ok(Date.now() < deadline, `timed out waiting for ${JSON.stringify(text)} in ${screen}`);
-                await new Promise((resolve) => setTimeout(resolve, 5));
-            }
+            await until(`${JSON.stringify(text)} in ${screen}`, () => screen.includes(text), {
+                timeoutMs: scaled(5000),
+            });
         },
         async leave() {
             (io.stdin as PassThrough).end();
@@ -180,12 +221,12 @@ describe("runTerminalChat on a feed with a partial answer", () => {
     it("prints an answer whose entry landed before the older partial of it arrived only once", async () => {
         const chat = chatOnScriptedFeed();
         chat.feed({ snapshot: { entries: [], live: {} } });
-        await new Promise((resolve) => setTimeout(resolve, 20));
+        await chat.drained();
 
         chat.entries.push(answerEntry("e1", "all done here", 9));
         chat.feed({ seq: 1, delta: { seq: 1, view: { live: liveWith([{ type: "text", text: "all do" }], 9) } } });
         await chat.see("all done here");
-        await new Promise((resolve) => setTimeout(resolve, 50));
+        await chat.drained();
         const rows = chat.rendered();
         await chat.leave();
 
@@ -315,7 +356,7 @@ describe("runTerminalChat with an unfinished answer line taller than the screen"
         const whileStreaming = chat.terminal();
         chat.entries.push(answerEntry("e1", words.join(" "), 7));
         chat.feed({ seq: 99, delta: { seq: 99, view: { live: {} } } });
-        await new Promise((resolve) => setTimeout(resolve, 50));
+        await chat.drained();
         const done = chat.terminal();
         await chat.leave();
 
@@ -358,10 +399,10 @@ describe("runTerminalChat with an unfinished answer line taller than the screen"
         }
         await chat.see("goes on");
         chat.type("\u0001");
-        await new Promise((resolve) => setTimeout(resolve, 20));
+        await chat.settled();
         chat.feed(partialOf("streamed one\nstreamed two\nstreamed three\n", 1));
         await chat.see("streamed three");
-        await new Promise((resolve) => setTimeout(resolve, 20));
+        await chat.drained();
         const { lines } = chat.terminal();
         chat.type("\u0005\u0015");
         await chat.leave();
@@ -382,7 +423,7 @@ async function streamAnswer(chat: ReturnType<typeof chatOnScriptedFeed>, text: s
     }
     chat.entries.push(answerEntry("e1", text, 7));
     chat.feed({ seq: 999, delta: { seq: 999, view: { live: {} } } });
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await chat.drained();
 }
 
 describe("runTerminalChat with an answer line wider than a row", () => {
@@ -409,7 +450,7 @@ describe("runTerminalChat with an answer line wider than a row", () => {
             const whileStreaming = chat.terminal();
             chat.feed(partialOf(`first\n${line}\nnext`, 2));
             await chat.see(line.slice(-6));
-            await new Promise((resolve) => setTimeout(resolve, 20));
+            await chat.drained();
             const afterTheLineEnded = chat.terminal();
             await chat.leave();
 
@@ -448,16 +489,16 @@ describe("runTerminalChat with the line editor in use while a partial arrives", 
         chat.type("three\r");
         await chat.seeRow("> three");
         chat.type(UP);
-        await new Promise((resolve) => setTimeout(resolve, 20));
+        await chat.settled();
         assert.equal(chat.rendered().at(-1), "> three");
 
         chat.feed(partialOf("an answer", 1));
         await chat.seeRow("an answer");
         chat.type(UP);
-        await new Promise((resolve) => setTimeout(resolve, 20));
+        await chat.settled();
         assert.equal(chat.rendered().at(-1), "> two");
         chat.type(DOWN);
-        await new Promise((resolve) => setTimeout(resolve, 20));
+        await chat.settled();
         const rows = chat.rendered();
         await chat.leave();
 
@@ -489,7 +530,7 @@ describe("runTerminalChat with the line editor in use while a partial arrives", 
         await chat.seeRow("two jobs are");
 
         chat.type("\r");
-        await new Promise((resolve) => setTimeout(resolve, 50));
+        await chat.settled();
         chat.feed(partialOf("two jobs are running", 2));
         await chat.seeRow("two jobs are running");
         const rows = chat.rendered();
@@ -525,7 +566,7 @@ describe("runTerminalChat with the line editor in use while a partial arrives", 
         const whileStreaming = chat.terminal();
         chat.entries.push(answerEntry("e1", text, 7));
         chat.feed({ seq: 99, delta: { seq: 99, view: { live: {} } } });
-        await new Promise((resolve) => setTimeout(resolve, 50));
+        await chat.drained();
         const done = chat.terminal();
         await chat.leave();
 
@@ -561,9 +602,9 @@ describe("runTerminalChat when Ctrl-C comes with a line half typed", () => {
         await chat.seeRow("> half of a thou");
 
         chat.type("\x03");
-        await new Promise((resolve) => setTimeout(resolve, 50));
+        await chat.settled();
         chat.type("ght");
-        await new Promise((resolve) => setTimeout(resolve, 50));
+        await chat.settled();
         const { lines } = chat.terminal();
         await chat.leave();
 
@@ -577,9 +618,9 @@ describe("runTerminalChat when Ctrl-C comes with a line half typed", () => {
         await chat.seeRow("> half");
 
         chat.type("\x03");
-        await new Promise((resolve) => setTimeout(resolve, 50));
+        await chat.settled();
         chat.type("X");
-        await new Promise((resolve) => setTimeout(resolve, 50));
+        await chat.settled();
         const { lines } = chat.terminal();
         await chat.leave();
 
@@ -597,5 +638,180 @@ describe("runTerminalChat on a terminal that reports no width", () => {
         await chat.leave();
 
         assert.deepEqual(rows.slice(-2), ["two jobs are running and one is blocked", ">"]);
+    });
+});
+
+const ONE_HOUR_MS = 3_600_000;
+const T0 = Date.parse("2026-12-01T10:00:00.000Z");
+const isoAt = (hours: number) => new Date(T0 + hours * ONE_HOUR_MS).toISOString();
+
+type DeskJob = {
+    number: string;
+    status: string;
+    updatedAt: string;
+    history: { at: string; field: string; old: string | null; new: string }[];
+    resolution?: { kind: string; justification: string };
+    answer?: { text: string; files: { path: string; size: number }[] };
+};
+
+function deskJob(number: string, hours: number, status: string, extra: Partial<DeskJob> = {}): DeskJob {
+    const at = isoAt(hours);
+    const history: DeskJob["history"] = [{ at, field: "status", old: "in_progress", new: status }];
+    if (status === "blocked") history.push({ at, field: "blockedReason", old: null, new: "need the key" });
+    return { number, status, updatedAt: at, history, ...extra };
+}
+
+const textEntry = (id: string, text: string, hours: number) => ({
+    ...answerEntry(id, text, 0),
+    at: T0 + hours * ONE_HOUR_MS,
+});
+
+/** A chat whose front desk has `entries` and `jobs`, and whose instance feed the test feeds by hand. */
+function chatWithDeskJobs(entries: Entry[], jobs: DeskJob[]) {
+    const instanceQueue = handFedQueue();
+    const client: Client = {
+        subscribeConversations: () => {
+            throw new Error("this test never subscribes to several conversations");
+        },
+        async invoke(name, input) {
+            if (name === "desk.get") return { conversationId: DESK_ID };
+            if (name === "jobs.list") return { jobs: jobs.map(({ number, updatedAt }) => ({ number, updatedAt })) };
+            if (name === "jobs.get")
+                return structuredClone(jobs.find((job) => job.number === (input as { job: string }).job));
+            return { entries: [...entries] };
+        },
+        subscribe: async function* (scope) {
+            if (scope.scope === "conversation") {
+                yield { snapshot: { entries: [], live: {} } };
+                await new Promise<never>(() => {});
+            }
+            return yield* instanceQueue.items();
+        },
+    };
+    const io = terminalIo();
+    Object.assign(io.stdout, { columns: 80, rows: SCREEN_ROWS });
+    let screen = "";
+    io.stdout.on("data", (chunk) => {
+        screen += chunk;
+    });
+    openChats.push(io.stdin as PassThrough);
+    const finished = runTerminalChat(() => client, io, { reset: false, json: false });
+    return {
+        screen: () => screen,
+        jobs,
+        feed(item: unknown) {
+            instanceQueue.push(item);
+        },
+        drained: () => instanceQueue.drained(),
+        async see(text: string) {
+            await until(`${JSON.stringify(text)} in ${screen}`, () => screen.includes(text), {
+                timeoutMs: scaled(5000),
+            });
+        },
+        async leave() {
+            (io.stdin as PassThrough).end();
+            assert.equal(await finished, 0);
+        },
+    };
+}
+
+const WITH_ANSWER = { text: "It is attached.", files: [{ path: "/work/report.txt", size: 12 }] };
+
+describe("noticeLines", () => {
+    const base = { key: "k", number: "C-1", at: isoAt(0) };
+
+    it("gives_the_number_and_the_reason_of_a_blocked_notice", () => {
+        const notice: DeskNotice = { ...base, kind: "blocked", reason: "need the key" };
+
+        assert.deepEqual(noticeLines(notice), ["C-1 blocked: need the key"]);
+    });
+
+    it("gives_completed_with_the_answer_and_each_file_of_a_done_notice", () => {
+        const notice: DeskNotice = { ...base, kind: "done", resolution: "completed", answer: WITH_ANSWER };
+
+        assert.deepEqual(noticeLines(notice), [
+            "C-1 completed",
+            "Answer: It is attached.",
+            "  File: /work/report.txt (12 bytes)",
+        ]);
+    });
+
+    it("gives_cancelled_for_a_cancelled_job_with_an_answer", () => {
+        const notice: DeskNotice = { ...base, kind: "done", resolution: "cancelled", answer: WITH_ANSWER };
+
+        assert.equal(noticeLines(notice)[0], "C-1 cancelled");
+    });
+
+    it("gives_only_the_number_and_completed_for_a_done_notice_without_an_answer", () => {
+        const notice: DeskNotice = { ...base, kind: "done", resolution: "completed" };
+
+        assert.deepEqual(noticeLines(notice), ["C-1 completed"]);
+    });
+
+    it("gives_only_the_number_and_cancelled_for_a_cancelled_notice_without_an_answer", () => {
+        const notice: DeskNotice = { ...base, kind: "done", resolution: "cancelled" };
+
+        assert.deepEqual(noticeLines(notice), ["C-1 cancelled"]);
+    });
+});
+
+describe("runTerminalChat with front desk jobs", () => {
+    it("shows_each_notice_in_its_place_by_time_among_the_entries_including_a_job_without_an_answer", async () => {
+        const entries = [textEntry("e1", "first words", 0), textEntry("e2", "last words", 5)];
+        const jobs = [
+            deskJob("C-1", 1, "blocked"),
+            deskJob("C-1", 2, "done", { resolution: { kind: "completed", justification: "j" }, answer: WITH_ANSWER }),
+            deskJob("C-2", 3, "done", { resolution: { kind: "cancelled", justification: "j" } }),
+            deskJob("C-3", 4, "done", { resolution: { kind: "completed", justification: "j" } }),
+        ];
+        // One job per number: C-1 holds both of its history entries.
+        const first = jobs[0] as DeskJob;
+        first.history.push(...(jobs[1] as DeskJob).history);
+        first.status = "done";
+        first.resolution = { kind: "completed", justification: "j" };
+        first.answer = WITH_ANSWER;
+        first.updatedAt = isoAt(2);
+        const chat = chatWithDeskJobs(entries, [first, jobs[2] as DeskJob, jobs[3] as DeskJob]);
+
+        await chat.see("last words");
+        const shown = chat.screen();
+        await chat.leave();
+
+        const positions = [
+            "first words",
+            "C-1 blocked: need the key",
+            "C-1 completed",
+            "File: /work/report.txt",
+            "C-2 cancelled",
+            "C-3 completed",
+            "last words",
+        ].map((text) => shown.indexOf(text));
+        assert.ok(
+            positions.every((position) => position >= 0),
+            `all shown in ${shown}`,
+        );
+        assert.deepEqual(
+            positions,
+            [...positions].sort((a, b) => a - b),
+        );
+    });
+
+    it("prints_a_blocked_notice_from_a_delta_of_a_job_the_front_desk_created", async () => {
+        const chat = chatWithDeskJobs([], []);
+        chat.feed({ snapshot: { jobs: [] } });
+        await chat.drained();
+        const job = deskJob("C-9", 1, "blocked");
+        chat.jobs.push(job);
+
+        chat.feed({
+            seq: 1,
+            delta: {
+                type: "job_created",
+                job: { number: "C-9", request: { origin: { kind: "request", frontDesk: DESK_ID } } },
+            },
+        });
+        chat.feed({ seq: 2, delta: { type: "job_status_changed", number: "C-9", old: "in_progress", new: "blocked" } });
+        await chat.see("C-9 blocked: need the key");
+        await chat.leave();
     });
 });

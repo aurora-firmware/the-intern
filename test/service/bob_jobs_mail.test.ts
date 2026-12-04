@@ -1,18 +1,18 @@
 /**
  * `bob jobs` for email jobs (T-447, S-005 REQ-004, S-009 REQ-017, AC-017.1): `list --mail` keeps one account's jobs,
- * `show` prints the email section of an email job and none for another, and `complete --mail-text` completes a marked
+ * `show` prints the email section of an email job and none for another, and `complete --answer` completes a marked
  * email job whose sender receives the text. The daemon runs in this process, with its local socket, the mail policy
  * and the sender over the fake mail server.
  */
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
-import { type FauxProviderRegistration, fauxAssistantMessage } from "@earendil-works/pi-ai";
+import { describe, it } from "node:test";
+import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { getApiProvider, registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
-import { type DaemonComponent, type RunningDaemon, runDaemon, type ServiceContext } from "../../src/daemon/daemon.ts";
+import type { DaemonComponent, ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import type { JobAuthor } from "../../src/jobs/job_model.ts";
 import type { Job } from "../../src/jobs/job_store.ts";
@@ -21,15 +21,17 @@ import { setMailPolicy } from "../../src/jobs/mail_policy.ts";
 import { createLocalSocketComponent } from "../../src/listeners/local_socket.ts";
 import type { MailAccount } from "../../src/mail/mail_model.ts";
 import { parseMessage } from "../../src/mail/mime.ts";
-import { createMailPolicy, createOutbox, type Outbox } from "../../src/mail/outbox.ts";
+import { createMailPolicy, createOutbox } from "../../src/mail/outbox.ts";
 import { runBob } from "../support/bob_process.ts";
+import { deferCleanup } from "../support/cleanup.ts";
 import { type FakeMailServer, startFakeMailServer } from "../support/fake_mail_server.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const TEST_TIMEOUT_MS = scaled(60_000);
 const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
 const quietLogger = createLogger({ stream: { write: () => true } });
 const daemonAuthor: JobAuthor = { kind: "daemon" };
 const ADDRESS = "bob@example.test";
@@ -53,28 +55,6 @@ const account = (name: string): MailAccount => ({
     allow: [],
 });
 
-const envs: HermeticEnv[] = [];
-const daemons: RunningDaemon[] = [];
-const fakes: FauxProviderRegistration[] = [];
-const servers: FakeMailServer[] = [];
-const outboxes: Outbox[] = [];
-
-afterEach(async () => {
-    for (const outbox of outboxes.splice(0)) await outbox.stopAll();
-    for (const running of daemons.splice(0)) await running.stop();
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const server of servers.splice(0)) await server.stop();
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
-async function untilTrue(description: string, isWanted: () => boolean): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!isWanted()) {
-        if (Date.now() > deadline) assert.fail(`timed out waiting for ${description}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
-}
-
 type World = {
     env: HermeticEnv;
     server: FakeMailServer;
@@ -86,17 +66,15 @@ type World = {
 
 async function start(): Promise<World> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const fake = registerFauxProvider({ models: [{ id: "model-one", reasoning: true }] });
     fake.setResponses([async () => fauxAssistantMessage("done")]);
-    fakes.push(fake);
+    deferCleanup(() => fake.unregister());
     const provider = fake.getModel().provider;
     await writeFile(
         join(env.piAgentDir, "settings.json"),
         JSON.stringify({ defaultProvider: provider, defaultModel: "model-one" }),
     );
     const server = await startFakeMailServer();
-    servers.push(server);
     server.addAccount({ address: ADDRESS, login: ADDRESS, password: PASSWORD });
     const agents = await createAgentsComponent({ logger: quietLogger });
     const jobs = await createJobsComponent({ agents, logger: quietLogger, turnEndRule: false });
@@ -107,7 +85,7 @@ async function start(): Promise<World> {
             captured = ctx;
         },
     };
-    const running = runDaemon({
+    const running = runTestDaemon({
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,
@@ -129,8 +107,7 @@ async function start(): Promise<World> {
             return runtime.models;
         },
     });
-    daemons.push(running);
-    await untilTrue("the daemon to become ready", () => running.phase() === "ready");
+    await until("the daemon to become ready", () => running.phase() === "ready", { timeoutMs: WAIT_MS });
     const ctx = captured as ServiceContext;
     const accounts = ["intern", "work"].map((name) => ({ ...account(name), smtpPort: server.smtpPort }));
     const outbox = createOutbox({
@@ -142,7 +119,7 @@ async function start(): Promise<World> {
         fail: () => {},
         logger: quietLogger,
     });
-    outboxes.push(outbox);
+    deferCleanup(() => outbox.stopAll());
     for (const owned of accounts) outbox.startAccount(owned);
     setMailPolicy(
         ctx.host,
@@ -263,19 +240,30 @@ describe("bob jobs with email", () => {
         assert.doesNotMatch(shown.stdout, /Email:|Request mark:/);
     });
 
-    scenario("completes a marked email job with --mail-text and the sender receives the text (AC-3)", async () => {
+    scenario("completes a marked email job with --answer and the sender receives the text (AC-3)", async () => {
         const world = await start();
         const job = await world.emailJob("intern", 1);
         await world.ctx.jobStore.setRequestMark(job.id, true, daemonAuthor);
         await world.ctx.jobStore.updateFields(job.id, { definitionOfDone: "Answered" }, daemonAuthor);
 
-        const done = await world.bob(["jobs", "complete", job.number, "answered", "--mail-text", "All done."]);
+        const done = await world.bob(["jobs", "complete", job.number, "answered", "--answer", "All done."]);
 
         assert.equal(done.status, 0, done.stderr);
         assert.match(done.stdout, /Done/);
-        await untilTrue("the result reply", () => world.server.received().length >= 1);
+        await until("the result reply", () => world.server.received().length >= 1, { timeoutMs: WAIT_MS });
         const [mail] = world.server.received();
         assert.deepEqual(mail?.envelope.to, [SENDER]);
         assert.equal((await parseMessage(mail?.raw as Buffer)).text.trim(), "All done.");
+    });
+
+    scenario("refuses --mail-text with the usage and no operation call, exit 2 (AC-4)", async () => {
+        const world = await start();
+        const job = await world.emailJob("intern", 1);
+
+        const done = await world.bob(["jobs", "complete", job.number, "answered", "--mail-text", "All done."]);
+
+        assert.equal(done.status, 2);
+        assert.match(done.stderr, /Unknown option .--mail-text.[\s\S]*Usage: bob jobs <command>/);
+        assert.equal((await world.ctx.jobStore.getJob(job.id)).status, "in_progress");
     });
 });

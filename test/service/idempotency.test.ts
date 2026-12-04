@@ -1,27 +1,19 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import type { Models } from "@earendil-works/pi-ai";
 import { getApiProvider } from "@earendil-works/pi-ai/compat";
 import { createModels, createProvider } from "@earendil-works/pi-ai/models";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { type HarnessHost, openHarnessHost } from "../../src/host/harness_host.ts";
 import { createConversationOnce, HostInvalidKeyError } from "../../src/host/idempotency.ts";
+import { deferCleanup } from "../support/cleanup.ts";
 import { createFakeModel } from "../support/fake_model.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 
 type FakeModel = ReturnType<typeof createFakeModel>;
 
 const MAX_KEY_LENGTH = 200;
-const fakes: FakeModel[] = [];
-const envs: HermeticEnv[] = [];
-const hosts: HarnessHost[] = [];
-
-afterEach(async () => {
-    for (const host of hosts.splice(0)) await host.close();
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const env of envs.splice(0)) await env.dispose();
-});
 
 function modelsFor(fake: FakeModel): Models {
     const implementation = getApiProvider(fake.api);
@@ -42,9 +34,7 @@ type Fixture = { env: HermeticEnv; fake: FakeModel; agent: { model: string }; op
 
 async function createFixture(): Promise<Fixture> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const fake = createFakeModel(() => "ok");
-    fakes.push(fake);
     const agent = { model: `${fake.getModel().provider}/${fake.getModel().id}` };
     const open = async (): Promise<HarnessHost> => {
         const host = await openHarnessHost({
@@ -55,7 +45,7 @@ async function createFixture(): Promise<Fixture> {
             defaultCwd: process.cwd(),
             logger: createLogger({ stream: { write: () => true } }),
         });
-        hosts.push(host);
+        deferCleanup(() => host.close());
         return host;
     };
     return { env, fake, agent, open };

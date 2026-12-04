@@ -7,13 +7,12 @@
 import assert from "node:assert/strict";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
-import { setTimeout as sleep } from "node:timers/promises";
+import { describe, it } from "node:test";
 import { type FauxProviderRegistration, fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { getApiProvider, registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
-import { type DaemonComponent, type RunningDaemon, runDaemon, type ServiceContext } from "../../src/daemon/daemon.ts";
+import type { DaemonComponent, RunningDaemon, ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import type { JobAuthor } from "../../src/jobs/job_model.ts";
 import type { Job } from "../../src/jobs/job_store.ts";
@@ -21,16 +20,19 @@ import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
 import { createMailComponent, type MailComponent, type MailWritePoint } from "../../src/mail/mail_component.ts";
 import type { MailAccount } from "../../src/mail/mail_model.ts";
 import type { OutboxRow, OutboxState } from "../../src/mail/mail_store.ts";
+import { parseMessage } from "../../src/mail/mime.ts";
 import { createMailPolicy } from "../../src/mail/outbox.ts";
 import { hasSavedCopy, writeSavedCopy } from "../../src/mail/saved_copy.ts";
+import { deferCleanup } from "../support/cleanup.ts";
 import { type DaemonProcess, startDaemon as startChildDaemon } from "../support/daemon_process.ts";
 import { type FakeMailServer, startFakeMailServer, TEST_CA_FILE } from "../support/fake_mail_server.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until, within } from "../support/wait.ts";
 
 const TEST_TIMEOUT_MS = scaled(60_000);
 const WAIT_MS = scaled(20_000);
-const POLL_MS = 10;
 const quietLogger = createLogger({ stream: { write: () => true } });
 const lead: JobAuthor = { kind: "agent", conversationId: "c-1", role: "lead" };
 const teamMember: JobAuthor = { kind: "team_member", wayIn: "web interface" };
@@ -42,41 +44,14 @@ const RAW_EMAIL = `From: ${SENDER}\r\nSubject: ${SUBJECT}\r\n\r\nhello`;
 
 const address = (name: string): string => `${name}@example.test`;
 
-const envs: HermeticEnv[] = [];
-const daemons: RunningDaemon[] = [];
-const fakes: FauxProviderRegistration[] = [];
-const servers: FakeMailServer[] = [];
-const children: DaemonProcess[] = [];
-
-afterEach(async () => {
-    for (const child of children.splice(0)) {
-        child.kill9();
-        await child.exited;
-    }
-    for (const running of daemons.splice(0)) await running.stop();
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const server of servers.splice(0)) await server.stop();
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
-async function untilTrue(description: string, isWanted: () => boolean | Promise<boolean>): Promise<void> {
-    const deadline = Date.now() + WAIT_MS;
-    while (!(await isWanted())) {
-        if (Date.now() > deadline) assert.fail(`timed out waiting for ${description}`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
-}
-
 type Rig = { env: HermeticEnv; server: FakeMailServer; fake: FauxProviderRegistration };
 
 async function startRig(accountNames: string[]): Promise<Rig> {
     const env = await createHermeticEnv();
-    envs.push(env);
     const fake = registerFauxProvider({ models: [{ id: "model-one", reasoning: true }] });
     fake.setResponses([async () => fauxAssistantMessage("done")]);
-    fakes.push(fake);
+    deferCleanup(() => fake.unregister());
     const server = await startFakeMailServer();
-    servers.push(server);
     for (const name of accountNames) {
         server.addAccount({ address: address(name), login: address(name), password: PASSWORD });
     }
@@ -131,7 +106,7 @@ async function startDaemon(rig: Rig, withMail: boolean): Promise<Started> {
         join(env.piAgentDir, "settings.json"),
         JSON.stringify({ defaultProvider: fake.getModel().provider, defaultModel: "model-one" }),
     );
-    const running = runDaemon({
+    const running = runTestDaemon({
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,
@@ -154,19 +129,19 @@ async function startDaemon(rig: Rig, withMail: boolean): Promise<Started> {
             return runtime.models;
         },
     });
-    daemons.push(running);
-    await untilTrue("the daemon to become ready", () => running.phase() === "ready");
+    await until("the daemon to become ready", () => running.phase() === "ready", { timeoutMs: WAIT_MS });
     return { ctx: captured as ServiceContext, running, ...(mail && { mail }) };
 }
 
 /** Stops the daemon, as the end of the process a kill would be. */
 async function stopDaemon(started: Started): Promise<void> {
     await started.running.stop();
-    daemons.splice(daemons.indexOf(started.running), 1);
 }
 
 const untilReady = (started: Started, name: string) =>
-    untilTrue(`account ${name} to be ready`, () => started.mail?.accountStatus.get("mail", name)?.status === "ready");
+    until(`account ${name} to be ready`, () => started.mail?.accountStatus.get("mail", name)?.status === "ready", {
+        timeoutMs: WAIT_MS,
+    });
 
 let uid = 0;
 
@@ -211,6 +186,7 @@ async function completeWithReply(
     job: Job,
     account: string,
     text: string,
+    keptFile?: { path: string; content: Buffer },
 ): Promise<void> {
     const policy = createMailPolicy({
         jobStore: ctx.jobStore,
@@ -224,10 +200,20 @@ async function completeWithReply(
     const decision = await policy.forComplete({ job: current, author: lead, mailText: text });
     assert.equal(decision.kind, "owe");
     const owedMail = decision.kind === "owe" ? decision.row : undefined;
+    const stagedFiles: string[] = [];
+    if (keptFile) {
+        const id = await ctx.jobStore.stageAnswerFile(job.id, keptFile.path);
+        await ctx.jobStore.appendAnswerChunk(id, keptFile.content);
+        stagedFiles.push(id);
+    }
     await ctx.jobStore.applyAction(
         job.id,
         "complete",
-        { justification: "the internal justification", ...(owedMail && { owedMail }) },
+        {
+            justification: "the internal justification",
+            ...(keptFile && { answer: { text, stagedFiles } }),
+            ...(owedMail && { owedMail }),
+        },
         lead,
     );
 }
@@ -240,19 +226,17 @@ async function startChild(rig: Rig, mailCrashAt?: MailWritePoint): Promise<Daemo
         mailClock: CLOCK_START,
         ...(mailCrashAt !== undefined && { mailCrashAt }),
     });
-    children.push(child);
+    deferCleanup(async () => {
+        child.kill9();
+        await child.exited;
+    });
     await child.ready;
     return child;
 }
 
 async function untilKilled(child: DaemonProcess): Promise<void> {
-    // The timer is cancelled once the child exits, or it would hold the test process open for the whole wait.
-    const timer = new AbortController();
-    const timeout = sleep(WAIT_MS, "timeout" as const, { signal: timer.signal }).catch(() => undefined);
-    const outcome = await Promise.race([child.exited, timeout]);
-    timer.abort();
-    assert.notEqual(outcome, "timeout", "the daemon was never killed");
-    assert.equal((outcome as { signal: string | null }).signal, "SIGKILL");
+    const outcome = await within(child.exited, WAIT_MS, "the daemon to be killed");
+    assert.equal(outcome.signal, "SIGKILL");
 }
 
 const rowsIn = (ctx: ServiceContext, state: OutboxState): Promise<OutboxRow[]> =>
@@ -280,7 +264,9 @@ describe("the mail repair at startup", () => {
         assert.equal(rig.server.received().length, 0);
 
         const started = await startDaemon(rig, true);
-        await untilTrue("the marker to be sent", async () => (await rowsIn(started.ctx, "sent")).length === 1);
+        await until("the marker to be sent", async () => (await rowsIn(started.ctx, "sent")).length === 1, {
+            timeoutMs: WAIT_MS,
+        });
 
         assert.equal(rig.server.received().length, 1);
         assert.equal((await rowsIn(started.ctx, "may_not_have_gone_out")).length, 1);
@@ -303,13 +289,44 @@ describe("the mail repair at startup", () => {
         rig.server.resume();
 
         const started = await startDaemon(rig, true);
-        await untilTrue("the reply to be sent", async () => (await rowsIn(started.ctx, "sent")).length === 1);
+        await until("the reply to be sent", async () => (await rowsIn(started.ctx, "sent")).length === 1, {
+            timeoutMs: WAIT_MS,
+        });
 
         assert.equal(rig.server.received().length, 1);
         assert.deepEqual(
             (await mailHistory(started.ctx, job)).map((entry) => entry.mail),
             ["sent"],
         );
+    });
+
+    it("sends once, with the answer's attached file, a reply owed whose sending never began (AC-022.2)", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async () => {
+        const rig = await startRig(["work"]);
+        const seed = await startDaemon(rig, false);
+        const job = await emailJob(seed.ctx, "work");
+        const content = Buffer.from([0, 1, 2, 250, 251, 252, 10, 13, 65, 66]);
+        await completeWithReply(rig, seed.ctx, job, "work", "All done.", { path: "/work/report.bin", content });
+        await stopDaemon(seed);
+        await writeConfig(rig, ["work"]);
+        rig.server.pause();
+        const child = await startChild(rig);
+        child.kill9();
+        await untilKilled(child);
+        rig.server.resume();
+
+        const started = await startDaemon(rig, true);
+        await until("the reply to be sent", async () => (await rowsIn(started.ctx, "sent")).length === 1, {
+            timeoutMs: WAIT_MS,
+        });
+
+        assert.equal(rig.server.received().length, 1);
+        const parsed = await parseMessage(rig.server.received()[0]?.raw as Buffer);
+        assert.equal(parsed.text.trim(), "All done.");
+        assert.equal(parsed.attachments.length, 1);
+        assert.equal(parsed.attachments[0]?.filename, "report.bin");
+        assert.deepEqual(Buffer.from(parsed.attachments[0]?.content as Uint8Array), content);
     });
 
     it("removes the intake row of a removed account, turns its owed rows account_removed and never sends them (AC-3)", {
@@ -346,7 +363,9 @@ describe("the mail repair at startup", () => {
         const later = await emailJob(added.ctx, "work");
         await completeWithReply(rig, added.ctx, later, "work", "Goes out.");
         await added.mail?.control.restartAccount("work");
-        await untilTrue("the new reply to be sent", async () => (await rowsIn(added.ctx, "sent")).length === 1);
+        await until("the new reply to be sent", async () => (await rowsIn(added.ctx, "sent")).length === 1, {
+            timeoutMs: WAIT_MS,
+        });
 
         assert.equal(rig.server.received().length, 1);
         assert.equal((await rowsIn(added.ctx, "account_removed")).length, 1);

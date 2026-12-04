@@ -323,13 +323,21 @@ small.
 | Lifecycle | Startup sequence, single-owner lock, readiness, signals, shutdown, exit on a storage failure | Runs in the foreground; the supervisor handles daemonizing and restarts. Offers start and stop hooks so other components (listeners, scheduler) start after readiness and stop before the harness closes |
 | Configuration | Produces one validated configuration from built-in defaults, the configuration file, command-line flags and the environment; refuses to start when it is invalid; persists settings changed through service operations | The file is read at startup and written only by settings operations |
 | State layout | Resolves the instance's directories, creates them owner-only when they are missing, and refuses unsafe existing ones | Gives the paths of the database, the runtime directory (for S-003's socket), the data directory (for S-001's per-role default workspaces) and the configuration file |
-| Model runtime | Resolves models and thinking levels through the pi agent login and model registry; validates model and thinking-level choices for the seat operations; maps pi agent settings into the harness explicitly; reads the folder again every 10 seconds and opens a new pi `ModelRuntime` when it changed; reports whether a default model exists; closes model connections on shutdown | Reads pi agent's folder only, apart from the login's own token refresh (ADR-014 decision 6; see Work without a model). The fake model replaces it in tests |
+| Model runtime | Resolves models and thinking levels through the pi agent login and model registry; validates model and thinking-level choices for the seat operations; maps pi agent settings into the harness explicitly; reads the folder again once every reading period (10 seconds) and opens a new pi `ModelRuntime` when it changed; reports whether a default model exists; closes model connections on shutdown | Reads pi agent's folder only, apart from the login's own token refresh (ADR-014 decision 6; see Work without a model). The fake model replaces it in tests |
 | Harness host | Opens the database, installs the-intern's extensions, applies settings, builds the execution environment for each tool call from the seat's workspace, then resumes | The only user of pi-durable outside the-intern's extensions; exposes the narrow host interface the service layer, admission and observation feed use |
 | Admission | Counts worker threads, grants one to each ready agent run, holds the rest in arrival order, and keeps that order across restarts | Implements S-001 REQ-010. pi-durable has no concurrency cap of its own, so admission gates when runs start, including runs that resume after a restart. State kept in the daemon's admission document |
 | Service layer | The catalogue of read and control operations, their validation and their error outcomes | Called by listeners, job sources and agent tools alike |
 | Observation feed | Publishes snapshots and deltas for the instance and for each conversation, never a replay; drops a subscriber that falls too far behind | The source for the command line's and the web interface's live views and for monitoring |
 | Status | Reports whether the daemon is starting, ready or stopping, its versions, start time, instance paths, worker threads in use and waiting, and `noDefaultModel` while pi agent names no default model | A read operation and an instance-scope feed entry. The versions that last opened the database are kept in a daemon document, `intern.versions`, in that database, so a copy of the database carries them (S-002 REQ-020) |
 
+- **Start values for tests.** Three durations are values the daemon is started with: the reading period of the pi
+  agent folder (S-001 REQ-027), the stop bound (S-002 REQ-005) and the mail clients' connection timeout (S-009
+  AC-005.1). `DEFAULT_TIMINGS` in `src/daemon/constants.ts` holds them, and `bob serve` always uses it.
+  `DaemonOptions.timings` replaces some of them, and `ServiceContext.timings` carries the values in effect to the
+  components; no flag, environment variable or configuration key reaches them. A test starts the daemon with shorter
+  ones, through `timings` of `startDaemon`, the mail rig or the schedule rig, so it waits for the outcome, not a
+  length of time. `DaemonOptions.startStopBound` replaces the stop bound's timer, so a test reads the order of the
+  bound passing and the exit (AC-005.3).
 - **Durability belongs to the runtime.** Recovery, exactly-once admission of input, queued input and checkpoints come
   from pi-durable. The daemon adds no retry loops, intake tables or recovery code of its own, except three bounded
   exceptions (ADR-001 decision 4). The first: the facts the-intern owns about a conversation (held messages, awaiting
@@ -365,12 +373,12 @@ choices and their reasons are in
  └───────────┤ calls        │                                            │
              │              └─ hidden iframe: GET /export                │
              ▼                                                           ▼
-       network listener: /operations/<name>, /feed, /export, /ui/ (static_files.ts)
+       network listener: /operations/<name>, /feed, /export, /jobs/<job>/answer/<n>, /ui/ (static_files.ts)
 ```
 
 ### Served files
 
-`src/listeners/static_files.ts` serves `web/ui/` and the four table addresses of ADR-006 decision 4. It adds the content
+`src/listeners/static_files.ts` serves `web/ui/` and the five table addresses of ADR-006 decision 4. It adds the content
 types `.ts` and `.mjs` (`text/javascript; charset=utf-8`), `.woff2` (`font/woff2`), `.ico` (`image/x-icon`) and `.txt`
 (`text/plain; charset=utf-8`). Each answer carries `cache-control: no-cache` and a content hash as `ETag`, and a
 matching `If-None-Match` gets `304`. A `.ts` file's stripped text is kept in memory by path, modification time and size.
@@ -589,8 +597,8 @@ shipped.
   copies for the product's own agents (ADR-009 decision 1). It is not under `.claude/`, which `.gitignore` ignores
   whole because ai-team installs there.
 - **How agents find it.** The mise task `setup:dev-skills` links `.claude/skills/usability-review` to
-  `../../docs/development/skills/usability-review`, so Claude Code lists it as a project skill. ai-team 0.23.0 writes
-  only its own skill folders and removes none, so the link survives `ai-team init`. The README's "Development
+  `../../docs/development/skills/usability-review`, so Claude Code lists it as a project skill. Since ai-team 2.0.0 the
+  plugin ships its own skills and writes nothing under `.claude/`, so nothing touches the link. The README's "Development
   environment" tells a developer to run the task. The root `AGENTS.md` names the skill's path and says to run it before
   each team session, for an agent without the link. `docs/development/README.md` indexes it, and `docs/AGENTS.md` adds
   a row for `development/skills/` and `development/usability/`.
@@ -619,8 +627,9 @@ Chrome and Firefox are the required browsers; Edge is good to have (S-006 REQ-02
 | Runs in | Tests |
 |---|---|
 | Chrome | Every browser test |
-| Firefox as well | 25 tests, in ten groups: the page shell (`shell.test.ts`, 5), the connection banner (`connection_banner.test.ts`, 5), moving between pages (`navigation.test.ts`, 2), the shared worker (`feed_worker.test.ts`, 2), long activity (`activity_scale.test.ts`, 2), timeliness and a full board (`board_scale.test.ts`, 2), the journey (`browsers.test.ts`, 1), many agents (`many_agents.test.ts`, 1) and the host probe (`browser_support.test.ts`, 1) and what needs a team member on every page (`needs_me.test.ts`, 4). They carry AC-021.1, AC-005.4, AC-001.2, AC-024.1 and AC-024.2, which depend on the shared worker (ADR-007). Firefox doesn't reach the connection limit with 6 streams, so there AC-005.4 checks the shared worker and not the limit, which only Chrome and Edge test. Long activity and the full board carry AC-018.1 and AC-019.1 to AC-019.3 |
+| Firefox as well | 25 tests, in ten groups: the page shell (`shell.test.ts`, 5), the connection banner (`connection_banner.test.ts`, 5), moving between pages (`navigation.test.ts`, 2), the shared worker (`feed_worker.test.ts`, 2), long activity (`activity_scale.test.ts`, 2), a change and a full board (`board_scale.test.ts`, 2), the journey (`browsers.test.ts`, 1), many agents (`many_agents.test.ts`, 1) and the host probe (`browser_support.test.ts`, 1) and what needs a team member on every page (`needs_me.test.ts`, 4). They carry AC-021.1, AC-005.4, AC-001.2, AC-024.1 and AC-024.2, which depend on the shared worker (ADR-007). Firefox doesn't reach the connection limit with 6 streams, so there AC-005.4 checks the shared worker and not the limit, which only Chrome and Edge test. Long activity and the full board carry AC-018.1 and AC-019.1 to AC-019.3, and measure no time |
 | Edge as well, where it is installed | The same tests as Firefox. Edge is good to have, not required: its tests are skipped where it isn't installed |
+| Chrome, outside `npm test` | The speed budgets of AC-018.2 and AC-019.4, timed by `npm run test:perf` (`test/perf/web_speed.test.ts`) before a release on a machine doing no other work ([releasing.md](releasing.md)) |
 
 CR-003 adds to the Firefox and Edge group the browser tests of S-006 AC-024.1 and AC-024.2, because the instance view
 lives in the shared worker (ADR-007 decision 11).
@@ -1305,7 +1314,7 @@ component's options, for `createJob` and the job actions.
   account starts: an owned one connects for intake, a monitored one makes a login check, and each sender drains its
   owed rows once the account is ready.
 - **Stop.** Each account closes its connections and its sign-in listener, and the sender waits for a send in flight
-  within the 10-second stop bound. A send cut off by the stop is a row left `sending`, which the next start settles.
+  within the daemon's stop bound. A send cut off by the stop is a row left `sending`, which the next start settles.
 
 ### Accounts and sign-in
 
@@ -1337,8 +1346,9 @@ never wait for a slow server. Each connection
 reports its outcome to the accounts layer: a refused password, an unreachable server, a certificate that doesn't
 verify and an SMTP failure turn the account `failing`, and a token the provider refuses turns it `needs_sign_in`.
 The layer's timer tries a `failing` account again after its check interval, then at doubling pauses of at most 30
-minutes (REQ-005). Connections set a 30-second limit on connecting, the greeting and
-each answer, so a server that hangs fails its own account only.
+minutes (REQ-005). Connections set the mail clients' connection timeout, 30 seconds, as the limit on connecting, the
+greeting and each answer, so a server that hangs fails its own account only. A test starts the daemon with a shorter
+one (Daemon internals, Start values for tests).
 
 **Writes.** `mail.accounts.create`, `mail.accounts.change`, `mail.accounts.remove` and `mail.notices.set` use
 `ConfigStore.update`, so the checks and the write are one step in the store's queue (REQ-003). Inside it: the
@@ -1354,9 +1364,9 @@ Each `ready` owned account holds one IMAP connection with `INBOX` selected, apar
 tool's folder never breaks the inbox's IDLE. When the server offers IDLE, an `exists` event runs a check at once; a
 check also runs at every check interval, and imapflow's `maxIdleTime` is set to it (REQ-023). A check's commands end
 IDLE, and imapflow starts it again by itself only after 15 quiet seconds, so intake starts IDLE again at the end of
-every check; otherwise mail that arrives just after a check would wait past REQ-023's 10 seconds. The `exists`
-listener is registered once, after the first check, since the server announces new mail only to a connection with
-`INBOX` selected. A UID the inbox no longer holds, moved or deleted before intake reached it, reads as no message, not
+every check; otherwise mail that arrives just after a check would not be taken in on its announcement (REQ-023). The
+`exists` listener is registered once, after the first check, since the server announces new mail only to a connection
+with `INBOX` selected. A UID the inbox no longer holds, moved or deleted before intake reached it, reads as no message, not
 as a failure, and intake passes over it.
 
 A check reads `INBOX`'s UIDVALIDITY and UIDNEXT:
@@ -1419,8 +1429,9 @@ The jobs component asks the mail policy, never a mail module. Without a mail com
   first line. A mail text equal to the job's newest question row that wasn't held back owes nothing, and a block by
   the daemon owes nothing. The owed row's key is `question:<jobId>:<n>`, with `n` the job's block count.
 - **Complete.** A job that came by email through an account with an SMTP host, with the request mark, completed with
-  a mail text, owes a result reply to its sender in the job thread, key `result:<jobId>`. Completed by a team member
-  without a mail text, the same transaction writes the `not_sent` history entry instead (REQ-015). The allowlist is
+  an answer, owes a result reply to its sender in the job thread, key `result:<jobId>`, with the answer's text as its
+  mail text; the reply attaches the answer's kept copies (see A job's answer, The result reply). Completed by a team
+  member without an answer, the same transaction writes the `not_sent` history entry instead (REQ-015). The allowlist is
   the sender's to check (REQ-012).
 - **One transaction.** `blockJob` and `finishJob` pass the row to the job store's write, which inserts it in the
   transaction of the job write (ADR-001 decision 4).
@@ -1511,12 +1522,16 @@ for a job without an email. It writes `request_mark` through the job store's upd
 - **Mail page.** It reads `mail.accounts.list` and `mail.notices.get`, again after a `settings_changed` delta, and
   applies `mail_account_status` deltas. A secret field starts empty and is cleared after the call.
 - **Job page.** `job_email.ts` shows the email details from `jobs.get`, with each attachment's name and size and no
-  link: no route or operation sends an attachment to a browser (REQ-018).
+  link: no route or operation sends an email attachment to a browser (REQ-018). The answer file route sends only the
+  kept copies of a job's answer (CR-004).
 
 ### Tests
 
 The fakes are in [tech_stack.md](tech_stack.md), Email. `MailComponentOptions` takes the test-only `clock`,
 `oauthEndpoints` and `afterWrite`, and `daemon_child.ts` takes a switch for each, as for the schedules component. The
+mail rig's `timings` starts the daemon with a shorter connection timeout, so AC-005.1's outage fails each check
+without a long wait. The fake server's `commandsAnswered` counts the IMAP commands it answered: AC-023.1 counts the
+`SELECT` of each check to show that none ran before the test clock moved by the interval. The
 write points `mail-saved`, `mail-routed`, `mail-sending` and `mail-sent` mark the steps above, so the kill tests of
 AC-021.1, AC-022.1 and AC-022.2 stop the daemon between them. AC-020.1 searches the database file's bytes, the export,
 the logs, the recorded feed, command output and every request the fake model received for each secret.
@@ -1817,6 +1832,139 @@ records the design, and ADR-001 decision 4 lists its fact and its release.
 - **Web pages.** Every page shows the no-model banner while `daemon.status` has `noDefaultModel`. A submission settled
   `no_model` is shown as waiting. No action is disabled for it.
 
+## A job's answer (CR-004)
+
+This is how CR-004's job's answer is built: S-004 REQ-025, S-003 REQ-017, S-005 REQ-004, REQ-006, REQ-009, REQ-010 and
+REQ-015, S-006 REQ-003, REQ-004, REQ-008 and REQ-014, and S-009 REQ-015 and REQ-016.
+[ADR-016](../ai-team/decisions/ADR-016-a-job-s-answer-keeps-its-files-in-the-database-and-front-desk-notices-are-rebuilt-from-the-jobs.md)
+holds the durable decisions; this section adds the local design.
+
+```
+ lead's complete tool ── answer, files ──► stage each file: 1 MiB chunk per transaction (no position)
+                                             │ unreadable path → error result, staged rows removed
+                                             ▼
+                      one job store transaction: answer_text, positions, Done, owed result reply
+                                             │
+        ┌────────────────────────┬───────────┴──────────────┬───────────────────────────────┐
+        ▼                        ▼                          ▼                               ▼
+  jobs.get, "job done"    jobs.answer.read ──► GET /jobs/<job>/answer/<n>   outbox: reply   desk_notices.ts
+  (text, path, size)      (chunks, in order)   (network listener only)     with kept copies (page, bob chat)
+```
+
+### The job store
+
+- **Schema version 8.** `intern_jobs` gains `answer_text`. `intern_answer_files (id, job, position, path, size)` holds
+  one row per file, unique by job and position, and `intern_answer_chunks (file, seq, bytes)` its bytes, keyed by file
+  and sequence. A partial index on `intern_jobs` covers the jobs whose origin names the front desk, for `jobs.list`'s
+  `frontDesk` filter. The migration writes no answer, so every stored job has none (S-004 REQ-025).
+- **The answer field.** `answer` is `{ text, files: [{ path, size }] }`, built from `answer_text` and the rows with a
+  position, in position order. `jobs.get`, `jobs.list` and the `job_done` change carry it, and the instance feed's
+  `job_done` delta passes it on (S-004 REQ-015). A Done job with no `answer_text` has no `answer`.
+- **Not editable.** `answer` is outside `EDITABLE_FIELDS`, so `jobs.update` refuses it by name (S-004 REQ-004).
+
+### Completing with an answer
+
+- **The tool.** The complete tool takes `justification`, `answer` (text, required) and `files` (paths, optional), in
+  place of `mailText`. An empty `answer` is an error result naming the answer, for every origin (S-004 REQ-013).
+- **Staging.** Each path is resolved against `api.env.cwd`, the lead's workspace, as `readAttachments` in
+  `src/mail/mail_send_tool.ts` resolves the send tool's paths. The tool `stat`s it, refuses anything but a regular file,
+  then streams it with a 1 MiB `highWaterMark`, writing each chunk through a job store write of its own. A read error
+  refuses the call with the path named. The original path stored is the resolved absolute path.
+- **The completion.** `completeJob` passes the staged ids with the answer text to the job store's `complete` write,
+  which checks that each staged row belongs to the job and has no position, sets the positions in the order the lead
+  gave the paths, and writes `answer_text` with the resolution and the owed row (ADR-001 decision 4). A refusal or a
+  failure before the commit removes the staged rows in a write of their own; a failed removal is logged.
+- **A team member's `jobs.complete`** takes `answer` as text, in place of `mailText`. `bob jobs complete --answer` and
+  the Job page's complete action pass it (S-005 REQ-004, S-006 REQ-004). It stages nothing.
+- **Start.** The jobs component's start hook removes every `intern_answer_files` row with no position, with its chunks,
+  in one transaction before the repair rules (ADR-016 decision 2).
+
+### The answer file read and route
+
+- **`jobs.answer.read`.** It reads the job by reference, then the file row at the position, and returns `name` (the
+  original path's last part), `size` and `content`. `content` is an async generator that reads chunk `seq` 0, 1, 2 and
+  on, one read each, in no transaction. The answer of a Done job never changes, so the reads need no snapshot.
+- **The route.** `src/listeners/answer_route.ts`, a fallback of the network listener next to the export route, answers
+  `GET /jobs/<job>/answer/<n>`. A path that doesn't match, or an `<n>` that isn't a whole number from 1, gets `404
+  not_found` with the operations' error body. It calls `jobs.answer.read` with the listener's caller, so a refusal
+  comes with its code: `not_found` (`404`) and `unavailable` (`503`) during startup and shutdown.
+- **The response.** `200`, `application/octet-stream`, the size as `Content-Length`, `Cache-Control: no-store`, and
+  `Content-Disposition: attachment` with `filename="<name>"`, where each character outside letters, digits, `.`, `-`,
+  `_` and space becomes `_`, and `filename*=UTF-8''<name>` percent-encoded (RFC 5987). The body is
+  `Readable.from(content)` piped to the response with back-pressure. A failure after the first byte destroys the
+  response, as the export route does.
+- **The log line.** `answer file download` with `wayIn`, `remoteAddress`, `remotePort`, the job's short number and the
+  file's name (S-003 REQ-017).
+- **Stop.** The route keeps its running responses. The network listener's stop hook destroys each, then waits for them
+  to close, within the stop bound. The idle timeout stays on, so a stalled client ends as at `GET /export`.
+- **The operation route.** `STREAM_ROUTES` gains `jobs.answer.read`, so `POST /operations/jobs.answer.read` is refused
+  `invalid_input` with a message naming `GET /jobs/<job>/answer/<n>` on the network listener.
+
+### The result reply
+
+- **Owing it.** The mail policy's complete rule reads the answer where it read the mail text: a job with the request
+  mark completed with an answer owes the result reply, key `result:<jobId>`, with the answer's text as `mail_text`;
+  one completed without an answer writes the `not_sent` entry (S-009 REQ-015).
+- **Composing it.** At step 2 of the sender, a `result:` row reads the kept copies of the job's answer through the job
+  store and passes them to `composeMessage` as attachments under their names, `application/octet-stream`. Before the
+  write, the outbox compares the composed bytes with the database's value limit, 1,000,000,000 bytes. A message over
+  it turns the row `refused` with the daemon's reason in place of a server's answer, its `refused` history entry and
+  the refused-mail notice, in one transaction, and is never sent (ADR-016 decision 5). A row sent once before keeps
+  its stored bytes, as today.
+- **The bound in tests.** The figure is `MAX_STORED_MAIL_BYTES` in `src/mail/outbox.ts`. `OutboxDeps` takes a
+  test-only `maxStoredMailBytes` that replaces it, so S-009 AC-015.3 lowers it to a few KiB instead of attaching a
+  gigabyte, as `readFreeSpace` stands in for the export route's free space.
+
+### Front desk notices
+
+`src/client/desk_notices.ts` imports only the client's types, so the page and `bob chat` load the same module (ADR-006
+decision 4). It is given an `invoke` and the entries shown, and returns the notices to show, each with its place.
+
+- **A notice.** `{ key, number, kind, at, reason?, resolution?, answer? }`, where `kind` is `blocked` or `done`, `at`
+  the history entry's time and `key` the number, the kind and `at`. A Blocked notice comes from each `status` history
+  entry whose `new` is `blocked`, with the `blockedReason` entry of the same `at`; a Done notice from the `status`
+  entry whose `new` is `done`, with the job's resolution kind and its answer when it has one.
+- **Tracking.** At start the model reads every page of `jobs.list` with `frontDesk: true` for `to_do`, `in_progress`
+  and `blocked`, applying the deltas that came in meanwhile. `bob chat` starts it at the instance feed's first
+  snapshot. The Front desk page starts it when the page opens, not at a snapshot, because the shared worker usually
+  sends the first snapshot before the page is drawn; a later snapshot starts the catch-up, or runs a start that failed
+  again. A `job_created` delta adds a job whose origin is a request with `frontDesk`. A job tracked at start keeps its
+  `updatedAt` then as its baseline, in every mode. A `job_status_changed` to `blocked` or a `job_done` of a tracked job
+  leads to `jobs.get`, which gives only the notices after the baseline; a `job_done` stops tracking it. The first page
+  of `jobs.list` with `frontDesk: true` and no status gives the newest front desk job at start, which the catch-up
+  stops at.
+- **Rebuilding.** The model reads `jobs.list` with `frontDesk: true` and no status, newest first, every page, and
+  `jobs.get` for each job whose `updatedAt` isn't before the history's bound (ADR-016 decision 6). Loading older
+  entries on the page lowers the bound, and the model reads the jobs the new bound adds.
+- **Placing.** ADR-016 decision 7. History times are ISO strings and entry times milliseconds, so the model compares
+  `Date.parse(at)` with the entry's `at`.
+- **Catching up.** A new instance snapshot after a `lagging` or lost feed starts ADR-016 decision 6's catch-up. The
+  shown keys stay in memory for the page's or the command's life; a reload or a new `bob chat` rebuilds instead.
+- **The Front desk page.** The page runs the model in its tab. It asks the shared worker for the instance feed, as
+  the Board does, and gets its `instance-snapshot` and `instance-delta` messages. A notice renders as its own item
+  among the entries, never as a transcript entry, with Download and Copy path for each file as on the Job page. The
+  page holds its notices by key, so a notice that both a rebuild and a delta give shows once.
+- **`bob chat` on a terminal.** It merges the rebuilt notices into the history it read before it cuts the history to
+  its last `HISTORY_LINES` lines, and prints a live notice as it prints the front desk's entries. Its feed comes from
+  `followFeed`, whose new snapshot after `lagging` starts the catch-up.
+- **`bob chat` without a terminal.** It follows the instance feed while it runs and writes each new notice to standard
+  error. It rebuilds nothing, so the baselines alone keep older notices out.
+- **Text.** The command line prints a notice, `bob jobs show` and `bob jobs follow` through `job_text.ts`: the short
+  number, how it ended or the Blocked reason, the answer's text, and each file's original path and size. Data an agent
+  wrote goes through the same terminal-text cleaning as other agent text.
+
+### The pages
+
+- **Job page.** A Done job's answer renders first in the page's reading order, before the resolution's justification,
+  the worklog and the history. Each file shows its original path, its size and two buttons.
+- **Download.** It points a hidden same-origin `<iframe>` at the route, as the export download does, so a refusal
+  before the first byte loads as a document and its `message` shows in place. The export download's frame logic is
+  shared, not copied.
+- **Copy path.** ADR-016 decision 8. The hidden text area is added to the page, used and removed within the click
+  handler. The fallback field stays until the team member leaves it.
+- **Tests.** AC-003.2's clipboard check clicks Copy path on `intern.test`, focuses a field the test adds and presses
+  `ControlOrMeta+V`, then reads the field. The download check compares the saved file with the file at completion.
+
 ## Rejected approaches
 
 Implementation approaches weighed and rejected. ADR-001, Alternatives Considered, gives the full reasoning for the ones
@@ -1939,9 +2087,10 @@ are not described here.
   `systemd_service.ts` and `launchd_service.ts` run the supervisors' commands, through an injected command runner.
   Nothing in `src/install/` imports the host, a pi package or the service layer.
 - **Web pages stay in the browser's own world.** Modules in `web/ui/` import only each other, `preact`, `preact/hooks`
-  and the two browser-safe client modules, by relative path in a worker (ADR-006). They use no secure-context API
-  (ADR-007 decision 8). Decision logic such as the board's columns, the catch-up of entries and the worker's feed loop
-  sits in pure modules with no DOM, which `test/unit` runs on Node.
+  and the three browser-safe client modules, `client.ts`, `browser_transport.ts` and `desk_notices.ts`, by relative
+  path in a worker (ADR-006). They use no secure-context API (ADR-007 decision 8). Decision logic such as the board's
+  columns, the catch-up of entries and the worker's feed loop sits in pure modules with no DOM, which `test/unit` runs
+  on Node.
 - **Listeners and the client library use only the service layer.** Listener and client library code imports neither
   the harness host nor any pi package. Listeners reach the daemon's state only through the catalogue, the feed and the
   lifecycle hooks, and import the daemon and feed modules only as types (S-003 REQ-013, ADR-001 decision 2). No service

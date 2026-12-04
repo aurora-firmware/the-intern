@@ -7,12 +7,20 @@
  */
 import { Fragment, h } from "preact";
 import { useContext, useEffect, useRef, useState } from "preact/hooks";
-import { ConversationActivity, listen } from "../components/activity.ts";
+import {
+    createNoticeWatcher,
+    type DeskNotice,
+    historyBound,
+    type NoticeWatcher,
+    rebuildNotices,
+} from "../client/desk_notices.ts";
+import { ConversationActivity, failureText, listen } from "../components/activity.ts";
 import { isConnected } from "../components/connection_banner.ts";
 import { CreateJobForm } from "../components/create_job.ts";
 import { RefusalMessage } from "../components/refusal.ts";
 import { DraftTextBox } from "../components/text_box.ts";
 import { type FeedConnection, pageClient } from "../feed_connection.ts";
+import type { ActivityEntry, EntriesPage } from "../model/activity.ts";
 import { droppedMessages, type SentMessage, unsettledMessages } from "../model/desk_queue.ts";
 import { createDraftStore, loadDraft } from "../model/drafts.ts";
 import { requestId } from "../model/request_id.ts";
@@ -63,6 +71,86 @@ const readStates = async (sent: readonly SentMessage[]): Promise<Map<string, str
     return states;
 };
 
+const FIRST_ENTRIES = { order: "descending", limit: 200 } as const;
+
+/**
+ * The notices of the front desk's jobs (S-006 REQ-008): rebuilt at load from the jobs since the oldest entry shown, and
+ * kept current from the instance feed by a watcher. The worker's first snapshot is usually sent before the page is
+ * drawn, so the watcher starts with the page, reading the jobs as they are then, and takes every delta after. Each
+ * later snapshot, which follows a feed that ended, has the watcher catch up on the jobs missed meanwhile; a start that
+ * had failed runs again instead. Held by key, so a notice that both a rebuild and a delta give shows once.
+ */
+const useDeskNotices = (
+    feed: FeedConnection | null | undefined,
+    conversationId: string | undefined,
+    setFailure: (failure: { error: unknown }) => void,
+): readonly DeskNotice[] => {
+    const [notices, setNotices] = useState<readonly DeskNotice[]>([]);
+    const held = useRef(new Map<string, DeskNotice>());
+    const watcher = useRef<NoticeWatcher | undefined>(undefined);
+    const invoke = (name: string, input: unknown) => pageClient().invoke(name, input);
+    const add = (found: readonly DeskNotice[]) => {
+        if (found.length === 0) return;
+        for (const notice of found) held.current.set(notice.key, notice);
+        setNotices([...held.current.values()]);
+    };
+
+    useEffect(() => {
+        held.current.clear();
+        watcher.current = undefined;
+        setNotices([]);
+        if (!feed) return;
+        let isClosed = false;
+        let work = Promise.resolve();
+        const run = (step: () => Promise<void>) => {
+            work = work
+                .then(() => (isClosed ? undefined : step()))
+                .catch((error) => {
+                    if (!isClosed && failureText(error) !== undefined) setFailure({ error });
+                });
+        };
+        const started = createNoticeWatcher(invoke);
+        watcher.current = started;
+        let isStarted = false;
+        const start = async () => {
+            await started.start();
+            isStarted = true;
+            started.markShown([...held.current.values()]);
+        };
+        run(start);
+        const unlisten = listen(feed, (event) => {
+            if (event.type === "instance-delta") run(async () => add(await started.delta(event.delta)));
+            // A start that failed, as the page opened while the feed couldn't be reached, is run again.
+            else if (event.type === "instance-snapshot")
+                run(async () => (isStarted ? add(await started.catchUp()) : start()));
+        });
+        return () => {
+            isClosed = true;
+            unlisten();
+        };
+    }, [feed]);
+
+    useEffect(() => {
+        if (feed === undefined || conversationId === undefined) return;
+        let isClosed = false;
+        const rebuild = async () => {
+            const page = (await invoke("conversations.entries", { conversationId, ...FIRST_ENTRIES })) as EntriesPage;
+            const oldestFirst: ActivityEntry[] = [...page.entries].reverse();
+            const found = await rebuildNotices(invoke, historyBound(oldestFirst, page.next === undefined));
+            if (isClosed) return;
+            add(found);
+            watcher.current?.markShown(found);
+        };
+        rebuild().catch((error) => {
+            if (!isClosed && failureText(error) !== undefined) setFailure({ error });
+        });
+        return () => {
+            isClosed = true;
+        };
+    }, [feed, conversationId]);
+    return notices;
+};
+
 /** The front desk's conversation, the box that sends it a message, and Stop. */
 export const DeskPage = ({ feed }: { feed: FeedConnection | null | undefined }) => {
     const connected = useContext(isConnected);
@@ -73,6 +161,7 @@ export const DeskPage = ({ feed }: { feed: FeedConnection | null | undefined }) 
     const sent = useRef<SentMessage[]>([]);
     const clearRef = useRef<(() => void) | null>(null);
     const isBusy = useIsBusy(feed, conversationId);
+    const notices = useDeskNotices(feed, conversationId, setFailure);
 
     useEffect(() => {
         // `undefined` means the tab is still connecting: asking the worker to follow comes before the read.
@@ -142,7 +231,7 @@ export const DeskPage = ({ feed }: { feed: FeedConnection | null | undefined }) 
         "div",
         { class: "desk" },
         conversationId !== undefined
-            ? h(ConversationActivity, { feed, conversationId, role: FRONT_DESK_ROLE, key: conversationId })
+            ? h(ConversationActivity, { feed, conversationId, role: FRONT_DESK_ROLE, notices, key: conversationId })
             : null,
         dropped.length > 0
             ? h(

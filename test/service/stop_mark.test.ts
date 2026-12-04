@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { isStopMarkLive, submitInput } from "../../src/host/conversation_control.ts";
 import { abortJobConversations, abortWithAwaited } from "../../src/host/invocation.ts";
 import { readConversationMeta } from "../../src/host/seating.ts";
-import { disposeFixtures, openFixture, POLL_ATTEMPTS, POLL_PAUSE_MS, pause } from "../support/stop_mark_fixture.ts";
-
-afterEach(disposeFixtures);
+import { openFixture, POLL_ATTEMPTS, POLL_PAUSE_MS } from "../support/stop_mark_fixture.ts";
+import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 describe("the stop mark set by an abort", () => {
     it("holds the newest entry of a busy lead of an In progress job", async () => {
@@ -128,11 +128,8 @@ describe("isStopMarkLive", () => {
 
         await submitInput(fixture.host, lead, { content: "idle again", requestId: "r-again", busyMode: "followUp" });
 
-        let live = true;
-        for (let attempt = 0; attempt < POLL_ATTEMPTS && live; attempt++) {
-            live = await isStopMarkLive(fixture.host, lead, marked);
-            if (live) await pause(POLL_PAUSE_MS);
-        }
-        assert.equal(live, false);
+        await until("the stop mark to end", async () => !(await isStopMarkLive(fixture.host, lead, marked)), {
+            timeoutMs: scaled(POLL_ATTEMPTS * POLL_PAUSE_MS),
+        });
     });
 });

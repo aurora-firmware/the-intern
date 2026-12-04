@@ -1,7 +1,7 @@
 ---
 id: S-008
 title: Skills and instructions
-version: '0.3'
+version: '0.4'
 status: approved  # draft | review | approved | superseded
 created: '2026-11-13'
 author: planner
@@ -280,8 +280,9 @@ skills, each enabled by default for the roles named:
 The common prompt SHALL cover what today's preamble covers: The Intern works unattended, every conversation belongs to
 a job except the front desk, the seat, the coordination capabilities, the context modes and the choices after an
 invocation. It SHALL also tell agents that mail texts and the mail they send show no short number, job, conversation
-or request ID, role name, tool name or path of saved mail, unless the person they write to asked for one
-(S-009 REQ-016). The shipped text may change in later versions without amending this spec.
+or request ID, role name, tool name or path of saved mail, and that a job's answer shows none of these and no file
+path, unless the person they write to asked for one (S-009 REQ-016). The rule covers the answer of every job, whatever
+its origin, mailed or not (S-004 REQ-025; CR-004). The shipped text may change in later versions without amending this spec.
 
 #### AC-001.1 — A fresh instance
 
@@ -296,8 +297,9 @@ or request ID, role name, tool name or path of saved mail, unless the person the
 
 - **Given:** the shipped common prompt and the three shipped skills
 - **When:** a reviewer reads them against this requirement and S-001 REQ-002
-- **Then:** the common prompt covers the listed topics, mail without internals included, each skill covers its
-  purpose, and `bob-command-line` names only commands S-005, S-007, S-009 and this spec define, and teaches `bob mail`
+- **Then:** the common prompt covers the listed topics, mail and answers without internals included, each skill covers
+  its purpose, and `bob-command-line` names only commands S-005, S-007, S-009 and this spec define, and teaches
+  `bob mail`
 
 **Verification:** inspection — the shipped content in the package.
 
@@ -928,3 +930,4 @@ manual, and a check in `npm run check` SHALL fail when the skill and the manual 
 | 2026-11-16 | spec-truth reconciliation — PASS | v0.2 confirmed: REQ-007 roles.change with a token for a role instruction file deleted since is refused conflict naming the file and the remedy, invalid_input without a token (T-395); no other S-008, S-001, S-002, S-005 or S-006 statement changed by the delta | none |
 | 2026-11-18 | v0.3. Email (S-009). REQ-001: The Intern ships the `triage` role's instructions (S-009 REQ-019); the shipped skills table enables `about-the-intern` by default for `triage` too, and `bob-command-line` teaches `bob mail`; the common prompt tells agents that mail texts and the mail they send show no internals (short numbers, job, conversation and request IDs, role and tool names, saved-mail paths) unless the person asked (S-009 REQ-016). AC-001.2: the common prompt's topics include mail without internals, and `bob-command-line` names commands of S-009 too, `bob mail` among them. No identifier added or retired. | Cross-spec amendment carried by S-009 Email; approved by the product owner at Gate 1 with S-009, 2026-11-18. | S-009's tasks |
 | 2026-11-21 | spec-truth reconciliation — PASS | v0.3 confirmed after B-053: the shipped triage instructions and the `about-the-intern` manual copy changed as REQ-001 allows, the copy identical to docs/manual/email.md; no common prompt, prompt part or REQ-007 rule changed | none |
+| 2026-12-01 | v0.4. A job's answer (CR-004). REQ-001 changed: the common prompt tells agents that a job's answer, like mail texts and the mail they send, shows no internals (short numbers, job, conversation and request IDs, role and tool names, saved-mail paths), and no file path either, unless the person asked; the rule covers the answer of every job, mailed or not (S-004 REQ-025; S-009 REQ-016). AC-001.2 changed: the common prompt's topics include answers without internals. No identifier added or retired. | Cross-spec amendment carried by CR-004, approved by the product owner on 2026-12-01; the Architect's consistency review (correction C7). | CR-004's tasks |

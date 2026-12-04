@@ -9,9 +9,11 @@ import { createAdmissionGate } from "../../src/admission/admission_extension.ts"
 import { createLogger } from "../../src/daemon/logger.ts";
 import { abortConversation, submitInput, waitForSubmission } from "../../src/host/conversation_control.ts";
 import { type HarnessHost, openHarnessHost } from "../../src/host/harness_host.ts";
+import { deferCleanup } from "../support/cleanup.ts";
 import { createFakeModel } from "../support/fake_model.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const POLL_ATTEMPTS = scaled(200);
 const POLL_PAUSE_MS = 25;
@@ -21,16 +23,10 @@ const SETTLE_TIMEOUT_MS = scaled(20_000);
 
 type FakeModel = ReturnType<typeof createFakeModel>;
 
-const envs: HermeticEnv[] = [];
 const hosts: HarnessHost[] = [];
-const fakes: FakeModel[] = [];
-const admissions: Admission[] = [];
 
 afterEach(async () => {
-    for (const admission of admissions.splice(0)) admission.stop();
     for (const host of hosts.splice(0)) await host.close();
-    for (const fake of fakes.splice(0)) fake.unregister();
-    for (const env of envs.splice(0)) await env.dispose();
 });
 
 function modelsFor(fake: FakeModel): Models {
@@ -83,7 +79,6 @@ async function openFixture(options: OpenOptions): Promise<Fixture> {
             },
         },
     );
-    fakes.push(fake);
     const logger = createLogger({ stream: { write: () => true } });
     const gate = createAdmissionGate();
     const host = await openHarnessHost({
@@ -96,7 +91,7 @@ async function openFixture(options: OpenOptions): Promise<Fixture> {
     });
     hosts.push(host);
     const admission = createAdmission({ host, capacity: options.capacity, logger, gate });
-    admissions.push(admission);
+    deferCleanup(() => admission.stop());
     const modelId = `${fake.getModel().provider}/${fake.getModel().id}`;
     let requestCount = 0;
     return {
@@ -119,16 +114,11 @@ async function openFixture(options: OpenOptions): Promise<Fixture> {
 
 async function newEnv(): Promise<HermeticEnv> {
     const env = await createHermeticEnv();
-    envs.push(env);
     return env;
 }
 
 async function pollUntil(isDone: () => boolean): Promise<void> {
-    for (let attempt = 0; attempt < POLL_ATTEMPTS; attempt++) {
-        if (isDone()) return;
-        await new Promise((resolve) => setTimeout(resolve, POLL_PAUSE_MS));
-    }
-    assert.fail("the expected condition never held");
+    await until("the expected admission state", isDone, { timeoutMs: scaled(POLL_ATTEMPTS * POLL_PAUSE_MS) });
 }
 
 /** Submits to the conversation and waits until it is in the admission queue, so the next submission arrives after it. */
@@ -234,28 +224,32 @@ describe("admission with one worker thread", () => {
     });
 
     it("awaits a granted listener, with the conversation's id, before the model request is made", async () => {
-        const fixture = await openFixture({ env: await newEnv(), capacity: 1 });
+        const fixture = await openFixture({ env: await newEnv(), capacity: 2 });
         await fixture.admission.restore();
         fixture.host.resume();
-        const conversation = await fixture.newConversation();
+        const [held, other] = [await fixture.newConversation(), await fixture.newConversation()];
         const granted: string[] = [];
         let finishListener = (): void => {};
         fixture.admission.onGranted(async (conversationId) => {
             granted.push(conversationId);
+            if (conversationId !== held) return;
             await new Promise<void>((resolve) => {
                 finishListener = resolve;
             });
         });
 
-        const submission = await fixture.submit(conversation, "message-0");
+        const heldSubmission = await fixture.submit(held, "message-0");
         await pollUntil(() => granted.length === 1);
-        await new Promise((resolve) => setTimeout(resolve, REPLY_DELAY_MS));
+        // The other conversation's request comes after the held one's would have, so it marks that the held one's did not.
+        const otherSubmission = await fixture.submit(other, "message-1");
+        await pollUntil(() => fixture.requests.includes("message-1"));
 
-        assert.deepEqual(granted, [conversation]);
-        assert.deepEqual(fixture.requests, []);
+        assert.deepEqual(granted, [held, other]);
+        assert.deepEqual(fixture.requests, ["message-1"]);
         finishListener();
-        await settle(fixture.host, submission);
-        assert.deepEqual(fixture.requests, ["message-0"]);
+        await settle(fixture.host, heldSubmission);
+        await settle(fixture.host, otherSubmission);
+        assert.deepEqual(fixture.requests, ["message-1", "message-0"]);
     });
 
     it("rejects acquire with a granted listener's error, and stops calling a removed listener", async () => {

@@ -2,11 +2,12 @@
  * A small forward proxy for the browser tests (ADR-007 decision 10). Playwright sees none of a shared worker's
  * requests, so a test that must see or change them runs the browser through this proxy. It forwards plain HTTP
  * requests, resolves the name `intern.test` to the loopback address itself, records each request's URL and `Referer`,
- * counts the bytes of `/feed` responses, and can drop feed events, end the open feed streams, or answer an operation
- * `503 unavailable` once, or on every call while it is held.
+ * counts the bytes of `/feed` responses, tells a test when a feed event it waits for has come, and can drop feed
+ * events, end the open feed streams, or answer an operation `503 unavailable` once, or on every call while it is held.
  */
 import { type ClientRequest, createServer, type IncomingMessage, request, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
+import { deferCleanup } from "./cleanup.ts";
 
 const LOOPBACK_ADDRESS = "127.0.0.1";
 const INTERN_HOST = "intern.test";
@@ -26,6 +27,11 @@ export type WebProxy = {
     requests(): RecordedRequest[];
     /** The response bytes received on `/feed` connections. */
     feedBytes(): number;
+    /**
+     * Resolves with the first event received on a `/feed` connection from now on whose text, its `event:` and `data:`
+     * lines, the predicate accepts. Use it to know that the feed has carried an event before reading `feedBytes`.
+     */
+    nextFeedEvent(accepts: (event: string) => boolean): Promise<string>;
     /** Drops feed events from now until `forceFeedEnd`. */
     dropFeedEvents(): void;
     /** Writes an `end` event with the reason on the open feed streams, closes them, and stops dropping events. */
@@ -38,6 +44,7 @@ export type WebProxy = {
 };
 
 type OpenFeed = { res: ServerResponse; upstream: ClientRequest };
+type FeedEventWaiter = { accepts: (event: string) => boolean; resolve(event: string): void };
 
 function operationNameOf(url: URL): string | undefined {
     if (!url.pathname.startsWith(OPERATION_PATH_PREFIX)) return undefined;
@@ -67,6 +74,7 @@ export async function startWebProxy(): Promise<WebProxy> {
     const openUpstreams = new Set<ClientRequest>();
     const unavailableOnce = new Set<string>();
     const unavailableHeld = new Set<string>();
+    const feedEventWaiters: FeedEventWaiter[] = [];
     let feedByteCount = 0;
     let isDroppingFeedEvents = false;
 
@@ -81,6 +89,12 @@ export async function startWebProxy(): Promise<WebProxy> {
             const events = pending.slice(0, end + EVENT_SEPARATOR.length);
             pending = pending.slice(end + EVENT_SEPARATOR.length);
             if (!isDroppingFeedEvents) open.res.write(events);
+            for (const event of events.split(EVENT_SEPARATOR)) {
+                for (const waiter of feedEventWaiters.filter((each) => each.accepts(event))) {
+                    feedEventWaiters.splice(feedEventWaiters.indexOf(waiter), 1);
+                    waiter.resolve(event);
+                }
+            }
         });
         upstreamRes.on("end", () => {
             if (openFeeds.delete(open)) open.res.end();
@@ -135,10 +149,15 @@ export async function startWebProxy(): Promise<WebProxy> {
     });
     await new Promise<void>((resolve) => server.listen(0, LOOPBACK_ADDRESS, resolve));
 
+    deferCleanup(stop);
     return {
         port: (server.address() as AddressInfo).port,
         requests: () => [...recorded],
         feedBytes: () => feedByteCount,
+        nextFeedEvent: (accepts) =>
+            new Promise((resolve) => {
+                feedEventWaiters.push({ accepts, resolve });
+            }),
         dropFeedEvents: () => {
             isDroppingFeedEvents = true;
         },
@@ -159,15 +178,16 @@ export async function startWebProxy(): Promise<WebProxy> {
                 unavailableHeld.delete(operationName);
             };
         },
-        stop: async () => {
-            for (const { res, upstream } of openFeeds) {
-                res.destroy();
-                upstream.destroy();
-            }
-            openFeeds.clear();
-            for (const upstream of openUpstreams) upstream.destroy();
-            server.close();
-            server.closeAllConnections();
-        },
+        stop,
     };
+    async function stop(): Promise<void> {
+        for (const { res, upstream } of openFeeds) {
+            res.destroy();
+            upstream.destroy();
+        }
+        openFeeds.clear();
+        for (const upstream of openUpstreams) upstream.destroy();
+        server.close();
+        server.closeAllConnections();
+    }
 }

@@ -1,16 +1,16 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { type DaemonProcess, type FakeScript, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const POLL_INTERVAL_MS = 50;
 const WAIT_BOUND_MS = scaled(30_000);
 const TEST_TIMEOUT_MS = scaled(90_000);
 const ENTRIES_LIMIT = 200;
-const SLOW_DELAY_MS = 4_000;
 const SEAT_RECORD_KIND = "intern.seat";
 const FAKE_PROVIDER = "faux";
 const FAKE_MODEL = "faux-1";
@@ -34,21 +34,9 @@ type Listing = {
 };
 type InvocationTree = { id: string; invoked: InvocationTree[] };
 
-const envs: HermeticEnv[] = [];
-const daemons: DaemonProcess[] = [];
-
-afterEach(async () => {
-    for (const daemon of daemons.splice(0)) {
-        daemon.kill9();
-        await daemon.exited;
-    }
-    for (const env of envs.splice(0)) await env.dispose();
-});
-
 // New seats resolve their model from the pi agent folder's default, which here is the fake model.
 async function hermetic(): Promise<HermeticEnv> {
     const env = await createHermeticEnv();
-    envs.push(env);
     await writeFile(
         join(env.piAgentDir, "settings.json"),
         JSON.stringify({ defaultProvider: FAKE_PROVIDER, defaultModel: FAKE_MODEL }),
@@ -56,24 +44,15 @@ async function hermetic(): Promise<HermeticEnv> {
     return env;
 }
 
+/** Starts a daemon whose slow answers wait for `releaseRuns()`, so a kill lands before them. */
 function start(env: HermeticEnv, script: FakeScript): DaemonProcess {
-    const daemon = startDaemon({ hermetic: env, script, delayMs: SLOW_DELAY_MS, turnEndRule: false });
-    daemons.push(daemon);
+    const daemon = startDaemon({ hermetic: env, script, holdSlowAnswers: true, turnEndRule: false });
     return daemon;
 }
 
 async function crash(daemon: DaemonProcess): Promise<void> {
     daemon.kill9();
     await daemon.exited;
-}
-
-async function untilTrue(isWanted: () => Promise<boolean>, description: string): Promise<void> {
-    const deadline = Date.now() + WAIT_BOUND_MS;
-    while (Date.now() < deadline) {
-        if (await isWanted()) return;
-        await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
-    }
-    assert.fail(`Timed out waiting for ${description}`);
 }
 
 type CreatedJob = { id: string; leadConversation?: string };
@@ -129,24 +108,30 @@ async function conversationsAcrossJobs(daemon: DaemonProcess, jobs: CreatedJob[]
 }
 
 async function untilRequestAnswered(daemon: DaemonProcess, conversationId: string, requestText: string): Promise<void> {
-    await untilTrue(
-        async () => (await entriesOf(daemon, conversationId)).some(answers(requestText)),
+    await until(
         `the answer to ${requestText}`,
+        async () => (await entriesOf(daemon, conversationId)).some(answers(requestText)),
+        { timeoutMs: WAIT_BOUND_MS, pollMs: POLL_INTERVAL_MS },
     );
 }
 
 async function untilAnswered(daemon: DaemonProcess, conversationId: string, text: string): Promise<void> {
-    await untilTrue(
-        async () => (await entriesOf(daemon, conversationId)).some(mentions(`echo: ${text}`)),
+    await until(
         `the answer to ${text}`,
+        async () => (await entriesOf(daemon, conversationId)).some(mentions(`echo: ${text}`)),
+        { timeoutMs: WAIT_BOUND_MS, pollMs: POLL_INTERVAL_MS },
     );
 }
 
 async function untilIdle(daemon: DaemonProcess, conversationIds: string[]): Promise<void> {
-    await untilTrue(async () => {
-        for (const id of conversationIds) if ((await listingOf(daemon, id)).status !== "idle") return false;
-        return true;
-    }, "every conversation to be idle");
+    await until(
+        "every conversation to be idle",
+        async () => {
+            for (const id of conversationIds) if ((await listingOf(daemon, id)).status !== "idle") return false;
+            return true;
+        },
+        { timeoutMs: WAIT_BOUND_MS, pollMs: POLL_INTERVAL_MS },
+    );
 }
 
 /** The seat of a conversation is the seat its latest record names, and each record continues from the one before. */
@@ -199,7 +184,10 @@ describe("kill -9 during a Clean handoff", () => {
         const first = start(env, "handoff-clean");
         await first.ready;
         const { jobId, leadId } = await createJob(first, "first input");
-        await untilTrue(async () => (await listingOf(first, leadId)).seat?.role === "gp", "the handoff to apply");
+        await until("the handoff to apply", async () => (await listingOf(first, leadId)).seat?.role === "gp", {
+            timeoutMs: WAIT_BOUND_MS,
+            pollMs: POLL_INTERVAL_MS,
+        });
         await crash(first);
 
         const second = start(env, "handoff-clean");
@@ -209,6 +197,7 @@ describe("kill -9 during a Clean handoff", () => {
         const seatRole = (await listingOf(second, leadId)).seat?.role;
         assert.deepEqual([seatRole, records.length], ["gp", 2], "the handoff is applied with its record");
         assert.equal(records[1]?.previous?.role, "bob");
+        second.releaseRuns();
         await untilAnswered(second, leadId, "CLEAN-NOTE");
         await untilIdle(second, [leadId]);
         const entries = await entriesOf(second, leadId);
@@ -227,7 +216,10 @@ describe("kill -9 during an agent invocation", () => {
         const first = start(env, "invoke-parked");
         await first.ready;
         const { jobId, leadId } = await createJob(first, "lead work");
-        await untilTrue(async () => (await conversationsOfJob(first, jobId)).length === 3, "both invocations");
+        await until("both invocations", async () => (await conversationsOfJob(first, jobId)).length === 3, {
+            timeoutMs: WAIT_BOUND_MS,
+            pollMs: POLL_INTERVAL_MS,
+        });
         await crash(first);
 
         const second = start(env, "invoke-parked");
@@ -247,10 +239,12 @@ describe("kill -9 during an agent invocation", () => {
             tree.invoked.map((node) => node.id).toSorted(),
             invoked.map((conversation) => conversation.id).toSorted(),
         );
+        second.releaseRuns();
         for (const conversation of invoked) {
-            await untilTrue(
-                async () => (await entriesOf(second, conversation.id)).some((entry) => entry.kind === "pi.assistant"),
+            await until(
                 `the answer of invoked conversation ${conversation.id}`,
+                async () => (await entriesOf(second, conversation.id)).some((entry) => entry.kind === "pi.assistant"),
+                { timeoutMs: WAIT_BOUND_MS, pollMs: POLL_INTERVAL_MS },
             );
         }
         await untilIdle(
