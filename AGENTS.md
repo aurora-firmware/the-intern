@@ -164,7 +164,8 @@ code change alone.
 
 `ai-team` comes from the ai-team Claude Code plugin
 (`/plugin install ai-team --marketplace aurora-firmware/the-ai-team`), which runs the CLI release matching the plugin
-version through `uvx`. The project's agents and skills record their version as `[init] framework_version` in the
-git-ignored `.ai-team.toml`. After a plugin update, run `ai-team init --update-skills --update-docs` so they match;
-the plugin warns at session start when they differ. Report errors at
-https://github.com/aurora-firmware/the-ai-team/issues.
+version through `uvx`. Since ai-team 2.0.0 the plugin also ships the agents and skills, as `ai-team:<name>` (the
+`ai-team:developer` agent, `/ai-team:dev-loop`); nothing is copied into the project. The git-ignored `.ai-team.toml`
+holds the four required settings: `[project] dir`, `[tracker] dir`, `[git] integration_branch` and
+`[git] release_branch`. After a plugin update, run `/ai-team:setup` to refresh the ai-team docs under
+`docs/ai-team/`. Report errors at https://github.com/aurora-firmware/the-ai-team/issues.

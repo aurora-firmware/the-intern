@@ -597,8 +597,8 @@ shipped.
   copies for the product's own agents (ADR-009 decision 1). It is not under `.claude/`, which `.gitignore` ignores
   whole because ai-team installs there.
 - **How agents find it.** The mise task `setup:dev-skills` links `.claude/skills/usability-review` to
-  `../../docs/development/skills/usability-review`, so Claude Code lists it as a project skill. ai-team 0.23.0 writes
-  only its own skill folders and removes none, so the link survives `ai-team init`. The README's "Development
+  `../../docs/development/skills/usability-review`, so Claude Code lists it as a project skill. Since ai-team 2.0.0 the
+  plugin ships its own skills and writes nothing under `.claude/`, so nothing touches the link. The README's "Development
   environment" tells a developer to run the task. The root `AGENTS.md` names the skill's path and says to run it before
   each team session, for an agent without the link. `docs/development/README.md` indexes it, and `docs/AGENTS.md` adds
   a row for `development/skills/` and `development/usability/`.
