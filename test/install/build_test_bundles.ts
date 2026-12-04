@@ -11,6 +11,8 @@ import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "no
 import { join, resolve } from "node:path";
 import { bundleName, checksumLine, type Patch } from "../../release/build_bundle.ts";
 
+import { JOB_SCHEMA_VERSION_FILE } from "./bundle_layout.ts";
+
 const REPO_ROOT = resolve(import.meta.dirname, "..", "..");
 const PLATFORM = "linux-x64";
 const FIRST_VERSION = "0.1.0";
@@ -153,6 +155,7 @@ function tamperedCopy(bundlePath: string, into: string, version: string): void {
 }
 
 function buildAll(outDir: string): void {
+    writeFileSync(join(outDir, JOB_SCHEMA_VERSION_FILE), `${SOURCE_JOB_SCHEMA_VERSION}\n`);
     const first = buildBundle(FIRST_VERSION, outDir);
     const second = buildBundle(SECOND_VERSION, outDir);
 

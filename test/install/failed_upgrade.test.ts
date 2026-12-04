@@ -8,7 +8,6 @@ import { basename, join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { scaled } from "../support/time_scale.ts";
 import { startTimer, until } from "../support/wait.ts";
-import { SOURCE_JOB_SCHEMA_VERSION } from "./build_test_bundles.ts";
 import {
     cleanUpInstall,
     createJob,
@@ -21,6 +20,7 @@ import {
     runAs,
     runInstallScript,
     type ServiceStatus,
+    sourceJobSchemaVersion,
     startFakeModelServer,
     waitUntil,
     writePiAgentDir,
@@ -39,6 +39,7 @@ const STOP_WAIT_MS = scaled(60_000);
 const STOP_POLL_MS = 100;
 const PLANTED_SECRET = "planted-secret-value";
 const DATABASE_FILE = "the-intern.sqlite";
+const SOURCE_JOB_SCHEMA_VERSION = sourceJobSchemaVersion();
 const NEWER_JOB_SCHEMA = SOURCE_JOB_SCHEMA_VERSION + 1;
 const OLDER_JOB_SCHEMA = SOURCE_JOB_SCHEMA_VERSION - 1;
 const CONFIG_TEXT = "# A configuration file with no setting: every one keeps its default.\n";
