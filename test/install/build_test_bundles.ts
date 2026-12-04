@@ -156,6 +156,7 @@ function tamperedCopy(bundlePath: string, into: string, version: string): void {
 
 /** Leaves the source's job schema version in the bundles folder for the cycle's tests. */
 export function writeJobSchemaVersionFile(outDir: string): void {
+    mkdirSync(outDir, { recursive: true });
     writeFileSync(join(outDir, JOB_SCHEMA_VERSION_FILE), `${SOURCE_JOB_SCHEMA_VERSION}\n`);
 }
 
