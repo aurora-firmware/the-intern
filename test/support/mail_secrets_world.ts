@@ -230,15 +230,14 @@ export async function signInGoogle(world: World): Promise<void> {
         { timeoutMs: WAIT_MS, pollMs: POLL_MS },
     );
     await until(
-        "the Google account to be ready",
+        "intake to watch both inboxes",
         async () => {
             await world.acceptStoredToken("gmail");
-            const status = await world.statusOf("gmail");
-            if (status === "failing") {
+            if ((await world.statusOf("gmail")) === "failing") {
                 moment += RETRY_STEP_MS;
                 world.clock.set(new Date(moment));
             }
-            return status === "ready";
+            return (world.log.join("").match(/mail intake watching/g) ?? []).length >= 2;
         },
         { timeoutMs: WAIT_MS, pollMs: POLL_MS },
     );

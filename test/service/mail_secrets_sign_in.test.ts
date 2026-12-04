@@ -1,6 +1,6 @@
 /**
- * The sign-in step of the mail secrets scenario (B-080, S-009 AC-020.1): `signInGoogle` returns with the Google
- * account ready, even when the daemon's first login check ran before the fake mail server knew the stored token and so
+ * The sign-in step of the mail secrets scenario (B-080, S-009 AC-020.1): `signInGoogle` returns with intake watching the
+ * Google account, even when the daemon's first login check ran before the fake mail server knew the stored token and so
  * left the account failing. The order is forced: the first token the helper hands the server is held back until the
  * login check has failed.
  */
@@ -10,8 +10,8 @@ import { createAccounts, signInGoogle, startWorld } from "../support/mail_secret
 import { scaled } from "../support/time_scale.ts";
 import { until } from "../support/wait.ts";
 
-describe("signInGoogle leaves the account ready (B-080)", () => {
-    it("returns with the account ready after a first login check that failed", {
+describe("signInGoogle leaves intake watching both inboxes (B-080)", () => {
+    it("returns with intake watching both inboxes after a first login check that failed", {
         timeout: scaled(180_000),
     }, async () => {
         const world = await startWorld();
@@ -29,5 +29,6 @@ describe("signInGoogle leaves the account ready (B-080)", () => {
         await signInGoogle(world);
 
         assert.equal(await world.statusOf("gmail"), "ready");
+        assert.equal((world.log.join("").match(/mail intake watching/g) ?? []).length, 2);
     });
 });
