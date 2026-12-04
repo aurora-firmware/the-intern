@@ -2,7 +2,7 @@
  * How `bob mail` reads a secret (S-009 REQ-017): on a terminal without echo, or from standard input to its end.
  */
 import assert from "node:assert/strict";
-import { PassThrough } from "node:stream";
+import { PassThrough, Writable } from "node:stream";
 import { describe, it } from "node:test";
 import type { CommandIo } from "../../src/cli/command_line.ts";
 import { readSecret } from "../../src/cli/secret_prompt.ts";
@@ -39,6 +39,35 @@ function ioWith(stdin: PassThrough, isStdinTerminal: boolean) {
 }
 
 describe("a secret read from a terminal", () => {
+    it("turns_echo_off_before_the_prompt_is_shown_so_an_early_secret_is_not_echoed", async () => {
+        const events: string[] = [];
+        const stdin = new PassThrough() as PassThrough & { setRawMode(mode: boolean): void };
+        stdin.setRawMode = (mode) => {
+            events.push(`raw ${mode}`);
+        };
+        const stderr = new Writable({
+            write(chunk, _encoding, done) {
+                events.push(`shown ${String(chunk)}`);
+                done();
+            },
+        });
+        const stdout = new PassThrough();
+        const io: CommandIo = {
+            stdout,
+            stderr,
+            stdin,
+            env: {},
+            cwd: "/",
+            homeDir: "/",
+            isStdoutTerminal: true,
+            isStdinTerminal: true,
+        };
+        const pending = readSecret({ io, prompt: "Password: ", fromStdin: false });
+        stdin.write("hunter2\r");
+        assert.equal(await pending, "hunter2");
+        assert.deepEqual(events.slice(0, 2), ["raw true", "shown Password: "]);
+    });
+
     it("echoes_nothing_and_returns_the_typed_line_in_raw_mode_restored_afterwards", async () => {
         const stdin = fakeStdin();
         const { io, shown } = ioWith(stdin, true);

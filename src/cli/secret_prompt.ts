@@ -30,8 +30,8 @@ function readFromTerminal(io: CommandIo, prompt: string): Promise<string> {
     const stdin = io.stdin as RawCapable;
     if (stdin.setRawMode === undefined) throw new Error("Standard input cannot be put in raw mode.");
     const setRawMode = stdin.setRawMode.bind(stdin);
-    io.stderr.write(prompt);
     setRawMode(true);
+    io.stderr.write(prompt);
     stdin.setEncoding("utf8");
     stdin.resume();
     return new Promise((resolve, reject) => {
