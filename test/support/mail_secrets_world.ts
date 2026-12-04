@@ -229,6 +229,19 @@ export async function signInGoogle(world: World): Promise<void> {
         },
         { timeoutMs: WAIT_MS, pollMs: POLL_MS },
     );
+    await until(
+        "the Google account to be ready",
+        async () => {
+            await world.acceptStoredToken("gmail");
+            const status = await world.statusOf("gmail");
+            if (status === "failing") {
+                moment += RETRY_STEP_MS;
+                world.clock.set(new Date(moment));
+            }
+            return status === "ready";
+        },
+        { timeoutMs: WAIT_MS, pollMs: POLL_MS },
+    );
     const status = await exited;
     world.outputs.push({ status, stdout: child.stdout(), stderr: child.stderr() });
     assert.equal(status, 0, child.stderr());
