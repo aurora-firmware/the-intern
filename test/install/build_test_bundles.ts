@@ -154,8 +154,13 @@ function tamperedCopy(bundlePath: string, into: string, version: string): void {
     writeFileSync(join(folder, `${name}.sha256`), checksumLine(hex, name));
 }
 
-function buildAll(outDir: string): void {
+/** Leaves the source's job schema version in the bundles folder for the cycle's tests. */
+export function writeJobSchemaVersionFile(outDir: string): void {
     writeFileSync(join(outDir, JOB_SCHEMA_VERSION_FILE), `${SOURCE_JOB_SCHEMA_VERSION}\n`);
+}
+
+function buildAll(outDir: string): void {
+    writeJobSchemaVersionFile(outDir);
     const first = buildBundle(FIRST_VERSION, outDir);
     const second = buildBundle(SECOND_VERSION, outDir);
 
