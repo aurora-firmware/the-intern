@@ -59,13 +59,16 @@ async function openPanelAndEditor(page: Page, scope: string, panel: string): Pro
     await page.locator(`${scope} ${panel} > summary`).first().click({ timeout: WAIT_MS });
     await page.locator(`${scope} ${panel} .skill-row`).first().waitFor({ timeout: WAIT_MS });
     await page.locator(`${scope} ${panel} .instruction-row .file-open`).first().click({ timeout: WAIT_MS });
-    await page.locator(`${scope} ${panel} .file-editor textarea`).waitFor({ timeout: WAIT_MS });
+    await page.locator(`${scope} ${panel} .file-editor .file-view`).waitFor({ timeout: WAIT_MS });
 }
 
-/** Opens the Skills panel of the first role and its editor, then the editor of the common prompt. */
-async function openRolesEditors(page: Page): Promise<void> {
-    await openPanelAndEditor(page, "main .role", ".role-skills");
+/** Opens the Skills panel of a role's page and its first file, drawn to read. */
+const openRoleEditor = (page: Page) => openPanelAndEditor(page, "main .role", ".role-skills");
+
+/** Opens the common prompt on the Roles page and presses Edit, so its text box shows. */
+async function openCommonPromptEditing(page: Page): Promise<void> {
     await page.locator("main .skills-instructions .common-prompt .file-open").click({ timeout: WAIT_MS });
+    await page.locator("main .skills-instructions .common-prompt .file-edit").click({ timeout: WAIT_MS });
     await page.locator("main .skills-instructions .file-editor textarea").waitFor({ timeout: WAIT_MS });
 }
 
@@ -75,15 +78,22 @@ const pagesToOpen = (job: Job): PageToOpen[] => [
     { name: "Board", path: "/ui/#/", ready: "main .board-column .card" },
     { name: "Job", path: `/ui/#/jobs/${job.number}`, ready: "main details.activity li.activity-entry" },
     { name: "Front desk", path: "/ui/#/desk", ready: "main details.activity" },
-    { name: "Roles", path: "/ui/#/roles", ready: "main .role" },
+    { name: "Roles", path: "/ui/#/roles", ready: "main .role-card" },
+    { name: "Role", path: "/ui/#/roles/gp", ready: "main .role" },
     { name: "Workspaces", path: "/ui/#/workspaces", ready: "main .workspace-register" },
     { name: "Status", path: "/ui/#/status", ready: "main .status" },
     { name: "Schedules", path: "/ui/#/schedules", ready: "main .schedule" },
     {
-        name: "Roles with the Skills panel and the editors open",
-        path: "/ui/#/roles",
+        name: "Role with the Skills panel and a file open",
+        path: "/ui/#/roles/gp",
         ready: "main .role",
-        open: openRolesEditors,
+        open: openRoleEditor,
+    },
+    {
+        name: "Roles with the common prompt being edited",
+        path: "/ui/#/roles",
+        ready: "main .role-card",
+        open: openCommonPromptEditing,
     },
     {
         name: "Job with the Skills panel and the editor open",

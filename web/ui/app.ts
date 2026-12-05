@@ -15,7 +15,7 @@ import { SchedulesPage } from "./pages/schedules.ts";
 import { StatusPage } from "./pages/status.ts";
 import { WorkspacesPage } from "./pages/workspaces.ts";
 
-type PageName = Exclude<Route["page"], "unknown">;
+type PageName = Exclude<Route["page"], "unknown" | "role">;
 
 /** The headings of the pages until each page's own task adds its content. */
 const PAGE_HEADINGS: Record<PageName, string> = {
@@ -30,7 +30,8 @@ const PAGE_HEADINGS: Record<PageName, string> = {
 };
 
 const showRoute = (route: Route) => {
-    const page: PageName = route.page === "unknown" ? "board" : route.page;
+    // A role's own page is part of the Roles page: same heading, same sidebar link.
+    const page: PageName = route.page === "unknown" ? "board" : route.page === "role" ? "roles" : route.page;
     return h(
         shell,
         { active: page },
@@ -38,7 +39,7 @@ const showRoute = (route: Route) => {
         h("h2", { class: "page-heading" }, PAGE_HEADINGS[page]),
         page === "board" ? h(BoardPage, { feed }) : null,
         route.page === "desk" ? h(DeskPage, { feed }) : null,
-        route.page === "roles" ? h(RolesPage, { feed }) : null,
+        page === "roles" ? h(RolesPage, { feed, role: route.page === "role" ? route.name : undefined }) : null,
         route.page === "workspaces" ? h(WorkspacesPage, { feed }) : null,
         route.page === "schedules" ? h(SchedulesPage, { feed }) : null,
         route.page === "mail" ? h(MailPage, { feed }) : null,

@@ -113,12 +113,21 @@ async function journeyFive(world: World, shoot: Shoot): Promise<void> {
 async function journeySix(world: World, shoot: Shoot): Promise<void> {
     const page = await newPage(world);
     await open(page, world.port, "roles");
-    await page.getByRole("heading", { name: "Create a role" }).waitFor(visible);
+    await page.getByRole("button", { name: "+ New role" }).waitFor(visible);
     await shoot(page, "j6-roles");
+    await page.getByRole("link", { name: /^bob/ }).click();
+    await page.getByRole("heading", { name: "Instructions" }).waitFor(visible);
+    await shoot(page, "j6-role-read");
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    await page.getByRole("textbox", { name: "Instructions" }).waitFor(visible);
+    await shoot(page, "j6-role-editing");
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+    await page.getByRole("link", { name: "← All roles" }).click();
+    await page.getByRole("button", { name: "+ New role" }).click();
     await page.getByRole("textbox", { name: "Name", exact: true }).fill("reviewer");
-    await page.getByRole("textbox", { name: "Instructions" }).last().fill("You review the work of other agents.");
+    await page.getByRole("textbox", { name: "Instructions" }).fill("You review the work of other agents.");
     await page.getByRole("button", { name: "Create", exact: true }).click();
-    await page.getByText("reviewer", { exact: true }).first().waitFor(visible);
+    await page.getByRole("link", { name: /^reviewer/ }).waitFor(visible);
     await shoot(page, "j6-role-created");
     await open(page, world.port, "workspaces");
     const folder = join(world.runFolder, "workspace");

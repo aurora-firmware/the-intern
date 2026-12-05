@@ -42,8 +42,8 @@ The shipped skills are:
 You change a file in place, by any of these means:
 
 - **By hand.** Open the file with your own editor.
-- **On the web.** Select **Edit** beside a file in the [Skills panel](web_interface.md#the-skills-panel), or beside the
-  common prompt on the Roles page. See [Edit a file](web_interface.md#edit-a-file).
+- **On the web.** Select **Open** beside a file in the [Skills panel](web_interface.md#the-skills-panel), or beside the
+  common prompt on the Roles page, then **Edit**. See [Edit a file](web_interface.md#edit-a-file).
 - **Through an agent.** An agent with file tools edits the same files. Ask it, for example, to improve a skill.
 
 Every file is read again before each model request, so an edit reaches every running agent it touches from the

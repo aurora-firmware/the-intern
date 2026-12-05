@@ -168,3 +168,30 @@ export const toolOutcome = (
     }
     return undefined;
 };
+
+/** The arguments a tool call's one-line preview prefers, in order: what the call acts on. */
+const PREVIEW_KEYS = ["command", "path", "file_path", "filePath", "pattern", "query", "url", "role", "prompt", "text"];
+const TOOL_PREVIEW_CHARACTERS = 80;
+
+const oneLine = (text: string): string => {
+    const line = text.replace(/\s+/g, " ").trim();
+    return line.length <= TOOL_PREVIEW_CHARACTERS ? line : `${line.slice(0, TOOL_PREVIEW_CHARACTERS - 1).trimEnd()}…`;
+};
+
+/**
+ * A one-line preview of a tool call's arguments, read at a glance beside its name: the value of the argument it acts
+ * on (a command, a path, a query), or else the first text argument, or else the arguments in short. Empty for none.
+ */
+export const toolPreview = (args: unknown): string => {
+    if (args === undefined || args === null) return "";
+    if (typeof args === "string") return oneLine(args);
+    if (typeof args !== "object" || Array.isArray(args)) return oneLine(JSON.stringify(args));
+    const record = args as Record<string, unknown>;
+    const keys = Object.keys(record);
+    if (keys.length === 0) return "";
+    const named = PREVIEW_KEYS.find((key) => typeof record[key] === "string" && record[key] !== "");
+    if (named !== undefined) return oneLine(String(record[named]));
+    const firstText = keys.find((key) => typeof record[key] === "string" && record[key] !== "");
+    if (firstText !== undefined) return oneLine(String(record[firstText]));
+    return oneLine(JSON.stringify(record));
+};

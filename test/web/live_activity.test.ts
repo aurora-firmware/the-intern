@@ -100,8 +100,13 @@ describe("the Job page's live activity in chrome", () => {
         await page.evaluate(() => Object.assign(globalThis, { notReloaded: true }));
 
         await waitForCount(page, "main details.activity", 3);
-        await waitForCount(page, "main details.activity .activity-tool-result", 1);
-        await waitForCount(page, "main details.activity .activity-assistant:has(.output)", 3);
+        // A tool call shows how it ended once its result has arrived, and opens to the result.
+        await waitForCount(
+            page,
+            `main details.activity[data-conversation="${lead}"] .activity-tool-call[data-outcome="succeeded"]`,
+            1,
+        );
+        await waitForCount(page, "main details.activity .activity-assistant:has(.prose)", 3);
 
         const leadText = (await sectionOf(page, lead).textContent()) ?? "";
         t.assert.match(leadText, /look into it/);
@@ -113,7 +118,8 @@ describe("the Job page's live activity in chrome", () => {
                 .then((text) => /invoke/.test(text ?? "")),
             true,
         );
-        t.assert.equal((await sectionOf(page, lead).locator(".activity-tool-result").count()) >= 1, true);
+        await sectionOf(page, lead).locator(".activity-tool-call > summary").first().click();
+        await sectionOf(page, lead).locator(".activity-tool-result").first().waitFor({ timeout: WAIT_MS });
         t.assert.equal(await sections(page).count(), 3);
         for (const prompt of ["A", "B"]) {
             const invoked = page.locator(`main details.activity:not([data-conversation="${lead}"])`, {
@@ -147,7 +153,8 @@ describe("the Job page's live activity in chrome", () => {
         await waitUntilReported(daemon, lead);
         const storedOf = async () =>
             (await entriesOf(daemon, lead)).filter((entry) =>
-                ["pi.user", "pi.assistant", "pi.tool-result", "intern.report"].includes(entry.kind),
+                // A tool result draws inside its call, which an earlier entry holds, not as an entry of its own.
+                ["pi.user", "pi.assistant", "intern.report"].includes(entry.kind),
             );
         const stored = await storedOf();
         await waitForCount(page, `main details.activity[data-conversation="${lead}"] .activity-entry`, stored.length);
@@ -172,6 +179,7 @@ describe("the Job page's live activity in chrome", () => {
         if (browser === undefined) return;
         const page = await browser.newPage();
         await openJob(page, port, job.number);
+        await sectionOf(page, lead).locator(".activity-tool-call > summary").first().click({ timeout: WAIT_MS });
         const result = sectionOf(page, lead).locator(".activity-tool-result");
         await result.waitFor({ timeout: WAIT_MS });
 

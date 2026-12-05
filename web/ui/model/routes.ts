@@ -3,6 +3,7 @@ export type Route =
     | { page: "job"; number: string }
     | { page: "desk" }
     | { page: "roles" }
+    | { page: "role"; name: string }
     | { page: "workspaces" }
     | { page: "schedules" }
     | { page: "mail" }
@@ -10,6 +11,7 @@ export type Route =
     | { page: "unknown" };
 
 const JOB_PREFIX = "#/jobs/";
+const ROLE_PREFIX = "#/roles/";
 const FIXED_PAGES = new Map<string, Route>([
     ["#/desk", { page: "desk" }],
     ["#/roles", { page: "roles" }],
@@ -27,6 +29,15 @@ export const parseRoute = (hash: string): Route => {
         const number = hash.slice(JOB_PREFIX.length);
         return number !== "" && !number.includes("/") ? { page: "job", number } : { page: "unknown" };
     }
+    if (hash.startsWith(ROLE_PREFIX)) {
+        const name = hash.slice(ROLE_PREFIX.length);
+        if (name === "" || name.includes("/")) return { page: "unknown" };
+        try {
+            return { page: "role", name: decodeURIComponent(name) };
+        } catch {
+            return { page: "unknown" };
+        }
+    }
     return FIXED_PAGES.get(hash) ?? { page: "unknown" };
 };
 
@@ -34,6 +45,8 @@ export const routeHash = (route: Route): string => {
     switch (route.page) {
         case "job":
             return `${JOB_PREFIX}${route.number}`;
+        case "role":
+            return `${ROLE_PREFIX}${encodeURIComponent(route.name)}`;
         case "desk":
         case "roles":
         case "workspaces":

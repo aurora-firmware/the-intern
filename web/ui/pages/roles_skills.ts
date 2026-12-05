@@ -109,7 +109,7 @@ const CommonPrompt = ({ path, reload }: { path: string | undefined; reload: Relo
             : h(
                   "button",
                   { type: "button", class: "button button-secondary file-open", onClick: () => setOpen(true) },
-                  "Edit",
+                  "Open",
               ),
         h(ActionButton, {
             label: "Restore",
@@ -203,7 +203,7 @@ export const SkillsAndInstructions = ({
 }) =>
     h(
         "section",
-        { class: "skills-instructions" },
+        { class: "card skills-instructions" },
         h("h3", null, "Skills and instructions"),
         h(CommonPrompt, { path: data.commonPromptPath, reload }),
         h(SearchPaths, { paths: data.searchPaths, reload }),
