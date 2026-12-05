@@ -152,9 +152,13 @@ model shows "no model" in the **Seat changed** entry, in place of "on" and the m
 
 Below the record the page shows the live activity of the job's lead conversation and of every conversation its agents
 invoke, as it happens: messages, tool calls and tool results, each labelled with the agent it belongs to. The entries
-already stored come first. Each entry shows its time in the browser's local time. Each tool call shows its name and
-whether it succeeded or failed; select it to see its arguments and its result. Long output is collapsed; select
-**Show more** to expand it.
+already stored come first. Each conversation reads as a chat: what the agent is told is on the right, what it answers is
+on the left, drawn as Markdown, and seat changes, skill changes, compactions and resets are short lines between them.
+Each entry shows its time in the browser's local time.
+
+Each tool call is one line in the answer that made it: the tool's name, a preview of its arguments, such as the command
+or the path, and whether it succeeded or failed. Select the line to see its full arguments and its result, with the
+time the result came. Long output is collapsed; select **Show more** to expand it.
 
 ### Stop and Redirect
 
@@ -192,7 +196,8 @@ Under Stop and Redirect, each conversation has a collapsed **Settings** area wit
 ## Front desk
 
 The Front desk page shows the recent conversation with the [front desk](front_desk.md) and lets you send it messages.
-Its answers appear as it writes them. A message you send while it is busy waits its turn.
+Its answers appear as it writes them. A message you send while it is busy waits its turn. In the message box, Enter
+sends the message and Shift+Enter starts a new line; **Send** does the same as Enter.
 
 While pi's settings name no default model, the front desk can't answer, unless you set a `model` for the `desk` role
 in `config.toml`. Then it keeps running. With no model, a message you send is accepted and waits, and the chat shows a
@@ -221,9 +226,15 @@ directly: type its text and, if you want, a title. The job appears on the Board 
 
 ## Roles
 
-The Roles page lists every role with its instructions, tools, skills, default model, thinking level and workspace.
-You can create a role, change any role's settings, restore a shipped role you changed, and remove a role you created.
-The rules for roles are in [Roles, workspaces and agents sharing a job](roles_and_agents.md).
+The Roles page shows a card for every role: its name, whether it is shipped, changed or the team's, the start of its
+instructions, its default model and how many tools and skills it has. **+ New role** opens the form that creates a
+role. The rules for roles are in [Roles, workspaces and agents sharing a job](roles_and_agents.md).
+
+Select a card to open the role's own page, whose address is `#/roles/<name>`. It shows the role's instructions drawn as
+Markdown, and its tools, default skills, default model, thinking level and workspace. Nothing on it can be typed into
+until you select **Edit**, which turns the role into a form; **Save** saves it and **Cancel** drops what you typed.
+**Restore** brings back a shipped role you changed, and **Remove** removes a role you created and goes back to the
+Roles page. **← All roles** goes back without changing anything.
 
 A role's instructions are the text of its instruction file, `instructions/roles/<name>.md` in the data directory. The
 page reads the file and writes it when you save. What a change reaches depends on what you changed, and the page says
@@ -235,20 +246,20 @@ so above the list:
 
 If the file changed on disk since the page read it, for example by a hand edit, the service refuses the save as a
 conflict and shows its message, and nothing is overwritten. If the file is gone, the role shows a notice that names the
-file and the remedy. Its Instructions box is disabled, so you can't save instructions for that role, but **Save** still
-saves the role's other fields. Saving never writes the missing file back. For a shipped role, select **Restore** under
+file and the remedy, and its card says the file is missing. After **Edit**, its Instructions box is disabled, so you
+can't save instructions for that role, but **Save** still saves the role's other fields. Saving never writes the missing file back. For a shipped role, select **Restore** under
 **Shipped role instructions** in the Skills and instructions section, or run `bob instructions restore <name>`. For a
 team role, create the file again by hand, or remove the role and create it again. A role whose file is missing or empty
 can't be seated.
 
-Each role has a collapsed **Skills** control that opens its [Skills panel](#the-skills-panel). The check boxes there
+Each role's page has a collapsed **Skills** control that opens its [Skills panel](#the-skills-panel). The check boxes there
 set the skills the role starts with, so they affect only agents seated afterwards.
 
 ### Skills and instructions section
 
-Below the roles, the **Skills and instructions** section holds what belongs to no single role:
+Below the role cards, the **Skills and instructions** section holds what belongs to no single role:
 
-- **Common prompt.** **Edit** opens the common prompt, the first part of every agent's prompt, in the
+- **Common prompt.** **Open** shows the common prompt, the first part of every agent's prompt, in the
   [file editor](#edit-a-file). An edit reaches every running agent from its next model request. **Restore** copies
   the installed version back.
 - **Skill search paths.** The folders, besides the internal folder, that skills come from. Type an absolute path in
@@ -294,9 +305,10 @@ Where the panel is opened decides whose skills it shows:
 
 ### Edit a file
 
-**Edit** opens the file's text in a box under the panel, with its path above it. For a skill it opens the skill's
-`SKILL.md`. Change the text and select **Save**. The service writes the file, and the change reaches running agents as
-the table above says. **Close** hides the box.
+**Open** shows the file under the panel, with its path above it, drawn as Markdown to read. For a skill it opens the
+skill's `SKILL.md`; its front matter shows as it stands, above the text. Select **Edit** to change the text in a box,
+then **Save**. The service writes the file, the change reaches running agents as the table above says, and the file is
+shown to read again. **Cancel** drops what you typed, and **Close** hides the file.
 
 You can edit only these files:
 
@@ -339,17 +351,25 @@ change there is a change to the role and affects only agents seated afterwards.
 
 ## Mail
 
-The Mail page lists the mail accounts. [Email](email.md) explains the two kinds of account, the statuses and the
-sign-in. The page stays current without a reload, and it does what the [`bob mail`](commands.md#mail) commands do.
+The Mail page lists the mail accounts. Above the list, it says in a sentence what each kind of account is for: an
+**owned** account is The Intern's own mailbox, where every new email becomes a job and from which The Intern may send;
+a **monitored** account is a person's or a shared mailbox, where agents read, sort and draft, and from which nothing is
+sent. [Email](email.md) explains the kinds, the statuses and the sign-in in full. The page stays current without a
+reload, and it does what the [`bob mail`](commands.md#mail) commands do.
 
-Each account is a card with its address, kind, status, last error and last check, and with fields for the secret
-(**Password** or **Client secret**, as its authentication needs), the check interval, the triage role and the allowlist,
-one address per line. The card has no field for the address, servers, security, login, password command, client ID or
-tenant. To change those, remove the account and add it again, or use `bob mail change`. The status is
-`connecting`, `ready`, `needs_sign_in` or `failing`, and it changes on the card as the service checks the account.
-Each card has four actions:
+While no account is owned, a warning stands where the accounts show: no email becomes a job, and The Intern can't send
+mail or notices until you add one.
 
-- **Save** changes the account with the fields as they stand. It can't change the name or the kind.
+Each account is a card to read: its name and kind, its status as a coloured badge, its address, last error and last
+check, its servers, login and authentication, and, for an owned account, its triage role and allowlist. The status is
+`connecting`, `ready`, `needs_sign_in` or `failing`, and it changes on the card as the service checks the account. Each
+card has these actions:
+
+- **Edit** shows the fields you can change: the secret (**Password** or **Client secret**, as its authentication needs),
+  the check interval, the triage role and the allowlist, one address per line. **Save** changes the account with the
+  fields as they stand and shows the card to read again; **Cancel** drops what you typed. There is no field for the
+  name, kind, address, servers, security, login, password command, client ID or tenant. To change those, remove the
+  account and add it again, or use `bob mail change`.
 - **Test** logs in to the account's IMAP server and, when it has one, its SMTP server, and shows `IMAP: ok` or
   `IMAP: failed` with the reason, and the same for SMTP. It sends nothing.
 - **Sign in** starts the sign-in of a `google` or `microsoft` account. For Microsoft the page shows the address and the
@@ -358,15 +378,15 @@ Each card has four actions:
   [Sign in with Microsoft](email.md#sign-in-with-microsoft) describe the steps.
 - **Remove** removes the account and its secrets. Its jobs and their saved mail stay. It asks for no confirmation.
 
-**Add an account**, at the end of the page, creates one from its name, kind, address, servers, login and
-authentication, with the fields that kind of authentication needs. An account of kind `owned` turns each new email in
-its inbox into a job.
+**+ Add email account**, under the accounts, opens the form that creates one from its name, kind, address, servers,
+login and authentication, with the fields that kind of authentication needs. Under **Kind** the form says what the
+chosen kind is for. **Add** creates the account and closes the form; **Cancel** closes it.
 
 A secret field, the password or the client secret, is never filled in. The service doesn't send a secret to the page.
 Leave the field empty and **Save** keeps the stored secret; type a new one to replace it. The page clears the field
 after each try.
 
-**Notice mail**, at the top, sets the notice address and the owned account that sends to it, with **Save** and
+**Notice mail**, under the accounts, sets the notice address and the owned account that sends to it, with **Save** and
 **Clear**. See [The notice address](email.md#the-notice-address). When the service refuses an action, the page shows its
 message and changes nothing.
 

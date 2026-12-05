@@ -30,6 +30,8 @@ const LONG_ENTRIES = 2000;
 const BOARD_CARD = "main .board-card";
 const BOARD_DONE = "main .board-column[data-status='done']";
 const JOB_STATUS = "main .job-field[data-field='status'] .job-value";
+// A tool call is one line until it is opened; its long result then shows collapsed, with a button for the rest.
+const LONG_CALL = "main details.activity .activity-tool-call";
 const LONG_ENTRY = "main details.activity .activity-tool-result:has(button.output-more)";
 
 type Measurement = { what: string; ms: number; budgetMs: number };
@@ -178,7 +180,7 @@ describe(`speed budgets in ${BROWSER}`, () => {
                     const page = await context.newPage();
                     const started = Date.now();
                     await page.goto(longJobUrl);
-                    return msUntilShown(page, started, LONG_ENTRY);
+                    return msUntilShown(page, started, LONG_CALL);
                 }),
             PAGE_OPEN_BUDGET_MS,
         );
@@ -189,6 +191,7 @@ describe(`speed budgets in ${BROWSER}`, () => {
                 withColdContext(browser, async (context) => {
                     const page = await context.newPage();
                     await page.goto(longJobUrl);
+                    await page.click(`${LONG_CALL} > summary`, { timeout: WAIT_MS });
                     await page.waitForSelector(LONG_ENTRY, { timeout: WAIT_MS });
                     return page.evaluate(
                         ([selector, size]) =>

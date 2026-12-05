@@ -60,28 +60,23 @@ const clockTime = (timestamp: number): string =>
         .format(new Date(timestamp))
         .replace(/\s/g, " ");
 
-/** The kinds of entry the page draws with a time of their own. Each tool result message is a box of its own. */
-const TIMED_KINDS = [
-    "pi.user",
-    "pi.assistant",
-    "pi.tool-result",
-    "intern.steer",
-    "intern.report",
-    "intern.seat",
-    "pi.reset",
-];
+/** The kinds of entry the page draws with a time of their own. A tool result draws inside its call, its time shown only when the call is opened. */
+const TIMED_KINDS = ["pi.user", "pi.assistant", "intern.steer", "intern.report", "intern.seat", "pi.reset"];
 
-/** The boxes an entry draws: one per message of a tool result, one otherwise; a conversation's first seat is undrawn. */
+/** The boxes an entry draws: one, except a conversation's first seat, which is undrawn. */
 function boxCount(entry: Entry): number {
-    if (entry.kind === "pi.tool-result") return entry.data?.length ?? 0;
     if (entry.kind === "intern.seat") return (entry.data as { previous?: unknown } | null)?.previous ? 1 : 0;
     return 1;
 }
 
-/** The times of the entries the page draws, from their `at`, in the browser's zone, each with how many boxes have it. */
+/**
+ * The times of the entries the page draws, from their `at`, in the browser's zone, each with how many boxes have it. A
+ * tool result shows its time inside its call once the call is opened; the tests here open every call the page shows.
+ */
 async function shownTimes(daemon: DaemonProcess, conversationId: string): Promise<Map<string, number>> {
     const times = new Map<string, number>();
-    for (const entry of (await entriesOf(daemon, conversationId)).filter((each) => TIMED_KINDS.includes(each.kind))) {
+    const shownKinds = [...TIMED_KINDS, "pi.tool-result"];
+    for (const entry of (await entriesOf(daemon, conversationId)).filter((each) => shownKinds.includes(each.kind))) {
         const count = boxCount(entry);
         if (count === 0) continue;
         if (entry.at === undefined) throw new Error(`entry ${entry.id} of kind ${entry.kind} has no at`);

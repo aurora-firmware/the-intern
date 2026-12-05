@@ -80,11 +80,24 @@ async function openMail(t: Parameters<typeof launchBrowser>[0], port: number): P
     if (browser === undefined) return undefined;
     const page = await browser.newPage();
     await page.goto(pageUrl(port, "/ui/#/mail"));
-    await page.waitForSelector("main .mail-create", { timeout: WAIT_MS });
+    await page.waitForSelector("main .mail-add", { timeout: WAIT_MS });
     return page;
 }
 
+/** Opens the form that adds an account; the page shows it only after "+ Add email account". */
+async function openCreateForm(page: Page): Promise<void> {
+    await page.click("main .mail-add");
+    await page.waitForSelector("main .mail-create", { timeout: WAIT_MS });
+}
+
+/** Presses Edit on an account's card, which shows its change form. */
+async function editAccount(page: Page, name: string): Promise<void> {
+    await page.click(`${card(name)} .mail-edit`);
+    await page.waitForSelector(`${card(name)} .mail-account-form`, { timeout: WAIT_MS });
+}
+
 async function fillCreateForm(page: Page, rig: MailRig): Promise<void> {
+    await openCreateForm(page);
     await page.fill(create("name"), OWNED.name);
     await page.fill(create("address"), OWNED.address);
     await page.fill(create("imapHost"), LOOPBACK);
@@ -180,6 +193,7 @@ describe("the Mail page actions in chrome", () => {
         const page = await openMail(t, port);
         if (page === undefined) return;
 
+        await editAccount(page, GOOD.name);
         await page.fill(edit(GOOD.name, "allow"), ALLOWED);
         await page.click(`${card(GOOD.name)} .mail-save`);
         await waitForText(page, RESULT, `${GOOD.name} saved`);
@@ -214,13 +228,41 @@ describe("the Mail page actions in chrome", () => {
         t.assert.equal(await page.inputValue(create("password")), OWNED.password);
         await page.click("main .mail-create-submit");
         await page.waitForSelector(card(OWNED.name), { timeout: WAIT_MS });
+        await page.waitForSelector("main .mail-create", { state: "detached", timeout: WAIT_MS });
+        await openCreateForm(page);
         t.assert.equal(await page.inputValue(create("password")), "");
+        await editAccount(page, OWNED.name);
         t.assert.equal(await page.inputValue(edit(OWNED.name, "password")), "");
 
         await page.fill(edit(OWNED.name, "password"), "another-secret");
         await page.click(`${card(OWNED.name)} .mail-save`);
         await waitForText(page, RESULT, `${OWNED.name} saved`);
+        await editAccount(page, OWNED.name);
         t.assert.equal(await page.inputValue(edit(OWNED.name, "password")), "");
+    });
+
+    it("says what each kind is for, warns while no account is owned, and shows the add form only on request", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const { rig, port } = await startServer();
+        rig.server.addAccount({ address: OWNED.address, login: OWNED.address, password: OWNED.password });
+        const page = await openMail(t, port);
+        if (page === undefined) return;
+
+        t.assert.match((await textOf(page, `main .mail-kind-help[data-kind="owned"]`)) ?? "", /becomes a job/);
+        t.assert.match((await textOf(page, `main .mail-kind-help[data-kind="monitored"]`)) ?? "", /never sends/);
+        t.assert.match((await textOf(page, "main .mail-no-owned")) ?? "", /No owned account/);
+        t.assert.equal(await page.locator("main .mail-create").count(), 0);
+
+        await openCreateForm(page);
+        await page.click("main .mail-create-cancel");
+        await page.waitForSelector("main .mail-create", { state: "detached", timeout: WAIT_MS });
+        await fillCreateForm(page, rig);
+        await page.click("main .mail-create-submit");
+
+        await page.waitForSelector(card(OWNED.name), { timeout: WAIT_MS });
+        await page.waitForSelector("main .mail-no-owned", { state: "detached", timeout: WAIT_MS });
+        t.assert.equal(await page.locator(`${card(OWNED.name)} [name="allow"]`).count(), 0);
     });
 
     it("shows the service's refusal next to the account it concerns", { timeout: TEST_TIMEOUT_MS }, async (t) => {
