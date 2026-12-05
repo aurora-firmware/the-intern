@@ -1,6 +1,7 @@
 /**
- * The Mail page (S-009 REQ-018): each mail account with its name, address, kind, status, last error and last check,
- * and the notice address with its sending account. A team member adds, changes, tests, signs in and removes accounts
+ * The Mail page (S-009 REQ-018): what each kind of account is for, each mail account with its name, address, kind,
+ * status, last error, last check and settings, a warning when no account is owned, "+ Add email account" that opens
+ * the form adding one, and the notice address with its sending account. A team member adds, changes, tests, signs in and removes accounts
  * here and sets or clears the notice settings; the service owns the rules, and its refusal shows next to the form or
  * account it concerns. The accounts and the notice are read again after a mail `settings_changed` delta and on each
  * new instance snapshot; a `mail_account_status` delta sets one account's status without a read. A secret field
@@ -22,7 +23,7 @@ import {
     needsReload,
 } from "../model/mail.ts";
 import { AccountCard, CreateAccount, NoticeSettings } from "./mail_cards.ts";
-import type { Reload } from "./mail_form.ts";
+import { KIND_TEXT, type Reload, type Report } from "./mail_form.ts";
 
 type Apply = (delta: MailStatusDelta) => void;
 type Data = { state: MailState; roles: string[] };
@@ -50,6 +51,43 @@ const readData = async (): Promise<Data> => {
     const { notice } = (await client.invoke("mail.notices.get")) as { notice: MailNoticeView };
     const { roles } = (await client.invoke("roles.list")) as { roles: { name: string }[] };
     return { state: { accounts, notice }, roles: roles.map((role) => role.name) };
+};
+
+/** What an owned and a monitored account are for, in a sentence each. */
+const KindsHelp = () =>
+    h(
+        "dl",
+        { class: "mail-kinds" },
+        ...Object.entries(KIND_TEXT).map(([kind, { title, text }]) =>
+            h("div", { class: "mail-kind-help", "data-kind": kind }, h("dt", null, title), h("dd", null, text)),
+        ),
+    );
+
+/** Without an owned account no email becomes a job and nothing is sent; the page says so where the accounts show. */
+const NO_OWNED_ACCOUNT =
+    "No owned account. No email becomes a job, and The Intern can't send mail or notices until you add one.";
+
+/** The accounts, the warning when none is owned, and the button that opens the form adding one. */
+const Accounts = ({ data, reload, report }: { data: Data; reload: Reload; report: Report }) => {
+    const [isAdding, setAdding] = useState(false);
+    const { accounts } = data.state;
+    return h(
+        "section",
+        { class: "mail-accounts" },
+        h("h3", null, "Email accounts"),
+        h(KindsHelp, null),
+        accounts.some((account) => account.kind === "owned")
+            ? null
+            : h("p", { class: "mail-no-owned", role: "status" }, NO_OWNED_ACCOUNT),
+        ...accounts.map((account) => h(AccountCard, { account, roles: data.roles, reload, report, key: account.name })),
+        isAdding
+            ? h(CreateAccount, { roles: data.roles, reload, report, onClose: () => setAdding(false) })
+            : h(
+                  "button",
+                  { type: "button", class: "button mail-add", onClick: () => setAdding(true) },
+                  "+ Add email account",
+              ),
+    );
 };
 
 /** The mail accounts with their live status and actions, and the notice settings. */
@@ -102,16 +140,13 @@ export const MailPage = ({ feed }: { feed: FeedConnection | null | undefined }) 
         data === undefined
             ? null
             : [
+                  h(Accounts, { data, reload, report: setResult }),
                   h(NoticeSettings, {
                       notice: data.state.notice,
                       accounts: data.state.accounts,
                       reload,
                       report: setResult,
                   }),
-                  ...data.state.accounts.map((account) =>
-                      h(AccountCard, { account, roles: data.roles, reload, report: setResult, key: account.name }),
-                  ),
-                  h(CreateAccount, { roles: data.roles, reload, report: setResult }),
               ],
     );
 };

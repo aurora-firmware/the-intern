@@ -37,6 +37,8 @@ const SHORT_ENTRY_TEXT = `${TEXT_ONLY}one more`;
 const ENTRIES_OPERATION = "/operations/conversations.entries";
 const SECTION = "main details.activity";
 const ENTRY = `${SECTION} .activity-entry`;
+// The one tool call among the newest entries: a line that opens to its long result, collapsed.
+const LONG_CALL = `${SECTION} .activity-tool-call`;
 const LONG_ENTRY = `${SECTION} .activity-tool-result:has(button.output-more)`;
 
 type Rig = { daemon: DaemonProcess; port: number; long: LongJob; short: LongJob };
@@ -178,6 +180,9 @@ describe("a job of 2,000 entries", () => {
                 `The page shows entries older than the newest ${ENTRIES_PER_READ}`,
             );
 
+            t.assert.equal(await page.locator(LONG_CALL).count(), 1, "The newest entries hold one tool call");
+            await page.click(`${LONG_CALL} > summary`);
+            await page.waitForSelector(LONG_ENTRY, { timeout: WAIT_MS });
             const longEntry = page.locator(LONG_ENTRY);
             t.assert.equal(await longEntry.count(), 1, "The newest entries hold no collapsed long output");
             const longEntryId = await longEntry.getAttribute("data-entry-id");
@@ -195,7 +200,7 @@ describe("a job of 2,000 entries", () => {
             );
 
             await longEntry.locator("button.output-more").click();
-            const expanded = `${SECTION} .activity-entry[data-entry-id='${longEntryId}'] .output`;
+            const expanded = `${SECTION} .activity-tool-result[data-entry-id='${longEntryId}'] .output`;
             await page.waitForFunction(
                 ([css, size]) => document.querySelector(css)?.textContent?.length === size,
                 [expanded, LONG_RESULT_BYTES] as [string, number],
