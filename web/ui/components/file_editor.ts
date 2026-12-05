@@ -1,14 +1,16 @@
 /**
- * The editor of one instruction file, skill file or workspace file (S-008 REQ-013). It reads the file with `files.read`,
- * keeps the version token and saves with `files.write`. The file opens to be read, drawn as Markdown; Edit turns it into
- * a text box, so nothing is typed into it by mistake, and a successful Save or a Cancel turns it back. A refused save shows the reason and keeps what the team member
- * typed; after a `conflict` it also offers the text now on disk. It never creates or deletes a file.
+ * The editor of one instruction file, skill file or workspace file (S-008 REQ-013). It reads the file with
+ * `files.read`, keeps the version token and saves with `files.write`. The file opens to be read, drawn as Markdown;
+ * Edit turns it into a text box, so nothing is typed into it by mistake, and a successful Save or a Cancel turns it
+ * back. A refused save shows the reason and keeps what the team member typed; after a `conflict` it also offers the
+ * text now on disk. It never creates or deletes a file.
  */
 import { h } from "preact";
-import { useContext, useEffect, useState } from "preact/hooks";
+import { useContext, useEffect, useRef, useState } from "preact/hooks";
 import { ClientError } from "../client/client.ts";
 import { pageClient } from "../feed_connection.ts";
 import { isConnected } from "./connection_banner.ts";
+import { useEditFocus } from "./edit_focus.ts";
 import { Markdown } from "./markdown.ts";
 import { RefusalMessage } from "./refusal.ts";
 
@@ -43,6 +45,8 @@ export const FileEditor = ({ path, onClose }: { path: string; onClose: () => voi
     });
     const [isSending, setSending] = useState(false);
     const [isEditing, setEditing] = useState(false);
+    const container = useRef<HTMLDivElement>(null);
+    useEditFocus(isEditing, container, "textarea", ".file-edit");
 
     useEffect(() => {
         let isCurrent = true;
@@ -97,7 +101,7 @@ export const FileEditor = ({ path, onClose }: { path: string; onClose: () => voi
 
     return h(
         "div",
-        { class: "file-editor", "data-path": path, "data-editing": String(isEditing) },
+        { class: "file-editor", "data-path": path, "data-editing": String(isEditing), ref: container },
         h("div", { class: "file-path", "data-verbatim": "" }, path),
         isLoaded && isEditing
             ? h("textarea", {
@@ -110,7 +114,8 @@ export const FileEditor = ({ path, onClose }: { path: string; onClose: () => voi
             : null,
         isLoaded && !isEditing
             ? isMarkdown(path)
-                ? h(Markdown, { text: state.text, className: "file-view" })
+                ? // The editor sits under a section's h4 at most, so the file's `#` draws as h5.
+                  h(Markdown, { text: state.text, className: "file-view", headingLevel: 4 })
                 : h("pre", { class: "file-view output", "data-verbatim": "" }, state.text)
             : null,
         state.failure !== undefined ? h(RefusalMessage, { error: state.failure.error }) : null,

@@ -227,8 +227,8 @@ directly: type its text and, if you want, a title. The job appears on the Board 
 ## Roles
 
 The Roles page shows a card for every role: its name, whether it is shipped, changed or the team's, the start of its
-instructions, its default model and how many tools and skills it has. **+ New role** opens the form that creates a
-role. The rules for roles are in [Roles, workspaces and agents sharing a job](roles_and_agents.md).
+instructions, and its tools, default skills, default model, thinking level and workspace. **+ New role** opens the form
+that creates a role. The rules for roles are in [Roles, workspaces and agents sharing a job](roles_and_agents.md).
 
 Select a card to open the role's own page, whose address is `#/roles/<name>`. It shows the role's instructions drawn as
 Markdown, and its tools, default skills, default model, thinking level and workspace. Nothing on it can be typed into
@@ -247,13 +247,13 @@ so above the list:
 If the file changed on disk since the page read it, for example by a hand edit, the service refuses the save as a
 conflict and shows its message, and nothing is overwritten. If the file is gone, the role shows a notice that names the
 file and the remedy, and its card says the file is missing. After **Edit**, its Instructions box is disabled, so you
-can't save instructions for that role, but **Save** still saves the role's other fields. Saving never writes the missing file back. For a shipped role, select **Restore** under
-**Shipped role instructions** in the Skills and instructions section, or run `bob instructions restore <name>`. For a
-team role, create the file again by hand, or remove the role and create it again. A role whose file is missing or empty
-can't be seated.
+can't save instructions for that role, but **Save** still saves the role's other fields. Saving never writes the missing
+file back. For a shipped role, select **Restore** under **Shipped role instructions** in the Skills and instructions
+section, or run `bob instructions restore <name>`. For a team role, create the file again by hand, or remove the role
+and create it again. A role whose file is missing or empty can't be seated.
 
-Each role's page has a collapsed **Skills** control that opens its [Skills panel](#the-skills-panel). The check boxes there
-set the skills the role starts with, so they affect only agents seated afterwards.
+Each role's page has a collapsed **Skills** control that opens its [Skills panel](#the-skills-panel). The check boxes
+there set the skills the role starts with, so they affect only agents seated afterwards.
 
 ### Skills and instructions section
 
@@ -289,8 +289,9 @@ The Skills panel is the same on the Job, Roles and Schedules pages. It shows wha
   with the reason.
 - **Instruction files.** The files that build the prompt, in the order the prompt reads them: the common prompt, the
   role's file and the context files of the workspace. Each has the badges `shipped`, `edited` or `missing`, and an
-  **Edit** button.
-- **Edit.** Beside each skill and each instruction file, opens its file in the [file editor](#edit-a-file).
+  **Open** button.
+- **Open.** Beside each skill and each instruction file, opens its file in the [file editor](#edit-a-file), to read.
+  **Edit** inside the editor turns the file into a text box.
 
 The service refuses a change it can't make, for example an unknown skill name. The page shows its message beside the
 skill and leaves the box as the service has it.

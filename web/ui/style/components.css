@@ -547,8 +547,24 @@ a.role-card:hover {
 }
 
 .role-card-meta {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: 0.125rem 0.5rem;
     margin-top: auto;
     font-size: 0.875rem;
+}
+
+.role-card-meta div {
+    display: contents;
+}
+
+.role-card-meta dt {
+    color: var(--color-text-gray);
+}
+
+.role-card-meta dd {
+    margin: 0;
+    overflow-wrap: anywhere;
 }
 
 .role-new {

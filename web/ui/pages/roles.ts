@@ -1,16 +1,18 @@
 /**
  * The Roles page (S-006 REQ-009): a card for every role with its settings at a glance, a form that creates a role, and
  * a page for each role (`#/roles/<name>`) that shows its instructions drawn as Markdown and its settings, with Edit,
- * Restore and Remove. Edit turns the role into a form with Save and Cancel, so nothing is changed by mistake. The service decides what is allowed (S-001 REQ-003) and a refusal shows next to the role it
- * concerns. Each role opens its Skills panel. The "Skills and instructions" section edits the common prompt, lists the
- * skill search paths with add and remove, and restores each shipped file. The list is read again after a
- * `settings_changed` or `files_changed` delta and on each new instance snapshot. Models and workspaces are native
- * choices from `models.list` and `workspaces.list`.
+ * Restore and Remove. Edit turns the role into a form with Save and Cancel, so nothing is changed by mistake. The
+ * service decides what is allowed (S-001 REQ-003) and a refusal shows next to the role it concerns. Each role opens its
+ * Skills panel. The "Skills and instructions" section edits the common prompt, lists the skill search paths with add
+ * and remove, and restores each shipped file. The list is read again after a `settings_changed` or `files_changed`
+ * delta and on each new instance snapshot. Models and workspaces are native choices from `models.list` and
+ * `workspaces.list`.
  */
 import { h } from "preact";
 import { useContext, useEffect, useRef, useState } from "preact/hooks";
 import { listen } from "../components/activity.ts";
 import { isConnected } from "../components/connection_banner.ts";
+import { useEditFocus } from "../components/edit_focus.ts";
 import { Markdown } from "../components/markdown.ts";
 import { RefusalMessage } from "../components/refusal.ts";
 import { type FeedConnection, pageClient } from "../feed_connection.ts";
@@ -225,13 +227,19 @@ const chips = (names: readonly string[], none: string) =>
         ? h("span", { class: "secondary" }, none)
         : h("ul", { class: "chips" }, ...names.map((name) => h("li", { class: "chip", "data-verbatim": "" }, name)));
 
-/** One role on the Roles page: its name, where it comes from, the start of its instructions and its settings. */
+/**
+ * One role on the Roles page: its name, where it comes from, the start of its instructions and every setting, so the
+ * page lists each role with its settings (REQ-009) and the role's own page adds only the full instructions.
+ */
 const RoleTile = ({ role }: { role: Role }) => {
     const excerpt = role.instructionsMissing === true ? "" : excerptOf(role.instructions ?? "", EXCERPT_CHARACTERS);
-    const facts = [
-        role.model ?? "default model",
-        `${role.tools.length} ${role.tools.length === 1 ? "tool" : "tools"}`,
-        `${role.skills.length} ${role.skills.length === 1 ? "skill" : "skills"}`,
+    const names = (each: readonly string[]) => (each.length === 0 ? "none" : each.join(", "));
+    const facts: [string, string][] = [
+        ["Tools", names(role.tools)],
+        ["Default skills", names(role.skills)],
+        ["Default model", role.model ?? "default"],
+        ["Thinking level", role.thinkingLevel ?? "default"],
+        ["Workspace", role.workspace ?? "default"],
     ];
     return h(
         "a",
@@ -252,7 +260,13 @@ const RoleTile = ({ role }: { role: Role }) => {
             : excerpt === ""
               ? null
               : h("p", { class: "role-card-excerpt", "data-verbatim": "" }, excerpt),
-        h("p", { class: "role-card-meta secondary", "data-verbatim": "" }, facts.join(" · ")),
+        h(
+            "dl",
+            { class: "role-card-meta" },
+            ...facts.map(([label, value]) =>
+                h("div", null, h("dt", null, label), h("dd", { "data-verbatim": "" }, value)),
+            ),
+        ),
     );
 };
 
@@ -280,6 +294,8 @@ const RoleDetail = ({
     const connected = useContext(isConnected);
     const { fields, setFields, set } = useFields(fieldsOf(role));
     const [isEditing, setEditing] = useState(false);
+    const container = useRef<HTMLElement>(null);
+    useEditFocus(isEditing, container, ".role-form textarea:not([disabled]), .role-form select", ".role-edit");
     const [isCalling, setCalling] = useState(false);
     const [failure, setFailure] = useState<{ error: unknown } | undefined>(undefined);
     const stored = useRef(role);
@@ -324,6 +340,7 @@ const RoleDetail = ({
             "data-role": role.name,
             "data-changed": String(role.changed),
             "data-editing": String(isEditing),
+            ref: container,
         },
         h("a", { class: "role-back", href: routeHash({ page: "roles" }) }, "← All roles"),
         h(
@@ -367,7 +384,8 @@ const RoleDetail = ({
                             h("h4", null, "Instructions"),
                             (role.instructions ?? "").trim() === ""
                                 ? h("p", { class: "secondary" }, "No instructions.")
-                                : h(Markdown, { text: role.instructions ?? "" }),
+                                : // The instructions sit under the h4 "Instructions", so their `#` draws as h5.
+                                  h(Markdown, { text: role.instructions ?? "", headingLevel: 4 }),
                         ),
                   h(
                       "dl",

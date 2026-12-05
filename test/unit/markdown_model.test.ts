@@ -1,7 +1,8 @@
 /** The Markdown reader of the web pages: the blocks and inline parts the instruction, skill and answer texts use. */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { excerptOf, parseInline, parseMarkdown } from "../../web/ui/model/markdown.ts";
+import { type Block, excerptOf, parseInline, parseMarkdown } from "../../web/ui/model/markdown.ts";
+import { scaled } from "../support/time_scale.ts";
 
 describe("the Markdown reader", () => {
     it("keeps front matter apart, as it stands", () => {
@@ -114,5 +115,83 @@ describe("the Markdown reader", () => {
         assert.deepEqual(parseMarkdown("one\ntwo"), [
             { type: "paragraph", children: [{ type: "text", text: "one two" }] },
         ]);
+    });
+
+    it("keeps a heading's own trailing # and drops only a closing run after a space", () => {
+        assert.deepEqual(parseMarkdown("# Using C#"), [
+            { type: "heading", level: 1, children: [{ type: "text", text: "Using C#" }] },
+        ]);
+        assert.deepEqual(parseMarkdown("## Title ##"), [
+            { type: "heading", level: 2, children: [{ type: "text", text: "Title" }] },
+        ]);
+    });
+
+    it("breaks a line after two spaces or a backslash, also without breaks", () => {
+        for (const text of ["line one  \nline two", "line one\\\nline two"]) {
+            assert.deepEqual(parseMarkdown(text), [
+                {
+                    type: "paragraph",
+                    children: [
+                        { type: "text", text: "line one" },
+                        { type: "break" },
+                        { type: "text", text: "line two" },
+                    ],
+                },
+            ]);
+        }
+    });
+
+    // Before the reader was made linear the first cases ran for minutes, and the quotes overflowed the stack. The
+    // test's timeout is a safety net against that hang, not a measurement.
+    it("reads hostile text without hanging, and stops nesting at a fixed depth", { timeout: scaled(60_000) }, () => {
+        const cases = [
+            `# a${" ".repeat(50_000)}x`,
+            `${">".repeat(50_000)} x`,
+            "*a ".repeat(20_000),
+            "_a ".repeat(20_000),
+            "[".repeat(20_000),
+            "<http:".repeat(20_000),
+            `a | b\n${" ".repeat(50_000)}x`,
+            Array.from({ length: 300 }, (_, depth) => `${"  ".repeat(depth)}- x`).join("\n"),
+        ];
+        for (const text of cases) {
+            assert.doesNotThrow(() => parseMarkdown(text), text.slice(0, 20));
+            assert.doesNotThrow(() => parseMarkdown(text, true), text.slice(0, 20));
+        }
+        const depthOf = (blocks: readonly Block[]): number =>
+            Math.max(
+                0,
+                ...blocks.map((block) =>
+                    block.type === "quote"
+                        ? 1 + depthOf(block.blocks)
+                        : block.type === "list"
+                          ? 1 + Math.max(0, ...block.items.map(depthOf))
+                          : 0,
+                ),
+            );
+        assert.equal(depthOf(parseMarkdown(`${">".repeat(500)} x`)) <= 17, true);
+    });
+
+    it("makes a link only of a web or mail address, whatever the case or spacing of the scheme", () => {
+        for (const href of [
+            "javascript:alert(1)",
+            "JaVaScRiPt:alert(1)",
+            " javascript:alert(1)",
+            "data:text/html,<script>alert(1)</script>",
+            "vbscript:msgbox(1)",
+            "file:///etc/passwd",
+        ]) {
+            const parts = parseInline(`[x](${href})`);
+            assert.equal(
+                parts.some((part) => part.type === "link"),
+                false,
+                href,
+            );
+        }
+        assert.deepEqual(parseInline("<javascript:alert(1)>"), [{ type: "text", text: "<javascript:alert(1)>" }]);
+        for (const href of ["HTTPS://example.com", "MAILTO:a@example.com", "http://example.com"]) {
+            assert.equal(parseInline(`[x](${href})`)[0]?.type, "link", href);
+        }
+        assert.equal(parseInline("<HTTPS://example.com>")[0]?.type, "link");
     });
 });

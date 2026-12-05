@@ -1,11 +1,11 @@
 /**
  * The Mail page (S-009 REQ-018): what each kind of account is for, each mail account with its name, address, kind,
- * status, last error, last check and settings, a warning when no account is owned, "+ Add email account" that opens
- * the form adding one, and the notice address with its sending account. A team member adds, changes, tests, signs in and removes accounts
- * here and sets or clears the notice settings; the service owns the rules, and its refusal shows next to the form or
- * account it concerns. The accounts and the notice are read again after a mail `settings_changed` delta and on each
- * new instance snapshot; a `mail_account_status` delta sets one account's status without a read. A secret field
- * starts empty, is never filled from the service and is emptied after each call. A refusal of a read shows on the
+ * status, last error, last check and settings, a warning when no account is owned, "+ Add email account" that opens the
+ * form adding one, and the notice address with its sending account. A team member adds, changes, tests, signs in and
+ * removes accounts here and sets or clears the notice settings; the service owns the rules, and its refusal shows next
+ * to the form or account it concerns. The accounts and the notice are read again after a mail `settings_changed` delta
+ * and on each new instance snapshot; a `mail_account_status` delta sets one account's status without a read. A secret
+ * field starts empty, is never filled from the service and is emptied after each call. A refusal of a read shows on the
  * page; a lost connection is the banner's to show.
  */
 import { h } from "preact";

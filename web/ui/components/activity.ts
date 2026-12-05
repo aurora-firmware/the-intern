@@ -3,8 +3,9 @@
  * section follows one conversation, and `JobActivity` holds one section for the lead of a job and for every
  * conversation it invokes, recursively. It reads as a chat: what an agent is told sits on the right, what it answers on
  * the left drawn as Markdown, each tool call one line with its name, a preview of its arguments and how it ended, which
- * opens to its full arguments and result, and the rest as short lines between them. A tab asks the worker to follow a conversation before it reads (ADR-007
- * decision 3), merges entries by id and catches up after a new stream (decision 4).
+ * opens to its full arguments and result, and the rest as short lines between them. A tab asks the worker to follow a
+ * conversation before it reads (ADR-007 decision 3), merges entries by id and catches up after a new stream (decision
+ * 4).
  */
 import { type ComponentChild, h } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
@@ -22,7 +23,6 @@ import {
     mergeEntries,
     seatRole,
     skillChangeWords,
-    toolOutcome,
     toolPreview,
 } from "../model/activity.ts";
 import { timeText } from "../model/time_text.ts";
@@ -48,6 +48,8 @@ export const NO_ROLE = "agent";
 const TEXT_STYLE = "margin: 0; overflow-wrap: anywhere; white-space: pre-wrap;";
 const LIST_STYLE = "display: flex; flex-direction: column; gap: 0.75rem; margin: 0; padding: 0; list-style: none;";
 const BYTES_PER_KIB = 1024;
+/** A message sits under the Job page's h3 "Activity", so its `#` draws as h4. */
+const ACTIVITY_HEADING_LEVEL = 3;
 
 const listeners = new WeakMap<FeedConnection, Set<(event: FeedEvent) => void>>();
 
@@ -96,7 +98,12 @@ const Output = ({ text, isMarkdown = false }: { text: string; isMarkdown?: boole
     const { isCollapsed, shown } = collapseOutput(text);
     const draw = (each: string, isShort: boolean) =>
         isMarkdown
-            ? h(Markdown, { text: each, className: isShort ? "prose output-collapsed" : "prose", breaks: true })
+            ? h(Markdown, {
+                  text: each,
+                  className: isShort ? "prose output-collapsed" : "prose",
+                  breaks: true,
+                  headingLevel: ACTIVITY_HEADING_LEVEL,
+              })
             : h(
                   "pre",
                   { class: isShort ? "output output-collapsed" : "output", style: TEXT_STYLE, "data-verbatim": "" },
@@ -149,47 +156,45 @@ const entryTimeText = (at: number): string => {
     return text;
 };
 
-const resultOf = (
-    entries: readonly ActivityEntry[],
-    toolCallId: string | undefined,
-): { message: Message; entry: ActivityEntry } | undefined => {
-    for (const each of entries) {
-        if (each.kind !== "pi.tool-result") continue;
-        const found = messagesOf(each.data).find((message) => message.toolCallId === toolCallId);
-        if (found !== undefined) return { message: found, entry: each };
-    }
-    return undefined;
-};
+type ToolResult = { message: Message; entry: ActivityEntry };
 
-/** The ids of the tool calls the entries hold, so a result whose call is shown draws inside that call. */
-const toolCallIdsOf = (entries: readonly ActivityEntry[]): ReadonlySet<string> => {
-    const ids = new Set<string>();
-    for (const each of entries) {
-        if (each.kind !== "pi.assistant") continue;
-        for (const part of messagesOf(each.data).flatMap(partsOf)) {
-            if (part.type === "toolCall" && part.id !== undefined) ids.add(part.id);
+/**
+ * The tool calls the entries hold and the result of each, read once for all the entries. A result whose call is
+ * shown draws inside that call, and the call's line shows how and when it ended.
+ */
+type ToolIndex = { calls: ReadonlySet<string>; results: ReadonlyMap<string, ToolResult> };
+
+const toolIndexOf = (entries: readonly ActivityEntry[]): ToolIndex => {
+    const calls = new Set<string>();
+    const results = new Map<string, ToolResult>();
+    for (const entry of entries) {
+        if (entry.kind === "pi.assistant") {
+            for (const part of messagesOf(entry.data).flatMap(partsOf)) {
+                if (part.type === "toolCall" && part.id !== undefined) calls.add(part.id);
+            }
+        } else if (entry.kind === "pi.tool-result") {
+            for (const message of messagesOf(entry.data)) {
+                if (message.toolCallId !== undefined && !results.has(message.toolCallId)) {
+                    results.set(message.toolCallId, { message, entry });
+                }
+            }
         }
     }
-    return ids;
+    return { calls, results };
 };
 
 /** How a tool call stands: running until its result arrives, then succeeded or failed. */
 const OUTCOME_MARKS = { running: "…", succeeded: "✓", failed: "✗" } as const;
 
-/** A caption with the time its entry happened, if the entry has one. */
-const timedCaption = (label: string, at: number | undefined) => [
-    h("span", { class: "caption" }, label),
-    at === undefined ? null : h("span", { class: "activity-time" }, entryTimeText(at)),
-];
-
 /**
- * A tool call is one line: its name, a preview of its arguments and, once its result has arrived, how it ended. The
- * line opens to the full arguments and the result, which enter the page only then.
+ * A tool call is one line: its name, a preview of its arguments and, once its result has arrived, how it ended and
+ * when, so the result's entry shows its time without being opened (REQ-005). The line opens to the full arguments
+ * and the result, which enter the page only then.
  */
-const ToolCall = ({ part, entries }: { part: Part; entries: readonly ActivityEntry[] }) => {
+const ToolCall = ({ part, tools }: { part: Part; tools: ToolIndex }) => {
     const [isOpen, setOpen] = useState(false);
-    const outcome = part.id === undefined ? undefined : toolOutcome(entries, part.id);
-    const result = isOpen ? resultOf(entries, part.id) : undefined;
+    const result = part.id === undefined ? undefined : tools.results.get(part.id);
+    const outcome = result === undefined ? undefined : result.message.isError === true ? "failed" : "succeeded";
     const preview = toolPreview(part.arguments);
     return h(
         "details",
@@ -205,6 +210,9 @@ const ToolCall = ({ part, entries }: { part: Part; entries: readonly ActivityEnt
             h("span", { class: "tool-name", "data-verbatim": "" }, part.name ?? "tool"),
             preview === "" ? null : h("span", { class: "tool-preview", "data-verbatim": "" }, preview),
             outcome === undefined ? null : h("span", { class: "activity-outcome" }, outcome),
+            result?.entry.at === undefined
+                ? null
+                : h("span", { class: "activity-time" }, entryTimeText(result.entry.at)),
         ),
         isOpen
             ? h(
@@ -217,7 +225,7 @@ const ToolCall = ({ part, entries }: { part: Part; entries: readonly ActivityEnt
                       : h(
                             "div",
                             { class: "activity-tool-result", "data-entry-id": result.entry.id },
-                            ...timedCaption("Result", result.entry.at),
+                            h("span", { class: "caption" }, "Result"),
                             h(Output, { text: textOf(result.message) }),
                         ),
               )
@@ -280,14 +288,10 @@ const skillsBoxes = (entry: ActivityEntry): Box[] => {
 };
 
 /**
- * What an entry draws: one box for most kinds, none for the rest. A tool result draws inside its call (`shownCalls`), so
- * it draws a box of its own only when its call isn't shown.
+ * What an entry draws: one box for most kinds, none for the rest. A tool result draws inside its call (`tools.calls`),
+ * so it draws a box of its own only when its call isn't shown.
  */
-const boxesWithoutTime = (
-    entry: ActivityEntry,
-    entries: readonly ActivityEntry[],
-    shownCalls: ReadonlySet<string>,
-): Box[] => {
+const boxesWithoutTime = (entry: ActivityEntry, tools: ToolIndex): Box[] => {
     const messages = messagesOf(entry.data);
     const { actor, content } = (entry.data ?? {}) as { actor?: { role?: string }; content?: unknown };
     switch (entry.kind) {
@@ -309,14 +313,14 @@ const boxesWithoutTime = (
                         ? []
                         : [h(Output, { text: part.text ?? "", isMarkdown: true })]
                     : part.type === "toolCall"
-                      ? [h(ToolCall, { part, entries })]
+                      ? [h(ToolCall, { part, tools })]
                       : [],
             );
             return body.length === 0 ? [] : [{ kind: "assistant", label: "Answer", body, shape: "message" }];
         }
         case "pi.tool-result": {
             const lone = messages.filter(
-                (message) => message.toolCallId === undefined || !shownCalls.has(message.toolCallId),
+                (message) => message.toolCallId === undefined || !tools.calls.has(message.toolCallId),
             );
             return lone.map((message) => ({
                 kind: "tool-result",
@@ -376,24 +380,16 @@ const boxesWithoutTime = (
 };
 
 /** What an entry draws, each box with the time its entry happened (`at`); an entry without `at` shows no time. */
-const boxesOf = (entry: ActivityEntry, entries: readonly ActivityEntry[], shownCalls: ReadonlySet<string>): Box[] =>
-    boxesWithoutTime(entry, entries, shownCalls).map((box) => ({ ...box, at: entry.at }));
+const boxesOf = (entry: ActivityEntry, tools: ToolIndex): Box[] =>
+    boxesWithoutTime(entry, tools).map((box) => ({ ...box, at: entry.at }));
 
 const boxClass = (box: Box): string =>
     box.shape === "event"
         ? `activity-entry activity-event activity-${box.kind}`
         : `card activity-entry activity-message activity-${box.kind}${box.isOwn === true ? " activity-own" : ""}`;
 
-const EntryItems = ({
-    entry,
-    entries,
-    shownCalls,
-}: {
-    entry: ActivityEntry;
-    entries: readonly ActivityEntry[];
-    shownCalls: ReadonlySet<string>;
-}) =>
-    boxesOf(entry, entries, shownCalls).map((box) =>
+const EntryItems = ({ entry, tools }: { entry: ActivityEntry; tools: ToolIndex }) =>
+    boxesOf(entry, tools).map((box) =>
         h(
             "li",
             { class: boxClass(box), "data-entry-id": entry.id, "data-kind": entry.kind },
@@ -493,7 +489,7 @@ export const ConversationActivity = ({ feed, conversationId, role, controls, not
     }, [feed, conversationId]);
 
     const answer = state.busy ? partialAnswer(state.live) : "";
-    const shownCalls = useMemo(() => toolCallIdsOf(entries), [entries]);
+    const tools = useMemo(() => toolIndexOf(entries), [entries]);
     return h(
         "details",
         { class: "activity", open: true, "data-conversation": conversationId },
@@ -505,15 +501,17 @@ export const ConversationActivity = ({ feed, conversationId, role, controls, not
             ...placeNotices(entries, notices ?? []).map((item) =>
                 "notice" in item
                     ? h(NoticeItem, { notice: item.notice, key: item.notice.key })
-                    : h(EntryItems, { entry: item.entry, entries, shownCalls, key: item.entry.id }),
+                    : h(EntryItems, { entry: item.entry, tools, key: item.entry.id }),
             ),
         ),
         answer !== ""
             ? h(
                   "div",
-                  { class: "card activity-message activity-live", "aria-live": "polite" },
+                  // No live region: it would be read again on every streamed piece. The answer is read as an entry once
+                  // it ends.
+                  { class: "card activity-message activity-live" },
                   h("div", { class: "activity-heading" }, h("span", { class: "caption" }, "Writing…")),
-                  h(Markdown, { text: answer, className: "prose", breaks: true }),
+                  h(Markdown, { text: answer, className: "prose", breaks: true, headingLevel: ACTIVITY_HEADING_LEVEL }),
               )
             : null,
         controls?.(conversationId, state) ?? null,

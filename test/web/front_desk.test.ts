@@ -240,4 +240,31 @@ describe("the Front desk page in chrome", () => {
         t.assert.equal(await page.locator(SEND).isDisabled(), true);
         t.assert.equal(await page.locator(STOP).isDisabled(), true);
     });
+
+    it("sends on Enter, starts a new line on Shift+Enter, and sends nothing for an empty box", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const { daemon, port, desk } = await startDesk("echo");
+        const browser = await launchBrowser(t, "chrome");
+        if (browser === undefined) return;
+        const page = await browser.newPage();
+        await openDesk(page, port);
+
+        // Enter in the empty box sends nothing; the one message sent below shows it.
+        await page.focus(BOX);
+        await page.keyboard.press("Enter");
+        await page.keyboard.type("line one");
+        await page.keyboard.press("Shift+Enter");
+        await page.keyboard.type("line two");
+        t.assert.equal(await page.inputValue(BOX), "line one\nline two");
+
+        await page.keyboard.press("Enter");
+        await pageUntil(page, `document.querySelector(${JSON.stringify(BOX)})?.value === ""`);
+        await waitForAnswer(page, "line two");
+        // What a team member sends from the page is stored as a steer entry, whose content is the message.
+        const sentTexts = (await entriesOf(daemon, desk))
+            .filter((entry) => entry.kind === "intern.steer")
+            .map((entry) => (entry as Entry & { data: { content?: string } }).data.content);
+        t.assert.deepEqual(sentTexts, ["line one\nline two"]);
+    });
 });
