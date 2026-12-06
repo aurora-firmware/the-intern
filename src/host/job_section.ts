@@ -30,11 +30,13 @@ export class JobDoneError extends Error {
 
 type JobStatusCheck = (jobId: string) => Promise<JobStatus | undefined>;
 type SectionHook = (conversationId: string) => void | Promise<void>;
+type QueueHook = (jobId: string, conversationId: string) => void;
 
 // The last section of each job that still holds or awaits work; a job with none has no entry.
 const sectionTails = new WeakMap<HarnessHost, Map<string, Promise<void>>>();
 const jobStatusChecks = new WeakMap<HarnessHost, JobStatusCheck>();
 const sectionHooks = new WeakMap<HarnessHost, SectionHook>();
+const queueHooks = new WeakMap<HarnessHost, QueueHook>();
 
 function tailsOf(host: HarnessHost): Map<string, Promise<void>> {
     const existing = sectionTails.get(host);
@@ -81,6 +83,14 @@ export function setSectionHook(host: HarnessHost, hook: SectionHook): () => void
     };
 }
 
+/** Test-only: runs as work joins the job's section queue, in the same synchronous step, so a test can wait for the join. */
+export function setQueueHook(host: HarnessHost, hook: QueueHook): () => void {
+    queueHooks.set(host, hook);
+    return () => {
+        if (queueHooks.get(host) === hook) queueHooks.delete(host);
+    };
+}
+
 /** Answers the job's status from the registered check, or `undefined` when there is none or the job does not exist. */
 export async function readJobStatus(host: HarnessHost, jobId: string): Promise<JobStatus | undefined> {
     return jobStatusChecks.get(host)?.(jobId);
@@ -118,6 +128,7 @@ export async function inOpenConversation<T>(
 ): Promise<T> {
     const meta = await readConversationMeta(host, conversationId);
     if (meta === undefined || meta.jobId === null) return work();
+    queueHooks.get(host)?.(meta.jobId, conversationId);
     return inJobSection(host, meta.jobId, async () => {
         await refuseIfClosed(host, conversationId);
         return work();

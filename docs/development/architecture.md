@@ -94,6 +94,7 @@ an error exit, and unfinished work resumes from its checkpoints.
   throw `ConversationClosedError`, and a lead start for a Done job throws `JobDoneError` (`refuseIfJobDone`). The
   jobs component registers the job status check at startup step 5 (`setJobStatusCheck`), because the host module
   must not import the job store. The service layer maps the errors to `conflict`.
+  `setQueueHook` is test-only: it reports each `inOpenConversation` call as it joins a job's queue.
 - **What runs in the section.** `inOpenConversation` wraps the admission of input and the holding of a steering message
   (`src/host/steering.ts`, `src/host/conversation_control.ts`), abort, reset and compaction
   (`src/host/conversation_control.ts`), the clearing that an abort with awaited conversations makes (`abortWithAwaited`
