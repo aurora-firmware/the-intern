@@ -18,7 +18,14 @@ To check a bundle by hand, download it with its `.sha256` file and run `sha256su
 macOS on Apple silicon is released like Linux, but it isn't yet verified on a real Mac. Its behaviour is covered by
 unit tests only.
 
-## Completing a job with an answer
+## The web pages
+
+Role instructions, skill files and agent answers are drawn as Markdown, and nothing can be typed into them until you
+select **Edit**. Roles show as cards, each with its own page. A conversation reads as a chat, each tool call one line
+that opens to its arguments and result. On the Front desk page, Enter sends and Shift+Enter starts a new line. The Mail
+page lists the accounts, warns while no account is owned, and opens the form that adds one on request.
+
+## Upgrading from 0.17.0 or earlier: completing a job with an answer
 
 `bob jobs complete --answer` replaces `--mail-text`. `--mail-text` has no alias: the product makes no compatibility
 promise before 1.0, so change any script that passes `--mail-text` to pass `--answer`.
