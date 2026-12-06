@@ -18,7 +18,13 @@ To check a bundle by hand, download it with its `.sha256` file and run `sha256su
 macOS on Apple silicon is released like Linux, but it isn't yet verified on a real Mac. Its behaviour is covered by
 unit tests only.
 
-## The web pages
+## In 0.19.1
+
+The manual and the shipped copy the agents read now say that the daemon notices a pi sign-in within 10 seconds, as it
+does, not 30. The service tests wait on what the daemon does instead of fixed pauses; the program behaves as in
+0.19.0.
+
+## Since 0.18.0: the web pages
 
 Role instructions, skill files and agent answers are drawn as Markdown, and nothing can be typed into them until you
 select **Edit**. Roles show as cards, each with its own page. A conversation reads as a chat, each tool call one line
