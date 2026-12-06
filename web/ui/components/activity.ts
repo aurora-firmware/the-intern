@@ -7,8 +7,8 @@
  * conversation before it reads (ADR-007 decision 3), merges entries by id and catches up after a new stream (decision
  * 4).
  */
-import { type ComponentChild, h } from "preact";
-import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { type ComponentChild, createContext, h } from "preact";
+import { useContext, useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { ClientError, UnreachableError } from "../client/client.ts";
 import { type DeskNotice, placeNotices } from "../client/desk_notices.ts";
 import { type FeedConnection, type FeedEvent, pageClient } from "../feed_connection.ts";
@@ -48,8 +48,11 @@ export const NO_ROLE = "agent";
 const TEXT_STYLE = "margin: 0; overflow-wrap: anywhere; white-space: pre-wrap;";
 const LIST_STYLE = "display: flex; flex-direction: column; gap: 0.75rem; margin: 0; padding: 0; list-style: none;";
 const BYTES_PER_KIB = 1024;
-/** A message sits under the Job page's h3 "Activity", so its `#` draws as h4. */
-const ACTIVITY_HEADING_LEVEL = 3;
+/**
+ * The level of the heading the activity sits under, so a message's `#` draws one level below it: the Job page's h3
+ * "Activity" by default, the page's h2 on the Front desk page.
+ */
+const HeadingLevel = createContext(3);
 
 const listeners = new WeakMap<FeedConnection, Set<(event: FeedEvent) => void>>();
 
@@ -94,6 +97,7 @@ const verbatim = (text: string) => h("span", { "data-verbatim": "" }, text);
 
 /** Output as it stands, in a monospace block, or with `isMarkdown` an agent's prose drawn as Markdown. */
 const Output = ({ text, isMarkdown = false }: { text: string; isMarkdown?: boolean }) => {
+    const headingLevel = useContext(HeadingLevel);
     const [isExpanded, setExpanded] = useState(false);
     const { isCollapsed, shown } = collapseOutput(text);
     const draw = (each: string, isShort: boolean) =>
@@ -102,7 +106,7 @@ const Output = ({ text, isMarkdown = false }: { text: string; isMarkdown?: boole
                   text: each,
                   className: isShort ? "prose output-collapsed" : "prose",
                   breaks: true,
-                  headingLevel: ACTIVITY_HEADING_LEVEL,
+                  headingLevel,
               })
             : h(
                   "pre",
@@ -415,6 +419,8 @@ type SectionProps = {
     controls?: Controls;
     /** Front desk notices, each an item of its own at its place by time among the entries; no transcript entry. */
     notices?: readonly DeskNotice[];
+    /** The level of the heading the section sits under; 3, the Job page's "Activity", unless the page says. */
+    headingLevel?: number;
 };
 
 /** A notice of a job the front desk created: its short number and how it ended or why it is Blocked, then its answer. */
@@ -442,7 +448,14 @@ const NoticeItem = ({ notice }: { notice: DeskNotice }) =>
     );
 
 /** One conversation's section: its entries, the answer being written, and what `controls` draws. */
-export const ConversationActivity = ({ feed, conversationId, role, controls, notices }: SectionProps) => {
+export const ConversationActivity = ({
+    feed,
+    conversationId,
+    role,
+    controls,
+    notices,
+    headingLevel = 3,
+}: SectionProps) => {
     const [entries, setEntries] = useState<ActivityEntry[]>([]);
     const [state, setState] = useState<FeedState>({ busy: false, live: null });
     const [failure, setFailure] = useState<string | undefined>();
@@ -491,29 +504,33 @@ export const ConversationActivity = ({ feed, conversationId, role, controls, not
     const answer = state.busy ? partialAnswer(state.live) : "";
     const tools = useMemo(() => toolIndexOf(entries), [entries]);
     return h(
-        "details",
-        { class: "activity", open: true, "data-conversation": conversationId },
-        h("summary", null, verbatim(seatRole(entries) ?? role)),
-        failure !== undefined ? h("div", { class: "error", role: "alert" }, failure) : null,
+        HeadingLevel.Provider,
+        { value: headingLevel },
         h(
-            "ul",
-            { class: "activity-list", style: LIST_STYLE },
-            ...placeNotices(entries, notices ?? []).map((item) =>
-                "notice" in item
-                    ? h(NoticeItem, { notice: item.notice, key: item.notice.key })
-                    : h(EntryItems, { entry: item.entry, tools, key: item.entry.id }),
+            "details",
+            { class: "activity", open: true, "data-conversation": conversationId },
+            h("summary", null, verbatim(seatRole(entries) ?? role)),
+            failure !== undefined ? h("div", { class: "error", role: "alert" }, failure) : null,
+            h(
+                "ul",
+                { class: "activity-list", style: LIST_STYLE },
+                ...placeNotices(entries, notices ?? []).map((item) =>
+                    "notice" in item
+                        ? h(NoticeItem, { notice: item.notice, key: item.notice.key })
+                        : h(EntryItems, { entry: item.entry, tools, key: item.entry.id }),
+                ),
             ),
+            answer !== ""
+                ? h(
+                      "div",
+                      // No live region: it would be read again on every streamed piece. The answer is read as an entry once
+                      // it ends.
+                      { class: "card activity-message activity-live" },
+                      h("div", { class: "activity-heading" }, h("span", { class: "caption" }, "Writing…")),
+                      h(Markdown, { text: answer, className: "prose", breaks: true, headingLevel }),
+                  )
+                : null,
+            controls?.(conversationId, state) ?? null,
         ),
-        answer !== ""
-            ? h(
-                  "div",
-                  // No live region: it would be read again on every streamed piece. The answer is read as an entry once
-                  // it ends.
-                  { class: "card activity-message activity-live" },
-                  h("div", { class: "activity-heading" }, h("span", { class: "caption" }, "Writing…")),
-                  h(Markdown, { text: answer, className: "prose", breaks: true, headingLevel: ACTIVITY_HEADING_LEVEL }),
-              )
-            : null,
-        controls?.(conversationId, state) ?? null,
     );
 };

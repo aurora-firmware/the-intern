@@ -234,7 +234,15 @@ export const DeskPage = ({ feed }: { feed: FeedConnection | null | undefined }) 
         "div",
         { class: "desk" },
         conversationId !== undefined
-            ? h(ConversationActivity, { feed, conversationId, role: FRONT_DESK_ROLE, notices, key: conversationId })
+            ? // The chat sits right under the page's h2, so a message's `#` draws as h3.
+              h(ConversationActivity, {
+                  feed,
+                  conversationId,
+                  role: FRONT_DESK_ROLE,
+                  notices,
+                  headingLevel: 2,
+                  key: conversationId,
+              })
             : null,
         dropped.length > 0
             ? h(
