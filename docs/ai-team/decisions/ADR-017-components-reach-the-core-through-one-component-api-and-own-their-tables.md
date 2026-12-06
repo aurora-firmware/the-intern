@@ -48,11 +48,14 @@ process and the one database file of ADR-001.
    `intern_schema` keeps the core's version. Startup reads every component's version with the core's at step 4,
    before pi-durable opens the file, and the import step reads them too. Where the specs and earlier ADRs speak of
    the job store and its job schema version (S-002 REQ-002 step 4; S-004 REQ-001, REQ-017; S-010, Unreadable
-   database; ADR-001 decision 1; ADR-013 decision 6), they mean all of the-intern's own tables and these versions
-   together. So a core or component version newer than the release's stops startup with the file unchanged, is
-   refused by the import step, and is an unreadable database. The tables and version row of a component the release
-   doesn't have are left untouched: they are neither refused nor migrated, so a release that drops a component still
-   opens its own older files. The migration that
+   database; ADR-001 decision 1; ADR-013 decision 6), they mean, for a release, the core's tables and the tables of
+   the components it has, with these versions together. So a core or component version newer than the release's
+   stops startup with the file unchanged, is refused by the import step, and is an unreadable database. The tables and
+   version row of a component the release doesn't have are no part of its job schema and are left untouched: they are
+   neither refused nor migrated, so a release that drops a component still opens its own older files. A table moves
+   out of the core only with a core migration that raises `intern_schema`'s version, as Email's move and Schedules'
+   move do. A release that still reads the table as the core's then refuses the file, instead of leaving the new
+   component's version unchecked and reading a table whose shape that component may change. The migration that
    adds `intern_component_schema` is a core migration that raises `intern_schema`'s version, so a release from before
    this decision, which reads only that version, refuses every file written after it. Email's existing tables move to
    Email's own migrations: its first migration records the tables an older file already holds, without creating them
