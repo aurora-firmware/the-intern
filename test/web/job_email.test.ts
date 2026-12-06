@@ -15,6 +15,7 @@ import {
 import { getApiProvider, registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import type { Page } from "playwright-core";
+import { createAccounts } from "../../src/accounts/accounts.ts";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
 import type { RunningDaemon } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
@@ -106,7 +107,8 @@ async function startWorld(): Promise<World> {
     const logger = createLogger({ verbose: true, stream: { write: (line) => log.push(String(line)) > 0 } });
     const agents = await createAgentsComponent({ logger });
     const jobs = await createJobsComponent({ agents, logger, turnEndRule: false });
-    const mail = await createMailComponent({ agents, jobs, logger, clock: createTestClock(new Date(CLOCK_START)) });
+    const accounts = createAccounts({ clock: createTestClock(new Date(CLOCK_START)) });
+    const mail = await createMailComponent({ agents, jobs, logger, accounts });
     const network = createNetworkListenerComponent({ freePort: true });
     const provider = fake.getModel().provider;
     const daemon = runTestDaemon({
@@ -117,7 +119,7 @@ async function startWorld(): Promise<World> {
         sections: [...agents.sections, ...mail.sections, networkSection],
         components: [agents.component, jobs.component, mail.component, network],
         operations: [...agents.operations, ...jobs.operations, ...mail.operations],
-        accountStatus: mail.accountStatus,
+        accounts,
         prepareModels: (runtime) => {
             const implementation = getApiProvider(fake.api);
             if (!implementation) throw new Error("the fake model's api is not registered");

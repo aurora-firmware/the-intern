@@ -4,6 +4,7 @@
  * table's `serve` loads this module, so the other commands never load the daemon's code.
  */
 import { homedir } from "node:os";
+import { createAccounts } from "../accounts/accounts.ts";
 import { createAgentsComponent } from "../agents/agents_component.ts";
 import { runDaemon } from "../daemon/daemon.ts";
 import { createLogger, type Logger } from "../daemon/logger.ts";
@@ -46,7 +47,9 @@ export async function runServe(flags: ServeFlags): Promise<number> {
     const agents = await createAgentsComponent({ logger });
     const jobs = await createJobsComponent({ agents, logger });
     const desk = await createDeskComponent({ agents, jobs, logger });
-    const mail = await createMailComponent({ agents, jobs, logger });
+    // The accounts layer is the core's (ADR-017 decision 6): the daemon opens its store, and mail keeps accounts in it.
+    const accounts = createAccounts();
+    const mail = await createMailComponent({ agents, jobs, logger, accounts });
     const schedules = await createSchedulesComponent({ agents, jobs, logger });
     const daemon = runDaemon({
         flags: {
@@ -77,7 +80,7 @@ export async function runServe(flags: ServeFlags): Promise<number> {
             ...mail.operations,
             ...schedules.operations,
         ],
-        accountStatus: mail.accountStatus,
+        accounts,
     });
 
     // stop() of a running shutdown waits for it, so a repeated signal needs no handling of its own.

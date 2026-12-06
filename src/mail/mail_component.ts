@@ -5,15 +5,9 @@
  * then a login check in the background that never holds readiness back.
  */
 
-import {
-    type AccountClock,
-    type AccountStatusHub,
-    type CheckOutcome,
-    createAccountStatusHub,
-} from "../accounts/account_status.ts";
-import { type ProviderEndpoints, REAL_PROVIDER_ENDPOINTS } from "../accounts/providers.ts";
-import { createSecretsStore, type SecretsStore } from "../accounts/secrets_store.ts";
-import { type AccountsLayer, CredentialFailure, createAccountsLayer } from "../accounts/sign_in.ts";
+import type { CheckOutcome } from "../accounts/account_status.ts";
+import type { Accounts } from "../accounts/accounts.ts";
+import { CredentialFailure } from "../accounts/sign_in.ts";
 import type { AgentsComponent } from "../agents/agents_component.ts";
 import { ConfigError, type ConfigSection } from "../config/config_file.ts";
 import type { ComponentDefinition } from "../core/api/component.ts";
@@ -42,9 +36,8 @@ export type MailComponentOptions = {
     agents: AgentsComponent;
     jobs: JobsComponent;
     logger: Logger;
-    clock?: AccountClock;
-    /** The providers' OAuth endpoints; a test passes the fake provider's. */
-    oauthEndpoints?: ProviderEndpoints;
+    /** The core's accounts layer, which keeps the accounts' secrets and status under the owner `mail`. */
+    accounts: Accounts;
     /** Test only: called after each write point. */
     afterWrite?: (point: MailWritePoint) => Promise<void>;
     /** Test only: replaces the bound of one stored email. */
@@ -64,41 +57,8 @@ export type MailComponent = {
     sections: readonly ConfigSection<unknown>[];
     // biome-ignore lint/suspicious/noExplicitAny: the operations have differing input and output types
     operations: Operation<ServiceContext, any, any>[];
-    accountStatus: AccountStatusHub;
-    accounts: AccountsLayer;
     control: MailControl;
 };
-
-const realClock: AccountClock = {
-    now: () => new Date(),
-    wait: (until, signal) =>
-        new Promise<void>((resolve) => {
-            const done = () => {
-                clearTimeout(timer);
-                signal.removeEventListener("abort", done);
-                resolve();
-            };
-            const timer = setTimeout(done, Math.max(0, until.getTime() - Date.now()));
-            signal.addEventListener("abort", done, { once: true });
-            if (signal.aborted) done();
-        }),
-};
-
-/** The secrets store lives under the state directory, which the daemon knows only once it has taken ownership. */
-function lateSecretsStore(open: () => SecretsStore | undefined): SecretsStore {
-    const store = (): SecretsStore => {
-        const opened = open();
-        if (opened === undefined) throw new Error("the secrets store is used before the daemon prepared its files");
-        return opened;
-    };
-    return {
-        read: (key) => store().read(key),
-        write: (key, secret) => store().write(key, secret),
-        remove: (key) => store().remove(key),
-        keys: () => store().keys(),
-        removeAllExcept: (keys) => store().removeAllExcept(keys),
-    };
-}
 
 /** The address of a removed account, from the identity its intake record kept; the name when it kept none. */
 function addressOfIdentity(identity: string | undefined, fallback: string): string {
@@ -158,17 +118,8 @@ function outcomeOfFailure(error: unknown): CheckOutcome {
 }
 
 export async function createMailComponent(options: MailComponentOptions): Promise<MailComponent> {
-    const { agents, logger } = options;
-    const clock = options.clock ?? realClock;
-    let secrets: SecretsStore | undefined;
-    const lateStore = lateSecretsStore(() => secrets);
-    const accountStatus = createAccountStatusHub({ clock });
-    const accounts = createAccountsLayer({
-        secrets: lateStore,
-        status: accountStatus,
-        endpoints: options.oauthEndpoints ?? REAL_PROVIDER_ENDPOINTS,
-        clock,
-    });
+    const { agents, logger, accounts } = options;
+    const { clock, status: accountStatus } = accounts;
     const checks = new Map<string, AbortController>();
     let context: ServiceContext | undefined;
     let removeMailPolicy: (() => void) | undefined;
@@ -278,7 +229,7 @@ export async function createMailComponent(options: MailComponentOptions): Promis
     };
 
     const sections = [mailSection, mailAccountSection];
-    const operations = mailOperations({ agents, accounts, secrets: lateStore, accountStatus, control });
+    const operations = mailOperations({ agents, accounts, secrets: accounts.secrets, accountStatus, control });
     const component: ComponentDefinition = {
         name: "mail",
         sections,
@@ -288,10 +239,6 @@ export async function createMailComponent(options: MailComponentOptions): Promis
             outbox: () => outbox,
         }),
         operations,
-        async prepareFiles({ dirs }) {
-            secrets = createSecretsStore({ secretsDir: dirs.secretsDir });
-            return undefined;
-        },
         async checkModels(ctx) {
             removeMailPolicy = setMailPolicy(
                 ctx.host,
@@ -375,8 +322,6 @@ export async function createMailComponent(options: MailComponentOptions): Promis
         component,
         sections,
         operations,
-        accountStatus,
-        accounts,
         control,
     };
 }

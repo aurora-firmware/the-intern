@@ -11,6 +11,7 @@ import { describe, it } from "node:test";
 import { type FauxProviderRegistration, fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { getApiProvider, registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
+import { createAccounts } from "../../src/accounts/accounts.ts";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
 import type { DaemonComponent, RunningDaemon, ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
@@ -92,7 +93,8 @@ type Started = { ctx: ServiceContext; running: RunningDaemon; mail?: MailCompone
 async function startDaemon(rig: Rig, withMail: boolean): Promise<Started> {
     const agents = await createAgentsComponent({ logger: quietLogger });
     const jobs = await createJobsComponent({ agents, logger: quietLogger, turnEndRule: false });
-    const mail = withMail ? await createMailComponent({ agents, jobs, logger: quietLogger }) : undefined;
+    const accounts = createAccounts();
+    const mail = withMail ? await createMailComponent({ agents, jobs, logger: quietLogger, accounts }) : undefined;
     let captured: ServiceContext | undefined;
     const probe: DaemonComponent = {
         name: "probe",
@@ -114,7 +116,7 @@ async function startDaemon(rig: Rig, withMail: boolean): Promise<Started> {
         sections: [...agents.sections, ...(mail?.sections ?? [])],
         components: [agents.component, jobs.component, ...(mail ? [mail.component] : []), probe],
         operations: [...agents.operations, ...jobs.operations, ...(mail?.operations ?? [])],
-        ...(mail && { accountStatus: mail.accountStatus }),
+        accounts,
         prepareModels: (runtime) => {
             const implementation = getApiProvider(fake.api);
             if (!implementation) throw new Error("the fake model's api is not registered");
@@ -139,7 +141,7 @@ async function stopDaemon(started: Started): Promise<void> {
 }
 
 const untilReady = (started: Started, name: string) =>
-    until(`account ${name} to be ready`, () => started.mail?.accountStatus.get("mail", name)?.status === "ready", {
+    until(`account ${name} to be ready`, () => started.ctx.accounts.status.get("mail", name)?.status === "ready", {
         timeoutMs: WAIT_MS,
     });
 

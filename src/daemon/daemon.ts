@@ -5,7 +5,7 @@
  * storage failure runs the shutdown without closing the host and settles with 1. `runDaemon` never throws.
  */
 
-import type { AccountStatusHub } from "../accounts/account_status.ts";
+import { type Accounts, createAccounts } from "../accounts/accounts.ts";
 import { type Admission, createAdmission } from "../admission/admission.ts";
 import { createAdmissionGate } from "../admission/admission_extension.ts";
 import { type ConfigSection, type LoadedConfig, loadConfig } from "../config/config_file.ts";
@@ -72,7 +72,8 @@ export type ServiceContext = {
     catalogue: Catalogue;
     jobStore: JobStore;
     fileChanges: FileChangeHub;
-    accountStatus?: AccountStatusHub;
+    /** The accounts layer (ADR-010), which the components that keep accounts are also given at the wiring. */
+    accounts: Accounts;
     /** The durations the daemon was started with. */
     timings: Timings;
 };
@@ -109,8 +110,11 @@ export type DaemonOptions = {
     openStorage?: (database: SqliteDatabase) => Promise<Storage>;
     /** Test-only: wraps the database the job store writes to, to make a write fail. */
     wrapJobDatabase?: (database: HostDatabase) => HostDatabase;
-    /** The accounts layer's status hub, created by the mail component with its own clock; the context carries it unchanged. */
-    accountStatus?: AccountStatusHub;
+    /**
+     * The accounts layer, which the wiring also hands to the components that keep accounts; the daemon opens its
+     * secrets store at step 3. Without one the daemon makes its own.
+     */
+    accounts?: Accounts;
 };
 
 /** The component's extensions, its tools' extension after the ones it gives itself. */
@@ -196,6 +200,7 @@ function isUnreadableDatabase(failure: StartupFailure): boolean {
 
 export function runDaemon(options: DaemonOptions): RunningDaemon {
     const { logger } = options;
+    const accounts = options.accounts ?? createAccounts();
     const components = options.components ?? [];
     const sections = options.sections ?? [];
     const workerThreadCount = options.workerThreadCount ?? WORKER_THREAD_COUNT;
@@ -221,11 +226,11 @@ export function runDaemon(options: DaemonOptions): RunningDaemon {
         versions,
         dirs,
         admission: () => admission?.state() ?? { capacity: workerThreadCount, active: [], waiting: [] },
-        mailAccounts: () => options.accountStatus?.list(MAIL_OWNER) ?? [],
+        mailAccounts: () => accounts.status.list(MAIL_OWNER),
         noDefaultModel: () => (modelRuntime?.noDefaultModel() ? { piAgentDir } : null),
     };
     // The operations are rejected by phase until ready, so the context is complete by the time any of them runs.
-    const context = { status, dirs, logger, timings } as ServiceContext;
+    const context = { status, dirs, logger, timings, accounts } as ServiceContext;
     const catalogue = createCatalogue(
         [
             statusOperation,
@@ -374,6 +379,7 @@ export function runDaemon(options: DaemonOptions): RunningDaemon {
         await step(3, STEP_NAMES.takeOwnership, async () => {
             const ownership = await acquireOwnership(dirs.stateDir);
             undoStack.push(() => ownership.release());
+            accounts.openSecrets(dirs.secretsDir);
             config = await prepareComponentFiles(config);
         });
         const opened = await step(4, STEP_NAMES.createModelRuntime, async () => {
@@ -388,7 +394,7 @@ export function runDaemon(options: DaemonOptions): RunningDaemon {
                 config: store,
                 jobStore: runtime.jobStore,
                 fileChanges,
-                ...(options.accountStatus && { accountStatus: options.accountStatus }),
+                accountStatus: accounts.status,
             });
             undoStack.push(async () => instanceFeed.close());
             Object.assign(context, {
@@ -400,7 +406,6 @@ export function runDaemon(options: DaemonOptions): RunningDaemon {
                 feed,
                 instanceFeed,
                 fileChanges,
-                ...(options.accountStatus && { accountStatus: options.accountStatus }),
             });
             return runtime;
         });

@@ -1276,6 +1276,7 @@ here can change inside its module.
 | Secrets store | `src/accounts/secrets_store.ts` | ADR-010 decision 2: one file per account key, the serial queue, the atomic write, the removal of keys no account holds |
 | Sign-in | `src/accounts/sign_in.ts`, `src/accounts/oauth.ts`, `src/accounts/providers.ts`, `src/accounts/loopback_answer.ts` | The credential each login asks for; the three OAuth flows and refresh; the providers' endpoints; Google's one-time listener on `127.0.0.1` |
 | Account status | `src/accounts/account_status.ts` | Status, last error and its time, last check, the retry timer, and the change hub the feed listens to |
+| Accounts layer | `src/accounts/accounts.ts` | The daemon's one store, status hub and sign-in layer, with the clock they read; the core's part (ADR-017 decision 6) |
 | Pure model | `src/mail/mail_model.ts` | The rules of REQ-001 that need no other component, allowlist matching (REQ-012), the notice pairing (REQ-013), the route of an email, the subject of a question, the request text, the header list of REQ-016 |
 | Configuration | `src/mail/mail_section.ts` | The `mail` and `mail_account` sections |
 | Adapters | `src/mail/imap_client.ts`, `src/mail/smtp_client.ts`, `src/mail/mime.ts`, `src/mail/html_text.ts` | The only importers of `imapflow`, `nodemailer` and `postal-mime`; HTML to text |
@@ -1293,8 +1294,11 @@ here can change inside its module.
 
 `serve.ts` places the mail component after the desk component and before the schedules component and the listeners,
 and adds its sections to `sections`, so its `start` hook removes the secrets of removed accounts before any other
-component starts at step 8 (S-002 REQ-002). It needs the agents component, for the role catalog, and the jobs
-component's options, for `createJob` and the job actions.
+component starts at step 8 (S-002 REQ-002). It needs the agents component, for the role catalog, the jobs
+component's options, for `createJob` and the job actions, and the accounts layer. `serve.ts` creates the accounts layer
+with `createAccounts` and hands it to the mail component and to `runDaemon`, which opens its secrets store in
+`<state dir>/secrets/` at step 3, once it holds the ownership, and puts it in the `ServiceContext` as `accounts`. A
+daemon given none makes its own.
 
 ### Startup and stop
 
@@ -1513,9 +1517,9 @@ for a job without an email. It writes `request_mark` through the job store's upd
 - **Operations.** `src/mail/mail_operations.ts` holds the nine `mail.*` operations. Results are built from a type
   with no secret field. `mail.accounts.test` opens fresh IMAP and SMTP connections, logs in and logs out, and reports
   each server's answer.
-- **Feed.** The accounts layer's change hub sits in the `ServiceContext` as `accountStatus`, and `createInstanceFeed`
-  publishes `mail_account_status` from it, as it publishes `files_changed`. Configuration changes arrive as
-  `settings_changed` from the existing listener. Mail history entries arrive as the existing job deltas.
+- **Feed.** `createInstanceFeed` publishes `mail_account_status` from the change hub of the daemon's accounts layer,
+  as it publishes `files_changed`. Configuration changes arrive as `settings_changed` from the existing listener. Mail
+  history entries arrive as the existing job deltas.
 - **Status.** `daemon.status` adds `mailAccounts`, each with its name, status, last error and its time, and last check.
 
 ### Commands and pages
@@ -1530,8 +1534,9 @@ for a job without an email. It writes `request_mark` through the job store's upd
 
 ### Tests
 
-The fakes are in [tech_stack.md](tech_stack.md), Email. `MailComponentOptions` takes the test-only `clock`,
-`oauthEndpoints` and `afterWrite`, and `daemon_child.ts` takes a switch for each, as for the schedules component. The
+The fakes are in [tech_stack.md](tech_stack.md), Email. `createAccounts` takes the test-only `clock` and
+`endpoints`, `MailComponentOptions` the test-only `afterWrite`, and `daemon_child.ts` takes a switch for each, as for
+the schedules component. The
 mail rig's `timings` starts the daemon with a shorter connection timeout, so AC-005.1's outage fails each check
 without a long wait. The fake server's `commandsAnswered` counts the IMAP commands it answered: AC-023.1 counts the
 `SELECT` of each check to show that none ran before the test clock moved by the interval. The

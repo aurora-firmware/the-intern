@@ -10,6 +10,7 @@ import { describe, it } from "node:test";
 import { type FauxResponseFactory, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { getApiProvider, registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
+import { createAccounts } from "../../src/accounts/accounts.ts";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
 import type { DaemonComponent, ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
@@ -102,7 +103,8 @@ async function start(scripts: Record<string, Step[]>, options: { notice?: string
         logger,
         ...(options.turnEndRule !== undefined && { turnEndRule: options.turnEndRule }),
     });
-    const mail = await createMailComponent({ agents, jobs, logger });
+    const accounts = createAccounts();
+    const mail = await createMailComponent({ agents, jobs, logger, accounts });
     let captured: ServiceContext | undefined;
     const probe: DaemonComponent = {
         name: "probe",
@@ -118,7 +120,7 @@ async function start(scripts: Record<string, Step[]>, options: { notice?: string
         sections: [...agents.sections, ...mail.sections],
         components: [agents.component, jobs.component, mail.component, probe],
         operations: [...agents.operations, ...jobs.operations, ...mail.operations],
-        accountStatus: mail.accountStatus,
+        accounts,
         prepareModels: (runtime) => {
             const implementation = getApiProvider(fake.api);
             if (!implementation) throw new Error("the fake model's api is not registered");

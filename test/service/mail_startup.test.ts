@@ -7,11 +7,12 @@ import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, it } from "node:test";
+import { type Accounts, createAccounts } from "../../src/accounts/accounts.ts";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
 import type { RunningDaemon, ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
-import { createMailComponent, type MailComponent } from "../../src/mail/mail_component.ts";
+import { createMailComponent } from "../../src/mail/mail_component.ts";
 import { mailAccountSection } from "../../src/mail/mail_section.ts";
 import { type FakeMailServer, startFakeMailServer } from "../support/fake_mail_server.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
@@ -49,7 +50,7 @@ ${extra}`;
 type Rig = {
     env: HermeticEnv;
     daemon: RunningDaemon;
-    mail: MailComponent;
+    accounts: Accounts;
     logs(): string;
     context(): ServiceContext;
     status(): Promise<{ mailAccounts: { name: string; status: string }[] }>;
@@ -71,7 +72,8 @@ async function startRig(configToml: (env: HermeticEnv) => string, before?: (env:
     });
     const agents = await createAgentsComponent({ logger });
     const jobs = await createJobsComponent({ agents, logger, turnEndRule: false });
-    const mail = await createMailComponent({ agents, jobs, logger });
+    const accounts = createAccounts();
+    const mail = await createMailComponent({ agents, jobs, logger, accounts });
     let captured: ServiceContext | undefined;
     const daemon = runTestDaemon({
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
@@ -92,7 +94,7 @@ async function startRig(configToml: (env: HermeticEnv) => string, before?: (env:
             },
         ],
         operations: [...agents.operations, ...jobs.operations, ...mail.operations],
-        accountStatus: mail.accountStatus,
+        accounts,
     });
     const untilWithLogs: Rig["until"] = async (description, condition) => {
         await until(
@@ -106,7 +108,7 @@ async function startRig(configToml: (env: HermeticEnv) => string, before?: (env:
     const rig: Rig = {
         env,
         daemon,
-        mail,
+        accounts,
         logs: () => logs,
         context: () => {
             assert.ok(captured, "the daemon has started");
@@ -227,7 +229,7 @@ describe("the mail component at startup", () => {
                 await writeFile(staleFile(env), JSON.stringify({ password: "old" }), { mode: 0o600 });
             },
         );
-        rig.mail.accountStatus.onChange(() => {
+        rig.accounts.status.onChange(() => {
             wasStaleKeptAtFirstStart ??= existsSync(staleFile(rig.env));
         });
 

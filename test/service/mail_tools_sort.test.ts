@@ -11,6 +11,7 @@ import { describe, it } from "node:test";
 import { type FauxResponseFactory, fauxAssistantMessage, fauxToolCall, type Message } from "@earendil-works/pi-ai";
 import { getApiProvider, registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
+import { createAccounts } from "../../src/accounts/accounts.ts";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
 import type { ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
@@ -126,7 +127,8 @@ async function start() {
     const agents = await createAgentsComponent({ logger: quietLogger });
     const jobs = await createJobsComponent({ agents, logger: quietLogger, turnEndRule: false });
     const desk = await createDeskComponent({ agents, jobs, logger: quietLogger });
-    const mail = await createMailComponent({ agents, jobs, logger: quietLogger });
+    const accounts = createAccounts();
+    const mail = await createMailComponent({ agents, jobs, logger: quietLogger, accounts });
     let captured: ServiceContext | undefined;
     const daemon = runTestDaemon({
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
@@ -148,7 +150,7 @@ async function start() {
             },
         ],
         operations: [...agents.operations, ...jobs.operations, ...desk.operations, ...mail.operations],
-        accountStatus: mail.accountStatus,
+        accounts,
         prepareModels: (runtime) => {
             const implementation = getApiProvider(fake.api);
             assert.ok(implementation, "the fake model's api is registered");

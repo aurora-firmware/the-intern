@@ -14,6 +14,7 @@ import { getApiProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { defineExtension, defineTool, type StorageWrite } from "@earendil-works/pi-durable";
 import { SqliteStorage } from "@earendil-works/pi-durable/storage/sqlite";
+import { createAccounts } from "../../src/accounts/accounts.ts";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
 import { type DaemonComponent, runDaemon, type ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
@@ -707,13 +708,16 @@ async function main(): Promise<void> {
     const testClock =
         switches.scheduleClock === undefined ? undefined : createTestClock(new Date(switches.scheduleClock));
     const mailClock = switches.mailClock === undefined ? undefined : createTestClock(new Date(switches.mailClock));
+    const accounts = createAccounts({
+        ...(mailClock && { clock: mailClock }),
+        ...(switches.oauthEndpoints && { endpoints: switches.oauthEndpoints }),
+    });
     const mail = await createMailComponent({
         agents,
         jobs,
         logger,
-        ...(mailClock && { clock: mailClock }),
+        accounts,
         ...(switches.mailCrashAt !== undefined && { afterWrite: killingMailAt(switches.mailCrashAt) }),
-        ...(switches.oauthEndpoints && { oauthEndpoints: switches.oauthEndpoints }),
     });
     const schedules = await createSchedulesComponent({
         agents,
@@ -767,7 +771,7 @@ async function main(): Promise<void> {
                 modelFor: (ctx) => modelFor(ctx, fakeModelId, switches.model),
             }),
         ],
-        accountStatus: mail.accountStatus,
+        accounts,
         ...(switches.workerThreads !== undefined && { workerThreadCount: switches.workerThreads }),
         ...(switches.timings && { timings: switches.timings }),
         ...(fake && { prepareModels: (runtime: InternModels) => modelsWithFake(runtime, fake) }),
