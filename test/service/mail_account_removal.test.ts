@@ -9,9 +9,9 @@ import type { ServiceContext } from "../../src/daemon/daemon.ts";
 import { openHostDatabase } from "../../src/host/harness_host.ts";
 import { createJobStore, type JobStore, migrateJobStore } from "../../src/jobs/job_store.ts";
 import type { MailAccount } from "../../src/mail/mail_model.ts";
+import { type MailOperationsDeps, mailOperations } from "../../src/mail/mail_operations.ts";
 import { mailAccountSection } from "../../src/mail/mail_section.ts";
 import { createToolConnections, MailToolRefusal } from "../../src/mail/tool_connection.ts";
-import { type MailOperationsDeps, mailOperations } from "../../src/service/mail_operations.ts";
 import { deferCleanup } from "../support/cleanup.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 

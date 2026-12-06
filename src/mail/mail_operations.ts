@@ -5,34 +5,24 @@
  * afresh or stops it. No result holds a secret.
  */
 import type { AccountStatusHub, AccountStatusKind } from "../accounts/account_status.ts";
-import type { AccountAuth, Credential } from "../accounts/providers.ts";
+import type { Credential } from "../accounts/providers.ts";
 import type { SecretsStore } from "../accounts/secrets_store.ts";
 import type { AccountsLayer, SignInStart } from "../accounts/sign_in.ts";
 import type { AgentsComponent } from "../agents/agents_component.ts";
 import { ConfigValueError } from "../config/config_file.ts";
 import { ConfigChangeRefused } from "../config/config_writer.ts";
 import type { ServiceContext } from "../daemon/daemon.ts";
-import { openImap } from "../mail/imap_client.ts";
-import { accountKey, checkNotice, type MailAccount, type MailNotice, MailRuleError } from "../mail/mail_model.ts";
-import { mailAccountSection, mailSection } from "../mail/mail_section.ts";
-import { checkSmtpLogin } from "../mail/smtp_client.ts";
-import { asRecord, requireString } from "./job_record_operations.ts";
-import { defineOperation, ServiceError } from "./operations.ts";
+import { asRecord, requireString } from "../service/job_record_operations.ts";
+import { defineOperation, ServiceError } from "../service/operations.ts";
+import { openImap } from "./imap_client.ts";
+import { authOf, MAIL_OWNER, scopesOf } from "./mail_auth.ts";
+import { accountKey, checkNotice, type MailAccount, type MailNotice, MailRuleError } from "./mail_model.ts";
+import { mailAccountSection, mailSection } from "./mail_section.ts";
+import { checkSmtpLogin } from "./smtp_client.ts";
 
-const MAIL_OWNER = "mail";
 const SECRET_KEYS = ["password", "clientSecret"] as const;
 const CHECK_IDLE_SECONDS = 60;
 const SIGN_IN_KINDS: readonly string[] = ["google", "microsoft"];
-
-const SCOPES: Record<string, readonly string[]> = {
-    google: ["https://mail.google.com/"],
-    microsoft: [
-        "offline_access",
-        "https://outlook.office.com/IMAP.AccessAsUser.All",
-        "https://outlook.office.com/SMTP.Send",
-    ],
-    microsoft_app: ["https://outlook.office365.com/.default"],
-};
 
 /** What the account operations need of the mail component. */
 export type MailOperationsDeps = {
@@ -98,17 +88,6 @@ async function mappingRefusals<T>(action: () => Promise<T>): Promise<T> {
 // The section's own parser applies every rule of REQ-001, unknown keys included, to the table of one account.
 const parseAccount = (table: Record<string, unknown>): MailAccount =>
     mailAccountSection.parse([table])[0] as MailAccount;
-
-function authOf(account: MailAccount): AccountAuth {
-    return {
-        key: accountKey(account.name),
-        kind: account.auth,
-        login: account.login,
-        ...(account.clientId !== undefined && { clientId: account.clientId }),
-        ...(account.tenant !== undefined && { tenant: account.tenant }),
-        ...(account.passwordCommand !== undefined && { passwordCommand: account.passwordCommand }),
-    };
-}
 
 const hasSmtp = (account: MailAccount): boolean =>
     account.kind === "owned" && account.smtpHost !== undefined && account.smtpPort !== undefined;
@@ -343,7 +322,7 @@ export function mailOperations({ agents, accounts, secrets, accountStatus, contr
             const timeoutMs = timings.mailConnectionTimeoutMs;
             let credential: Credential;
             try {
-                credential = await accounts.credentialFor(authOf(account), SCOPES[account.auth] ?? []);
+                credential = await accounts.credentialFor(authOf(account), scopesOf(account));
             } catch (error) {
                 const failed = { ok: false, message: failureMessage(error) };
                 return { imap: failed, ...(hasSmtp(account) && { smtp: failed }) };
@@ -366,7 +345,7 @@ export function mailOperations({ agents, accounts, secrets, accountStatus, contr
                     `The mail account "${name}" uses auth ${account.auth}, which has no sign-in.`,
                 );
             }
-            return accounts.startSignIn(authOf(account), SCOPES[account.auth] ?? [], () => {
+            return accounts.startSignIn(authOf(account), scopesOf(account), () => {
                 // Nobody awaits the callback, so a failed restart goes to the account's status, where the team member sees it.
                 control.restartAccount(name).catch((error: unknown) => {
                     accountStatus.report(MAIL_OWNER, name, { kind: "failing", message: failureMessage(error) });

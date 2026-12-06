@@ -1285,7 +1285,8 @@ here can change inside its module.
 | Saved copy | `src/mail/saved_copy.ts` | Writing a saved email out, and the paths `jobs.get` returns |
 | Tools | `src/mail/mail_tools.ts` (lists the tools and holds the read tools), `src/mail/mail_sort_tools.ts` (move, set flags, save draft), `src/mail/mail_send_tool.ts` (send), `src/mail/mail_tool_support.ts` (what they share), `src/mail/tool_connection.ts` | The mail component's `InternTool` values, which `src/host/intern_tools.ts` installs as the pi-durable extension `intern.mail`, and the tools' connection per account |
 | Component | `src/mail/mail_component.ts` | The daemon hooks, the holds on roles, the test switches |
-| Operations | `src/service/mail_operations.ts` | `mail.*` |
+| Operations | `src/mail/mail_operations.ts` | `mail.*` |
+| Accounts layer terms | `src/mail/mail_auth.ts` | The owner `mail`, an account's `auth` settings and the IMAP and SMTP scopes the component and its operations ask the accounts layer with |
 | Commands | `src/cli/mail_commands.ts` (list, show, test, remove, notices), `src/cli/mail_setup_commands.ts` (create, change, signin), `src/cli/mail_command_kit.ts` (what they share), `src/cli/mail_text.ts`, `src/cli/secret_prompt.ts` | S-005's conventions, on the client library |
 | Pages | `web/ui/pages/mail.ts`, `web/ui/pages/mail_cards.ts` (the account cards, the add form and the notice settings), `web/ui/pages/mail_form.ts` (the form fields and buttons), `web/ui/model/mail.ts`, `web/ui/components/job_email.ts` | The Mail page, its pure model, the Job page's email section |
 | Shipped text | `src/shipped/instructions/roles/triage.md` | The `triage` role's instructions (REQ-019) |
@@ -1509,7 +1510,7 @@ for a job without an email. It writes `request_mark` through the job store's upd
 
 ### Operations, feed and status
 
-- **Operations.** `src/service/mail_operations.ts` holds the nine `mail.*` operations. Results are built from a type
+- **Operations.** `src/mail/mail_operations.ts` holds the nine `mail.*` operations. Results are built from a type
   with no secret field. `mail.accounts.test` opens fresh IMAP and SMTP connections, logs in and logs out, and reports
   each server's answer.
 - **Feed.** The accounts layer's change hub sits in the `ServiceContext` as `accountStatus`, and `createInstanceFeed`
