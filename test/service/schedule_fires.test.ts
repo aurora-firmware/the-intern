@@ -27,7 +27,7 @@ import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { waitForJobStatus } from "../support/job_status.ts";
 import { createTestClock, type ScheduleRig, startScheduleRig } from "../support/schedule_rig.ts";
 import { scaled } from "../support/time_scale.ts";
-import { pause, until } from "../support/wait.ts";
+import { until } from "../support/wait.ts";
 
 type ReplyFn = Parameters<typeof createFakeModel>[0];
 
@@ -115,8 +115,20 @@ async function fireRig(t: TestContext, extra = "", model: FakeModelOptions & { r
         invokeAs: (name: string, input: unknown, actor: import("../../src/service/operations.ts").Actor) =>
             daemon.catalogue.invoke(name, input, { actor }),
         history: () => ctx.jobStore.listScheduleRuns("nightly", {}),
+        firesSettled: () => schedules.firesSettled(),
     };
 }
+
+/** Waits until no job holds or awaits a worker thread, which is when the work a completion or cancellation sets off has ended. */
+const untilAdmissionIdle = (rig: { ctx: ServiceContext }): Promise<unknown> =>
+    until(
+        "no conversation to hold or await a worker thread",
+        () => {
+            const state = rig.ctx.admission.state();
+            return state.active.length === 0 && state.waiting.length === 0;
+        },
+        { timeoutMs: WAIT_TIMEOUT_MS },
+    );
 
 /** A job starts on the admission grant, after its prompt is read, so a test that completes a new job waits for it. */
 const untilInProgress = (rig: { ctx: ServiceContext }, job: string): Promise<void> =>
@@ -760,8 +772,7 @@ describe("missed due times and job endings", { timeout: TEST_TIMEOUT_MS }, () =>
         await until("the check with the entry removed", async () => wait.mock.callCount() > 0, {
             timeoutMs: WAIT_TIMEOUT_MS,
         });
-        // Not an event: a fire the check started may still be in flight, and the scheduler shows no fires in flight.
-        await pause(100, "a fire the check started may still be in flight, and the scheduler shows no fires in flight");
+        await rig.firesSettled();
         assert.equal((await rig.ctx.jobStore.listJobs({})).jobs.length, 2);
         assert.deepEqual(await numbers(), ["S-1", "S-2"]);
         await rig.invoke("jobs.update", { job: "S-2", definitionOfDone: "The work is done." });
@@ -787,16 +798,14 @@ describe("missed due times and job endings", { timeout: TEST_TIMEOUT_MS }, () =>
         await untilInProgress(rig, "S-1");
         await rig.invoke("jobs.update", { job: "S-1", definitionOfDone: "The work is done." });
         await rig.invoke("jobs.complete", { job: "S-1", justification: "Finished." });
-        // Not an event: nothing shows that the work a completion sets off has ended.
-        await pause(100, "nothing shows that the work a completion sets off has ended");
+        await untilAdmissionIdle(rig);
         assert.equal((await rig.ctx.jobStore.listJobs({})).jobs.length, 1);
         rig.clock.set(at(1, 2));
         await until("the second run", async () => (await rig.history()).items.length === 2, {
             timeoutMs: WAIT_TIMEOUT_MS,
         });
         await rig.invoke("jobs.cancel", { job: "S-2", justification: "No longer needed." });
-        // Not an event: nothing shows that the work a cancellation sets off has ended.
-        await pause(100, "nothing shows that the work a cancellation sets off has ended");
+        await untilAdmissionIdle(rig);
         assert.equal((await rig.ctx.jobStore.listJobs({})).jobs.length, 2);
         await rig.invoke("jobs.create", { text: "A team member's job." });
         assert.equal((await rig.ctx.jobStore.listJobs({})).jobs.length, 3);

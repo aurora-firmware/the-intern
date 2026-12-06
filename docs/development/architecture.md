@@ -936,6 +936,7 @@ The trigger origin and the letter `T` leave these places. The letter lists don't
 `SchedulesComponentOptions.clock` is a test-only `{ now(); wait(until, signal) }`, passed as `afterWrite` is, and
 `daemon_child.ts` takes a switch for it, so a child process can run under the test clock. The real clock is `Date.now`
 and `setTimeout`. `schedule_time.test.ts` sets `process.env.TZ`, which Node applies at once, to reach each clock change.
+`SchedulesComponent.firesSettled()` lets a test wait out the fires a tick started.
 
 Restarting within the same minute doesn't reach the key, because the new window opens after the due time. So AC-016.1
 also restarts with the test clock set back before the due time, which is the case the key is for.
