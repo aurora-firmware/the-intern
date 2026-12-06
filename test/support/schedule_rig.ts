@@ -12,7 +12,11 @@ import type { Timings } from "../../src/daemon/constants.ts";
 import type { RunningDaemon } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
-import { createSchedulesComponent, type ScheduleClock } from "../../src/schedules/schedules_component.ts";
+import {
+    createSchedulesComponent,
+    type ScheduleClock,
+    type SchedulesComponent,
+} from "../../src/schedules/schedules_component.ts";
 import type { Caller } from "../../src/service/operations.ts";
 import { createFakeModel } from "./fake_model.ts";
 import { createHermeticEnv, type HermeticEnv } from "./hermetic_env.ts";
@@ -78,6 +82,8 @@ export type ScheduleRig = {
     /** Settles with the exit code of the current daemon. */
     exited(): Promise<number>;
     isReady(): boolean;
+    /** Resolves once the fires the current daemon's scheduler has in flight have settled. */
+    firesSettled(): Promise<void>;
     invoke(name: string, input?: unknown): Promise<unknown>;
     /** Stops the daemon and starts another on the same directories, with new `config.toml` text when given. */
     restart(configToml?: string | ((env: HermeticEnv) => string)): Promise<void>;
@@ -107,6 +113,7 @@ export async function startScheduleRig(options: ScheduleRigOptions): Promise<Sch
     });
     let current: RunningDaemon | undefined;
     let exit: Promise<number> | undefined;
+    let currentSchedules: SchedulesComponent | undefined;
 
     const writeConfig = (configToml: string | ((env: HermeticEnv) => string)) =>
         writeFile(join(env.configDir, "config.toml"), typeof configToml === "string" ? configToml : configToml(env));
@@ -144,6 +151,7 @@ export async function startScheduleRig(options: ScheduleRigOptions): Promise<Sch
             },
         });
         current = daemon;
+        currentSchedules = schedules;
         exit = daemon.exited;
         let hasExited = false;
         daemon.exited.then(() => {
@@ -174,6 +182,10 @@ export async function startScheduleRig(options: ScheduleRigOptions): Promise<Sch
             return exit;
         },
         isReady: () => current?.phase() === "ready",
+        firesSettled: () => {
+            assert.ok(currentSchedules, "the rig has started a daemon");
+            return currentSchedules.firesSettled();
+        },
         invoke: (name, input = {}) => requireDaemon().catalogue.invoke(name, input, TEAM_MEMBER),
         async restart(configToml) {
             await stopCurrent();

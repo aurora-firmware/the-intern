@@ -36,6 +36,8 @@ export type SchedulesComponent = {
     // biome-ignore lint/suspicious/noExplicitAny: the operations have differing input and output types
     operations: Operation<ServiceContext, any, any>[];
     clock: ScheduleClock;
+    /** Test-only: resolves once the fires in flight at the call have settled, at once when the scheduler is not started. */
+    firesSettled(): Promise<void>;
 };
 
 const realClock: ScheduleClock = {
@@ -149,6 +151,9 @@ export async function createSchedulesComponent(options: SchedulesComponentOption
         sections: [scheduleSection],
         operations: [],
         clock: options.clock ?? realClock,
+        firesSettled: async () => {
+            await scheduler?.settled();
+        },
     };
     schedules.operations.push(...scheduleOperations(schedules, agents, options.jobs));
     return schedules;

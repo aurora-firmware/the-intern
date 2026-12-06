@@ -10,7 +10,7 @@ import { createLogger } from "../../src/daemon/logger.ts";
 import { hasQueuedInput, submitInput, waitForSubmission } from "../../src/host/conversation_control.ts";
 import { type HarnessHost, internalHarness, openHarnessHost } from "../../src/host/harness_host.ts";
 import { createInvokedConversations, parkConversation } from "../../src/host/invocation.ts";
-import { inJobSection, setJobStatusCheck } from "../../src/host/job_section.ts";
+import { inJobSection, setJobStatusCheck, setQueueHook } from "../../src/host/job_section.ts";
 import { REPORT_KIND, type ReportRecord, startReportDelivery } from "../../src/host/reports.ts";
 import {
     createSeatedConversation,
@@ -23,12 +23,10 @@ import type { Seat } from "../../src/roles/role_model.ts";
 import { deferCleanup } from "../support/cleanup.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
-import { pause, until } from "../support/wait.ts";
+import { until } from "../support/wait.ts";
 
 const EARLIER_INPUT = "the earlier input";
 const WAIT_MS = scaled(10_000);
-// Only where no event shows that the delivery has reached the job's section; see the tests that use it.
-const SECTION_REACH_MS = 300;
 const logger = createLogger({ stream: { write: () => true } });
 const deliveries: { stop(): void }[] = [];
 const releaseHeldAnswers: (() => void)[] = [];
@@ -400,6 +398,20 @@ describe("startReportDelivery", () => {
     });
 });
 
+/** Records each delivery that joins a job's section queue, so a test can wait for the join to a held section. */
+function recordQueueJoins(host: HarnessHost): { jobId: string; conversationId: string }[] {
+    const joins: { jobId: string; conversationId: string }[] = [];
+    setQueueHook(host, (jobId, conversationId) => joins.push({ jobId, conversationId }));
+    return joins;
+}
+
+const untilJoined = (joins: { jobId: string; conversationId: string }[], jobId: string, conversationId: string) =>
+    until(
+        `a delivery to ${conversationId} to join the section queue of ${jobId}`,
+        () => joins.some((join) => join.jobId === jobId && join.conversationId === conversationId),
+        { timeoutMs: WAIT_MS },
+    );
+
 describe("report delivery to the invoker of a Done job whose close failed", () => {
     // A failed close (S-004 AC-005.8) leaves the job Done and the conversation without its closed mark.
     async function parkedInvokerOfDoneJob(continueOn: ParkedState["continueOn"]) {
@@ -441,14 +453,17 @@ describe("report delivery to the invoker of a Done job whose close failed", () =
         let openSection: () => void = () => {};
         const section = new Promise<void>((resolve) => (openSection = resolve));
         const held = inJobSection(fixture.host, "job-1", () => section);
+        // The job is Done, so the delivery stops at its closed check, before the section: that check is its end.
+        const statusReads: string[] = [];
+        setJobStatusCheck(fixture.host, async (jobId) => {
+            statusReads.push(jobId);
+            return jobId === "job-1" ? "done" : "in_progress";
+        });
         releaseA();
         await untilRunEnded(fixture.host, idA);
-        // Not an event: a delivery that waits for the held section is right here, and it holds the one delivery
-        // queue, so no later delivery can show how far it got.
-        await pause(
-            SECTION_REACH_MS,
-            "a delivery that waits for the held section is right here, and it holds the one delivery queue, so no later delivery can show how far it got",
-        );
+        await until("the delivery to read the job's status for its closed check", () => statusReads.includes("job-1"), {
+            timeoutMs: WAIT_MS,
+        });
 
         const during = await readConversationMeta(fixture.host, invokerId);
         openSection();
@@ -481,14 +496,10 @@ describe("report delivery while a close of the invoker's job is in progress", ()
             await closeMayFinish;
             status = "done";
         });
+        const reached = recordQueueJoins(fixture.host);
         releaseA();
         await untilRunEnded(fixture.host, idA);
-        // Not an event: the delivery waits for the held section, and it holds the one delivery queue, so no later
-        // delivery can show that it has reached the section.
-        await pause(
-            SECTION_REACH_MS,
-            "the delivery waits for the held section, and it holds the one delivery queue, so no later delivery can show that it has reached the section",
-        );
+        await untilJoined(reached, "job-1", invokerId);
         const whileClosing = await readConversationMeta(fixture.host, invokerId);
         finishClose();
         await closing;

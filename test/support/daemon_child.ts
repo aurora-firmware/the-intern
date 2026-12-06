@@ -513,6 +513,31 @@ function modelRequestsOperation(requests: { firstUserText: string; phase: string
     });
 }
 
+/** Records the name of each operation the catalogue receives, so a test can tell that a client has made a call. */
+function operationsReceivedComponent(received: Map<string, number>): DaemonComponent {
+    return {
+        name: "operations-received",
+        async start(ctx: ServiceContext) {
+            const { catalogue } = ctx;
+            const invoke = catalogue.invoke.bind(catalogue);
+            catalogue.invoke = (name, input, caller) => {
+                received.set(name, (received.get(name) ?? 0) + 1);
+                return invoke(name, input, caller);
+            };
+        },
+    };
+}
+
+/** Counts the calls the catalogue received for an operation name, since the daemon started. */
+function operationsReceivedOperation(received: Map<string, number>) {
+    return defineOperation<ServiceContext, { name: string }, number>({
+        name: "test.operationsReceived",
+        kind: "read",
+        parse: (raw) => raw as { name: string },
+        run: async (_ctx, { name }) => received.get(name) ?? 0,
+    });
+}
+
 /** Lists what each conversation of a job still waits for, which no service operation shows. */
 function waitingOperation() {
     return defineOperation<ServiceContext, { job: string }, { id: string; awaiting: string[]; held: number }[]>({
@@ -639,6 +664,7 @@ async function main(): Promise<void> {
     const runGate = Promise.withResolvers<void>();
     const isGated = gatedAnswers(switches);
     const modelRequests: { firstUserText: string; phase: string }[] = [];
+    const operationsReceived = new Map<string, number>();
     let currentPhase: () => string = () => "none";
     const fake = switches.realModels
         ? undefined
@@ -703,6 +729,7 @@ async function main(): Promise<void> {
         sections: [...agents.sections, ...mail.sections, ...schedules.sections, networkSection],
         // The jobs and desk components and the local socket follow the agents component, as in `src/cli/bob.ts`.
         components: [
+            operationsReceivedComponent(operationsReceived),
             // First, so its hook runs in the tick that resumes the host, before any model request can start.
             {
                 name: "mark-resume",
@@ -731,6 +758,7 @@ async function main(): Promise<void> {
             createJobCancelledBeforeLeadOperation(jobs),
             cancelJobsThenKillOperation(jobs),
             modelRequestsOperation(modelRequests),
+            operationsReceivedOperation(operationsReceived),
             waitingOperation(),
             submissionStateOperation(),
             networkStateOperation(() => network?.state() ?? { hasStarted: false }),
