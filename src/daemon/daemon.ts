@@ -10,6 +10,7 @@ import { type Admission, createAdmission } from "../admission/admission.ts";
 import { createAdmissionGate } from "../admission/admission_extension.ts";
 import { type ConfigSection, type LoadedConfig, loadConfig } from "../config/config_file.ts";
 import { type ConfigStore, createConfigStore } from "../config/config_writer.ts";
+import type { ComponentDefinition } from "../core/api/component.ts";
 import { createInstanceFeed, type InstanceFeed } from "../feed/instance_feed.ts";
 import { createObservationFeed, type ObservationFeed } from "../feed/observation_feed.ts";
 import {
@@ -23,6 +24,7 @@ import {
     type Storage,
 } from "../host/harness_host.ts";
 import { logCompactionFailures } from "../host/host_observation.ts";
+import { componentToolsExtension } from "../host/intern_tools.ts";
 import { recordOpenedVersions, runningVersions } from "../host/versions.ts";
 import {
     checkJobSchemaVersion,
@@ -75,28 +77,15 @@ export type ServiceContext = {
     timings: Timings;
 };
 
-export type DaemonComponent = {
-    name: string;
+/**
+ * A component as the daemon runs it: a `ComponentDefinition` without the sections and operations, which the daemon is
+ * given apart, and with the pi-durable extensions of the core components. The daemon installs a component's `tools` as
+ * the extension `intern.<name>` (ADR-017 decision 4).
+ */
+export type DaemonComponent = Omit<ComponentDefinition, "sections" | "operations"> & {
     extensions?: readonly Extension[];
     /** Installed like `extensions` but left out of the default selection: a conversation selects them by name. */
     optInExtensions?: readonly Extension[];
-    /**
-     * Step 3, right after the ownership is taken: seeds or converts the component's files. A returned configuration
-     * replaces the one step 4 builds the configuration store from.
-     */
-    prepareFiles?(input: {
-        dirs: InstanceDirs;
-        config: LoadedConfig;
-        logger: Logger;
-    }): Promise<LoadedConfig | undefined>;
-    checkModels?(ctx: ServiceContext): Promise<void>;
-    ensureWorkspaces?(ctx: ServiceContext): Promise<void>;
-    /** Step 7, after admission is restored and before work resumes: brings the component's saved state in step. */
-    repair?(ctx: ServiceContext): Promise<void>;
-    /** Step 7, after the host has resumed: waits for what the repair marked to end, before listeners open. */
-    afterResume?(ctx: ServiceContext): Promise<void>;
-    start?(ctx: ServiceContext): Promise<void>;
-    stop?(): Promise<void>;
 };
 
 export type DaemonOptions = {
@@ -123,6 +112,12 @@ export type DaemonOptions = {
     /** The accounts layer's status hub, created by the mail component with its own clock; the context carries it unchanged. */
     accountStatus?: AccountStatusHub;
 };
+
+/** The component's extensions, its tools' extension after the ones it gives itself. */
+function extensionsOf(component: DaemonComponent): readonly Extension[] {
+    const { extensions = [], tools = [] } = component;
+    return tools.length === 0 ? extensions : [...extensions, componentToolsExtension(component.name, tools)];
+}
 
 /** Calls `onPassed` once `boundMs` has passed, unless the returned function cancels it first. */
 export type StopBoundTimer = (onPassed: () => void, boundMs: number) => () => void;
@@ -325,7 +320,7 @@ export function runDaemon(options: DaemonOptions): RunningDaemon {
             databaseFile: dirs.databaseFile,
             models: options.prepareModels?.(models) ?? (() => models.current()),
             harnessSettings: models.harnessSettings,
-            extensions: [gate.extension, ...components.flatMap((component) => component.extensions ?? [])],
+            extensions: [gate.extension, ...components.flatMap(extensionsOf)],
             optInExtensions: components.flatMap((component) => component.optInExtensions ?? []),
             defaultCwd: dirs.dataDir,
             logger,
