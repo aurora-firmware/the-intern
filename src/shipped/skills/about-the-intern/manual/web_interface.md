@@ -157,8 +157,8 @@ on the left, drawn as Markdown, and seat changes, skill changes, compactions and
 Each entry shows its time in the browser's local time.
 
 Each tool call is one line in the answer that made it: the tool's name, a preview of its arguments, such as the command
-or the path, and whether it succeeded or failed. Select the line to see its full arguments and its result, with the
-time the result came. Long output is collapsed; select **Show more** to expand it.
+or the path, whether it succeeded or failed, and the time the result came. Select the line to see its full arguments
+and its result. Long output is collapsed; select **Show more** to expand it.
 
 ### Stop and Redirect
 
