@@ -11,6 +11,7 @@ import { describe, it } from "node:test";
 import { getApiProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
+import type { ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { createDeskComponent } from "../../src/desk/desk_component.ts";
 import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
@@ -21,7 +22,7 @@ import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { hasScript, type PtySession, runInPty } from "../support/pty.ts";
 import { scaled } from "../support/time_scale.ts";
-import { pause, until } from "../support/wait.ts";
+import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(20_000);
 const TEST_TIMEOUT_MS = scaled(90_000);
@@ -81,13 +82,25 @@ async function startDaemon() {
     const agents = await createAgentsComponent({ logger });
     const jobs = await createJobsComponent({ agents, logger, turnEndRule: false });
     const desk = await createDeskComponent({ agents, jobs, logger });
+    let captured: ServiceContext | undefined;
     const daemon = runTestDaemon({
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,
         logger,
         sections: agents.sections,
-        components: [agents.component, jobs.component, desk.component, createLocalSocketComponent()],
+        components: [
+            agents.component,
+            jobs.component,
+            desk.component,
+            createLocalSocketComponent(),
+            {
+                name: "probe",
+                start: async (ctx) => {
+                    captured = ctx;
+                },
+            },
+        ],
         operations: [...agents.operations, ...jobs.operations, ...desk.operations],
         prepareModels: (runtime) => {
             const implementation = getApiProvider(fake.api);
@@ -108,7 +121,8 @@ async function startDaemon() {
         daemon.catalogue.invoke(name, input, caller);
     const deskId = ((await invoke("desk.get", {})) as { conversationId: string }).conversationId;
     const asDesk: Caller = { actor: { kind: "front_desk", conversationId: deskId, wayIn: "command line" } };
-    return { env, invoke, deskId, asDesk, filePath };
+    assert.ok(captured, "the probe component has started");
+    return { env, invoke, deskId, asDesk, filePath, ctx: captured };
 }
 
 type Started = Awaited<ReturnType<typeof startDaemon>>;
@@ -118,6 +132,12 @@ const jobOf = async (started: Started, job: string) => (await started.invoke("jo
 async function createDeskJob(started: Started, text: string): Promise<JobView> {
     return (await started.invoke("jobs.create", { text }, started.asDesk)) as JobView;
 }
+
+/** The chat subscribes to the instance feed after its prompt, and `subscribe` adds its sink at once; no one else does. */
+const untilSubscribed = (subscribe: { mock: { callCount(): number } }) =>
+    until("the chat to subscribe to the front desk's notices", () => subscribe.mock.callCount() === 1, {
+        timeoutMs: WAIT_MS,
+    });
 
 function chat(started: Started): PtySession {
     const session = runInPty(["chat"], { runtimeDir: started.env.runtimeDir });
@@ -156,14 +176,12 @@ const positionsOf = (text: string, markers: readonly string[]) =>
 describe("bob chat on a terminal, notices of the front desk's jobs", { skip: !hasScript() && SKIP_REASON }, () => {
     it("shows a Blocked notice with the reason, then a Done notice with the answer and the file", {
         timeout: TEST_TIMEOUT_MS,
-    }, async () => {
+    }, async (t) => {
         const started = await startDaemon();
+        const subscribed = t.mock.method(started.ctx.instanceFeed, "subscribe");
         const session = chat(started);
         await session.waitFor("output", "> ");
-        await pause(
-            scaled(300),
-            "the chat shows no sign that it has subscribed to the front desk's notices after its prompt",
-        );
+        await untilSubscribed(subscribed);
 
         const job = await createDeskJob(started, BLOCK_TEXT);
         await session.waitFor("output", `${job.number} blocked: ${BLOCK_TEXT}`);
@@ -187,14 +205,12 @@ describe("bob chat on a terminal, notices of the front desk's jobs", { skip: !ha
 
     it("shows no notice for a job created directly, and the front desk's transcript holds none and takes no turn", {
         timeout: TEST_TIMEOUT_MS,
-    }, async () => {
+    }, async (t) => {
         const started = await startDaemon();
+        const subscribed = t.mock.method(started.ctx.instanceFeed, "subscribe");
         const session = chat(started);
         await session.waitFor("output", "> ");
-        await pause(
-            scaled(300),
-            "the chat shows no sign that it has subscribed to the front desk's notices after its prompt",
-        );
+        await untilSubscribed(subscribed);
 
         const direct = (await started.invoke("jobs.create", { text: DIRECT_TEXT })) as JobView;
         await until("the direct job to be Done", async () => (await jobOf(started, direct.id)).status === "done", {
