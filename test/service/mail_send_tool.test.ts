@@ -448,14 +448,15 @@ describe("the send tool", { timeout: TEST_TIMEOUT_MS }, () => {
             outbox: () => undefined,
         });
 
-        const result = await tool.execute(
-            sendCall().arguments as never,
-            { conversationId: "c-1", callId: "call-1" } as never,
-            {} as never,
-        );
+        const result = await tool.execute(sendCall().arguments as never, {
+            conversationId: "c-1",
+            callId: "call-1",
+            cwd: undefined,
+            signal: undefined,
+        });
 
         assert.equal(result.isError, true);
-        assert.match(JSON.stringify(result.output), /not started/);
+        assert.match(result.text, /not started/);
     });
 
     it("leaves the copy to Gmail and Outlook, whose servers file a submission themselves", () => {

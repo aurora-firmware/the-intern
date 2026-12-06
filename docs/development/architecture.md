@@ -1283,7 +1283,7 @@ here can change inside its module.
 | Intake | `src/mail/intake.ts` | The intake connection, the check, and taking in one email |
 | Outbox | `src/mail/outbox.ts` | The policy the jobs component asks, the sender of each account, the Sent folder copy |
 | Saved copy | `src/mail/saved_copy.ts` | Writing a saved email out, and the paths `jobs.get` returns |
-| Tools | `src/mail/mail_tools_extension.ts` (registers the tools and holds the read tools), `src/mail/mail_sort_tools.ts` (move, set flags, save draft), `src/mail/mail_send_tool.ts` (send), `src/mail/mail_tool_support.ts` (what they share), `src/mail/tool_connection.ts` | The pi-durable extension `intern.mail`, and the tools' connection per account |
+| Tools | `src/mail/mail_tools.ts` (lists the tools and holds the read tools), `src/mail/mail_sort_tools.ts` (move, set flags, save draft), `src/mail/mail_send_tool.ts` (send), `src/mail/mail_tool_support.ts` (what they share), `src/mail/tool_connection.ts` | The mail component's `InternTool` values, which `src/host/intern_tools.ts` installs as the pi-durable extension `intern.mail`, and the tools' connection per account |
 | Component | `src/mail/mail_component.ts` | The daemon hooks, the holds on roles, the test switches |
 | Operations | `src/service/mail_operations.ts` | `mail.*` |
 | Commands | `src/cli/mail_commands.ts` (list, show, test, remove, notices), `src/cli/mail_setup_commands.ts` (create, change, signin), `src/cli/mail_command_kit.ts` (what they share), `src/cli/mail_text.ts`, `src/cli/secret_prompt.ts` | S-005's conventions, on the client library |
@@ -2072,7 +2072,8 @@ are not described here.
   secrets store (ADR-010). `src/mail/mail_model.ts` imports nothing with I/O, so the rules of S-009 REQ-001, REQ-012,
   REQ-013 and REQ-016 are tested without a server. Only the adapters `src/mail/imap_client.ts`, `smtp_client.ts` and
   `mime.ts` import the mail libraries. `src/mail/mail_store.ts` imports no pi package and writes only through the
-  job store's transaction, and `src/mail/mail_tools_extension.ts` is one of the-intern's own pi-durable extensions.
+  job store's transaction. The mail tools are `InternTool` values of `src/core/api/tool.ts` and import no pi-durable
+  module; `src/host/intern_tools.ts` adapts them to the extension `intern.mail` (ADR-017 decision 4).
   `src/jobs/job_store.ts` calls `src/mail/mail_store.ts` for the `intern_mail_` rows a job write carries, as it calls
   `schedule_history.ts`; `mail_store.ts` imports no other mail module and no mail library, and imports from the job
   store only types. No other jobs module imports a mail module: the rules of owed mail come from the policy the mail

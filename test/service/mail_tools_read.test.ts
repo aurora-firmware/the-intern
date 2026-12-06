@@ -1,7 +1,7 @@
 /**
  * The mail tools that read (S-009 REQ-011, REQ-010: AC-011.1): `mail_list_folders`, `mail_search`, `mail_read` and
  * `mail_save_attachments`, on the fake model against the fake mail server. The tools' rules are held in
- * `test/unit/mail_tools_extension.test.ts` and `test/unit/tool_connection.test.ts`; this file keeps what needs the
+ * `test/unit/mail_tools.test.ts` and `test/unit/tool_connection.test.ts`; this file keeps what needs the
  * daemon: the tools offered per seat through pi-durable's tool dispatch (AC-011.1), the connections the account's stop
  * and the daemon's stop close, and a real connection's quiet-socket timeout.
  */

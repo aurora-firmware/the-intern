@@ -2,8 +2,7 @@
  * What the mail tools share (S-009 REQ-011): their options, their results, how a refused call becomes an error
  * result, and the fields that name an account and a message.
  */
-import { Type } from "@earendil-works/pi-ai";
-import type { ToolExecutionResult } from "@earendil-works/pi-durable";
+import { type InternToolResult, Type } from "../core/api/tool.ts";
 import type { HarnessHost } from "../host/harness_host.ts";
 import { type ImapConnection, ImapFailure, type MessageRef } from "./imap_client.ts";
 import { type ParsedMessage, parseMessage } from "./mime.ts";
@@ -18,18 +17,12 @@ export type MailToolsOptions = {
     outbox(): Outbox | undefined;
 };
 
-export const textResult = (text: string, isError = false): ToolExecutionResult => ({
-    output: [{ type: "text", text }],
-    ...(isError && { isError }),
-});
+export const textResult = (text: string, isError = false): InternToolResult => ({ text, ...(isError && { isError }) });
 
-export const jsonResult = (value: unknown): ToolExecutionResult => textResult(JSON.stringify(value, null, 2));
+export const jsonResult = (value: unknown): InternToolResult => textResult(JSON.stringify(value, null, 2));
 
 // A refused call, or a server that answers no, is an error result for the agent; anything else is a real failure.
-export async function refusable(
-    tool: string,
-    action: () => Promise<ToolExecutionResult>,
-): Promise<ToolExecutionResult> {
+export async function refusable(tool: string, action: () => Promise<InternToolResult>): Promise<InternToolResult> {
     try {
         return await action();
     } catch (error) {

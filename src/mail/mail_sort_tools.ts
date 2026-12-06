@@ -5,8 +5,7 @@
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { basename, isAbsolute, join } from "node:path";
-import { Type } from "@earendil-works/pi-ai";
-import { defineTool, type ToolExecutionApi } from "@earendil-works/pi-durable";
+import { defineInternTool, Type } from "../core/api/tool.ts";
 import type { FlagChanges, MessageRef } from "./imap_client.ts";
 import {
     accountField,
@@ -31,7 +30,7 @@ function refsOf(args: { folder: string; uidValidity: number; uids: number[] }): 
 }
 
 export const moveTool = (options: MailToolsOptions) =>
-    defineTool({
+    defineInternTool({
         name: "mail_move",
         description:
             "Move messages to an existing folder of the account, Trash included. Nothing is deleted for good. " +
@@ -55,7 +54,7 @@ export const moveTool = (options: MailToolsOptions) =>
     });
 
 export const setFlagsTool = (options: MailToolsOptions) =>
-    defineTool({
+    defineInternTool({
         name: "mail_set_flags",
         description:
             "Set a flag with true or clear it with false; the flags are seen, flagged and answered, and a flag " +
@@ -111,7 +110,7 @@ const withMessageId = (raw: Buffer, composedId: string, messageId: string): Buff
     Buffer.from(raw.toString("latin1").replace(composedId, messageId), "latin1");
 
 export const saveDraftTool = (options: MailToolsOptions) =>
-    defineTool({
+    defineInternTool({
         name: "mail_save_draft",
         description:
             "Save a plain-text draft in the account's Drafts folder, optionally as a reply to a message and with " +
@@ -130,13 +129,13 @@ export const saveDraftTool = (options: MailToolsOptions) =>
                 ),
             ),
         }),
-        async execute(args, api: ToolExecutionApi) {
+        async execute(args, call) {
             return refusable("mail_save_draft", async () => {
-                const attachments = await readAttachments(api.env?.cwd, args.attachments ?? []);
+                const attachments = await readAttachments(call.cwd, args.attachments ?? []);
                 return options.connections().use(args.account, async (imap, account) => {
                     const folder = await imap.specialFolder("drafts");
                     if (folder === undefined) throw new MailToolRefusal(`The account has no Drafts folder.`);
-                    const messageId = draftMessageId(String(api.conversationId), api.callId, account.address);
+                    const messageId = draftMessageId(call.conversationId, call.callId, account.address);
                     if (await imap.hasMessageId(folder, messageId)) return jsonResult({ saved: false, folder });
                     const original =
                         args.replyTo === undefined ? undefined : await readParsed(imap, refOf(args.replyTo));

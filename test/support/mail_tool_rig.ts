@@ -1,6 +1,6 @@
 /**
- * The mail tools without a daemon: the tools of `createMailToolsExtension` over real tools connections to the fake mail
- * server, called through their `execute` with a stub for the `api` pi-durable passes. It stands where a unit test
+ * The mail tools without a daemon: the tools of `createMailTools`, adapted as the daemon installs them, over real tools
+ * connections to the fake mail server, called through their `execute` with a stub for the `api` pi-durable passes. It stands where a unit test
  * needs what `test/service/mail_tools_*` get from the daemon, the fake model and the seated agent.
  */
 import assert from "node:assert/strict";
@@ -9,9 +9,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ToolExecutionResult } from "@earendil-works/pi-durable";
 import type { AccountStatusKind } from "../../src/accounts/account_status.ts";
+import { componentToolsExtension } from "../../src/host/intern_tools.ts";
 import type { MailAccount, MailKind } from "../../src/mail/mail_model.ts";
 import type { MailToolsOptions } from "../../src/mail/mail_tool_support.ts";
-import { createMailToolsExtension } from "../../src/mail/mail_tools_extension.ts";
+import { createMailTools } from "../../src/mail/mail_tools.ts";
 import { composeMessage } from "../../src/mail/mime.ts";
 import { createToolConnections, type ToolConnections } from "../../src/mail/tool_connection.ts";
 import { deferCleanup } from "./cleanup.ts";
@@ -99,7 +100,9 @@ export async function startToolRig(accounts: RigAccount[]) {
         host: () => undefined,
         outbox: () => undefined,
     };
-    const tools = new Map((createMailToolsExtension(options).tools ?? []).map((tool) => [tool.name, tool]));
+    const tools = new Map(
+        (componentToolsExtension("mail", createMailTools(options)).tools ?? []).map((tool) => [tool.name, tool]),
+    );
 
     /** Calls a tool the way pi-durable does: its `execute` with the arguments and an `api` of the call's identity. */
     async function call(name: string, args: Record<string, unknown>, api: ToolApi = {}): Promise<Seen> {

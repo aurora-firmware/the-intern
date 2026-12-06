@@ -16,8 +16,9 @@ import { createSecretsStore, type SecretsStore } from "../accounts/secrets_store
 import { type AccountsLayer, CredentialFailure, createAccountsLayer } from "../accounts/sign_in.ts";
 import type { AgentsComponent } from "../agents/agents_component.ts";
 import { ConfigError, type ConfigSection } from "../config/config_file.ts";
+import type { ComponentDefinition } from "../core/api/component.ts";
 import { MAIL_CONNECTION_TIMEOUT_MS } from "../daemon/constants.ts";
-import type { DaemonComponent, ServiceContext } from "../daemon/daemon.ts";
+import type { ServiceContext } from "../daemon/daemon.ts";
 import type { Logger } from "../daemon/logger.ts";
 import type { JobsComponent } from "../jobs/jobs_component.ts";
 import { setMailPolicy } from "../jobs/mail_policy.ts";
@@ -27,7 +28,7 @@ import { openImap } from "./imap_client.ts";
 import { createIntake } from "./intake.ts";
 import { accountKey, checkNotice, type MailAccount, MailRuleError } from "./mail_model.ts";
 import { mailAccountSection, mailSection } from "./mail_section.ts";
-import { createMailToolsExtension } from "./mail_tools_extension.ts";
+import { createMailTools } from "./mail_tools.ts";
 import { createMailPolicy, createOutbox, type Outbox } from "./outbox.ts";
 import { hasSavedCopy, writeSavedCopy } from "./saved_copy.ts";
 import { checkSmtpLogin } from "./smtp_client.ts";
@@ -69,7 +70,8 @@ export type MailControl = {
 };
 
 export type MailComponent = {
-    component: DaemonComponent;
+    component: ComponentDefinition;
+    /** The component's sections and operations, for the wiring, which hands them to the daemon apart. */
     sections: readonly ConfigSection<unknown>[];
     // biome-ignore lint/suspicious/noExplicitAny: the operations have differing input and output types
     operations: Operation<ServiceContext, any, any>[];
@@ -297,15 +299,17 @@ export async function createMailComponent(options: MailComponentOptions): Promis
         stopAccount,
     };
 
-    const component: DaemonComponent = {
+    const sections = [mailSection, mailAccountSection];
+    const operations = mailOperations({ agents, accounts, secrets: lateStore, accountStatus, control });
+    const component: ComponentDefinition = {
         name: "mail",
-        extensions: [
-            createMailToolsExtension({
-                connections: () => toolConnections,
-                host: () => context?.host,
-                outbox: () => outbox,
-            }),
-        ],
+        sections,
+        tools: createMailTools({
+            connections: () => toolConnections,
+            host: () => context?.host,
+            outbox: () => outbox,
+        }),
+        operations,
         async prepareFiles({ dirs }) {
             secrets = createSecretsStore({ secretsDir: dirs.secretsDir });
             return undefined;
@@ -391,8 +395,8 @@ export async function createMailComponent(options: MailComponentOptions): Promis
 
     return {
         component,
-        sections: [mailSection, mailAccountSection],
-        operations: mailOperations({ agents, accounts, secrets: lateStore, accountStatus, control }),
+        sections,
+        operations,
         accountStatus,
         accounts,
         control,

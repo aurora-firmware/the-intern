@@ -4,8 +4,7 @@
  */
 import { readFile } from "node:fs/promises";
 import { basename, isAbsolute, join } from "node:path";
-import { Type } from "@earendil-works/pi-ai";
-import { defineTool, type ToolExecutionApi } from "@earendil-works/pi-durable";
+import { defineInternTool, Type } from "../core/api/tool.ts";
 import { readConversationMeta } from "../host/seating.ts";
 import {
     accountField,
@@ -63,7 +62,7 @@ async function readAttachments(workspace: string | undefined, paths: string[]) {
 }
 
 export const sendTool = (options: MailToolsOptions) =>
-    defineTool({
+    defineInternTool({
         name: "mail_send",
         description:
             "Send a plain-text email from an owned mail account, optionally as a reply to a message and with files of " +
@@ -82,7 +81,7 @@ export const sendTool = (options: MailToolsOptions) =>
                 ),
             ),
         }),
-        async execute(args, api: ToolExecutionApi) {
+        async execute(args, call) {
             return refusable("mail_send", async () => {
                 const host = options.host();
                 const outbox = options.outbox();
@@ -91,10 +90,10 @@ export const sendTool = (options: MailToolsOptions) =>
                 }
                 const refusal = outbox.refusalFor(args.account);
                 if (refusal !== undefined) throw new MailToolRefusal(refusal);
-                const conversationId = String(api.conversationId);
+                const { conversationId } = call;
                 const meta = await readConversationMeta(host, conversationId);
                 if (meta === undefined) throw new Error(`Conversation ${conversationId} has no job.`);
-                const attachments = await readAttachments(api.env?.cwd, args.attachments ?? []);
+                const attachments = await readAttachments(call.cwd, args.attachments ?? []);
                 const original =
                     args.replyTo === undefined
                         ? undefined
@@ -103,7 +102,7 @@ export const sendTool = (options: MailToolsOptions) =>
                               .use(args.account, (imap) => readParsed(imap, refOf(args.replyTo as never)));
                 const result = await outbox.sendFromTool({
                     conversationId,
-                    callId: api.callId,
+                    callId: call.callId,
                     role: meta.seat.role,
                     job: meta.jobId as string,
                     account: args.account,
