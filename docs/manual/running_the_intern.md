@@ -165,7 +165,7 @@ accepted and wait with a notice that there is no default model, and a schedule f
 with a `model` of its own keeps running. `bob status`, the Status page and a banner on every web page say there is no
 default model.
 
-Sign in to fix it. The service notices the sign-in within 30 seconds, with no restart, and the waiting work runs in
+Sign in to fix it. The service notices the sign-in within 10 seconds, with no restart, and the waiting work runs in
 the order the service accepted it.
 
 The service reads the pi agent folder, `~/.pi/agent` by default. Set `PI_CODING_AGENT_DIR` in the service's environment

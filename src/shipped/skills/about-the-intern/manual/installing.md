@@ -55,7 +55,7 @@ Until pi's settings name a default model, the service runs with no default model
 - A schedule fire with no model is skipped and recorded as a skipped fire.
 - `bob status`, the Status page and a banner on every web page say there is no default model.
 
-The service notices the sign-in within 30 seconds, with no restart. The waiting work then runs in the order the service
+The service notices the sign-in within 10 seconds, with no restart. The waiting work then runs in the order the service
 accepted it.
 
 ## Register the service
