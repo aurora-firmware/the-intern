@@ -24,6 +24,7 @@ const TOKEN_LIFETIME_MS = 3600 * 1000;
 const BEYOND_EXPIRY_MS = 2 * TOKEN_LIFETIME_MS;
 // Past the longest retry pause (30 minutes) and inside the token's lifetime less its refresh margin.
 const RETRY_STEP_MS = 31 * 60 * 1000;
+const RETRY_POLL_MS = 100;
 const REFRESH_ROUNDS = 3;
 const REVOKED_MESSAGE = "The refresh token was revoked.";
 
@@ -107,18 +108,21 @@ async function signIn(rig: MailRig, name: string, options: { holdAcceptUntilFail
     }
     await acceptStoredToken(rig, name);
     await until(
-        `account ${name} to be ready`,
+        `account ${name} to be ready and intake to watch the inbox`,
         async () => {
             const { status } = await account(rig, name);
-            if (status === "ready") return true;
-            if (status !== "failing") return undefined;
-            clock += RETRY_STEP_MS;
-            await rig.setClock(new Date(clock));
-            return undefined;
+            if (status === "failing") {
+                // A failed check retries on the fake clock: accept the token now stored, then let one retry come due.
+                await acceptStoredToken(rig, name);
+                clock += RETRY_STEP_MS;
+                await rig.setClock(new Date(clock));
+                return undefined;
+            }
+            if (status !== "ready") return undefined;
+            return new RegExp(`mail intake watching.*account=${name}`).test(rig.process().stderr()) ? true : undefined;
         },
-        { timeoutMs: WAIT_BOUND_MS },
+        { timeoutMs: WAIT_BOUND_MS, pollMs: RETRY_POLL_MS },
     );
-    await intakeWatching(rig, name);
     return clock;
 }
 
