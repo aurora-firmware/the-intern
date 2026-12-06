@@ -13,8 +13,10 @@ The product owner plans more capabilities as components beside Email (S-009) and
 registry for Team knowledge (S-000), calendar and reminders, and later more mail and calendar providers. Each must be
 addable without editing the core. Today the core names its components: `src/jobs/job_store.ts` imports the mail store
 and creates the four `intern_mail_*` tables in the one job schema chain (`JOB_SCHEMA_VERSION`); `src/service/` holds
-`mail_operations.ts` and `schedule_operations.ts`; owed mail joins a job write through `setMailPolicy` and
-`JobStore.writeMail`. Components in turn import core internals (`createJob`, `steerConversation`,
+`mail_operations.ts` and `schedule_operations.ts`; owed mail joins a job write through the mail policy Email
+registers with `setMailPolicy`, which also refuses a block without a mail text, writes the `not_sent` entry and gives
+`jobs.get` a job's email details; and Email's own writes run through `JobStore.writeMail`. Components in turn import
+core internals (`createJob`, `steerConversation`,
 `readConversationMeta`, `JobStore`), receive the whole `ServiceContext`, and build tools on pi-durable's
 `defineExtension` and `defineTool`, whose API changes between releases (ADR-001). The product owner asked on
 2026-12-06 for the simplest structure that keeps components decoupled.
@@ -26,25 +28,38 @@ component API, `src/core/api/`, and a component reaches the core only through it
 process and the one database file of ADR-001.
 
 1. **One shape for every component.** A component is a `ComponentDefinition`: its name, configuration sections,
-   tables and migrations, tools, catalogue operations, and the startup hooks of today's `DaemonComponent` (`repair`,
-   `start`, `stop`). Its hooks receive one `CoreApi` object: jobs (create a job, find its lead conversation, add
-   history, run in a job transaction, hook into a job status change), conversations (steer, read metadata),
+   tables and migrations, tools, catalogue operations, and the hooks of today's `DaemonComponent`, each at its
+   S-002 REQ-002 startup step (`prepareFiles`, `checkModels`, `ensureWorkspaces`, `repair`, `afterResume`, `start`,
+   `stop`). Its hooks receive one `CoreApi` object: jobs (create a job, find its lead conversation, add history, run
+   in a job transaction, hook into a job status change and into a job's read), conversations (steer, read metadata),
    accounts, configuration and the logger. `CoreApi` grows only when a component needs something it lacks.
-2. **Owed mail through a job hook.** Jobs offers a status-change hook that runs inside the job write's transaction and
-   a callback after its commit. Email registers its outbox write there, in place of `setMailPolicy` and `writeMail`,
-   so the core imports nothing of Email and a status change and the email it owes still commit together (S-004
-   REQ-018).
+2. **Owed mail through a job hook.** Jobs offers a status-change hook that is asked before the job write, writes
+   inside its transaction, and is called back after its commit. Email registers there what its mail policy does
+   today, in place of `setMailPolicy`: the refusal of a block or complete that needs a mail text, which fails the call
+   and is no failed write (S-009 REQ-014; S-004 REQ-020), the outbox row of the mail the change owes, and the
+   `not_sent` entry (S-009 REQ-015). So the core imports nothing of Email, and a status change and the email it owes
+   still commit together (S-004 REQ-018). Email adds a job's email details to `jobs.get` through the read hook (S-004
+   Interfaces), and runs its own writes in a job transaction in place of `writeMail`. The hook doesn't widen ADR-001
+   decision 4: a component that pairs a new write with a job change amends that decision first, as owed mail did.
 3. **Each component owns its tables.** A component's tables are named `intern_<component>_*`, and its migrations and
    schema version are its own, kept in one row per component of a new table `intern_component_schema`.
-   `intern_schema` keeps the core's version. As for the job schema today (ADR-001 decision 1), a version newer than
-   the release's stops startup with the file unchanged. Email's existing tables move to Email's own migrations: its
-   first migration records the tables an older file already holds, without creating them again.
+   `intern_schema` keeps the core's version. Startup reads every component's version with the core's at step 4,
+   before pi-durable opens the file, and the import step reads them too. Where the specs and earlier ADRs speak of
+   the job store and its job schema version (S-002 REQ-002 step 4; S-004 REQ-001, REQ-017; S-010, Unreadable
+   database; ADR-001 decision 1; ADR-013 decision 6), they mean all of the-intern's own tables and these versions
+   together. So a core or component version newer than the release's, or a component the release doesn't have, stops
+   startup with the file unchanged, is refused by the import step, and is an unreadable database. The migration that
+   adds `intern_component_schema` is a core migration that raises `intern_schema`'s version, so a release from before
+   this decision, which reads only that version, refuses every file written after it. Email's existing tables move to
+   Email's own migrations: its first migration records the tables an older file already holds, without creating them
+   again. The columns of `intern_jobs` that S-004's job fields and `jobs.list` filters read (`mail_account`,
+   `request_mark`, `schedule_entry`) stay the core's, because S-004 defines them as part of the job record.
 4. **The intern's own tool type.** A component defines its agent tools as `InternTool` values (name, description,
    TypeBox parameters, replay, execute). `src/host/` adapts them to pi-durable, so components import no pi-durable
    module and a pi-durable upgrade changes only the host.
 5. **Components meet only at the wiring.** A component that needs another one receives that one's interface as an
-   option in `src/cli/serve.ts`, as mail receives `agents` and `jobs` today. For example, reminders receives a
-   `notify` function that Email provides. No component imports another's files, and there is no registry.
+   option in `src/cli/serve.ts`, as mail receives `agents` and `jobs` today. For example, a calendar component
+   receives a `notify` function that Email provides. No component imports another's files, and there is no registry.
 6. **Providers stay inside the component.** An interface for outside services, such as a `MailProvider` (IMAP and
    SMTP, the Gmail API, Microsoft Graph) or a `CalendarProvider`, belongs to its component and is invisible to the
    core. Sign-in and secrets come from the accounts layer of ADR-010, which becomes part of the core so every
@@ -55,15 +70,19 @@ process and the one database file of ADR-001.
 ## Consequences
 
 - A new component is a folder, one `ComponentDefinition` and one line in `serve.ts`; the core needs no edit unless
-  `CoreApi` lacks something.
+  `CoreApi` lacks something. A component that keeps facts it recovers from at startup, or pairs a write with a job
+  change, still amends ADR-001 decision 4 first.
 - The front desk stays core: jobs arrive through it, and the host and roles depend on it.
 - `src/core/api/` is internal. It changes in the same commit as its users and promises no compatibility, since S-000
-  excludes add-ons from outside (Project exclusions).
-- Owning tables per component changes what a database file holds. The upgrade, switch-back and rollback of S-010 and
-  ADR-013 must read every component's version, and an older release refuses a file with a component version or a
-  component table it doesn't know, as it refuses a newer job schema today.
+  excludes code extensions and add-ons: The Intern is adapted through instructions, skills and knowledge sources only
+  (Project exclusions).
+- Owning tables per component changes what a database file holds. Startup and the import step, and with them the
+  upgrade, switch-back and rollback of S-010 and ADR-013, read every component's version (decision 3), and an older
+  release refuses a file with a component version or a component it doesn't know, as it refuses a newer job schema
+  today.
 - Email's move to its own migrations is the riskiest step and needs an upgrade test on a copy of a current file.
-- ADR-010's sentence that the accounts layer is part of the Email component no longer holds.
+- ADR-010 decision 1's sentence that the accounts layer is part of S-000's Email component until another spec uses it
+  no longer holds. Accepting this decision amends it in the same commit: the layer is part of the core.
 
 **Provisional:** confirm or supersede at the MVP exit.
 
