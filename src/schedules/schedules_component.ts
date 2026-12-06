@@ -5,7 +5,8 @@
 
 import type { AgentsComponent } from "../agents/agents_component.ts";
 import { ConfigError, type ConfigSection } from "../config/config_file.ts";
-import type { DaemonComponent, ServiceContext } from "../daemon/daemon.ts";
+import type { ComponentDefinition } from "../core/api/component.ts";
+import type { ServiceContext } from "../daemon/daemon.ts";
 import type { Logger } from "../daemon/logger.ts";
 import type { JobsComponent } from "../jobs/jobs_component.ts";
 import { ScheduledRunBusyError } from "../service/job_operations.ts";
@@ -31,7 +32,8 @@ export type SchedulesComponentOptions = {
 };
 
 export type SchedulesComponent = {
-    component: DaemonComponent;
+    component: ComponentDefinition;
+    /** The component's sections and operations, for the wiring, which hands them to the daemon apart. */
     sections: readonly ConfigSection<unknown>[];
     // biome-ignore lint/suspicious/noExplicitAny: the operations have differing input and output types
     operations: Operation<ServiceContext, any, any>[];
@@ -59,8 +61,12 @@ export async function createSchedulesComponent(options: SchedulesComponentOption
     const { agents } = options;
     let scheduler: Scheduler | undefined;
 
-    const component: DaemonComponent = {
+    const sections = [scheduleSection];
+    const operations: SchedulesComponent["operations"] = [];
+    const component: ComponentDefinition = {
         name: "schedules",
+        sections,
+        operations,
         async start(ctx) {
             scheduler = createScheduler({
                 clock: schedules.clock,
@@ -148,8 +154,8 @@ export async function createSchedulesComponent(options: SchedulesComponentOption
 
     const schedules: SchedulesComponent = {
         component,
-        sections: [scheduleSection],
-        operations: [],
+        sections,
+        operations,
         clock: options.clock ?? realClock,
         firesSettled: async () => {
             await scheduler?.settled();
