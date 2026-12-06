@@ -431,7 +431,7 @@ your kept text. You don't reload.
 While pi's settings name no default model, every page of the sidebar and the Job page shows a banner: "There is no
 default model. Work you send is accepted and waits until a team member signs in to pi and chooses one." The banner
 disables no button; you can go on giving jobs and sending messages, and they wait. After you sign in to pi and choose
-a model, the service notices within 30 seconds, and the page removes the banner on its own. You don't reload. The
+a model, the service notices within 10 seconds, and the page removes the banner on its own. You don't reload. The
 [Status](#status) page gives the full message.
 
 ## What the web interface does not have
