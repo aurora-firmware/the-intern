@@ -79,7 +79,7 @@ const SkillItem = ({
         ),
         isDeleted
             ? null
-            : h("button", { type: "button", class: "button button-secondary file-open", onClick: onOpen }, "Edit"),
+            : h("button", { type: "button", class: "button button-secondary file-open", onClick: onOpen }, "Open"),
         failure !== undefined ? h(RefusalMessage, { error: failure.error }) : null,
     );
 };
@@ -188,7 +188,7 @@ export const SkillsPanel = ({ target, feed }: { target: SkillsTarget; feed?: Fee
                                   class: "button button-secondary file-open",
                                   onClick: () => setOpenPath(row.path),
                               },
-                              "Edit",
+                              "Open",
                           ),
                       ),
                   ),

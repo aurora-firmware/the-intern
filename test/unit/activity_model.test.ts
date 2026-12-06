@@ -11,6 +11,7 @@ import {
     mergeEntries,
     seatRole,
     toolOutcome,
+    toolPreview,
 } from "../../web/ui/model/activity.ts";
 
 const entry = (id: number, extra: Partial<ActivityEntry> = {}): ActivityEntry => ({
@@ -187,5 +188,29 @@ describe("toolOutcome", () => {
 
     it("is undefined while no result of the tool call has arrived", () => {
         assert.equal(toolOutcome([entry(1), toolResult(2, "call-2")], "call-1"), undefined);
+    });
+});
+
+describe("a tool call's preview", () => {
+    it("shows the argument the call acts on, before any other", () => {
+        assert.equal(toolPreview({ timeout: "5", command: "ls -la" }), "ls -la");
+        assert.equal(toolPreview({ limit: 10, path: "src/app.ts" }), "src/app.ts");
+    });
+
+    it("falls back to the first text argument, then to the arguments in short", () => {
+        assert.equal(toolPreview({ count: 2, label: "first" }), "first");
+        assert.equal(toolPreview({ count: 2 }), '{"count":2}');
+    });
+
+    it("keeps to one line and cuts a long value with an ellipsis", () => {
+        assert.equal(toolPreview({ command: "echo one\n  echo two" }), "echo one echo two");
+        const long = toolPreview({ command: "x".repeat(200) });
+        assert.equal(long.length, 80);
+        assert.equal(long.endsWith("…"), true);
+    });
+
+    it("is empty for no arguments", () => {
+        assert.equal(toolPreview(undefined), "");
+        assert.equal(toolPreview({}), "");
     });
 });

@@ -13,6 +13,22 @@ export type Setter = (name: keyof MailForm) => (value: string) => void;
 const AUTHS = ["password", "password_command", "google", "microsoft", "microsoft_app"];
 const SECURITIES = ["tls", "starttls", "none"];
 const KINDS = ["owned", "monitored"];
+
+/** What each kind of account is for, as the email chapter of the manual says it. */
+export const KIND_TEXT: Record<string, { title: string; text: string }> = {
+    owned: {
+        title: "Owned",
+        text:
+            "The Intern's own mailbox, such as intern@example.com. Every new email in its inbox becomes a job, " +
+            "and The Intern may send from it.",
+    },
+    monitored: {
+        title: "Monitored",
+        text:
+            "A person's mailbox or a shared one. Agents read, sort and draft in it. " +
+            "The Intern never sends from it, and no email in it becomes a job.",
+    },
+};
 export const NOT_SET = "Not set";
 const DEFAULT = "";
 const SECRET_LABELS: Record<string, string> = { password: "Password", clientSecret: "Client secret" };
@@ -27,6 +43,8 @@ const FIELD_LABELS: Record<string, string> = {
 export const useCall = () => {
     const [isCalling, setCalling] = useState(false);
     const [failure, setFailure] = useState<{ error: unknown } | undefined>(undefined);
+    /** Forgets the last refusal, as when the team member cancels what it concerned. */
+    const clear = () => setFailure(undefined);
     const call = async (action: () => Promise<void>) => {
         setCalling(true);
         setFailure(undefined);
@@ -38,7 +56,7 @@ export const useCall = () => {
             setCalling(false);
         }
     };
-    return { isCalling, failure, call };
+    return { isCalling, failure, call, clear };
 };
 
 export const useForm = (initial: MailForm) => {
@@ -106,6 +124,9 @@ export const settingFields = (form: MailForm, set: Setter, roles: string[]) => [
 export const createFields = (form: MailForm, set: Setter, roles: string[]) => [
     textBox("Name", "name", form.name, set("name")),
     selectBox("Kind", "kind", form.kind, KINDS, set("kind"), null),
+    KIND_TEXT[form.kind] === undefined
+        ? null
+        : h("p", { class: "mail-kind-help secondary" }, KIND_TEXT[form.kind].text),
     textBox("Address", "address", form.address, set("address")),
     textBox("IMAP host", "imapHost", form.imapHost, set("imapHost")),
     textBox("IMAP port", "imapPort", form.imapPort, set("imapPort")),

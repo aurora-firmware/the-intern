@@ -1,11 +1,13 @@
 /**
- * The Mail page's account cards and forms (S-009 REQ-018): each account with its change form, Test, Sign in and
- * Remove, the form that adds an account, and the notice settings. The service owns the rules; its refusal shows next
- * to the form or card it concerns. A secret field is emptied right after each call, before the result shows.
+ * The Mail page's account cards and forms (S-009 REQ-018): each account with its settings to read, Edit that opens its
+ * change form, Test, Sign in and Remove, the form that adds an account, and the notice settings. The service owns the
+ * rules; its refusal shows next to the form or card it concerns. A secret field is emptied right after each call,
+ * before the result shows.
  */
 import { h } from "preact";
 import { useContext, useEffect, useRef, useState } from "preact/hooks";
 import { isConnected } from "../components/connection_banner.ts";
+import { useEditFocus } from "../components/edit_focus.ts";
 import { RefusalMessage } from "../components/refusal.ts";
 import { pageClient } from "../feed_connection.ts";
 import {
@@ -88,9 +90,12 @@ export const AccountCard = ({
 }) => {
     const connected = useContext(isConnected);
     const { form, setForm, set } = useForm(formFor(account));
-    const { isCalling, failure, call } = useCall();
+    const { isCalling, failure, call, clear } = useCall();
     const [test, setTest] = useState<TestResult | undefined>(undefined);
     const [signIn, setSignIn] = useState<SignInStart | undefined>(undefined);
+    const [isEditing, setEditing] = useState(false);
+    const container = useRef<HTMLElement>(null);
+    useEditFocus(isEditing, container, ".mail-account-form input, .mail-account-form textarea", ".mail-edit");
     const settings = JSON.stringify(formFor(account));
     const stored = useRef(settings);
 
@@ -115,6 +120,7 @@ export const AccountCard = ({
                 setForm(clearSecret);
             }
             report(`${account.name} saved`);
+            setEditing(false);
             await reload();
         });
     const runTest = () => call(async () => setTest((await invoke("mail.accounts.test")) as TestResult));
@@ -125,33 +131,95 @@ export const AccountCard = ({
             report(`${account.name} removed`);
             await reload();
         });
+    const cancel = () => {
+        setForm(formFor(account));
+        clear();
+        setEditing(false);
+    };
     const isDisabled = !connected || isCalling;
+    const server = (host: string | undefined, port: number | undefined, security: string) =>
+        host === undefined ? "None" : `${host}:${port ?? "default"} (${security === "" ? "default" : security})`;
     return h(
         "section",
-        { class: "card mail-account", "data-account": account.name },
-        h("h3", null, account.name),
+        {
+            class: "card mail-account",
+            "data-account": account.name,
+            "data-editing": String(isEditing),
+            ref: container,
+        },
+        h(
+            "div",
+            { class: "mail-account-heading" },
+            h("h3", { "data-verbatim": "" }, account.name),
+            h("span", { class: "badge badge-origin" }, account.kind),
+            h(
+                "div",
+                { class: "mail-account-actions" },
+                isEditing
+                    ? [
+                          actionButton("Save", "mail-save", isDisabled, save),
+                          actionButton("Cancel", "button-secondary mail-cancel", isCalling, cancel),
+                      ]
+                    : actionButton("Edit", "mail-edit", !connected, () => setEditing(true)),
+                actionButton("Test", "button-secondary mail-test", isDisabled, runTest),
+                actionButton("Sign in", "button-secondary mail-signin", isDisabled, startSignIn),
+                actionButton("Remove", "button-destructive mail-remove", isDisabled, remove),
+            ),
+        ),
         h(
             "dl",
-            null,
+            { class: "mail-facts" },
             field("mail-address", "Address", account.address),
             field("mail-kind", "Kind", account.kind),
-            field("mail-status", "Status", account.status),
+            h(
+                "div",
+                null,
+                h("dt", null, "Status"),
+                h(
+                    "dd",
+                    { class: "mail-status" },
+                    h("span", { class: `badge badge-mail-${account.status}` }, account.status),
+                ),
+            ),
             field("mail-error", "Last error", account.lastError?.message ?? ""),
             field("mail-checked", "Last check", account.lastCheck ?? ""),
+            field("mail-imap", "IMAP", server(account.imapHost, account.imapPort, account.imapSecurity)),
+            account.kind === "owned"
+                ? field("mail-smtp", "SMTP", server(account.smtpHost, account.smtpPort, account.smtpSecurity))
+                : null,
+            field("mail-login", "Login", account.login),
+            field("mail-auth", "Authentication", account.auth),
+            field("mail-interval", "Check interval", `${account.checkIntervalSeconds} s`),
+            account.kind === "owned" ? field("mail-triage", "Triage role", account.triageRole ?? "triage") : null,
+            account.kind === "owned"
+                ? field("mail-allow", "Allowlist", account.allow.length === 0 ? "None" : account.allow.join(", "))
+                : null,
         ),
-        ...authFields(form, set, isSecretField),
-        ...settingFields(form, set, roles),
+        isEditing
+            ? h(
+                  "div",
+                  { class: "mail-account-form" },
+                  ...authFields(form, set, isSecretField),
+                  ...settingFields(form, set, roles),
+              )
+            : null,
         failure !== undefined ? h(RefusalMessage, { error: failure.error }) : null,
-        actionButton("Save", "mail-save", isDisabled, save),
-        actionButton("Test", "button-secondary mail-test", isDisabled, runTest),
-        actionButton("Sign in", "button-secondary mail-signin", isDisabled, startSignIn),
-        actionButton("Remove", "button-destructive mail-remove", isDisabled, remove),
         test === undefined ? null : h(TestOutcome, { result: test }),
         signIn === undefined ? null : h(SignInOutcome, { start: signIn }),
     );
 };
 
-export const CreateAccount = ({ roles, reload, report }: { roles: string[]; reload: Reload; report: Report }) => {
+export const CreateAccount = ({
+    roles,
+    reload,
+    report,
+    onClose,
+}: {
+    roles: string[];
+    reload: Reload;
+    report: Report;
+    onClose: () => void;
+}) => {
     const connected = useContext(isConnected);
     const { form, setForm, set } = useForm(emptyForm());
     const { isCalling, failure, call } = useCall();
@@ -165,14 +233,20 @@ export const CreateAccount = ({ roles, reload, report }: { roles: string[]; relo
             report(`${form.name.trim()} created`);
             setForm(emptyForm());
             await reload();
+            onClose();
         });
     return h(
         "section",
         { class: "card mail-create" },
-        h("h3", null, "Add an account"),
+        h("h3", null, "Add an email account"),
         ...createFields(form, set, roles),
         failure !== undefined ? h(RefusalMessage, { error: failure.error }) : null,
-        actionButton("Add", "mail-create-submit", !connected || isCalling, create),
+        h(
+            "div",
+            { class: "actions" },
+            actionButton("Add", "mail-create-submit", !connected || isCalling, create),
+            actionButton("Cancel", "button-secondary mail-create-cancel", isCalling, onClose),
+        ),
     );
 };
 
@@ -216,7 +290,7 @@ export const NoticeSettings = ({
         h("h3", null, "Notice mail"),
         h(
             "dl",
-            null,
+            { class: "mail-facts" },
             field("mail-notice-to", "Notice address", notice.to ?? NOT_SET),
             field("mail-notice-from", "Sending account", notice.from ?? NOT_SET),
         ),

@@ -75,6 +75,7 @@ describe("the Skills panel on the Job page in chrome", () => {
         if (page === undefined) return;
         const row = panelOf(page, rig).locator(`.skill-row[data-skill="${SKILL}"]`);
         await panelOf(page, rig).locator(".instruction-row .file-open").first().click();
+        await panelOf(page, rig).locator(".file-editor .file-edit").click();
         await panelOf(page, rig).locator(".file-editor textarea").waitFor({ timeout: WAIT_MS });
 
         const layout = await page.evaluate(
@@ -202,6 +203,7 @@ describe("the Skills panel on the Job page in chrome", () => {
         const path = await commonPromptPath(rig);
         const editor = panelOf(page, rig).locator(".file-editor");
         await panelOf(page, rig).locator(`.instruction-row[data-kind="common"] .file-open`).click();
+        await editor.locator(".file-edit").click();
         await editor.locator("textarea").waitFor({ timeout: WAIT_MS });
         await writeFile(path, HAND_EDIT);
 
@@ -222,6 +224,7 @@ describe("the Skills panel on the Job page in chrome", () => {
         const path = await commonPromptPath(rig);
         const editor = panelOf(page, rig).locator(".file-editor");
         await panelOf(page, rig).locator(`.instruction-row[data-kind="common"] .file-open`).click();
+        await editor.locator(".file-edit").click();
         await editor.locator("textarea").waitFor({ timeout: WAIT_MS });
         await writeFile(path, HAND_EDIT);
         await editor.locator("textarea").fill(TYPED);

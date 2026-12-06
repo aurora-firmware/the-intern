@@ -296,10 +296,6 @@ textarea {
     font-size: 0.85em;
 }
 
-.activity-tool-call .activity-tool-summary {
-    cursor: pointer;
-}
-
 .activity-outcome {
     font-weight: 600;
 }
@@ -385,4 +381,673 @@ textarea {
 
 .overview-list li {
     overflow-wrap: anywhere;
+}
+
+/* Markdown: instruction, skill and answer texts drawn as written, with headings below the page's own */
+
+.markdown {
+    overflow-wrap: anywhere;
+    line-height: 1.5;
+}
+
+.markdown > :first-child {
+    margin-top: 0;
+}
+
+.markdown > :last-child {
+    margin-bottom: 0;
+}
+
+.markdown p,
+.markdown ul,
+.markdown ol,
+.markdown blockquote,
+.markdown pre,
+.markdown .md-table {
+    margin: 0 0 0.75rem;
+}
+
+.markdown ul,
+.markdown ol {
+    padding-inline-start: 1.5rem;
+}
+
+.markdown li + li {
+    margin-top: 0.25rem;
+}
+
+.markdown .md-heading {
+    margin: 1.25rem 0 0.5rem;
+    font-weight: 600;
+}
+
+.markdown h3.md-heading {
+    font-size: 1.2rem;
+}
+
+.markdown h4.md-heading {
+    font-size: 1.05rem;
+}
+
+.markdown h5.md-heading,
+.markdown h6.md-heading {
+    font-size: 1rem;
+}
+
+.markdown code {
+    padding: 0.1em 0.3em;
+    border-radius: 4px;
+    background: var(--color-light-gray);
+    font-family: ui-monospace, monospace;
+    font-size: 0.9em;
+}
+
+.markdown pre {
+    padding: 0.75rem 1rem;
+    overflow-x: auto;
+    border-radius: var(--radius-control);
+    background: var(--color-light-gray);
+    font-family: ui-monospace, monospace;
+    font-size: 0.875rem;
+    white-space: pre-wrap;
+}
+
+.markdown pre code {
+    padding: 0;
+    background: none;
+}
+
+.markdown .md-frontmatter {
+    border-left: 3px solid var(--color-medium-gray);
+    color: var(--color-text-gray);
+}
+
+.markdown blockquote {
+    padding-inline-start: 1rem;
+    border-left: 3px solid var(--color-orange);
+    color: var(--color-text-gray);
+}
+
+.markdown hr {
+    border: none;
+    border-top: 1px solid var(--color-medium-gray);
+}
+
+.markdown a {
+    color: var(--color-dark-blue);
+    text-decoration-color: var(--color-orange);
+    text-decoration-thickness: 2px;
+}
+
+.markdown .md-table {
+    overflow-x: auto;
+}
+
+.markdown table {
+    border-collapse: collapse;
+}
+
+.markdown th,
+.markdown td {
+    padding: 0.375rem 0.75rem;
+    border: 1px solid var(--color-medium-gray);
+    text-align: left;
+    vertical-align: top;
+}
+
+.markdown th {
+    background: var(--color-light-gray);
+    font-weight: 600;
+}
+
+/* Roles: a card per role, and a role's own page */
+
+.roles-note {
+    max-width: 60rem;
+}
+
+.role-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr));
+    gap: 1rem;
+    margin-bottom: 1.5rem;
+}
+
+.role-card {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    color: var(--color-dark-blue);
+    text-decoration: none;
+    font: inherit;
+    text-align: left;
+}
+
+a.role-card:hover {
+    border-color: var(--color-orange);
+}
+
+.role-card-heading,
+.role-heading {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 0.75rem;
+}
+
+.role-card-name {
+    font-family: var(--font-display);
+    font-size: 1.1rem;
+}
+
+.role-card-excerpt,
+.role-card-meta {
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+
+.role-card-meta {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: 0.125rem 0.5rem;
+    margin-top: auto;
+    font-size: 0.875rem;
+}
+
+.role-card-meta div {
+    display: contents;
+}
+
+.role-card-meta dt {
+    color: var(--color-text-gray);
+}
+
+.role-card-meta dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+
+.role-new {
+    align-items: center;
+    justify-content: center;
+    min-height: 8rem;
+    border-style: dashed;
+    box-shadow: none;
+    background: transparent;
+    color: var(--color-text-gray);
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.role-new:hover {
+    border-color: var(--color-orange);
+    color: var(--color-dark-blue);
+}
+
+.badge-origin {
+    background: var(--color-medium-gray);
+    font-weight: 400;
+}
+
+.badge-team {
+    background: var(--color-orange-subtle);
+}
+
+.role,
+.role-create,
+.skills-instructions {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+    margin-bottom: 1.5rem;
+}
+
+.role-back {
+    color: var(--color-text-gray);
+}
+
+.role-heading h3 {
+    margin: 0;
+    font-family: var(--font-display);
+    font-weight: 400;
+}
+
+.role-actions,
+.role-create .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
+
+.role-heading .role-actions {
+    margin-left: auto;
+}
+
+.role-instructions h4 {
+    margin: 0 0 0.75rem;
+}
+
+.role-facts {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
+    gap: 1rem;
+    margin: 0;
+}
+
+.role-fact dt {
+    color: var(--color-text-gray);
+    font-weight: 300;
+}
+
+.role-fact dd {
+    margin: 0.25rem 0 0;
+    overflow-wrap: anywhere;
+}
+
+.chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.chip {
+    padding: 0.125rem 0.5rem;
+    border: 1px solid var(--color-medium-gray);
+    border-radius: var(--radius-control);
+    background: var(--color-light-gray);
+    font-size: 0.875rem;
+}
+
+.role-form,
+.role-create {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+}
+
+.role-form textarea,
+.role-create textarea,
+.role-form select,
+.role-create select,
+.role-create input {
+    width: 100%;
+}
+
+.instructions-missing,
+.instructions-missing-mark {
+    padding: 0.5rem 0.75rem;
+    border-left: 4px solid var(--color-red);
+    background: var(--color-orange-subtle);
+}
+
+.skills-instructions h3,
+.skills-instructions h4 {
+    margin: 0 0 0.5rem;
+}
+
+.search-paths ul {
+    margin: 0 0 0.5rem;
+    padding: 0;
+    list-style: none;
+}
+
+.restore-role,
+.shipped-skill,
+.search-path,
+.common-prompt {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 0.75rem;
+    margin-bottom: 0.375rem;
+}
+
+.common-prompt h4 {
+    flex-basis: 100%;
+}
+
+.common-prompt .file-editor {
+    flex-basis: 100%;
+}
+
+/* File editor: read as Markdown until Edit */
+
+.file-view {
+    max-height: 32rem;
+    overflow-y: auto;
+    padding: 0.75rem 1rem;
+    border-radius: var(--radius-control);
+    background: var(--color-light-gray);
+}
+
+.file-editor .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
+
+/* Conversations as a chat: what an agent is told on the right, its answers on the left, events between them */
+
+details.activity > summary {
+    margin-bottom: 0.75rem;
+    cursor: pointer;
+}
+
+.activity-message {
+    max-width: min(48rem, 85%);
+    align-self: flex-start;
+    padding: 0.75rem 1rem;
+    /* An entry off screen isn't drawn and has no content to size by, so it holds a width as well as a height. */
+    contain-intrinsic-size: auto 20rem auto 4rem;
+}
+
+/* An answer with tool calls takes the full width a bubble may have, so an opened call has room. */
+.activity-assistant:has(.activity-tool-call) {
+    width: min(48rem, 85%);
+}
+
+.activity-own {
+    align-self: flex-end;
+    border-color: var(--color-orange-light);
+    background: var(--color-orange-subtle);
+}
+
+.activity-report,
+.activity-job-notice {
+    border-left: 4px solid var(--color-info-blue);
+}
+
+.activity-notice {
+    border-left: 4px solid var(--color-orange);
+}
+
+.activity-job-notice-blocked {
+    border-left-color: var(--color-red);
+}
+
+.activity-live {
+    border-style: dashed;
+}
+
+.activity-heading {
+    display: flex;
+    align-items: baseline;
+    gap: 0.5rem;
+    margin-bottom: 0.375rem;
+    font-size: 0.875rem;
+}
+
+.activity-heading .activity-time {
+    margin-inline-start: 0;
+    color: var(--color-text-gray);
+}
+
+/* Grey text reaches only 4.49:1 on Orange Subtle, so captions in the team member's bubble are Dark Blue. */
+.activity-own .caption,
+.activity-own .activity-time {
+    color: var(--color-dark-blue);
+}
+
+.activity-event {
+    align-self: center;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: center;
+    gap: 0.25rem 0.75rem;
+    max-width: 85%;
+    padding: 0.25rem 0.75rem;
+    border-top: 1px solid var(--color-medium-gray);
+    border-bottom: 1px solid var(--color-medium-gray);
+    color: var(--color-text-gray);
+    font-size: 0.875rem;
+    text-align: center;
+}
+
+.activity-event .activity-heading {
+    margin: 0;
+}
+
+.event-detail {
+    overflow-wrap: anywhere;
+}
+
+/* A tool call: one line that opens to its arguments and result */
+
+.activity-tool-call {
+    border: 1px solid var(--color-medium-gray);
+    border-radius: var(--radius-control);
+    background: var(--color-light-gray);
+    font-size: 0.875rem;
+}
+
+.activity-tool-call + .activity-tool-call {
+    margin-top: 0.25rem;
+}
+
+.activity-tool-summary {
+    display: flex;
+    align-items: baseline;
+    gap: 0.5rem;
+    min-width: 0;
+    padding: 0.25rem 0.625rem;
+    list-style: none;
+    cursor: pointer;
+}
+
+.activity-tool-summary::-webkit-details-marker {
+    display: none;
+}
+
+.activity-tool-summary::before {
+    content: "▸";
+    color: var(--color-text-gray);
+}
+
+.activity-tool-call[open] > .activity-tool-summary::before {
+    content: "▾";
+}
+
+.tool-mark {
+    flex: none;
+    width: 1em;
+    text-align: center;
+}
+
+.activity-tool-call[data-outcome="failed"] {
+    border-left: 3px solid var(--color-red);
+}
+
+.activity-tool-call[data-outcome="succeeded"] .tool-mark {
+    color: var(--color-dark-blue);
+}
+
+.tool-name {
+    flex: none;
+    font-family: ui-monospace, monospace;
+    font-weight: 600;
+}
+
+.tool-preview {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    color: var(--color-text-gray);
+    font-family: ui-monospace, monospace;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.activity-tool-summary .activity-outcome {
+    flex: none;
+    margin-left: auto;
+    font-weight: 400;
+    color: var(--color-text-gray);
+}
+
+.activity-tool-call[data-outcome="failed"] .activity-outcome {
+    color: var(--color-dark-blue);
+    font-weight: 600;
+}
+
+.tool-detail {
+    display: flex;
+    flex-direction: column;
+    gap: 0.375rem;
+    padding: 0.5rem 0.625rem 0.625rem;
+    border-top: 1px solid var(--color-medium-gray);
+    background: var(--color-white);
+}
+
+.tool-detail .output {
+    max-height: 24rem;
+    overflow-y: auto;
+    margin: 0;
+    font-size: 0.8125rem;
+}
+
+/* Space between an answer's texts and its tool calls */
+
+.prose + .prose,
+.prose + .activity-tool-call,
+.activity-tool-call + .prose {
+    margin-top: 0.5rem;
+}
+
+/* Roles: Markdown is edited in a monospace face */
+
+.role-form textarea[name="instructions"],
+.role-create textarea[name="instructions"],
+.file-editor textarea {
+    font-family: ui-monospace, monospace;
+    font-size: 0.875rem;
+}
+
+/* Front desk: the hint under the message box */
+
+.desk-hint {
+    margin: 0.25rem 0 0.5rem;
+    font-size: 0.875rem;
+}
+
+.desk textarea {
+    width: 100%;
+}
+
+/* Mail: what each kind is for, the accounts to read until Edit, and the warning when none is owned */
+
+.mail-accounts {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+    margin-bottom: 1.5rem;
+}
+
+.mail-accounts > h3 {
+    margin: 0;
+}
+
+.mail-kinds {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(20rem, 1fr));
+    gap: 0.5rem 1.5rem;
+    margin: 0;
+    max-width: 60rem;
+}
+
+.mail-kinds dt {
+    font-weight: 600;
+}
+
+.mail-kinds dd {
+    margin: 0.125rem 0 0;
+}
+
+.mail-no-owned {
+    margin: 0;
+    padding: 0.5rem 0.75rem;
+    border-left: 4px solid var(--color-orange);
+    border-radius: var(--radius-control);
+    background: var(--color-orange-subtle);
+    font-size: 0.9375rem;
+}
+
+.mail-add {
+    align-self: flex-start;
+}
+
+.mail-account,
+.mail-create {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+}
+
+.mail-account-heading {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 0.75rem;
+}
+
+.mail-account-heading h3 {
+    margin: 0;
+    font-family: var(--font-display);
+    font-weight: 400;
+}
+
+.mail-account-actions,
+.mail-create .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
+
+.mail-account-heading .mail-account-actions {
+    margin-left: auto;
+}
+
+.mail-facts {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
+    gap: 0.75rem 1rem;
+    margin: 0;
+}
+
+.mail-facts dt {
+    color: var(--color-text-gray);
+    font-weight: 300;
+}
+
+.mail-facts dd {
+    margin: 0.125rem 0 0;
+    overflow-wrap: anywhere;
+}
+
+.mail-account-form {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    padding-top: 0.75rem;
+    border-top: 1px solid var(--color-medium-gray);
+}
+
+.mail-kind-help.secondary {
+    margin: -0.25rem 0 0;
+    font-size: 0.875rem;
+}
+
+.badge-mail-ready {
+    background: var(--color-success-green);
+}
+
+.badge-mail-failing {
+    background: var(--color-red);
+}
+
+.badge-mail-needs_sign_in {
+    background: var(--color-orange);
 }

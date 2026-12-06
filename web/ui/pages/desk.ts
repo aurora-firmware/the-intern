@@ -27,6 +27,7 @@ import { requestId } from "../model/request_id.ts";
 
 const PAGE = "desk";
 const BOX = "message";
+const SEND_HINT_ID = "desk-send-hint";
 const FRONT_DESK_ROLE = "front desk";
 const drafts = createDraftStore(window.sessionStorage);
 
@@ -218,6 +219,8 @@ export const DeskPage = ({ feed }: { feed: FeedConnection | null | undefined }) 
             clearRef.current?.();
         });
 
+    const canSend = connected && !isCalling && conversationId !== undefined;
+
     const stop = () =>
         call(async () => {
             const before = await readStates(sent.current);
@@ -231,7 +234,15 @@ export const DeskPage = ({ feed }: { feed: FeedConnection | null | undefined }) 
         "div",
         { class: "desk" },
         conversationId !== undefined
-            ? h(ConversationActivity, { feed, conversationId, role: FRONT_DESK_ROLE, notices, key: conversationId })
+            ? // The chat sits right under the page's h2, so a message's `#` draws as h3.
+              h(ConversationActivity, {
+                  feed,
+                  conversationId,
+                  role: FRONT_DESK_ROLE,
+                  notices,
+                  headingLevel: 2,
+                  key: conversationId,
+              })
             : null,
         dropped.length > 0
             ? h(
@@ -242,13 +253,29 @@ export const DeskPage = ({ feed }: { feed: FeedConnection | null | undefined }) 
               )
             : null,
         failure !== undefined ? h(RefusalMessage, { error: failure.error }) : null,
-        h("label", null, "Message", h(DraftTextBox, { page: PAGE, box: BOX, clearRef, store: drafts })),
+        h(
+            "label",
+            null,
+            "Message",
+            h(DraftTextBox, {
+                page: PAGE,
+                box: BOX,
+                clearRef,
+                store: drafts,
+                describedBy: SEND_HINT_ID,
+                // Enter sends as the Send button does, when the button could be pressed and there is something to send.
+                onEnter: () => {
+                    if (canSend && (loadDraft(drafts, PAGE, BOX) ?? "").trim() !== "") void send();
+                },
+            }),
+        ),
+        h("p", { id: SEND_HINT_ID, class: "desk-hint caption" }, "Enter sends; Shift+Enter starts a new line."),
         h(
             "button",
             {
                 type: "button",
                 class: "button desk-send",
-                disabled: !connected || isCalling || conversationId === undefined,
+                disabled: !canSend,
                 onClick: send,
             },
             "Send",

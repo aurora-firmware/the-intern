@@ -6,6 +6,7 @@ import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import { TEST_CA_FILE } from "../support/fake_mail_server.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { startMailRig } from "../support/mail_rig.ts";
+import { mailFormPages, roleFormPages } from "../support/opened_forms.ts";
 import { scaled } from "../support/time_scale.ts";
 import { until, within } from "../support/wait.ts";
 import { type RecordedRequest, startWebProxy, type WebProxy } from "../support/web_proxy.ts";
@@ -32,13 +33,16 @@ async function openPanelAndEditor(page: Page, scope: string, panel: string): Pro
     await page.locator(`${scope} ${panel} > summary`).first().click({ timeout: WAIT_MS });
     await page.locator(`${scope} ${panel} .skill-row`).first().waitFor({ timeout: WAIT_MS });
     await page.locator(`${scope} ${panel} .instruction-row .file-open`).first().click({ timeout: WAIT_MS });
-    await page.locator(`${scope} ${panel} .file-editor textarea`).waitFor({ timeout: WAIT_MS });
+    await page.locator(`${scope} ${panel} .file-editor .file-view`).waitFor({ timeout: WAIT_MS });
 }
 
-/** Opens the Skills panel of the first role and its editor, then the editor of the common prompt. */
-async function openRolesEditors(page: Page): Promise<void> {
-    await openPanelAndEditor(page, "main .role", ".role-skills");
+/** Opens the Skills panel of a role's page and its first file, drawn to read. */
+const openRoleEditor = (page: Page) => openPanelAndEditor(page, "main .role", ".role-skills");
+
+/** Opens the common prompt on the Roles page and presses Edit, so its text box shows. */
+async function openCommonPromptEditing(page: Page): Promise<void> {
     await page.locator("main .skills-instructions .common-prompt .file-open").click({ timeout: WAIT_MS });
+    await page.locator("main .skills-instructions .common-prompt .file-edit").click({ timeout: WAIT_MS });
     await page.locator("main .skills-instructions .file-editor textarea").waitFor({ timeout: WAIT_MS });
 }
 
@@ -50,15 +54,22 @@ const pagesToOpen = (job: Job): PageToOpen[] => [
     BOARD_WITH_JOBS,
     { name: "Job", path: `/ui/#/jobs/${job.number}`, ready: "main .job-field" },
     { name: "Front desk", path: "/ui/#/desk", ready: "main details.activity" },
-    { name: "Roles", path: "/ui/#/roles", ready: "main .role" },
+    { name: "Roles", path: "/ui/#/roles", ready: "main .role-card" },
+    { name: "Role", path: "/ui/#/roles/gp", ready: "main .role" },
     { name: "Workspaces", path: "/ui/#/workspaces", ready: "main .workspace-register" },
     { name: "Status", path: "/ui/#/status", ready: "main .status" },
     { name: "Schedules", path: "/ui/#/schedules", ready: "main .schedule" },
     {
-        name: "Roles with the Skills panel and the editors open",
-        path: "/ui/#/roles",
+        name: "Role with the Skills panel and a file open",
+        path: "/ui/#/roles/gp",
         ready: "main .role",
-        open: openRolesEditors,
+        open: openRoleEditor,
+    },
+    {
+        name: "Roles with the common prompt being edited",
+        path: "/ui/#/roles",
+        ready: "main .role-card",
+        open: openCommonPromptEditing,
     },
     {
         name: "Job with the Skills panel and the editor open",
@@ -66,6 +77,7 @@ const pagesToOpen = (job: Job): PageToOpen[] => [
         ready: "main details.activity",
         open: openJobEditors,
     },
+    ...roleFormPages("gp"),
 ];
 
 const MAIL_ACCOUNT = { name: "work", address: "work@example.test", password: "work-secret" };
@@ -116,6 +128,7 @@ async function startMailJob(): Promise<{ port: number; job: Job }> {
 const mailPagesToOpen = (job: Job): PageToOpen[] => [
     { name: "Mail", path: "/ui/#/mail", ready: "main .mail-account" },
     { name: "Job that came by email", path: `/ui/#/jobs/${job.number}`, ready: "main .job-email" },
+    ...mailFormPages(),
 ];
 
 async function openAndSettle(page: Page, port: number, target: PageToOpen): Promise<void> {

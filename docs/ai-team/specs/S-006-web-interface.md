@@ -1,7 +1,7 @@
 ---
 id: S-006
 title: Web interface
-version: '0.13'
+version: '0.14'
 status: approved  # draft | review | approved | superseded
 created: '2026-11-06'
 author: planner
@@ -165,6 +165,7 @@ What this specification explicitly does NOT cover:
 | `/ui/` | Board |
 | `/ui/#/jobs/<short number>`, such as `/ui/#/jobs/W-3` | Job page |
 | `/ui/#/desk`, `/ui/#/roles`, `/ui/#/workspaces`, `/ui/#/status` | Front desk, Roles, Workspaces, Status |
+| `/ui/#/roles/<role name>`, such as `/ui/#/roles/developer` | A role's own page, within the Roles page (REQ-009) |
 
 Every page is served from `/ui/`, and the part after `#` names it, so S-003 REQ-008 isn't amended. REQ-001 fixes what
 these addresses must do.
@@ -1328,3 +1329,4 @@ Both were for the Architect, and Feature Architecture resolved them. Neither cha
 | 2026-12-01 | v0.12, same version, revised on the planning branch with CR-004's Feature Architecture (ADR-016). Interfaces, Service calls consumed, the Front desk row: the front desk notices are read with `jobs.list` with `frontDesk` `true` and `jobs.get`. No behaviour change; no identifier added, changed or retired. | CR-004 Feature Architecture, ADR-016 decision 6, Spec finding 5, 2026-12-01. | CR-004's tasks |
 | 2026-12-03 | v0.13. REQ-018: a change appears from the feed event alone, which AC-018.1 tests; the 2 seconds are a speed budget that the new AC-018.2 shows by demonstration. REQ-019: the 3 seconds and the 500 milliseconds are speed budgets that the new AC-019.4 shows by demonstration; AC-019.1 and AC-019.2 test the bounds that keep a page within them (all 500 jobs shown, at most 500 entries read before the page shows them, long output collapsed until expanded). No behaviour changes. | Product owner, 2026-12-03, after the test review of 2026-12-02: a requirement that names a duration says whether it is a period the product keeps, an order of events or a speed budget, so that no test measures or waits out wall-clock time. | The test rewrite on `chore/testable-timing-requirements` |
 | 2026-12-04 | spec-truth reconciliation — PASS | S-006 v0.13 checked after CR-004's reconciliation against ed00f06d (REQ-018 from the feed event alone, AC-018.1; REQ-019 bounds, AC-019.1 and AC-019.2; speed budgets AC-018.2 and AC-019.4 by demonstration with `npm run test:perf`), B-072 (live notices on the Front desk page, REQ-008) and B-073 (test only); no drift. The 0.18.0 demonstration result is in the release form | none |
+| 2026-12-05 | v0.14. Interfaces, Addresses: adds `/ui/#/roles/<role name>`, a role's own page within the Roles page. No requirement or acceptance criterion changed; no identifier added, changed or retired. The pages' layout changed with it (role cards, chat view of the activity, Mail page list), which the requirements leave open by CR-003's rule. | PR #158 review finding F6; product owner approved, 2026-12-05. | None |

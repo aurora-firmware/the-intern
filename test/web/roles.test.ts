@@ -30,7 +30,10 @@ type Role = {
     changed: boolean;
 };
 
+/** A role's own page, `#/roles/<name>`. */
 const roleCard = (name: string) => `main .role[data-role="${name}"]`;
+/** A role's card on the Roles page. */
+const roleTile = (name: string) => `main .role-card[data-role="${name}"]`;
 
 async function startServer(): Promise<{ daemon: DaemonProcess; port: number; env: HermeticEnv }> {
     const env = await createHermeticEnv();
@@ -70,7 +73,19 @@ async function seatedInstructions(daemon: DaemonProcess, text: string): Promise<
 
 async function openRoles(page: Page, port: number): Promise<void> {
     await page.goto(pageUrl(port, "/ui/#/roles"));
-    await page.waitForSelector(roleCard("gp"), { timeout: WAIT_MS });
+    await page.waitForSelector(roleTile("gp"), { timeout: WAIT_MS });
+}
+
+/** Opens a role's own page, which shows the role to read. */
+async function openRole(page: Page, port: number, name: string): Promise<void> {
+    await page.goto(pageUrl(port, `/ui/#/roles/${encodeURIComponent(name)}`));
+    await page.waitForSelector(roleCard(name), { timeout: WAIT_MS });
+}
+
+/** Presses Edit on the role's page, which turns it into the form. */
+async function editRole(page: Page, name: string): Promise<void> {
+    await page.click(`${roleCard(name)} .role-edit`);
+    await page.waitForSelector(`${roleCard(name)} textarea[name="instructions"]`, { timeout: WAIT_MS });
 }
 
 describe("the Roles page in chrome", () => {
@@ -81,9 +96,10 @@ describe("the Roles page in chrome", () => {
         const browser = await launchBrowser(t, "chrome");
         if (browser === undefined) return;
         const page = await browser.newPage();
-        await openRoles(page, port);
+        await openRole(page, port, "gp");
         const shipped = (await roleOf(daemon, "gp"))?.instructions;
 
+        await editRole(page, "gp");
         await page.fill(`${roleCard("gp")} textarea[name="instructions"]`, "Do it my way.");
         await page.click(`${roleCard("gp")} .role-save`);
         await pageUntil(page, `document.querySelector('${roleCard("gp")}')?.dataset.changed === "true"`);
@@ -94,7 +110,39 @@ describe("the Roles page in chrome", () => {
         const restored = await roleOf(daemon, "gp");
         t.assert.equal(restored?.instructions, shipped);
         t.assert.equal(restored?.changed, false);
+        await editRole(page, "gp");
         t.assert.equal(await page.inputValue(`${roleCard("gp")} textarea[name="instructions"]`), shipped);
+    });
+
+    it("shows a role's instructions drawn as Markdown, with no text box until Edit, and Cancel drops what was typed", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const { daemon, port } = await startServer();
+        await daemon.invoke("roles.create", {
+            name: "reader",
+            instructions: "# Reader\n\nYou **read** files.\n\n- one\n- two\n",
+            tools: ["read"],
+        });
+        const browser = await launchBrowser(t, "chrome");
+        if (browser === undefined) return;
+        const page = await browser.newPage();
+        await openRoles(page, port);
+
+        await page.click(roleTile("reader"));
+        await page.waitForSelector(`${roleCard("reader")} .role-instructions strong`, { timeout: WAIT_MS });
+        t.assert.equal(await page.locator(`${roleCard("reader")} .role-instructions li`).count(), 2);
+        t.assert.equal(await page.locator(`${roleCard("reader")} textarea`).count(), 0);
+
+        await editRole(page, "reader");
+        // Edit hands the focus to the form, and Cancel hands it back to Edit.
+        await pageUntil(page, `document.activeElement?.closest('${roleCard("reader")} .role-form') != null`);
+        await page.fill(`${roleCard("reader")} textarea[name="instructions"]`, "Dropped.");
+        await page.click(`${roleCard("reader")} .role-cancel`);
+
+        await page.waitForSelector(`${roleCard("reader")} .role-instructions strong`, { timeout: WAIT_MS });
+        await pageUntil(page, `document.activeElement?.matches('${roleCard("reader")} .role-edit') === true`);
+        t.assert.equal(await page.locator(`${roleCard("reader")} textarea`).count(), 0);
+        t.assert.match((await roleOf(daemon, "reader"))?.instructions ?? "", /You \*\*read\*\* files/);
     });
 
     it("seats a new agent with the changed instructions, then with the shipped ones after a restore", {
@@ -104,10 +152,11 @@ describe("the Roles page in chrome", () => {
         const browser = await launchBrowser(t, "chrome");
         if (browser === undefined) return;
         const page = await browser.newPage();
-        await openRoles(page, port);
+        await openRole(page, port, "bob");
         const bob = roleCard("bob");
         const shipped = (await roleOf(daemon, "bob"))?.instructions ?? "";
 
+        await editRole(page, "bob");
         await page.fill(`${bob} textarea[name="instructions"]`, "SEATING-MARKER-7431");
         await page.click(`${bob} .role-save`);
         await pageUntil(page, `document.querySelector('${bob}')?.dataset.changed === "true"`);
@@ -127,7 +176,7 @@ describe("the Roles page in chrome", () => {
         const browser = await launchBrowser(t, "chrome");
         if (browser === undefined) return;
         const page = await browser.newPage();
-        await openRoles(page, port);
+        await openRole(page, port, "desk");
 
         await page.click(`${roleCard("desk")} .role-remove`);
 
@@ -144,14 +193,17 @@ describe("the Roles page in chrome", () => {
         const page = await browser.newPage();
         await openRoles(page, port);
 
+        await page.click("main .role-new");
         await page.fill(`${CREATE_FORM} input[name="name"]`, "reviewer");
         await page.fill(`${CREATE_FORM} textarea[name="instructions"]`, "Review the work.");
         await page.click(`${CREATE_FORM} .role-create-submit`);
-        await page.waitForSelector(roleCard("reviewer"), { timeout: WAIT_MS });
+        await page.waitForSelector(roleTile("reviewer"), { timeout: WAIT_MS });
         t.assert.equal((await roleOf(daemon, "reviewer"))?.instructions, "Review the work.");
 
+        await page.click(roleTile("reviewer"));
         await page.click(`${roleCard("reviewer")} .role-remove`);
-        await pageUntil(page, `document.querySelector('${roleCard("reviewer")}') === null`);
+        await page.waitForSelector(roleTile("gp"), { timeout: WAIT_MS });
+        await pageUntil(page, `document.querySelector('${roleTile("reviewer")}') === null`);
         t.assert.equal(await roleOf(daemon, "reviewer"), undefined);
     });
 
@@ -186,20 +238,25 @@ describe("the Roles page in chrome", () => {
         const browser = await launchBrowser(t, "chrome");
         if (browser === undefined) return;
         const page = await browser.newPage();
-        await openRoles(page, port);
+        await openRole(page, port, "gp");
         const token = (await roleOf(daemon, "gp"))?.instructionsVersion;
         const bodies: Record<string, unknown>[] = [];
         page.on("request", (request) => {
             if (new URL(request.url()).pathname === CHANGE_PATH) bodies.push(request.postDataJSON());
         });
 
+        await editRole(page, "gp");
         await page.fill(`${roleCard("gp")} textarea[name="instructions"]`, "Do it my way.");
         await page.click(`${roleCard("gp")} .role-save`);
         await pageUntil(page, `document.querySelector('${roleCard("gp")}')?.dataset.changed === "true"`);
 
         t.assert.equal(typeof token, "string");
         t.assert.equal(bodies[0]?.instructionsVersion, token);
-        t.assert.equal(await page.inputValue(`${roleCard("gp")} textarea[name="instructions"]`), "Do it my way.");
+        await pageUntil(
+            page,
+            `document.querySelector('${roleCard("gp")} .role-instructions')` +
+                `?.textContent.includes("Do it my way.") === true`,
+        );
     });
 
     it("leaves instructions and the token out of a save that changes only the tools", {
@@ -209,12 +266,13 @@ describe("the Roles page in chrome", () => {
         const browser = await launchBrowser(t, "chrome");
         if (browser === undefined) return;
         const page = await browser.newPage();
-        await openRoles(page, port);
+        await openRole(page, port, "gp");
         const bodies: Record<string, unknown>[] = [];
         page.on("request", (request) => {
             if (new URL(request.url()).pathname === CHANGE_PATH) bodies.push(request.postDataJSON());
         });
 
+        await editRole(page, "gp");
         await page.fill(`${roleCard("gp")} textarea[name="tools"]`, "read");
         await page.click(`${roleCard("gp")} .role-save`);
         await pageUntil(page, `document.querySelector('${roleCard("gp")}')?.dataset.changed === "true"`);
@@ -230,9 +288,10 @@ describe("the Roles page in chrome", () => {
         const browser = await launchBrowser(t, "chrome");
         if (browser === undefined) return;
         const page = await browser.newPage();
-        await openRoles(page, port);
+        await openRole(page, port, "gp");
 
         await writeFile(join(env.dataDir, "instructions", "roles", "gp.md"), "Edited by hand.");
+        await editRole(page, "gp");
         await page.fill(`${roleCard("gp")} textarea[name="instructions"]`, "My typed text.");
         await page.click(`${roleCard("gp")} .role-save`);
 
@@ -249,9 +308,14 @@ describe("the Roles page in chrome", () => {
         if (browser === undefined) return;
         const page = await browser.newPage();
         await openRoles(page, port);
+        await page.waitForSelector(`${roleTile("ghost")} .instructions-missing-mark`, { timeout: WAIT_MS });
+        t.assert.equal(await page.locator(`${roleTile("gp")} .instructions-missing-mark`).count(), 0);
 
+        await openRole(page, port, "ghost");
         await page.waitForSelector(`${roleCard("ghost")} .instructions-missing`, { timeout: WAIT_MS });
+        await openRole(page, port, "gp");
         t.assert.equal(await page.locator(`${roleCard("gp")} .instructions-missing`).count(), 0);
+        await editRole(page, "gp");
         t.assert.equal(await page.locator(`${roleCard("gp")} textarea[name="instructions"]`).isDisabled(), false);
     });
 
@@ -262,7 +326,7 @@ describe("the Roles page in chrome", () => {
         const browser = await launchBrowser(t, "chrome");
         if (browser === undefined) return;
         const page = await browser.newPage();
-        await openRoles(page, port);
+        await openRole(page, port, "ghost");
 
         const notice = await page.locator(`${roleCard("ghost")} .instructions-missing`).textContent({
             timeout: WAIT_MS,
@@ -281,7 +345,7 @@ describe("the Roles page in chrome", () => {
         const browser = await launchBrowser(t, "chrome");
         if (browser === undefined) return;
         const page = await browser.newPage();
-        await openRoles(page, port);
+        await openRole(page, port, "gp");
 
         const notice = await page.locator(`${roleCard("gp")} .instructions-missing`).textContent({
             timeout: WAIT_MS,
@@ -298,9 +362,10 @@ describe("the Roles page in chrome", () => {
         const browser = await launchBrowser(t, "chrome");
         if (browser === undefined) return;
         const page = await browser.newPage();
-        await openRoles(page, port);
+        await openRole(page, port, "ghost");
 
         await page.waitForSelector(`${roleCard("ghost")} .instructions-missing`, { timeout: WAIT_MS });
+        await page.click(`${roleCard("ghost")} .role-edit`);
 
         t.assert.equal(await page.locator(`${roleCard("ghost")} textarea[name="instructions"]`).isDisabled(), true);
     });
@@ -315,8 +380,9 @@ describe("the Roles page in chrome", () => {
         const browser = await launchBrowser(t, "chrome");
         if (browser === undefined) return;
         const page = await browser.newPage();
-        await openRoles(page, port);
+        await openRole(page, port, "ghost");
         await page.waitForSelector(`${roleCard("ghost")} .instructions-missing`, { timeout: WAIT_MS });
+        await page.click(`${roleCard("ghost")} .role-edit`);
         const bodies: Record<string, unknown>[] = [];
         page.on("request", (request) => {
             if (new URL(request.url()).pathname === CHANGE_PATH) bodies.push(request.postDataJSON());
@@ -340,7 +406,8 @@ describe("the Roles page in chrome", () => {
         const browser = await launchBrowser(t, "chrome");
         if (browser === undefined) return;
         const page = await browser.newPage();
-        await openRoles(page, port);
+        await openRole(page, port, "gp");
+        await editRole(page, "gp");
 
         const label = await page.locator(`${roleCard("gp")} label:has(textarea[name="skills"])`).textContent();
 
@@ -360,7 +427,7 @@ describe("the Roles page in chrome", () => {
             tools: [],
         });
 
-        await page.waitForSelector(roleCard("elsewhere"), { timeout: WAIT_MS });
+        await page.waitForSelector(roleTile("elsewhere"), { timeout: WAIT_MS });
     });
 
     it("keeps a role created elsewhere when an older read of the roles finishes last", {
@@ -376,7 +443,7 @@ describe("the Roles page in chrome", () => {
         await daemon.invoke("roles.create", { name: "before", instructions: "Starts the read.", tools: [] });
         await held.isRead;
         await daemon.invoke("roles.create", { name: "elsewhere", instructions: "Made meanwhile.", tools: [] });
-        await page.waitForSelector(roleCard("elsewhere"), { timeout: WAIT_MS });
+        await page.waitForSelector(roleTile("elsewhere"), { timeout: WAIT_MS });
         const finished = page.waitForResponse((response) => response.url().endsWith("/operations/instructions.list"), {
             timeout: WAIT_MS,
         });
@@ -386,7 +453,7 @@ describe("the Roles page in chrome", () => {
             () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
         );
 
-        t.assert.equal(await page.locator(roleCard("elsewhere")).count(), 1);
+        t.assert.equal(await page.locator(roleTile("elsewhere")).count(), 1);
     });
 
     it("reads the roles again on a new instance snapshot", { timeout: TEST_TIMEOUT_MS }, async (t) => {
@@ -401,7 +468,7 @@ describe("the Roles page in chrome", () => {
         await daemon.invoke("roles.create", { name: "missed", instructions: "Made while events dropped.", tools: [] });
         proxy.forceFeedEnd("lagging");
 
-        await page.waitForSelector(roleCard("missed"), { timeout: WAIT_MS });
+        await page.waitForSelector(roleTile("missed"), { timeout: WAIT_MS });
     });
 
     it("disables creating, changing, restoring and removing while the service can't be reached", {
@@ -411,7 +478,8 @@ describe("the Roles page in chrome", () => {
         const browser = await launchBrowser(t, "chrome");
         if (browser === undefined) return;
         const page = await browser.newPage();
-        await openRoles(page, port);
+        await openRole(page, port, "gp");
+        await editRole(page, "gp");
 
         daemon.kill9();
         await daemon.exited;
@@ -421,10 +489,15 @@ describe("the Roles page in chrome", () => {
             `${roleCard("gp")} .role-save`,
             `${roleCard("gp")} .role-restore`,
             `${roleCard("gp")} .role-remove`,
-            `${CREATE_FORM} .role-create-submit`,
         ]) {
             t.assert.equal(await page.locator(selector).isDisabled(), true, selector);
         }
+        // The page keeps what it read, so the Roles page shows without the service.
+        await page.evaluate(() => {
+            window.location.hash = "#/roles";
+        });
+        await page.click("main .role-new");
+        t.assert.equal(await page.locator(`${CREATE_FORM} .role-create-submit`).isDisabled(), true);
     });
 });
 
@@ -505,7 +578,7 @@ describe("the Skills and instructions section of the Roles page in chrome", () =
         const browser = await launchBrowser(t, "chrome");
         if (browser === undefined) return;
         const page = await browser.newPage();
-        await openRoles(page, port);
+        await openRole(page, port, "gp");
         const panel = `${roleCard("gp")} .role-skills`;
         await page.click(`${panel} > summary`);
         const box = page.locator(`${panel} .skill-row[data-skill="${checked}"] input[type=checkbox]`);
@@ -533,9 +606,36 @@ describe("the Skills and instructions section of the Roles page in chrome", () =
         await openRoles(page, port);
 
         await page.click(`${SECTION} .common-prompt .file-open`);
+        await page.click(`${SECTION} .common-prompt .file-edit`);
 
         const editor = `${SECTION} .common-prompt .file-editor textarea`;
         await page.waitForSelector(editor, { timeout: WAIT_MS });
         t.assert.equal(await page.inputValue(editor), await readFile(common.path, "utf8"));
+    });
+
+    it("opens the common prompt to read, with no text box until Edit, and Cancel goes back to it", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const { port } = await startServer();
+        const browser = await launchBrowser(t, "chrome");
+        if (browser === undefined) return;
+        const page = await browser.newPage();
+        await openRoles(page, port);
+        const editor = `${SECTION} .common-prompt .file-editor`;
+
+        await page.click(`${SECTION} .common-prompt .file-open`);
+        await page.waitForSelector(`${editor} .file-view`, { timeout: WAIT_MS });
+        t.assert.equal(await page.locator(`${editor} textarea`).count(), 0);
+
+        await page.click(`${editor} .file-edit`);
+        // Edit hands the focus to the text box, and Cancel hands it back to Edit.
+        await pageUntil(page, `document.activeElement?.matches('${editor} textarea') === true`);
+        await page.fill(`${editor} textarea`, "Typed and dropped.");
+        await page.click(`${editor} .file-cancel`);
+
+        await page.waitForSelector(`${editor} .file-view`, { timeout: WAIT_MS });
+        await pageUntil(page, `document.activeElement?.matches('${editor} .file-edit') === true`);
+        t.assert.equal(await page.locator(`${editor} textarea`).count(), 0);
+        t.assert.doesNotMatch((await page.locator(`${editor} .file-view`).textContent()) ?? "", /Typed and dropped/);
     });
 });
