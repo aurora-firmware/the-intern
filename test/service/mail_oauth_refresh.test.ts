@@ -24,6 +24,7 @@ const TOKEN_LIFETIME_MS = 3600 * 1000;
 const BEYOND_EXPIRY_MS = 2 * TOKEN_LIFETIME_MS;
 // Past the longest retry pause (30 minutes) and inside the token's lifetime less its refresh margin.
 const RETRY_STEP_MS = 31 * 60 * 1000;
+const RETRY_POLL_MS = 100;
 const REFRESH_ROUNDS = 3;
 const REVOKED_MESSAGE = "The refresh token was revoked.";
 
@@ -90,7 +91,7 @@ const intakeWatching = (rig: MailRig, name: string) =>
     );
 
 /** Signs the account in through the device code flow and returns once it is `ready` and intake watches, with the clock's moment. */
-async function signIn(rig: MailRig, name: string): Promise<number> {
+async function signIn(rig: MailRig, name: string, options: { holdAcceptUntilFailing?: boolean } = {}): Promise<number> {
     const started = (await rig.process().invoke("mail.accounts.signin", { name })) as SignInStart;
     rig.oauth.enterCode(started.code);
     let clock = CLOCK_START + DEVICE_POLL_STEP_MS;
@@ -98,20 +99,30 @@ async function signIn(rig: MailRig, name: string): Promise<number> {
     await until("the first access token to be stored", async () => (await storedSecret(rig, name)).accessToken, {
         timeoutMs: WAIT_BOUND_MS,
     });
+    if (options.holdAcceptUntilFailing) {
+        await until(
+            `account ${name} to fail its first login check`,
+            async () => (await account(rig, name)).status === "failing",
+            { timeoutMs: WAIT_BOUND_MS },
+        );
+    }
     await acceptStoredToken(rig, name);
     await until(
-        `account ${name} to be ready`,
+        `account ${name} to be ready and intake to watch the inbox`,
         async () => {
             const { status } = await account(rig, name);
-            if (status === "ready") return true;
-            if (status !== "failing") return undefined;
-            clock += RETRY_STEP_MS;
-            await rig.setClock(new Date(clock));
-            return undefined;
+            if (status === "failing") {
+                // A failed check retries on the fake clock: accept the token now stored, then let one retry come due.
+                await acceptStoredToken(rig, name);
+                clock += RETRY_STEP_MS;
+                await rig.setClock(new Date(clock));
+                return undefined;
+            }
+            if (status !== "ready") return undefined;
+            return new RegExp(`mail intake watching.*account=${name}`).test(rig.process().stderr()) ? true : undefined;
         },
-        { timeoutMs: WAIT_BOUND_MS },
+        { timeoutMs: WAIT_BOUND_MS, pollMs: RETRY_POLL_MS },
     );
-    await intakeWatching(rig, name);
     return clock;
 }
 
@@ -157,6 +168,17 @@ describe("OAuth token refresh with nobody present (S-009 AC-004.2)", () => {
 
         assert.equal(new Set([...spent, newest]).size, REFRESH_ROUNDS + 1);
         assert.equal(afterRestart.spent, newest);
+    });
+});
+
+describe("a sign-in whose first login check fails before the token is accepted (S-009 AC-004.2)", () => {
+    it("still ends ready with intake watching the inbox", { timeout: TEST_TIMEOUT_MS }, async () => {
+        const rig = await start();
+        await createMicrosoftAccount(rig, "work");
+
+        await signIn(rig, "work", { holdAcceptUntilFailing: true });
+
+        assert.equal((await account(rig, "work")).status, "ready");
     });
 });
 
