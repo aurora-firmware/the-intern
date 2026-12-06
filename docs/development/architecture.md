@@ -670,7 +670,7 @@ else here can change inside its module, so this feature adds no ADR.
 | Configuration | `src/schedules/schedule_section.ts` | The `schedule` section |
 | Scheduler | `src/schedules/scheduler.ts` | The tick and the clock. It imports no pi package |
 | Component | `src/schedules/schedules_component.ts` | The daemon hooks, the holds on roles and workspaces, the test clock |
-| Operations | `src/service/schedule_operations.ts` | `schedules.*` and `startScheduledRun` |
+| Operations | `src/schedules/schedule_operations.ts` | `schedules.*` and `startScheduledRun` |
 | Saved history | `src/jobs/schedule_history.ts`, called by `job_store.ts` | The skip rows and the run history queries |
 | Front desk tools | `src/desk/desk_schedule_tools.ts` | The schedule tools, including the front desk's `read_schedule_runs` |
 | Commands | `src/cli/schedules_commands.ts`, `src/cli/schedule_text.ts` | S-005's conventions, on the client library |
