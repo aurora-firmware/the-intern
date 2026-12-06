@@ -23,7 +23,8 @@ launchd registration are covered by tests only, and S-010 Success Criteria 5 is 
 
 The daemon starts and is reachable without a pi login: with no default model, the command line and the web interface
 answer and show the no-default-model notice. Work that needs a model waits until a team member signs in to pi, and the
-daemon notices the sign-in within 30 seconds, with no restart.
+daemon notices the sign-in at its next reading of the pi agent folder, every 10 seconds, with no restart (S-001
+REQ-027).
 
 Read these before designing anything:
 

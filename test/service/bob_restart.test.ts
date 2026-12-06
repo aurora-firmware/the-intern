@@ -8,10 +8,12 @@ import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts"
 import { hasScript, type PtySession, runInPty } from "../support/pty.ts";
 import { renderTerminal } from "../support/screen_renderer.ts";
 import { scaled } from "../support/time_scale.ts";
-import { pause, until, within } from "../support/wait.ts";
+import { until, within } from "../support/wait.ts";
 
 const CTRL_C = "\x03";
 const CTRL_D = "\x04";
+const CTRL_U = "\x15";
+const PROBE = "zzprobe";
 const LINE = "are you still there?";
 const LONG_LINE = "tell me everything about the running jobs please";
 const PROMPT = "> ";
@@ -80,12 +82,36 @@ async function inputsOf(daemon: DaemonProcess): Promise<string[]> {
     return entries.flatMap((entry) => (entry.kind === "intern.steer" ? [String(entry.data.content)] : []));
 }
 
-async function assistantEntryCount(daemon: DaemonProcess): Promise<number> {
+/** The `pi.assistant` entries of the front desk whose text holds `part`. */
+async function assistantEntryCount(daemon: DaemonProcess, part: string): Promise<number> {
     const { conversationId } = (await daemon.invoke("desk.get", {})) as { conversationId: string };
     const { entries } = (await daemon.invoke("conversations.entries", { conversationId })) as {
         entries: { kind: string }[];
     };
-    return entries.filter((entry) => entry.kind === "pi.assistant").length;
+    return entries.filter((entry) => entry.kind === "pi.assistant" && JSON.stringify(entry).includes(part)).length;
+}
+
+/**
+ * Waits until the chat has begun to wait for the answers after Ctrl-D. Only `waitForAnswers` makes the call to
+ * `submissions.wait`, and it makes it after `leave()` registered the SIGINT handler and the line editor left raw mode,
+ * so the test relies on that order.
+ */
+async function untilWaitingForAnswers(daemon: DaemonProcess): Promise<void> {
+    await until(
+        "the chat to ask the daemon to wait for an answer",
+        async () => ((await daemon.invoke("test.operationsReceived", { name: "submissions.wait" })) as number) > 0,
+        { timeoutMs: WAIT_MS },
+    );
+}
+
+/**
+ * Sends a probe line, waits for its answer and presses Ctrl-D. The chat draws the deltas in the order the daemon sent
+ * them, so the probe's answer is on the screen only after every delta of an earlier answer was drawn.
+ */
+async function answeredProbe(chat: PtySession): Promise<void> {
+    chat.write(`${PROBE}\r`);
+    await chat.waitFor("output", `echo: ${PROBE}`);
+    chat.write(CTRL_D);
 }
 
 async function exitedWithin(child: BobChild, what: string): Promise<number | null> {
@@ -165,12 +191,11 @@ describe("bob chat used during a daemon outage", {
 
         chat.write(`${TYPED_DURING_OUTAGE}\r`);
         chat.write(CTRL_C);
-        // Not an event: the chat shows nothing when it takes Ctrl-C during an outage, so its retries of the abort are
-        // hidden.
-        await pause(
-            1500,
-            "the chat shows nothing when it takes Ctrl-C during an outage, so its retries of the abort are hidden",
-        );
+        // The chat shows nothing when it takes Ctrl-C, so a probe typed after it marks that the chat has read the Ctrl-C
+        // and is still open; Ctrl-U then clears it from the line.
+        chat.write(PROBE);
+        await chat.waitFor("output", PROBE);
+        chat.write(CTRL_U);
         assert.equal(await Promise.race([chat.exited, Promise.resolve("running")]), "running", chat.stderr());
         await readyDaemon(env);
         await chat.waitFor("stderr", `Dropped, not answered: ${TYPED_DURING_OUTAGE}`);
@@ -201,9 +226,8 @@ describe("bob chat used during a daemon outage", {
     it("says the abort was not done when Ctrl-C and then Ctrl-D come during the outage", async () => {
         const { chat } = await chatInOutage();
 
+        // The bytes reach the line editor in the order they are written, and it handles the Ctrl-C first.
         chat.write(CTRL_C);
-        // Not an event: the chat shows nothing when it takes Ctrl-C during an outage.
-        await pause(300, "the chat shows nothing when it takes Ctrl-C during an outage");
         chat.write(CTRL_D);
 
         assert.equal(await ptyExitedWithin(chat), 0, chat.stderr());
@@ -229,8 +253,7 @@ describe("bob chat waiting for an answer after Ctrl-D", {
             });
         }
         chat.write(CTRL_D);
-        // Not an event: nothing shows that the chat has taken Ctrl-D and begun to wait for the answers.
-        await pause(500, "nothing shows that the chat has taken Ctrl-D and begun to wait for the answers");
+        await untilWaitingForAnswers(daemon);
         assert.equal(await Promise.race([chat.exited, Promise.resolve("running")]), "running", chat.stderr());
         return { chat, daemon };
     }
@@ -286,12 +309,7 @@ describe("bob chat dropping several lines on Ctrl-C during the Ctrl-D wait", {
             await chat.waitFor("output", line);
         }
         chat.write(CTRL_D);
-        // Not an event: nothing shows that the chat has sent the lines and begun to wait for the answers, which is
-        // when it starts to take Ctrl-C as the signal.
-        await pause(
-            600,
-            "nothing shows that the chat has sent the lines and begun to wait for the answers, which is when it starts to take Ctrl-C as the signal",
-        );
+        await untilWaitingForAnswers(daemon);
 
         chat.write(CTRL_C);
 
@@ -319,14 +337,12 @@ describe("bob chat restarted in the middle of an answer", {
         const restarted = await readyDaemon(env, "streaming-gated");
         restarted.releaseRuns();
         await chat.waitFor("output", `echo: ${LONG_LINE}`);
-        // Not an event: nothing shows that the chat has drawn every live delta the daemon sent.
-        await pause(300, "nothing shows that the chat has drawn every live delta the daemon sent");
-        chat.write(CTRL_D);
+        await answeredProbe(chat);
 
         assert.equal(await ptyExitedWithin(chat), 0, chat.stderr());
         const rows = renderTerminal(chat.output()).rows;
         const answersOnScreen = rows.filter((row) => row.includes("echo: tell"));
-        assert.equal(answersOnScreen.length, await assistantEntryCount(restarted), rows.join("\n"));
+        assert.equal(answersOnScreen.length, await assistantEntryCount(restarted, "echo: tell"), rows.join("\n"));
         assert.equal(rows.filter((row) => row === `echo: ${LONG_LINE}`).length, 1, rows.join("\n"));
     });
 });
@@ -358,9 +374,7 @@ describe("bob chat and bob follow across a daemon restart", {
         await until("the answer entry", async () => occurrences(await entriesText(restarted), `echo: ${LINE}`) > 0, {
             timeoutMs: WAIT_MS,
         });
-        // Not an event: nothing shows that the chat has drawn every live delta the daemon sent.
-        await pause(500, "nothing shows that the chat has drawn every live delta the daemon sent");
-        chat.write(CTRL_D);
+        await answeredProbe(chat);
 
         assert.equal(await chat.exited, 0, chat.stderr());
         assert.equal(occurrences(chat.output(), `echo: ${LINE}`), 1, chat.output());

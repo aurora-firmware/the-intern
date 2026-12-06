@@ -26,6 +26,8 @@ export type Scheduler = {
     start(): void;
     /** Ends the wait and resolves after the fires in flight settle. */
     stop(): Promise<void>;
+    /** Resolves once every fire in flight at the time of the call has settled. */
+    settled(): Promise<void>;
 };
 
 const nextWholeMinute = (now: Date): Date => new Date((Math.floor(now.getTime() / MINUTE_MS) + 1) * MINUTE_MS);
@@ -84,7 +86,12 @@ export function createScheduler(options: SchedulerOptions): Scheduler {
         }
     };
 
+    const settled = async (): Promise<void> => {
+        await Promise.all([...inFlight]);
+    };
+
     return {
+        settled,
         start() {
             if (abort) return;
             checkedUntil = clock.now();
@@ -94,7 +101,7 @@ export function createScheduler(options: SchedulerOptions): Scheduler {
         async stop() {
             abort?.abort();
             await loop;
-            await Promise.all([...inFlight]);
+            await settled();
         },
     };
 }
