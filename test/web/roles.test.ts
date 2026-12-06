@@ -134,10 +134,13 @@ describe("the Roles page in chrome", () => {
         t.assert.equal(await page.locator(`${roleCard("reader")} textarea`).count(), 0);
 
         await editRole(page, "reader");
+        // Edit hands the focus to the form, and Cancel hands it back to Edit.
+        await pageUntil(page, `document.activeElement?.closest('${roleCard("reader")} .role-form') != null`);
         await page.fill(`${roleCard("reader")} textarea[name="instructions"]`, "Dropped.");
         await page.click(`${roleCard("reader")} .role-cancel`);
 
         await page.waitForSelector(`${roleCard("reader")} .role-instructions strong`, { timeout: WAIT_MS });
+        await pageUntil(page, `document.activeElement?.matches('${roleCard("reader")} .role-edit') === true`);
         t.assert.equal(await page.locator(`${roleCard("reader")} textarea`).count(), 0);
         t.assert.match((await roleOf(daemon, "reader"))?.instructions ?? "", /You \*\*read\*\* files/);
     });
@@ -251,7 +254,8 @@ describe("the Roles page in chrome", () => {
         t.assert.equal(bodies[0]?.instructionsVersion, token);
         await pageUntil(
             page,
-            `document.querySelector('${roleCard("gp")} .role-instructions')?.textContent.includes("Do it my way.") === true`,
+            `document.querySelector('${roleCard("gp")} .role-instructions')` +
+                `?.textContent.includes("Do it my way.") === true`,
         );
     });
 
@@ -624,10 +628,13 @@ describe("the Skills and instructions section of the Roles page in chrome", () =
         t.assert.equal(await page.locator(`${editor} textarea`).count(), 0);
 
         await page.click(`${editor} .file-edit`);
+        // Edit hands the focus to the text box, and Cancel hands it back to Edit.
+        await pageUntil(page, `document.activeElement?.matches('${editor} textarea') === true`);
         await page.fill(`${editor} textarea`, "Typed and dropped.");
         await page.click(`${editor} .file-cancel`);
 
         await page.waitForSelector(`${editor} .file-view`, { timeout: WAIT_MS });
+        await pageUntil(page, `document.activeElement?.matches('${editor} .file-edit') === true`);
         t.assert.equal(await page.locator(`${editor} textarea`).count(), 0);
         t.assert.doesNotMatch((await page.locator(`${editor} .file-view`).textContent()) ?? "", /Typed and dropped/);
     });

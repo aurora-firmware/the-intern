@@ -3,6 +3,10 @@
  * blocks and inline parts, which `components/markdown.ts` draws as elements, so no text ever reaches the page as HTML.
  * It reads what these files use: front matter, headings, paragraphs, lists, block quotes, fenced and indented code,
  * tables, rules, emphasis, inline code and links. Anything else stays as text. It imports nothing, so Node tests it.
+ *
+ * Agents write much of what it reads, and mail can steer an agent, so its time grows in step with the text: no pattern
+ * can backtrack over a long run, nesting stops at a fixed depth, and a marker found to have no closer isn't looked for
+ * again.
  */
 
 export type Inline =
@@ -25,14 +29,30 @@ export type Block =
     | { type: "rule" };
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})\s*([^`\s]*)/;
-const HEADING = /^ {0,3}(#{1,6})(?:\s+(.*?))?\s*#*\s*$/;
+const HEADING = /^ {0,3}(#{1,6})(?:[ \t]|$)/;
 const RULE = /^ {0,3}([-*_])(?:\s*\1){2,}\s*$/;
 const QUOTE = /^ {0,3}> ?(.*)$/;
 const ITEM = /^( *)([-*+]|\d{1,9}[.)])(?: +(.*)|$)/;
-const TABLE_DIVIDER = /^ *\|? *:?-+:? *(\| *:?-+:? *)*\|? *$/;
+const DIVIDER_CELL = /^:?-+:?$/;
 const INDENTED_CODE = /^( {4}|\t)/;
 const SAFE_LINK = /^(https?:|mailto:)/i;
 const TAB_WIDTH = 4;
+/** How deep quotes and lists nest, and emphasis and links inside each other, before the rest stays as text. */
+const MAX_DEPTH = 16;
+/** The longest link text and address read as a link; a longer one stays as text. */
+const MAX_LINK_TEXT = 1000;
+const MAX_LINK_ADDRESS = 2048;
+// Sticky patterns read at a position of the text, so no copy of the rest of the text is made for each character.
+// `[text](address "title")`: the text may hold escapes, the address one level of balanced parentheses.
+const LINK_TEXT = `\\[((?:[^\\]\\\\]|\\\\.){0,${MAX_LINK_TEXT}})\\]`;
+const LINK_ADDRESS = `\\(\\s*<?((?:[^()\\s>]|\\([^()\\s]*\\)){0,${MAX_LINK_ADDRESS}})>?(?:\\s+"[^"]*")?\\s*\\)`;
+const LINK = new RegExp(LINK_TEXT + LINK_ADDRESS, "y");
+const AUTOLINK = new RegExp(`<((?:https?:|mailto:)[^>\\s]{1,${MAX_LINK_ADDRESS}})>`, "iy");
+const TICKS = /`+/y;
+const ESCAPABLE = /[\\`*_{}[\]()#+\-.!|~<>]/;
+
+/** What reading needs as it goes down: whether line ends break lines, and how deep it already is. */
+type Context = { breaks: boolean; depth: number };
 
 const isBlank = (line: string): boolean => line.trim() === "";
 
@@ -82,11 +102,29 @@ const splitRow = (line: string): string[] => {
     return cells;
 };
 
+/** A table's divider row, such as `|---|:--:|`: cells of dashes, each with an optional colon at either end. */
+const isTableDivider = (line: string): boolean => {
+    let row = line.trim();
+    if (!row.includes("-")) return false;
+    if (row.startsWith("|")) row = row.slice(1);
+    if (row.endsWith("|")) row = row.slice(0, -1);
+    return row.split("|").every((cell) => DIVIDER_CELL.test(cell.trim()));
+};
+
+/** A heading's text without the optional closing run of `#`, which must follow a space, as in `## Title ##`. */
+const headingText = (line: string, markerEnd: number): string => {
+    const text = line.slice(markerEnd).trim();
+    let end = text.length;
+    while (end > 0 && text[end - 1] === "#") end -= 1;
+    if (end === 0) return "";
+    return end < text.length && (text[end - 1] === " " || text[end - 1] === "\t") ? text.slice(0, end).trimEnd() : text;
+};
+
 /** Whether a line starts a block other than a paragraph, so a paragraph ends before it. */
 const startsBlock = (line: string): boolean =>
     FENCE.test(line) || HEADING.test(line) || RULE.test(line) || QUOTE.test(line) || ITEM.test(line);
 
-const parseList = (lines: readonly string[], start: number, breaks: boolean): { block: Block; next: number } => {
+const parseList = (lines: readonly string[], start: number, context: Context): { block: Block; next: number } => {
     const first = ITEM.exec(lines[start] ?? "");
     const baseIndent = first?.[1]?.length ?? 0;
     const ordered = /\d/.test(first?.[2] ?? "");
@@ -136,12 +174,24 @@ const parseList = (lines: readonly string[], start: number, breaks: boolean): { 
     }
     const startNumber = ordered ? Number.parseInt(first?.[2] ?? "1", 10) : 1;
     return {
-        block: { type: "list", ordered, start: startNumber, items: items.map((item) => parseLines(item, breaks)) },
+        block: {
+            type: "list",
+            ordered,
+            start: startNumber,
+            items: items.map((item) => parseLines(item, deeper(context))),
+        },
         next: index,
     };
 };
 
-const parseLines = (lines: readonly string[], breaks: boolean): Block[] => {
+const deeper = (context: Context): Context => ({ ...context, depth: context.depth + 1 });
+
+const parseLines = (lines: readonly string[], context: Context): Block[] => {
+    // Past the deepest nesting, what is left is one paragraph of text, read no further.
+    if (context.depth > MAX_DEPTH) {
+        const text = lines.join("\n").trim();
+        return text === "" ? [] : [{ type: "paragraph", children: [{ type: "text", text }] }];
+    }
     const blocks: Block[] = [];
     let index = 0;
     while (index < lines.length) {
@@ -180,7 +230,7 @@ const parseLines = (lines: readonly string[], breaks: boolean): Block[] => {
             blocks.push({
                 type: "heading",
                 level: heading[1]?.length ?? 1,
-                children: parseInline(heading[2] ?? "", breaks),
+                children: parseInline(headingText(line, heading[0].length), context.breaks),
             });
             index += 1;
             continue;
@@ -196,21 +246,21 @@ const parseLines = (lines: readonly string[], breaks: boolean): Block[] => {
                 body.push(QUOTE.exec(lines[index] ?? "")?.[1] ?? "");
                 index += 1;
             }
-            blocks.push({ type: "quote", blocks: parseLines(body, breaks) });
+            blocks.push({ type: "quote", blocks: parseLines(body, deeper(context)) });
             continue;
         }
         if (ITEM.test(line)) {
-            const { block, next } = parseList(lines, index, breaks);
+            const { block, next } = parseList(lines, index, context);
             blocks.push(block);
             index = next;
             continue;
         }
-        if (line.includes("|") && TABLE_DIVIDER.test(lines[index + 1] ?? "")) {
-            const head = splitRow(line).map((cell) => parseInline(cell, breaks));
+        if (line.includes("|") && isTableDivider(lines[index + 1] ?? "")) {
+            const head = splitRow(line).map((cell) => parseInline(cell, context.breaks));
             const rows: Inline[][][] = [];
             index += 2;
             while (index < lines.length && !isBlank(lines[index] ?? "") && (lines[index] ?? "").includes("|")) {
-                rows.push(splitRow(lines[index] ?? "").map((cell) => parseInline(cell, breaks)));
+                rows.push(splitRow(lines[index] ?? "").map((cell) => parseInline(cell, context.breaks)));
                 index += 1;
             }
             blocks.push({ type: "table", head, rows });
@@ -222,7 +272,12 @@ const parseLines = (lines: readonly string[], breaks: boolean): Block[] => {
             body.push(lines[index] ?? "");
             index += 1;
         }
-        blocks.push({ type: "paragraph", children: parseInline(body.map((each) => each.trim()).join("\n"), breaks) });
+        // A line keeps its trailing spaces, as two of them before the line end break the line.
+        const text = body
+            .map((each) => each.trimStart())
+            .join("\n")
+            .trimEnd();
+        blocks.push({ type: "paragraph", children: parseInline(text, context.breaks) });
     }
     return blocks;
 };
@@ -238,44 +293,67 @@ export const parseMarkdown = (text: string, breaks = false): Block[] => {
         const end = lines.findIndex((line, index) => index > 0 && (line.trim() === "---" || line.trim() === "..."));
         if (end > 0) {
             const frontmatter: Block = { type: "frontmatter", text: lines.slice(1, end).join("\n") };
-            return [frontmatter, ...parseLines(lines.slice(end + 1), breaks)];
+            return [frontmatter, ...parseLines(lines.slice(end + 1), { breaks, depth: 0 })];
         }
     }
-    return parseLines(lines, breaks);
+    return parseLines(lines, { breaks, depth: 0 });
 };
 
 /** The parts of one line or paragraph: emphasis, inline code, links, and the rest as text. */
-export const parseInline = (text: string, breaks = false): Inline[] => {
+export const parseInline = (text: string, breaks = false): Inline[] => readInline(text, { breaks, depth: 0 });
+
+/** Matches a sticky pattern at `index` of the text. */
+const matchAt = (pattern: RegExp, text: string, index: number): RegExpExecArray | null => {
+    pattern.lastIndex = index;
+    return pattern.exec(text);
+};
+
+const readInline = (text: string, context: Context): Inline[] => {
+    if (context.depth > MAX_DEPTH) return text === "" ? [] : [{ type: "text", text }];
+    const inner = deeper(context);
     const parts: Inline[] = [];
+    // For each marker, the position from which it is known to have no closer, so it isn't looked for there again.
+    const noCloseFrom = new Map<string, number>();
+    const closeOf = (marker: string, from: number, find: (from: number) => number): number => {
+        if (from >= (noCloseFrom.get(marker) ?? Number.POSITIVE_INFINITY)) return -1;
+        const close = find(from);
+        if (close === -1) noCloseFrom.set(marker, Math.min(from, noCloseFrom.get(marker) ?? from));
+        return close;
+    };
     let plain = "";
     const flush = () => {
         if (plain !== "") parts.push({ type: "text", text: plain });
         plain = "";
     };
+    const lineBreak = () => {
+        plain = plain.trimEnd();
+        flush();
+        parts.push({ type: "break" });
+    };
     let index = 0;
     while (index < text.length) {
-        const rest = text.slice(index);
         const character = text[index] ?? "";
-        if (character === "\\" && /^[\\`*_{}[\]()#+\-.!|~<>]/.test(text[index + 1] ?? "")) {
+        if (character === "\\" && text[index + 1] === "\n") {
+            // A backslash before a line end breaks the line.
+            lineBreak();
+            index += 2;
+            continue;
+        }
+        if (character === "\\" && ESCAPABLE.test(text[index + 1] ?? "")) {
             plain += text[index + 1];
             index += 2;
             continue;
         }
         if (character === "\n") {
-            // Two spaces or a backslash before a line end break the line; any other line end is a space.
-            if (breaks || plain.endsWith("  ")) {
-                plain = plain.trimEnd();
-                flush();
-                parts.push({ type: "break" });
-            } else {
-                plain = `${plain.trimEnd()} `;
-            }
+            // With `breaks`, or after two spaces, a line end breaks the line; any other line end is a space.
+            if (context.breaks || plain.endsWith("  ")) lineBreak();
+            else plain = `${plain.trimEnd()} `;
             index += 1;
             continue;
         }
         if (character === "`") {
-            const ticks = /^`+/.exec(rest)?.[0] ?? "`";
-            const close = text.indexOf(ticks, index + ticks.length);
+            const ticks = matchAt(TICKS, text, index)?.[0] ?? "`";
+            const close = closeOf(ticks, index + ticks.length, (from) => text.indexOf(ticks, from));
             if (close !== -1) {
                 flush();
                 const code = text.slice(index + ticks.length, close);
@@ -283,13 +361,16 @@ export const parseInline = (text: string, breaks = false): Inline[] => {
                 index = close + ticks.length;
                 continue;
             }
+            plain += ticks;
+            index += ticks.length;
+            continue;
         }
         if (character === "[") {
-            const link = /^\[((?:[^\]\\]|\\.)*)\]\(\s*<?((?:[^()\s>]|\([^()\s]*\))*)>?(?:\s+"[^"]*")?\s*\)/.exec(rest);
+            const link = matchAt(LINK, text, index);
             if (link !== null) {
                 flush();
                 const href = link[2] ?? "";
-                const children = parseInline(link[1] ?? "", breaks);
+                const children = readInline(link[1] ?? "", inner);
                 // A link to anything but the web or mail, `javascript:` among them, shows as its text only.
                 if (SAFE_LINK.test(href)) parts.push({ type: "link", href, children });
                 else parts.push(...children);
@@ -298,7 +379,7 @@ export const parseInline = (text: string, breaks = false): Inline[] => {
             }
         }
         if (character === "<") {
-            const autolink = /^<((?:https?:|mailto:)[^>\s]+)>/i.exec(rest);
+            const autolink = matchAt(AUTOLINK, text, index);
             if (autolink !== null) {
                 flush();
                 const href = autolink[1] ?? "";
@@ -307,11 +388,11 @@ export const parseInline = (text: string, breaks = false): Inline[] => {
                 continue;
             }
         }
-        if (character === "~" && rest.startsWith("~~")) {
-            const close = text.indexOf("~~", index + 2);
+        if (character === "~" && text.startsWith("~~", index)) {
+            const close = closeOf("~~", index + 2, (from) => text.indexOf("~~", from));
             if (close > index + 2) {
                 flush();
-                parts.push({ type: "strike", children: parseInline(text.slice(index + 2, close), breaks) });
+                parts.push({ type: "strike", children: readInline(text.slice(index + 2, close), inner) });
                 index = close + 2;
                 continue;
             }
@@ -323,10 +404,10 @@ export const parseInline = (text: string, breaks = false): Inline[] => {
             // An underscore inside a word, as in snake_case, is text.
             const isInWord = character === "_" && /\w/.test(text[index - 1] ?? "");
             if (opensWord && !isInWord) {
-                const close = findClose(text, index + marker.length, marker);
+                const close = closeOf(marker, index + marker.length, (from) => findClose(text, from, marker));
                 if (close !== -1) {
                     flush();
-                    const children = parseInline(text.slice(index + marker.length, close), breaks);
+                    const children = readInline(text.slice(index + marker.length, close), inner);
                     parts.push(isDouble ? { type: "strong", children } : { type: "em", children });
                     index = close + marker.length;
                     continue;

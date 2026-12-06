@@ -7,6 +7,7 @@ import { launchBrowser, pageUrl } from "../support/browser.ts";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import { TEST_CA_FILE } from "../support/fake_mail_server.ts";
 import { type MailRig, startMailRig } from "../support/mail_rig.ts";
+import { pageUntil } from "../support/page_wait.ts";
 import { scaled } from "../support/time_scale.ts";
 import { until, within } from "../support/wait.ts";
 
@@ -275,6 +276,21 @@ describe("the Mail page actions in chrome", () => {
 
         await waitForText(page, `${card(GOOD.name)} .refusal`, refusal);
         t.assert.equal(await page.locator(`${card(GOOD.name)} .refusal`).getAttribute("role"), "alert");
+    });
+
+    it("drops a refused save's message when Cancel drops the change", { timeout: TEST_TIMEOUT_MS }, async (t) => {
+        const { port } = await startServer([GOOD]);
+        const page = await openMail(t, port);
+        if (page === undefined) return;
+
+        await editAccount(page, GOOD.name);
+        await page.fill(edit(GOOD.name, "checkIntervalSeconds"), "0");
+        await page.click(`${card(GOOD.name)} .mail-save`);
+        await page.waitForSelector(`${card(GOOD.name)} .refusal`, { timeout: WAIT_MS });
+
+        await page.click(`${card(GOOD.name)} .mail-cancel`);
+        await pageUntil(page, `document.querySelector('${card(GOOD.name)}')?.dataset.editing === "false"`);
+        t.assert.equal(await page.locator(`${card(GOOD.name)} .refusal`).count(), 0);
     });
 });
 

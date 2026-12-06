@@ -7,6 +7,7 @@ import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import { TEST_CA_FILE } from "../support/fake_mail_server.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { startMailRig } from "../support/mail_rig.ts";
+import { mailFormPages, roleFormPages } from "../support/opened_forms.ts";
 import { scaled } from "../support/time_scale.ts";
 import { until, within } from "../support/wait.ts";
 
@@ -87,6 +88,7 @@ const pagesToOpen = (job: Job): PageToOpen[] => [
         ready: "main details.activity",
         open: openJobEditors,
     },
+    ...roleFormPages("gp"),
 ];
 
 const MAIL_ACCOUNT = { name: "work", address: "work@example.test", password: "work-secret" };
@@ -137,6 +139,7 @@ async function startMailJob(): Promise<{ port: number; job: Job }> {
 const mailPagesToOpen = (job: Job): PageToOpen[] => [
     { name: "Mail", path: "/ui/#/mail", ready: "main .mail-account" },
     { name: "Job that came by email", path: `/ui/#/jobs/${job.number}`, ready: "main .job-email" },
+    ...mailFormPages(),
 ];
 
 /** The contrast violations axe-core finds on the page as drawn now. */
@@ -222,7 +225,11 @@ describe("contrast and keyboard use in chrome", () => {
 
         faults.push(...(await tabTo(page, "main .mail-account .mail-edit")));
         await page.keyboard.press("Enter");
-        faults.push(...(await tabTo(page, "main .mail-account .mail-save")));
+        // Edit hands the focus to the account's first field; Save and Cancel sit above it, in the card's heading.
+        await page.waitForFunction(() => document.activeElement?.closest(".mail-account-form") != null, null, {
+            timeout: WAIT_MS,
+        });
+        faults.push(...(await tabBackTo(page, "main .mail-account .mail-save")));
         faults.push(...(await tabTo(page, "main .mail-account .mail-remove")));
         faults.push(...(await tabTo(page, "main .mail-add")));
         await page.keyboard.press("Enter");

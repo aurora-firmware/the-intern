@@ -1,11 +1,13 @@
 /**
  * The Mail page's account cards and forms (S-009 REQ-018): each account with its settings to read, Edit that opens its
- * change form, Test, Sign in and Remove, the form that adds an account, and the notice settings. The service owns the rules; its refusal shows next
- * to the form or card it concerns. A secret field is emptied right after each call, before the result shows.
+ * change form, Test, Sign in and Remove, the form that adds an account, and the notice settings. The service owns the
+ * rules; its refusal shows next to the form or card it concerns. A secret field is emptied right after each call,
+ * before the result shows.
  */
 import { h } from "preact";
 import { useContext, useEffect, useRef, useState } from "preact/hooks";
 import { isConnected } from "../components/connection_banner.ts";
+import { useEditFocus } from "../components/edit_focus.ts";
 import { RefusalMessage } from "../components/refusal.ts";
 import { pageClient } from "../feed_connection.ts";
 import {
@@ -88,10 +90,12 @@ export const AccountCard = ({
 }) => {
     const connected = useContext(isConnected);
     const { form, setForm, set } = useForm(formFor(account));
-    const { isCalling, failure, call } = useCall();
+    const { isCalling, failure, call, clear } = useCall();
     const [test, setTest] = useState<TestResult | undefined>(undefined);
     const [signIn, setSignIn] = useState<SignInStart | undefined>(undefined);
     const [isEditing, setEditing] = useState(false);
+    const container = useRef<HTMLElement>(null);
+    useEditFocus(isEditing, container, ".mail-account-form input, .mail-account-form textarea", ".mail-edit");
     const settings = JSON.stringify(formFor(account));
     const stored = useRef(settings);
 
@@ -129,6 +133,7 @@ export const AccountCard = ({
         });
     const cancel = () => {
         setForm(formFor(account));
+        clear();
         setEditing(false);
     };
     const isDisabled = !connected || isCalling;
@@ -136,7 +141,12 @@ export const AccountCard = ({
         host === undefined ? "None" : `${host}:${port ?? "default"} (${security === "" ? "default" : security})`;
     return h(
         "section",
-        { class: "card mail-account", "data-account": account.name, "data-editing": String(isEditing) },
+        {
+            class: "card mail-account",
+            "data-account": account.name,
+            "data-editing": String(isEditing),
+            ref: container,
+        },
         h(
             "div",
             { class: "mail-account-heading" },

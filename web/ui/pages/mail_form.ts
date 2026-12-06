@@ -18,11 +18,15 @@ const KINDS = ["owned", "monitored"];
 export const KIND_TEXT: Record<string, { title: string; text: string }> = {
     owned: {
         title: "Owned",
-        text: "The Intern's own mailbox, such as intern@example.com. Every new email in its inbox becomes a job, and The Intern may send from it.",
+        text:
+            "The Intern's own mailbox, such as intern@example.com. Every new email in its inbox becomes a job, " +
+            "and The Intern may send from it.",
     },
     monitored: {
         title: "Monitored",
-        text: "A person's mailbox or a shared one. Agents read, sort and draft in it. The Intern never sends from it, and no email in it becomes a job.",
+        text:
+            "A person's mailbox or a shared one. Agents read, sort and draft in it. " +
+            "The Intern never sends from it, and no email in it becomes a job.",
     },
 };
 export const NOT_SET = "Not set";
@@ -39,6 +43,8 @@ const FIELD_LABELS: Record<string, string> = {
 export const useCall = () => {
     const [isCalling, setCalling] = useState(false);
     const [failure, setFailure] = useState<{ error: unknown } | undefined>(undefined);
+    /** Forgets the last refusal, as when the team member cancels what it concerned. */
+    const clear = () => setFailure(undefined);
     const call = async (action: () => Promise<void>) => {
         setCalling(true);
         setFailure(undefined);
@@ -50,7 +56,7 @@ export const useCall = () => {
             setCalling(false);
         }
     };
-    return { isCalling, failure, call };
+    return { isCalling, failure, call, clear };
 };
 
 export const useForm = (initial: MailForm) => {

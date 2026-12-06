@@ -23,8 +23,8 @@ Create as many accounts as you need. A role's agents use the accounts' mail only
 You can add an account in any of three ways:
 
 - Run [`bob mail create <name>`](commands.md#bob-mail-create-name-and-bob-mail-change-name).
-- Select **Add** under **Add an account** on the Mail page, at `/ui/#/mail`. [Use the Mail page](#use-the-mail-page)
-  describes it.
+- Select **+ Add email account** on the Mail page, at `/ui/#/mail`, fill in the form and select **Add**.
+  [Use the Mail page](#use-the-mail-page) describes it.
 - Edit `config.toml` by hand.
 
 Anyone who can reach The Intern can add an account. See [Who can use The Intern](running_the_intern.md#who-can-use-the-intern).
@@ -405,11 +405,13 @@ the files a lead attaches.
 
 ## Use the Mail page
 
-The Mail page is at `/ui/#/mail`, in the sidebar. It lists each account with its address, kind, status, last error and
-last check, and stays current without a reload. Each account has **Save**, **Test**, **Sign in** and **Remove**
-buttons, and **Add an account** creates one. A **Notice mail** section sets the notice address and its sending
+The Mail page is at `/ui/#/mail`, in the sidebar. It says in a sentence what an owned and a monitored account are,
+then lists each account with its address, kind, status, last error, last check and settings, and stays current without
+a reload. While no account is owned, a warning stands where the accounts are listed. Each account has **Edit**,
+**Test**, **Sign in** and **Remove** buttons. **Edit** opens the account's form, with **Save** and **Cancel**.
+**+ Add email account** opens the form that adds one. A **Notice mail** section sets the notice address and its sending
 account, with **Save** and **Clear**. It does what the `bob mail` commands do. A secret field is never filled in: leave
-it empty to keep the secret. See [The web interface](web_interface.md).
+it empty to keep the secret. See [The web interface](web_interface.md#mail).
 
 ## Accounts and secrets aren't in an export
 
