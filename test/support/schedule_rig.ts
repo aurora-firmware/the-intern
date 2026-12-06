@@ -12,7 +12,11 @@ import type { Timings } from "../../src/daemon/constants.ts";
 import type { RunningDaemon } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
-import { createSchedulesComponent, type ScheduleClock, type SchedulesComponent } from "../../src/schedules/schedules_component.ts";
+import {
+    createSchedulesComponent,
+    type ScheduleClock,
+    type SchedulesComponent,
+} from "../../src/schedules/schedules_component.ts";
 import type { Caller } from "../../src/service/operations.ts";
 import { createFakeModel } from "./fake_model.ts";
 import { createHermeticEnv, type HermeticEnv } from "./hermetic_env.ts";
