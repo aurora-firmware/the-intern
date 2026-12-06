@@ -1,7 +1,7 @@
 ---
 id: ADR-017
 title: Components reach the core through one component API and own their tables
-status: proposed
+status: accepted
 created: '2026-12-06'
 ---
 
@@ -32,7 +32,9 @@ process and the one database file of ADR-001.
    S-002 REQ-002 startup step (`prepareFiles`, `checkModels`, `ensureWorkspaces`, `repair`, `afterResume`, `start`,
    `stop`). Its hooks receive one `CoreApi` object: jobs (create a job, find its lead conversation, add history, run
    in a job transaction, hook into a job status change and into a job's read), conversations (steer, read metadata),
-   accounts, configuration and the logger. `CoreApi` grows only when a component needs something it lacks.
+   accounts, configuration and the logger. `CoreApi` grows only when a component needs something it lacks: Email's
+   move adds a way for a component to publish its status to `daemon.status` and its changes to the instance feed,
+   which the core publishes for Email today (S-002 Interfaces).
 2. **Owed mail through a job hook.** Jobs offers a status-change hook that is asked before the job write, writes
    inside its transaction, and is called back after its commit. Email registers there what its mail policy does
    today, in place of `setMailPolicy`: the refusal of a block or complete that needs a mail text, which fails the call
@@ -47,13 +49,17 @@ process and the one database file of ADR-001.
    before pi-durable opens the file, and the import step reads them too. Where the specs and earlier ADRs speak of
    the job store and its job schema version (S-002 REQ-002 step 4; S-004 REQ-001, REQ-017; S-010, Unreadable
    database; ADR-001 decision 1; ADR-013 decision 6), they mean all of the-intern's own tables and these versions
-   together. So a core or component version newer than the release's, or a component the release doesn't have, stops
-   startup with the file unchanged, is refused by the import step, and is an unreadable database. The migration that
+   together. So a core or component version newer than the release's stops startup with the file unchanged, is
+   refused by the import step, and is an unreadable database. The tables and version row of a component the release
+   doesn't have are left untouched: they are neither refused nor migrated, so a release that drops a component still
+   opens its own older files. The migration that
    adds `intern_component_schema` is a core migration that raises `intern_schema`'s version, so a release from before
    this decision, which reads only that version, refuses every file written after it. Email's existing tables move to
    Email's own migrations: its first migration records the tables an older file already holds, without creating them
    again. The columns of `intern_jobs` that S-004's job fields and `jobs.list` filters read (`mail_account`,
    `request_mark`, `schedule_entry`) stay the core's, because S-004 defines them as part of the job record.
+   `intern_schedule_skips` stays a core table, written through `src/jobs/schedule_history.ts`, until Schedules moves
+   onto the component API; that move renames it `intern_schedules_skips` in Schedules' own migrations.
 4. **The intern's own tool type.** A component defines its agent tools as `InternTool` values (name, description,
    TypeBox parameters, replay, execute). `src/host/` adapts them to pi-durable, so components import no pi-durable
    module and a pi-durable upgrade changes only the host.
@@ -77,12 +83,12 @@ process and the one database file of ADR-001.
   excludes code extensions and add-ons: The Intern is adapted through instructions, skills and knowledge sources only
   (Project exclusions).
 - Owning tables per component changes what a database file holds. Startup and the import step, and with them the
-  upgrade, switch-back and rollback of S-010 and ADR-013, read every component's version (decision 3), and an older
-  release refuses a file with a component version or a component it doesn't know, as it refuses a newer job schema
-  today.
+  upgrade, switch-back and rollback of S-010 and ADR-013, read every component's version (decision 3). A release
+  refuses a file with a newer core or component version, as it refuses a newer job schema today, and leaves the
+  tables of a component it doesn't have alone.
 - Email's move to its own migrations is the riskiest step and needs an upgrade test on a copy of a current file.
 - ADR-010 decision 1's sentence that the accounts layer is part of S-000's Email component until another spec uses it
-  no longer holds. Accepting this decision amends it in the same commit: the layer is part of the core.
+  no longer holds. Accepting this decision amended it in the same commit: the layer is part of the core.
 
 **Provisional:** confirm or supersede at the MVP exit.
 

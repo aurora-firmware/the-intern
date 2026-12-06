@@ -25,7 +25,7 @@ asks the layer for a credential each time it logs in.
 1. **The boundary.** The layer imports no mail library and no pi package. A consumer passes it an account's key, its
    `auth` settings (kind, login, client ID, tenant, password command) and the scopes its protocols need, and gets back
    `{ user, password }` or `{ user, accessToken }`. The mail code passes IMAP and SMTP scopes; a later consumer passes
-   its own. The layer is part of S-000's Email component until another spec uses it.
+   its own. The layer is part of the core, so every component can use it (ADR-017 decision 6).
 2. **The secrets store.** One owner-only folder, `<state dir>/secrets/`, created `0700` with the other instance
    directories (S-002 REQ-006). Each account has one JSON file, `<owner>/<name>.json` (today `mail/<name>.json`), mode
    `0600`, holding its password or client secret and its tokens with their expiry. Every write runs in one in-process
