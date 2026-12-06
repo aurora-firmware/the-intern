@@ -523,8 +523,8 @@ export const ConversationActivity = ({
             answer !== ""
                 ? h(
                       "div",
-                      // No live region: it would be read again on every streamed piece. The answer is read as an entry once
-                      // it ends.
+                      // No live region: it would be read again on every streamed piece. The answer is read as an entry
+                      // once it ends.
                       { class: "card activity-message activity-live" },
                       h("div", { class: "activity-heading" }, h("span", { class: "caption" }, "Writing…")),
                       h(Markdown, { text: answer, className: "prose", breaks: true, headingLevel }),
