@@ -83,7 +83,7 @@ async function start() {
     );
     const agents = await createAgentsComponent({ logger: quietLogger });
     const jobs = await createJobsComponent({ agents, logger: quietLogger, turnEndRule: false });
-    const schedules = await createSchedulesComponent({ agents, jobs, logger: quietLogger });
+    const schedules = await createSchedulesComponent({ logger: quietLogger });
     let captured: ServiceContext | undefined;
     const probe: DaemonComponent = {
         name: "probe",
@@ -92,13 +92,15 @@ async function start() {
         },
     };
     const daemon = runTestDaemon({
+        agents,
+        jobs,
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,
         logger: quietLogger,
-        sections: [...agents.sections, ...schedules.sections],
-        components: [agents.component, jobs.component, probe],
-        operations: [...agents.operations, ...jobs.operations, ...schedules.operations],
+        sections: agents.sections,
+        components: [agents.component, jobs.component, schedules.component, probe],
+        operations: [...agents.operations, ...jobs.operations],
         prepareModels: (runtime) => {
             const implementation = getApiProvider(fake.api);
             if (!implementation) throw new Error("the fake model's api is not registered");

@@ -9,6 +9,7 @@ import { getApiProvider, registerFauxProvider } from "@earendil-works/pi-ai/comp
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { CURRENT_SQLITE_SCHEMA_VERSION } from "@earendil-works/pi-durable/storage/sqlite";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
+import { COMPONENT_SCHEMAS } from "../../src/cli/component_schemas.ts";
 import type { DaemonComponent, RunningDaemon, ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { OwnershipRefusedError } from "../../src/daemon/ownership.ts";
@@ -223,7 +224,7 @@ describe("the import step", () => {
         await source.stop();
         const target = await newEnv();
 
-        await importDatabase({ stateDir: target.stateDir, file });
+        await importDatabase({ components: COMPONENT_SCHEMAS, stateDir: target.stateDir, file });
         const instance = await startInstance(target);
 
         const shown = await instance.invoke<{ answer: { text: string; files: { path: string; size: number }[] } }>(
@@ -250,7 +251,7 @@ describe("the import step", () => {
         const { file, jobs, leadEntries } = await exportedFile();
         const target = await newEnv();
 
-        await importDatabase({ stateDir: target.stateDir, file });
+        await importDatabase({ components: COMPONENT_SCHEMAS, stateDir: target.stateDir, file });
         const instance = await startInstance(target);
 
         const listed = await instance.invoke<{ jobs: Job[] }>("jobs.list", {});
@@ -275,10 +276,11 @@ describe("the import step", () => {
     it("migrates an imported version 2 file to the current version at its next start, with its jobs intact", async () => {
         const { file, jobs } = await exportedFile();
         const older = new DatabaseSync(file);
-        older.exec("DROP TABLE intern_mail_intake");
-        older.exec("DROP TABLE intern_mail_messages");
-        older.exec("DROP TABLE intern_mail_thread");
-        older.exec("DROP TABLE intern_mail_outbox");
+        older.exec("DROP TABLE intern_component_schema");
+        older.exec("DROP TABLE IF EXISTS intern_mail_intake");
+        older.exec("DROP TABLE IF EXISTS intern_mail_messages");
+        older.exec("DROP TABLE IF EXISTS intern_mail_thread");
+        older.exec("DROP TABLE IF EXISTS intern_mail_outbox");
         older.exec("DROP INDEX intern_jobs_by_mail_account");
         older.exec("ALTER TABLE intern_jobs DROP COLUMN mail_account");
         older.exec("ALTER TABLE intern_jobs DROP COLUMN mail_message");
@@ -287,7 +289,7 @@ describe("the import step", () => {
         older.exec("DROP TABLE intern_job_keys");
         older.exec("DROP INDEX intern_jobs_by_schedule_instant");
         older.exec("DROP INDEX intern_jobs_by_schedule");
-        older.exec("DROP TABLE intern_schedule_skips");
+        older.exec("DROP TABLE IF EXISTS intern_schedules_skips");
         older.exec("ALTER TABLE intern_jobs DROP COLUMN schedule_entry");
         older.exec("ALTER TABLE intern_jobs DROP COLUMN schedule_fired_at");
         older.exec("DROP INDEX intern_jobs_by_front_desk");
@@ -298,7 +300,7 @@ describe("the import step", () => {
         older.close();
         const target = await newEnv();
 
-        await importDatabase({ stateDir: target.stateDir, file });
+        await importDatabase({ components: COMPONENT_SCHEMAS, stateDir: target.stateDir, file });
         const instance = await startInstance(target);
 
         const listed = await instance.invoke<{ jobs: Job[] }>("jobs.list", {});
@@ -314,7 +316,7 @@ describe("the import step", () => {
         const { file } = await exportedFile();
         const target = await newEnv();
 
-        await importDatabase({ stateDir: target.stateDir, file });
+        await importDatabase({ components: COMPONENT_SCHEMAS, stateDir: target.stateDir, file });
 
         assert.equal((await stat(join(target.stateDir, DATABASE_NAME))).mode & 0o777, OWNER_ONLY);
         assert.deepEqual(await readdir(target.stateDir), [DATABASE_NAME]);
@@ -325,7 +327,7 @@ describe("the import step", () => {
         const file = versionOnlyFile(join(target.root, "export.sqlite"), { job: 1, durable: 1 });
         await chmod(file, 0o644);
 
-        await importDatabase({ stateDir: target.stateDir, file });
+        await importDatabase({ components: COMPONENT_SCHEMAS, stateDir: target.stateDir, file });
 
         assert.equal((await stat(join(target.stateDir, DATABASE_NAME))).mode & 0o777, OWNER_ONLY);
     });
@@ -335,7 +337,7 @@ describe("the import step", () => {
         const folder = join(file, "..");
         const before = (await readdir(folder)).sort();
 
-        await importDatabase({ stateDir: (await newEnv()).stateDir, file });
+        await importDatabase({ components: COMPONENT_SCHEMAS, stateDir: (await newEnv()).stateDir, file });
 
         assert.deepEqual((await readdir(folder)).sort(), before);
     });
@@ -347,7 +349,7 @@ describe("the import step", () => {
         const file = versionOnlyFile(join(target.root, "export.sqlite"), { job: 1, durable: 1 });
         const before = await snapshot(target.stateDir);
 
-        const error = await refusal(importDatabase({ stateDir: target.stateDir, file }));
+        const error = await refusal(importDatabase({ components: COMPONENT_SCHEMAS, stateDir: target.stateDir, file }));
 
         assert.match(error.message, /holds a database file/);
         assert.deepEqual(await snapshot(target.stateDir), before);
@@ -360,7 +362,9 @@ describe("the import step", () => {
             const file = versionOnlyFile(join(target.root, "export.sqlite"), { job: 1, durable: 1 });
             const before = await snapshot(target.stateDir);
 
-            const error = await refusal(importDatabase({ stateDir: target.stateDir, file }));
+            const error = await refusal(
+                importDatabase({ components: COMPONENT_SCHEMAS, stateDir: target.stateDir, file }),
+            );
 
             assert.match(error.message, new RegExp(`${DATABASE_NAME}${suffix}`));
             assert.deepEqual(await snapshot(target.stateDir), before);
@@ -371,7 +375,9 @@ describe("the import step", () => {
         const running = await startInstance(await newEnv());
         const file = versionOnlyFile(join(running.env.root, "export.sqlite"), { job: 1, durable: 1 });
 
-        const error = await refusal(importDatabase({ stateDir: running.env.stateDir, file }));
+        const error = await refusal(
+            importDatabase({ components: COMPONENT_SCHEMAS, stateDir: running.env.stateDir, file }),
+        );
 
         assert.match(error.message, /running daemon/);
         assert.ok(error.cause instanceof OwnershipRefusedError);
@@ -384,7 +390,7 @@ describe("the import step", () => {
         const file = versionOnlyFile(join(target.root, "export.sqlite"), { job: newer, durable: 1 });
         const before = await snapshot(target.stateDir);
 
-        const error = await refusal(importDatabase({ stateDir: target.stateDir, file }));
+        const error = await refusal(importDatabase({ components: COMPONENT_SCHEMAS, stateDir: target.stateDir, file }));
 
         assert.match(error.message, /job schema/);
         assert.ok(error.message.includes(`version ${newer}`));
@@ -398,7 +404,7 @@ describe("the import step", () => {
         const file = versionOnlyFile(join(target.root, "export.sqlite"), { job: 1, durable: newer });
         const before = await snapshot(target.stateDir);
 
-        const error = await refusal(importDatabase({ stateDir: target.stateDir, file }));
+        const error = await refusal(importDatabase({ components: COMPONENT_SCHEMAS, stateDir: target.stateDir, file }));
 
         assert.match(error.message, /pi-durable schema/);
         assert.ok(error.message.includes(`version ${newer}`));
@@ -412,8 +418,16 @@ describe("the import step", () => {
         await writeFile(notDatabase, "this is not a database file at all, just text");
         const before = await snapshot(target.stateDir);
 
-        const missing = await refusal(importDatabase({ stateDir: target.stateDir, file: join(target.root, "nope") }));
-        const plain = await refusal(importDatabase({ stateDir: target.stateDir, file: notDatabase }));
+        const missing = await refusal(
+            importDatabase({
+                components: COMPONENT_SCHEMAS,
+                stateDir: target.stateDir,
+                file: join(target.root, "nope"),
+            }),
+        );
+        const plain = await refusal(
+            importDatabase({ components: COMPONENT_SCHEMAS, stateDir: target.stateDir, file: notDatabase }),
+        );
 
         assert.match(missing.message, /nope/);
         assert.match(plain.message, /not a SQLite database/);
@@ -424,7 +438,9 @@ describe("the import step", () => {
         const target = await newEnv();
         const file = versionOnlyFile(join(target.root, "export.sqlite"), { job: 1, durable: 1 });
 
-        const error = await refusal(importDatabase({ stateDir: join(target.root, "absent"), file }));
+        const error = await refusal(
+            importDatabase({ components: COMPONENT_SCHEMAS, stateDir: join(target.root, "absent"), file }),
+        );
 
         assert.match(error.message, /state directory .* does not exist/);
     });
@@ -441,7 +457,7 @@ describe("the import step", () => {
             });
 
         await importDatabase(
-            { stateDir: target.stateDir, file },
+            { components: COMPONENT_SCHEMAS, stateDir: target.stateDir, file },
             {
                 whileOwned: async () => {
                     const daemon = runTestDaemon({
@@ -475,7 +491,7 @@ describe("the import step", () => {
     it("releases the lock after a refusal", async () => {
         const target = await newEnv();
         const file = versionOnlyFile(join(target.root, "export.sqlite"), { job: JOB_SCHEMA_VERSION + 1 });
-        await refusal(importDatabase({ stateDir: target.stateDir, file }));
+        await refusal(importDatabase({ components: COMPONENT_SCHEMAS, stateDir: target.stateDir, file }));
 
         assert.deepEqual(await readdir(target.stateDir), []);
     });

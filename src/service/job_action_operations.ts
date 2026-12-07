@@ -50,7 +50,7 @@ function parseFinish(raw: unknown): FinishInput {
 function parseComplete(raw: unknown): CompleteInput {
     const input: CompleteInput = parseFinish(raw);
     const record = asRecord(raw);
-    // An empty text is a string: the mail policy decides what a blank answer means.
+    // An empty text is a string: the status-change hooks decide what a blank answer means.
     if (record.answer !== undefined) {
         if (typeof record.answer !== "string") throw new Error("answer must be a string");
         input.answer = record.answer;

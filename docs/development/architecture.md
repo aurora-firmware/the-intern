@@ -118,8 +118,47 @@ an error exit, and unfinished work resumes from its checkpoints.
   owner-only and gives the same handle to `SqliteStorage.open` and, through `hostDatabase(host)`, to the job store, so
   both wait in one transaction queue (`src/host/harness_host.ts`, `openOwnerOnlyDatabase`, `openStorageOnHostDatabase`
   and `narrowToHostDatabase`). The job store never reads pi-durable's tables, and the handle it gets can't close the
-  file. Its schema version lives in the `intern_schema` table, not in the file's `user_version`. The store also keeps
-  skipped fires and answers the run history (see Schedules).
+  file. Its schema version lives in the `intern_schema` table, not in the file's `user_version`.
+- **Schema ownership and versions** (ADR-017 decision 3). The core's tables (`intern_jobs`, counters, worklog,
+  history, Related links, keys, changes, answer files) migrate through `JOB_MIGRATIONS` in `src/jobs/job_store.ts`,
+  whose count is `JOB_SCHEMA_VERSION`, kept in `intern_schema`. A component that owns tables declares `schema: {
+  version, migrations }` on its `ComponentDefinition`, and its version is its row in `intern_component_schema
+  (component, version)`. Email's four `intern_mail_*` tables are Email's (`src/mail/mail_schema.ts`), and the skipped
+  fires are Schedules' `intern_schedules_skips` (`src/schedules/schedules_schema.ts`). Core migration 9 creates
+  `intern_component_schema`, so a release from before the decision, which reads only `intern_schema`, refuses every
+  file written after it.
+  - **History stays replayable.** Core migrations 3 and 6 created `intern_schedule_skips` and the mail tables until
+    the move, and create them no more; no later core migration reads them. Each component's migration 1 adopts the
+    table an older file holds or creates it: Email's runs `CREATE TABLE IF NOT EXISTS` and `CREATE INDEX IF NOT
+    EXISTS` with the shapes of migration 6, which SQLite records as the same `CREATE TABLE` text, and Schedules' runs
+    `CREATE TABLE IF NOT EXISTS intern_schedule_skips` with the shape of migration 3, then `ALTER TABLE ... RENAME TO
+    intern_schedules_skips`, which keeps the rows. So a new file, a file from before the tables existed (version 2 or
+    5) and a file at version 8 end with the same tables; `test/service/component_schema.test.ts` compares a new file
+    with an upgraded version 8 file, and `test/service/upgrade_from_baseline.test.ts` starts the daemon, wired as
+    `bob serve`, on a version 8 file built from `test/support/baseline_job_schema.ts`, a frozen copy of release
+    0.19.1's migrations.
+  - **What runs when.** At step 4, before pi-durable opens the file, `beforeStorageOpen` calls
+    `checkJobSchemaVersion(db, components)`: the core's version and the version of each component the daemon was
+    given. A newer one throws `JobSchemaTooNewError`, naming the component when it is one, which stops startup with
+    the file unchanged and makes `isUnreadableDatabase` in `src/daemon/daemon.ts` report an unreadable database
+    (S-010, ADR-013 decision 6). After the host opens, `migrateJobStore(db, components)` runs in one transaction:
+    it checks every version again, runs the missing core migrations, then each component's in the components' order,
+    each with its version row, so the skips' rename commits with its bookkeeping. Nothing uses the tables before.
+  - **A component the release doesn't have.** Its tables and version row are no part of the release's job schema:
+    neither check nor migration reads them, so a release that drops a component still opens its own older files.
+  - **The import step** (`src/host/database_import.ts`) refuses a newer core or component version in the same way,
+    reading `intern_component_schema` with `readComponentSchemaVersions`. It runs without the daemon, so `bob import`
+    passes it `COMPONENT_SCHEMAS` from `src/cli/component_schemas.ts`, the release's components with tables;
+    `test/unit/component_schemas.test.ts` keeps that list equal to the mail and schedules components' definitions.
+  - **S-010's upgrade, switch-back and rollback** read no version themselves: they classify the new version's startup
+    report (`unreadableDatabase`, ADR-013 decision 6) and restore a database with the previous version's import step,
+    so each carries the checks of the version that runs it, and `src/install/` is unchanged.
+  - **Columns of `intern_jobs` stay the core's.** `mail_account`, `request_mark`, `schedule_entry` and
+    `schedule_fired_at` are job fields and `jobs.list` filters of S-004. `mail_message`, the saved email a job came
+    from, is written by the job's insert from `NewJob.email` and read by no code (Email finds a job's emails by
+    `intern_mail_messages.job`). It stays a core column: moving it out would mean rebuilding `intern_jobs`, a risk to
+    every job row for no change in behaviour. Schedules reads the schedule columns, through `jobs.read`, to merge its
+    run history, and never writes them.
 - **Job changes across jobs** (S-004 REQ-024, CR-003). `jobs.changes.list` reads `intern_job_changes` (`seq INTEGER
   PRIMARY KEY`, `job`, `at`, `kind`), indexed on `(at, seq)`. It is an index of the job record, not a second history:
   the store writes one row in the transaction of the change it describes, so `seq` is the order of writing. The job's
@@ -139,32 +178,31 @@ an error exit, and unfinished work resumes from its checkpoints.
   status, COUNT(*) FROM intern_jobs GROUP BY status` on `intern_jobs_by_status`, with a missing status as 0. The
   front desk has no job record, so neither read sees it (S-004 REQ-022). S-004 REQ-019's timing test adds both reads
   over its 10,000 jobs.
-- **Startup steps for jobs** (`src/daemon/daemon.ts`, `startUp`). Step 4 opens the host and, before pi-durable opens
-  the file, reads the job schema version through `beforeStorageOpen: checkJobSchemaVersion`; a newer version stops
-  startup and leaves the file unchanged. It then calls `migrateJobStore`, builds the job store and binds it to the
-  service context. Step 7 restores admission, then runs each component's `repair` hook, then `host.resume()` resumes
-  work. The jobs component's hook (`src/jobs/job_repair.ts`, `repairJobs`) applies the four repair rules of S-004
-  REQ-018 to each job, writes each repair to the job's history, and then runs the turn-end check for In progress
-  jobs. These rules are the only recovery the daemon applies to jobs (ADR-001 decision 4). The hook lists the
-  conversations and reads their `intern.conversation` documents once, before the rules, and finds each job's lead and
-  whether any of its conversations runs, parks or awaits in that index. A Done job with nothing active costs no
+- **Startup steps for jobs** (`src/daemon/daemon.ts`, `startUp`). Step 4 opens the host and, before pi-durable opens the
+  file, reads the job schema version, the core's and each component's, through `beforeStorageOpen`; a newer one stops
+  startup and leaves the file unchanged (see Schema ownership and versions). It then calls `migrateJobStore`, builds the
+  job store and binds it to the service context. Step 7 restores admission, then runs each component's `repair` hook,
+  then `host.resume()` resumes work. The jobs component's hook (`src/jobs/job_repair.ts`, `repairJobs`) applies the four
+  repair rules of S-004 REQ-018 to each job, writes each repair to the job's history, and then runs the turn-end check
+  for In progress jobs. These rules are the only recovery the daemon applies to jobs (ADR-001 decision 4). The hook
+  lists the conversations and reads their `intern.conversation` documents once, before the rules, and finds each job's
+  lead and whether any of its conversations runs, parks or awaits in that index. A Done job with nothing active costs no
   conversation read, so startup does not slow down with every job the instance has run. Rule 1 also covers a start cut
   short: starting a lead is two pi-durable commits (the seated conversation, then the first input with request id
-  `lead:<jobId>`), with the `"lead-created"` write point between them. For a To do job whose lead is known, rule 1
-  reads whether that lead holds a submission with that request id (`hasSubmissionWithRequestId`), and owes the
-  input when it doesn't. That read is made only for To do jobs with a known lead, so it adds nothing for a job in any
-  other status. Rules 2 and 3 and the turn-end check read the lead of each Blocked or In progress job in their own way.
-  Rule 3 reads the lead's transcript newest first, back to the entry the block recorded in the job's internal
-  `blockedAfterEntry`, as `readLastAnswer` in `src/host/reports.ts` does. An input entry is a `pi.user` entry, the
-  steer record or an ADR-004 kind. The read decides whether the rule applies and rebuilds no job field;
-  `blockedAfterEntry` isn't returned by `jobs.get` or recorded in the history.
-  Rule 4 applies to a Done job with a conversation that isn't closed, or that is closed but still runs, has a running
-  compaction or has queued input: it closes the job's conversations and marks them for abort
-  (`markJobConversationsForAbort`). Submitting input turns scheduling on (`Conversation.submit`), which the repair
-  must leave off until `host.resume()`. So the hook submits nothing: it returns the first inputs rule 1 owes, the
-  held messages rule 3 owes a lead (the job stays Blocked until they are delivered, so a crash before then applies
-  the rule again) and the reminders the turn-end check owes, plus the conversations rules 1 and 4 marked. The
-  component's `afterResume` submits them in that order, then waits for the marked conversations to end.
+  `lead:<jobId>`), with the `"lead-created"` write point between them. For a To do job whose lead is known, rule 1 reads
+  whether that lead holds a submission with that request id (`hasSubmissionWithRequestId`), and owes the input when it
+  doesn't. That read is made only for To do jobs with a known lead, so it adds nothing for a job in any other status.
+  Rules 2 and 3 and the turn-end check read the lead of each Blocked or In progress job in their own way. Rule 3 reads
+  the lead's transcript newest first, back to the entry the block recorded in the job's internal `blockedAfterEntry`, as
+  `readLastAnswer` in `src/host/reports.ts` does. An input entry is a `pi.user` entry, the steer record or an ADR-004
+  kind. The read decides whether the rule applies and rebuilds no job field; `blockedAfterEntry` isn't returned by
+  `jobs.get` or recorded in the history. Rule 4 applies to a Done job with a conversation that isn't closed, or that is
+  closed but still runs, has a running compaction or has queued input: it closes the job's conversations and marks them
+  for abort (`markJobConversationsForAbort`). Submitting input turns scheduling on (`Conversation.submit`), which the
+  repair must leave off until `host.resume()`. So the hook submits nothing: it returns the first inputs rule 1 owes, the
+  held messages rule 3 owes a lead (the job stays Blocked until they are delivered, so a crash before then applies the
+  rule again) and the reminders the turn-end check owes, plus the conversations rules 1 and 4 marked. The component's
+  `afterResume` submits them in that order, then waits for the marked conversations to end.
 - **Job operations and tools.** The catalogue carries the `jobs.*` operations: `create`, `get`, `list`, `counts`,
   `changes.list`, `update`, `worklog.add`, `worklog.list`, `history.list`, `relate`, `unrelate`, `resume`,
   `complete`, `cancel` and `export`. `counts` and `changes.list` sit with the other reads in
@@ -177,8 +215,9 @@ an error exit, and unfinished work resumes from its checkpoints.
   `src/jobs/job_actions.ts`, and each job write is committed before the pi-durable change it goes with.
 - **Job feed deltas.** The instance scope of the observation feed carries the jobs that aren't Done in its snapshot,
   then the deltas `job_created`, `job_changed`, `job_worklog_added`, `job_status_changed`, `job_related_changed` (with
-  both short numbers, S-004 REQ-015), `job_done` and `schedule_fire_skipped` (S-007 Interfaces), published after their
-  job store commit (`src/feed/instance_feed.ts`).
+  both short numbers, S-004 REQ-015) and `job_done`, published after their job store commit
+  (`src/feed/instance_feed.ts`). Schedules publishes `schedule_fire_skipped` (S-007 Interfaces) after its skip's commit,
+  through the component API.
 - **Export and import.** `jobs.export` copies the whole database to a new owner-only file with SQLite's online backup
   on the daemon's connection, while work goes on (`src/host/database_copy.ts`, `backupDatabase`). `importDatabase` in
   `src/host/database_import.ts` places an exported file as the database of a stopped instance, under the single-owner
@@ -329,12 +368,12 @@ small.
 | Admission | Counts worker threads, grants one to each ready agent run, holds the rest in arrival order, and keeps that order across restarts | Implements S-001 REQ-010. pi-durable has no concurrency cap of its own, so admission gates when runs start, including runs that resume after a restart. State kept in the daemon's admission document |
 | Service layer | The catalogue of read and control operations, their validation and their error outcomes | Called by listeners, job sources and agent tools alike |
 | Observation feed | Publishes snapshots and deltas for the instance and for each conversation, never a replay; drops a subscriber that falls too far behind | The source for the command line's and the web interface's live views and for monitoring |
-| Status | Reports whether the daemon is starting, ready or stopping, its versions, start time, instance paths, worker threads in use and waiting, and `noDefaultModel` while pi agent names no default model | A read operation and an instance-scope feed entry. The versions that last opened the database are kept in a daemon document, `intern.versions`, in that database, so a copy of the database carries them (S-002 REQ-020) |
+| Status | Reports whether the daemon is starting, ready or stopping, its versions, start time, instance paths, worker threads in use and waiting, and `noDefaultModel` while pi agent names no default model, with the fields the components add (see The component API) | A read operation and an instance-scope feed entry. The versions that last opened the database are kept in a daemon document, `intern.versions`, in that database, so a copy of the database carries them (S-002 REQ-020) |
 
 - **Start values for tests.** Three durations are values the daemon is started with: the reading period of the pi
   agent folder (S-001 REQ-027), the stop bound (S-002 REQ-005) and the mail clients' connection timeout (S-009
   AC-005.1). `DEFAULT_TIMINGS` in `src/daemon/constants.ts` holds them, and `bob serve` always uses it.
-  `DaemonOptions.timings` replaces some of them, and `ServiceContext.timings` carries the values in effect to the
+  `DaemonOptions.timings` replaces some of them, and `CoreApi.timings` carries the values in effect to the
   components; no flag, environment variable or configuration key reaches them. A test starts the daemon with shorter
   ones, through `timings` of `startDaemon`, the mail rig or the schedule rig, so it waits for the outcome, not a
   length of time. `DaemonOptions.startStopBound` replaces the stop bound's timer, so a test reads the order of the
@@ -354,6 +393,102 @@ small.
 - **Report delivery.** Report delivery hears the commits that set an abort mark through `watchConversationMeta` in
   `src/host/host_observation.ts` and handles them in its one serial queue, like the end of a run; the abort itself never
   calls delivery.
+
+### The component API
+
+A component outside the core, Email or Schedules today, reaches the core only through `src/core/api/` (ADR-017
+decision 1). `component.ts` holds `ComponentDefinition`, its hooks at their S-002 REQ-002 steps, and `CoreApi`, the
+one object every component's hooks and operations get:
+
+| Group | Methods |
+|---|---|
+| `jobs` | `create` (as `jobs.create`), `leadConversation`, the job record reads `getJob`, `jobByKey`, `listJobs`, `listHistory`, `readAnswerFile`, the idempotent `resultOnce`, a component's own `transaction` and `read`, and the hooks `onStatusChange` and `onRead` (see Job hooks) |
+| `conversations` | `steer` (as `conversations.steer`), `read` (the job, whether it is the lead, the seat's role) |
+| `roles` | `exists`, `seatFor`, `addReferenceSource` |
+| `workspaces` | `isRegistered`, `defaultsOf` (a role's default workspaces), `addReferenceSource` |
+| `accounts` | The accounts layer (ADR-010) |
+| `config` | The configuration store: `current`, `change`, `update`, `onChange` |
+| `instanceFeed` | `publish`, a component's delta in the feed's one sequence |
+| `phase`, `dirs`, `timings`, `logger` | The daemon's phase, its directories, the durations it was started with, its logger |
+
+The core's own operations and components get the service context, which is the `CoreApi` with the core's parts
+besides (the host, the job store, admission, the feeds). So the catalogue holds one context type, and a component's
+operation, typed with `CoreApi`, runs on the same object a core operation gets. `runDaemon` builds the object: the
+service context's fields, then the groups `createCoreApi` in `src/daemon/core_api.ts` adds. Those methods read the
+context when called, so they work once step 4 has opened the host and the job store, and they reach the role catalog
+and `createJob` through the agents and jobs components `serve.ts` hands to `runDaemon` as `agents` and `jobs`.
+
+A component publishes its state without the core naming it (S-002 Interfaces). Its `status()` returns its fields of
+`daemon.status`, which the status operation adds after `workerThreads` at each call, in every phase; a field named
+like one of the daemon's own is dropped. Its changes go to `instanceFeed.publish`, and its `currentDeltas()` returns
+the deltas that tell a new subscriber its current state, which the snapshot lacks: the feed sends them first, then
+the published ones, all in its one sequence. A component declares its delta types by augmenting the interface
+`ComponentDeltas` of `component.ts` from its own module, as `src/mail/mail_status.ts` does for
+`mail_account_status`, so the feed's `InstanceDelta` names each one with its fields and a reader narrows on its
+`type`.
+
+`runDaemon` reads a component's sections and operations from its definition, after the sections and operations it is
+given apart. `serve.ts` gives it apart only the core components' own: the agents component's sections, and the agents,
+jobs and desk components' operations, which their tests also pass apart. The network listener's component brings its
+section, and a section given twice is read once, so the file's sections keep their order: the agents component's,
+then the components' in their order.
+
+The rest of `src/core/api/` re-exports what components build with: `tool.ts` (the `InternTool` type), `config.ts` (the
+section type, `defineConfigSection` and the configuration errors), `operations.ts` (`defineOperation`, the caller,
+`ServiceError` and the input checks), `jobs.ts` (job, seat and steer types, the job hook types, `MailHistoryEntry`,
+the core's refusals and `DEFAULT_LEAD_ROLE`), `daemon.ts` (the logger type, the directories, the durations and their
+defaults) and `accounts.ts` (the accounts layer's types and `CredentialFailure`).
+
+#### Job hooks
+
+A component pairs its own writes with a job's status change through the job hooks of `src/jobs/job_hooks.ts`, which
+the job store runs and the component API offers as `jobs.onStatusChange` and `jobs.onRead` (ADR-017 decision 2). The
+core passes the change and runs what the hooks return; it names no component.
+
+- **Asked before the write.** `JobStore.applyAction` reads the job, then asks each status-change hook, in the order of
+  registration, with the action, the job as read, the author and the change's text: a block's question as the person
+  asked reads it (the block tool's `mailText`, which `blockJob` passes as `questionText`) or a complete's answer. A
+  hook returns undefined, or the work the change brings. A hook that throws `JobChangeRefusedError` refuses the
+  change: nothing is written and the call fails with that error, which the job tools turn into an error result. A
+  refusal, or any other throw of the ask, happens before the transaction, so it is no failed job store write.
+- **Written in the transaction.** Each work's `write` runs in the status write's transaction, after the status,
+  Blocked reason and `blockedAfterEntry` are written and before the change row and the resolution, with a
+  `JobTransaction` and the job as that transaction read it before the change. A throw rolls back the whole write and
+  is a failed job store write (S-004 REQ-020), as a refusal of the rest of the write rolls the hook's write back.
+- **Called after the commit.** Once the transaction has committed and the store has reported its changes, each work's
+  `committed` runs; one that throws is reported like a throwing listener, and the write stays committed.
+- **Read.** `jobs.get` adds to the job the fields each read hook returns, in the order of registration, after the
+  worklog and history.
+
+A `JobTransaction` is a component's SQL on the one connection (`run`, `get`, `all`) and the `mail` history entry of
+S-004 Interfaces, `addMailHistory`, which the job history owns. `jobs.transaction(work)` runs `work` in one job store
+transaction, where any throw but a refusal or an unknown job is a failed job store write, and `jobs.read(work)` runs
+it on the connection outside a write. A job created in-process may carry `writeOnCreate`, which runs in the insert's
+transaction when the job is new and not for a repeat of its key; Email starts a job's thread with it.
+
+#### Adding a component
+
+A new component, such as a document registry or a calendar, is built this way (ADR-017):
+
+- **A folder** under `src/`, holding a `ComponentDefinition` from a `create<Name>Component` function, as
+  `src/schedules/schedules_component.ts` does. Every import of the core goes through `src/core/api/`.
+- **Configuration.** Its sections, made with `defineConfigSection`, in `sections`; it reads and changes them through
+  `CoreApi.config`.
+- **Tables.** Named `intern_<component>_*`, created and changed by its own migrations, declared as `schema` (see Schema
+  ownership and versions in Runtime shape). A new component's migration 1 creates its tables.
+- **Tools.** `InternTool` values in `tools`, installed as the extension `intern.<name>`.
+- **Operations.** Built with `defineOperation` and typed with `CoreApi`, in `operations`.
+- **Status and feed.** `status()` for its fields of `daemon.status`, its deltas declared on `ComponentDeltas` and
+  published with `instanceFeed.publish`, and `currentDeltas()` for a new subscriber.
+- **Job hooks.** `jobs.onStatusChange` and `jobs.onRead` when it pairs a write with a job change, which amends ADR-001
+  decision 4 first.
+- **Wiring.** One line in `src/cli/serve.ts` creates it and places it in `components`, with the interfaces of the other
+  components it needs as options (ADR-017 decision 5). A component that owns tables also gets a line in
+  `COMPONENT_SCHEMAS`, `src/cli/component_schemas.ts`, for the import step.
+- **The boundary check.** Its folder joins `COMPONENT_FOLDERS` in `test/unit/component_boundaries.test.ts` (see Module
+  rule).
+
+`CoreApi` grows only when a component needs something it lacks (ADR-017 decision 1).
 
 ## Web interface
 
@@ -670,15 +805,16 @@ else here can change inside its module, so this feature adds no ADR.
 | Configuration | `src/schedules/schedule_section.ts` | The `schedule` section |
 | Scheduler | `src/schedules/scheduler.ts` | The tick and the clock. It imports no pi package |
 | Component | `src/schedules/schedules_component.ts` | The daemon hooks, the holds on roles and workspaces, the test clock |
-| Operations | `src/service/schedule_operations.ts` | `schedules.*` and `startScheduledRun` |
-| Saved history | `src/jobs/schedule_history.ts`, called by `job_store.ts` | The skip rows and the run history queries |
+| Operations | `src/schedules/schedule_operations.ts` | `schedules.*` and `startScheduledRun` |
+| Saved history | `src/schedules/schedule_history.ts`, `src/schedules/schedules_schema.ts` | The skip rows, Schedules' table and migration, and the run history queries, in job transactions of the component API |
 | Front desk tools | `src/desk/desk_schedule_tools.ts` | The schedule tools, including the front desk's `read_schedule_runs` |
 | Commands | `src/cli/schedules_commands.ts`, `src/cli/schedule_text.ts` | S-005's conventions, on the client library |
 | Page | `web/ui/pages/schedules.ts`, `web/ui/model/schedules.ts` | The page and its pure model |
 
-`serve.ts` places the component after `desk` and before the listeners, and adds the section to `sections`. The component
-needs the agents component, for the catalog, and the jobs component's options, for `createJob`. The tools reach the
-operations by name through the catalogue, so the jobs and desk components don't import the schedules component.
+`serve.ts` places the component after `desk` and before the listeners; the daemon reads its section and operations from
+its definition. The component reaches the role catalog, the workspaces and `createJob` through the component API (see
+Daemon internals). The tools reach the operations by name through the catalogue, so the jobs and desk components don't
+import the schedules component.
 
 ### Due times
 
@@ -805,9 +941,11 @@ Job schema version 3 adds, as one migration in `JOB_MIGRATIONS`:
 - `intern_schedule_skips (entry, due_at, due_time, reason, open_run)`, with the primary key `(entry, due_at)`. `due_at`
   is UTC and `due_time` is the local text. `open_run` is a short number or null.
 
-The table sits in the job store's file, so skips survive a restart and travel with `bob export` and `bob import`, and an
-imported older file migrates at its next start (S-004 REQ-017). `recordSkip` inserts and ignores a row that exists, and
-reports a new `JobChange` only when it wrote one.
+Since ADR-017 decision 3 the skips are Schedules' own table, `intern_schedules_skips`, of the same shape: Schedules'
+migration 1 renames the table an older file holds, or creates it (see Runtime shape, Schema ownership and versions).
+The table sits in the instance's file, so skips survive a restart and travel with `bob export` and `bob import`, and
+an imported older file migrates at its next start (S-004 REQ-017). `recordSkip` inserts in a job transaction and
+ignores a row that exists, and publishes the `schedule_fire_skipped` delta only when it wrote one.
 
 Job schema version 4 adds `intern_job_keys (scope, key, job)`, with the primary key `(scope, key)`. Every idempotency
 key of a job is stored there in the space of the operation that wrote it: `jobs.create`, `schedules.run` or
@@ -867,9 +1005,9 @@ queue. Today's callers compute `next` before they queue it, so two creates at on
 `schedules.create` with a key follows `roles.create`: `settingsResultOnce`, with a body that returns an identical
 existing entry, so a repeat after a crash between the file write and the key's record doesn't answer `conflict`.
 
-**Holds.** The component registers `catalog.addReferenceSource` at step 5. Its `referrersOf(role)` names each entry
+**Holds.** The component registers `roles.addReferenceSource` at step 5. Its `referrersOf(role)` names each entry
 whose `role` is that role, and each entry whose `workspace` is that role's per-role default workspace (S-001 REQ-018),
-listed by `workspaces.list()` with `kind: "role_default"`, because removing the role would unregister the path and the
+listed by `workspaces.defaultsOf(role)`, because removing the role would unregister the path and the
 next start would stop. A role whose default workspace is one a team member set isn't held by that. `WorkspaceRegistry`
 gains the same `addReferenceSource`, and `unregister` refuses with each entry named (REQ-003).
 
@@ -911,11 +1049,12 @@ member has written. A refusal is an error result and the run goes on.
 
 ### Feed, commands and page
 
-`JobChange` gains `schedule_fire_skipped`, and `instance_feed.ts` publishes it after the commit, as it does the job
-deltas. Entry changes arrive as `settings_changed` with the section `schedule`, from the existing config listener. The
-page reads `schedules.list` again after that delta and after a job delta for an `S` number, and adds a skip from its
-delta. A read can straddle a skip delta, so the page keeps the skips it learned of while a read ran and puts them back
-into that read's result with `addSkips` (B-035). `job_record.ts` shows the origin's entry, fire time and `onDemand`.
+Schedules declares `schedule_fire_skipped` in `ComponentDeltas` and publishes it through `instanceFeed.publish` after
+the skip's commit. Entry changes arrive as `settings_changed` with the section `schedule`, from the existing config
+listener. The page reads `schedules.list` again after that delta and after a job delta for an `S` number, and adds a
+skip from its delta. A read can straddle a skip delta, so the page keeps the skips it learned of while a read ran and
+puts them back into that read's result with `addSkips` (B-035). `job_record.ts` shows the origin's entry, fire time and
+`onDemand`.
 
 ### Removing triggers
 
@@ -1276,24 +1415,32 @@ here can change inside its module.
 | Secrets store | `src/accounts/secrets_store.ts` | ADR-010 decision 2: one file per account key, the serial queue, the atomic write, the removal of keys no account holds |
 | Sign-in | `src/accounts/sign_in.ts`, `src/accounts/oauth.ts`, `src/accounts/providers.ts`, `src/accounts/loopback_answer.ts` | The credential each login asks for; the three OAuth flows and refresh; the providers' endpoints; Google's one-time listener on `127.0.0.1` |
 | Account status | `src/accounts/account_status.ts` | Status, last error and its time, last check, the retry timer, and the change hub the feed listens to |
+| Accounts layer | `src/accounts/accounts.ts` | The daemon's one store, status hub and sign-in layer, with the clock they read; the core's part (ADR-017 decision 6) |
 | Pure model | `src/mail/mail_model.ts` | The rules of REQ-001 that need no other component, allowlist matching (REQ-012), the notice pairing (REQ-013), the route of an email, the subject of a question, the request text, the header list of REQ-016 |
 | Configuration | `src/mail/mail_section.ts` | The `mail` and `mail_account` sections |
 | Adapters | `src/mail/imap_client.ts`, `src/mail/smtp_client.ts`, `src/mail/mime.ts`, `src/mail/html_text.ts` | The only importers of `imapflow`, `nodemailer` and `postal-mime`; HTML to text |
-| Mail store | `src/mail/mail_store.ts`, called by `src/jobs/job_store.ts` | The `intern_mail_` tables, written in the job store's transactions with its history writer |
+| Mail store | `src/mail/mail_store.ts` | The `intern_mail_` tables, read and written in a job store transaction of the component API (`writeMail`, `readMail`), with its `mail` history entries |
+| Mail policy | `src/mail/mail_policy.ts` | The policy's types, `MailTextRequiredError`, and `registerMailPolicy`, which registers the policy as the jobs' status-change and read hooks |
 | Intake | `src/mail/intake.ts` | The intake connection, the check, and taking in one email |
-| Outbox | `src/mail/outbox.ts` | The policy the jobs component asks, the sender of each account, the Sent folder copy |
+| Outbox | `src/mail/outbox.ts` | The mail policy's rules (`createMailPolicy`), the sender of each account, the Sent folder copy |
 | Saved copy | `src/mail/saved_copy.ts` | Writing a saved email out, and the paths `jobs.get` returns |
-| Tools | `src/mail/mail_tools_extension.ts` (registers the tools and holds the read tools), `src/mail/mail_sort_tools.ts` (move, set flags, save draft), `src/mail/mail_send_tool.ts` (send), `src/mail/mail_tool_support.ts` (what they share), `src/mail/tool_connection.ts` | The pi-durable extension `intern.mail`, and the tools' connection per account |
+| Tools | `src/mail/mail_tools.ts` (lists the tools and holds the read tools), `src/mail/mail_sort_tools.ts` (move, set flags, save draft), `src/mail/mail_send_tool.ts` (send), `src/mail/mail_tool_support.ts` (what they share), `src/mail/tool_connection.ts` | The mail component's `InternTool` values, which `src/host/intern_tools.ts` installs as the pi-durable extension `intern.mail`, and the tools' connection per account |
 | Component | `src/mail/mail_component.ts` | The daemon hooks, the holds on roles, the test switches |
-| Operations | `src/service/mail_operations.ts` | `mail.*` |
+| Operations | `src/mail/mail_operations.ts` | `mail.*` |
+| Status | `src/mail/mail_status.ts` | The `mailAccounts` field of `daemon.status` and the `mail_account_status` delta, which the component publishes through the component API |
+| Accounts layer terms | `src/mail/mail_auth.ts` | The owner `mail`, an account's `auth` settings and the IMAP and SMTP scopes the component and its operations ask the accounts layer with |
 | Commands | `src/cli/mail_commands.ts` (list, show, test, remove, notices), `src/cli/mail_setup_commands.ts` (create, change, signin), `src/cli/mail_command_kit.ts` (what they share), `src/cli/mail_text.ts`, `src/cli/secret_prompt.ts` | S-005's conventions, on the client library |
 | Pages | `web/ui/pages/mail.ts`, `web/ui/pages/mail_cards.ts` (the account cards, the add form and the notice settings), `web/ui/pages/mail_form.ts` (the form fields and buttons), `web/ui/model/mail.ts`, `web/ui/components/job_email.ts` | The Mail page, its pure model, the Job page's email section |
 | Shipped text | `src/shipped/instructions/roles/triage.md` | The `triage` role's instructions (REQ-019) |
 
-`serve.ts` places the mail component after the desk component and before the schedules component and the listeners,
-and adds its sections to `sections`, so its `start` hook removes the secrets of removed accounts before any other
-component starts at step 8 (S-002 REQ-002). It needs the agents component, for the role catalog, and the jobs
-component's options, for `createJob` and the job actions.
+`serve.ts` places the mail component after the desk component and before the schedules component and the listeners, so
+its `start` hook removes the secrets of removed accounts before any other component starts at step 8 (S-002 REQ-002).
+The daemon reads its sections and operations from its definition. It reaches the role catalog, `createJob`, the job's
+lead and steering through the component API (see Daemon internals). `serve.ts` creates the accounts layer with
+`createAccounts` and hands it to `runDaemon`, which opens its secrets store in `<state dir>/secrets/` at step 3, once it
+holds the ownership, and puts it on the `CoreApi` as `accounts`; a daemon given none makes its own. `serve.ts` also
+hands the layer and the logger to the mail component as options, because the component builds its operations and
+account status when it is created, before any hook runs.
 
 ### Startup and stop
 
@@ -1301,8 +1448,8 @@ component's options, for `createJob` and the job actions.
   their uniqueness, kinds, ports, security, `auth` and its companions, the check interval and the allowlist entries
   (REQ-001). A failure is a `ConfigError` naming the file, the account and the key (REQ-002). `mail_account` is a
   top-level array, written back as `[[mail_account]]` sections, as `[[schedule]]` is.
-- **Step 5.** The component registers the mail policy with the jobs component (`setMailPolicy`), as
-  `setJobStatusCheck` is registered, and `catalog.addReferenceSource` naming each owned account whose triage role is
+- **Step 5.** The component registers the mail policy as the jobs' status-change and read hooks
+  (`registerMailPolicy`, see Job hooks), which `stop` removes, and `roles.addReferenceSource` naming each owned account whose triage role is
   the role, so `roles.remove` refuses it `conflict` (REQ-001).
 - **Step 6.** `ensureWorkspaces` checks what needs both sections or the catalog: each owned account's triage role
   exists, `notice_from` names an owned account with an SMTP host, and `notice_to` is no owned account's address
@@ -1392,7 +1539,8 @@ Taking in one email:
 3. **Route.** `new` and `related` call `createJob` in-process with the caller `{ kind: "team_member", wayIn: "email",
    observed: { account, messageId, sender } }`, the account's triage role, the request text from `mail_model.ts`, the
    idempotency key `mail:<savedId>` in the `mail.intake` key space, the saved row as the job's email, and for `related`
-   the Related link (S-004 REQ-009). The job, its key and its thread rows are one commit. `input` calls
+   the Related link (S-004 REQ-009). The job, its key and its thread rows are one commit: the thread row is the
+   request's `writeOnCreate` (`emailJobFields`). `input` calls
    `steerConversation` on the lead with an `intern.steer` follow-up, the same actor and the request id `mail:<savedId>`
    (ADR-004); the existing `resumeAfterLeadInput` resumes a Blocked job. A `ConversationClosedError` or `JobDoneError`
    turns the route to `related` and repeats this step.
@@ -1404,7 +1552,9 @@ member's or agent's `jobs.create` naming an origin stays refused (S-002 AC-012.5
 
 ### Job threads and email details
 
-Job schema version 6 adds, as one migration:
+Job schema version 6 adds, as one migration (the four tables are Email's own since ADR-017 decision 3: Email's
+migration 1 adopts them in an older file and creates them in a new one, see Runtime shape, Schema ownership and
+versions):
 
 - `intern_mail_intake (account, uidvalidity, next_uid, identity)`.
 - `intern_mail_messages (id, account, uidvalidity, uid, message_id, in_reply_to, refs, sender, subject, date, raw,
@@ -1421,7 +1571,8 @@ request mark. Nothing in it is a secret.
 
 ### Owed mail and the outbox
 
-The jobs component asks the mail policy, never a mail module. Without a mail component nothing is required or owed.
+The jobs component asks its status-change hooks, never a mail module, and the mail component registers its policy as
+one (see Job hooks). Without a mail component nothing is required or owed.
 
 - **Block.** For a block by the lead, the policy names the destination: the sender, in the job thread, from the
   account the job came through, when the job came by email, that account has an SMTP host and its allowlist allows the
@@ -1435,8 +1586,10 @@ The jobs component asks the mail policy, never a mail module. Without a mail com
   mail text; the reply attaches the answer's kept copies (see A job's answer, The result reply). Completed by a team
   member without an answer, the same transaction writes the `not_sent` history entry instead (REQ-015). The allowlist is
   the sender's to check (REQ-012).
-- **One transaction.** `blockJob` and `finishJob` pass the row to the job store's write, which inserts it in the
-  transaction of the job write (ADR-001 decision 4).
+- **One transaction.** The hook's work inserts the owed row, or writes the `not_sent` entry, in the transaction of the
+  job write, and wakes the senders after its commit (ADR-001 decision 4). A block or complete by the lead that needs
+  a mail text and has none is refused by the hook with `MailTextRequiredError` before anything is written (S-009
+  REQ-014).
 
 Each account has one sender, which takes its `owed` rows oldest first after each commit that adds one and whenever
 the account turns `ready`:
@@ -1509,13 +1662,15 @@ for a job without an email. It writes `request_mark` through the job store's upd
 
 ### Operations, feed and status
 
-- **Operations.** `src/service/mail_operations.ts` holds the nine `mail.*` operations. Results are built from a type
+- **Operations.** `src/mail/mail_operations.ts` holds the nine `mail.*` operations. Results are built from a type
   with no secret field. `mail.accounts.test` opens fresh IMAP and SMTP connections, logs in and logs out, and reports
   each server's answer.
-- **Feed.** The accounts layer's change hub sits in the `ServiceContext` as `accountStatus`, and `createInstanceFeed`
-  publishes `mail_account_status` from it, as it publishes `files_changed`. Configuration changes arrive as
-  `settings_changed` from the existing listener. Mail history entries arrive as the existing job deltas.
-- **Status.** `daemon.status` adds `mailAccounts`, each with its name, status, last error and its time, and last check.
+- **Feed.** From `start` to the end of `stop`, the component publishes each change of a mail account in the change hub
+  of the accounts layer as `mail_account_status` (`src/mail/mail_status.ts`), and its `currentDeltas` gives a new
+  subscriber each account's status. Configuration changes arrive as `settings_changed` from the existing listener. Mail
+  history entries arrive as the existing job deltas.
+- **Status.** The component's `status` adds `mailAccounts` to `daemon.status`, each with its name, status, last error
+  and its time, and last check.
 
 ### Commands and pages
 
@@ -1529,8 +1684,9 @@ for a job without an email. It writes `request_mark` through the job store's upd
 
 ### Tests
 
-The fakes are in [tech_stack.md](tech_stack.md), Email. `MailComponentOptions` takes the test-only `clock`,
-`oauthEndpoints` and `afterWrite`, and `daemon_child.ts` takes a switch for each, as for the schedules component. The
+The fakes are in [tech_stack.md](tech_stack.md), Email. `createAccounts` takes the test-only `clock` and
+`endpoints`, `MailComponentOptions` the test-only `afterWrite`, and `daemon_child.ts` takes a switch for each, as for
+the schedules component. The
 mail rig's `timings` starts the daemon with a shorter connection timeout, so AC-005.1's outage fails each check
 without a long wait. The fake server's `commandsAnswered` counts the IMAP commands it answered: AC-023.1 counts the
 `SELECT` of each check to show that none ran before the test clock moved by the interval. The
@@ -2042,7 +2198,7 @@ that defines it.
 | Agents and roles | Roles, seats, the lead and handoff, invoking specialist agents, monitoring of who works on what, the front desk, closed conversations | S-001 (the front desk's tools and job operations also S-004) |
 | Jobs | The job record and the life of a job, blocked jobs and answers, history, export and import | S-004 |
 | Schedules | Starts jobs at set times, with run history and on-demand runs | S-007 |
-| Email | Owned mail accounts as a way in and out, monitored ones that agents read, sort and draft in, the mail tools, and the accounts layer that signs in and keeps account secrets | S-009 |
+| Email | Owned mail accounts as a way in and out, monitored ones that agents read, sort and draft in, and the mail tools. The accounts layer that signs in and keeps account secrets is the core's (ADR-017 decision 6) | S-009 |
 | Web interface | The team's browser view and configuration, built only on service operations | S-006 for jobs, conversations, roles, workspaces, status and the export download; later specs add their own pages |
 | Command line | The `bob` commands, built only on service operations | S-005 |
 | Skills and instructions | The common prompt, the roles' instruction files and the shipped skills in the internal folder, the skill catalog and its search paths, each agent's enabled set, and the `skill` tool | S-008 |
@@ -2071,12 +2227,18 @@ are not described here.
 - **Accounts and mail.** `src/accounts/` imports no mail library and no pi package, and only it reads or writes the
   secrets store (ADR-010). `src/mail/mail_model.ts` imports nothing with I/O, so the rules of S-009 REQ-001, REQ-012,
   REQ-013 and REQ-016 are tested without a server. Only the adapters `src/mail/imap_client.ts`, `smtp_client.ts` and
-  `mime.ts` import the mail libraries. `src/mail/mail_store.ts` imports no pi package and writes only through the
-  job store's transaction, and `src/mail/mail_tools_extension.ts` is one of the-intern's own pi-durable extensions.
-  `src/jobs/job_store.ts` calls `src/mail/mail_store.ts` for the `intern_mail_` rows a job write carries, as it calls
-  `schedule_history.ts`; `mail_store.ts` imports no other mail module and no mail library, and imports from the job
-  store only types. No other jobs module imports a mail module: the rules of owed mail come from the policy the mail
-  component registers (`src/jobs/mail_policy.ts`).
+  `mime.ts` import the mail libraries. `src/mail/mail_store.ts` imports no pi package and writes only through a job
+  store transaction of the component API. The mail tools are `InternTool` values of `src/core/api/tool.ts` and import no pi-durable
+  module; `src/host/intern_tools.ts` adapts them to the extension `intern.mail` (ADR-017 decision 4).
+  The `intern_mail_` rows a job write carries come from the job hooks the mail component registers
+  (`src/mail/mail_policy.ts`) and from the request's `writeOnCreate`. Email creates and migrates its `intern_mail_`
+  tables in its own migrations, `src/mail/mail_schema.ts` (ADR-017 decision 3).
+- **Components reach the core only through the component API** (ADR-017 decisions 5 and 7). A component folder,
+  `src/mail/` or `src/schedules/` today, imports nothing of `src/` but its own files and `src/core/api/`. The core
+  imports no component file, except the wiring, `src/cli/serve.ts` and `src/cli/component_schemas.ts`, and an `import
+  type` in `src/cli/`, which erases before the code runs (ADR-005). `test/unit/component_boundaries.test.ts` checks
+  both on every unit run and names each violation by file and line; its `COMPONENT_FOLDERS` lists the component
+  folders. Biome's `noRestrictedImports` can't tell an `import type` apart, so the check is a test, not a lint rule.
 - **Every job source ends in the same service operation.** Every way in and job source submits through the service layer.
 - **The command table imports no daemon module besides the path layout.** A `bob` command reaches the daemon only
   through the client library, except `serve` and `import`, which load the daemon's code by a dynamic import inside

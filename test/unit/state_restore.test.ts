@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { chmod, cp, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { describe, it } from "node:test";
+import { COMPONENT_SCHEMAS } from "../../src/cli/component_schemas.ts";
 import { acquireOwnership, readOwnerLock } from "../../src/daemon/ownership.ts";
 import { type InstanceDirs, resolveInstanceDirs } from "../../src/daemon/state_layout.ts";
 import { openHostDatabase } from "../../src/host/harness_host.ts";
@@ -33,7 +34,7 @@ async function newInstance(options: { config?: boolean; database?: boolean } = {
     });
     if (options.database ?? true) {
         const db = await openHostDatabase(dirs.databaseFile);
-        await migrateJobStore(db);
+        await migrateJobStore(db, COMPONENT_SCHEMAS);
         await createJobStore(db).insertJob({
             letter: "A",
             requestText: "request A",

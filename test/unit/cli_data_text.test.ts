@@ -17,7 +17,8 @@ import {
 import { conversationEntryLine, doneLine, instanceEventLine, jobEventLine } from "../../src/cli/feed_text.ts";
 import { formatCreated, formatJobDetail, formatJobLine } from "../../src/cli/job_text.ts";
 import { entriesText, entryText } from "../../src/cli/schedule_text.ts";
-import type { Job, ScheduleRunItem } from "../../src/jobs/job_store.ts";
+import type { Job } from "../../src/jobs/job_store.ts";
+import type { ScheduleRunItem } from "../../src/schedules/schedule_history.ts";
 import { renderTerminal } from "../support/screen_renderer.ts";
 
 const ESC = String.fromCharCode(27);

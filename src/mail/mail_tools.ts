@@ -1,12 +1,11 @@
 /**
- * The mail tools extension (S-009 REQ-011, REQ-010): the tools an agent reads, sorts and drafts in a mail account
- * with. A tool names its account and behaves the same on an owned and a monitored one. A call that can't be answered
+ * The mail tools (S-009 REQ-011, REQ-010): the tools an agent reads, sorts and drafts in a mail account with, which the
+ * daemon installs as the extension `intern.mail`. A tool names its account and behaves the same on an owned and a monitored one. A call that can't be answered
  * is an error result with the reason, and the agent's run goes on.
  */
 import { rm, stat, writeFile } from "node:fs/promises";
 import { basename, isAbsolute, join } from "node:path";
-import { type Static, Type } from "@earendil-works/pi-ai";
-import { defineExtension, defineTool, type Extension, type ToolExecutionApi } from "@earendil-works/pi-durable";
+import { defineInternTool, type InternTool, type Static, Type } from "../core/api/tool.ts";
 import type { SearchQuery } from "./imap_client.ts";
 import { sendTool } from "./mail_send_tool.ts";
 import { moveTool, saveDraftTool, setFlagsTool } from "./mail_sort_tools.ts";
@@ -22,8 +21,6 @@ import {
 } from "./mail_tool_support.ts";
 import { type ParsedMessage, parseMessage } from "./mime.ts";
 import { MailToolRefusal } from "./tool_connection.ts";
-
-export const MAIL_TOOLS_EXTENSION_NAME = "intern.mail";
 
 const DEFAULT_SEARCH_LIMIT = 20;
 const MAX_SEARCH_LIMIT = 50;
@@ -41,7 +38,7 @@ const headersOf = (message: ParsedMessage) => ({
 });
 
 const listFoldersTool = (options: MailToolsOptions) =>
-    defineTool({
+    defineInternTool({
         name: "mail_list_folders",
         description: "List the folders of a mail account, with the SPECIAL-USE attribute of those that have one.",
         parameters: Type.Object({ account: accountField }),
@@ -93,7 +90,7 @@ function queryOf(args: Static<typeof searchParameters>): SearchQuery {
 }
 
 const searchTool = (options: MailToolsOptions) =>
-    defineTool({
+    defineInternTool({
         name: "mail_search",
         description:
             "Search a folder of a mail account and return the matching messages, newest first, each with the folder, " +
@@ -120,7 +117,7 @@ const searchTool = (options: MailToolsOptions) =>
     });
 
 const readTool = (options: MailToolsOptions) =>
-    defineTool({
+    defineInternTool({
         name: "mail_read",
         description:
             "Read one message: its headers, its text (the text of the HTML part when it has no plain part) and the list " +
@@ -175,7 +172,7 @@ async function writeAllOrNone(files: { path: string; content: Uint8Array }[]): P
 }
 
 const saveAttachmentsTool = (options: MailToolsOptions) =>
-    defineTool({
+    defineInternTool({
         name: "mail_save_attachments",
         description:
             "Save every attachment of a message, byte for byte, as a file of its own name in an existing folder. " +
@@ -185,9 +182,9 @@ const saveAttachmentsTool = (options: MailToolsOptions) =>
             ...messageFields,
             directory: Type.String({ description: "The existing folder to save the files in." }),
         }),
-        async execute(args, api: ToolExecutionApi) {
+        async execute(args, call) {
             return refusable("mail_save_attachments", async () => {
-                const workspace = api.env?.cwd;
+                const workspace = call.cwd;
                 if (workspace === undefined)
                     throw new Error("The conversation has no workspace to resolve a folder in.");
                 const directory = isAbsolute(args.directory) ? args.directory : join(workspace, args.directory);
@@ -203,18 +200,15 @@ const saveAttachmentsTool = (options: MailToolsOptions) =>
         },
     });
 
-export function createMailToolsExtension(options: MailToolsOptions): Extension {
-    return defineExtension({
-        name: MAIL_TOOLS_EXTENSION_NAME,
-        tools: [
-            listFoldersTool(options),
-            searchTool(options),
-            readTool(options),
-            saveAttachmentsTool(options),
-            moveTool(options),
-            setFlagsTool(options),
-            saveDraftTool(options),
-            sendTool(options),
-        ],
-    });
+export function createMailTools(options: MailToolsOptions): InternTool[] {
+    return [
+        listFoldersTool(options),
+        searchTool(options),
+        readTool(options),
+        saveAttachmentsTool(options),
+        moveTool(options),
+        setFlagsTool(options),
+        saveDraftTool(options),
+        sendTool(options),
+    ];
 }

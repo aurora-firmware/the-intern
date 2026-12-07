@@ -5,7 +5,7 @@
  * server's words from the network. Imports types only, never the daemon.
  */
 import type { SignInStart } from "../accounts/sign_in.ts";
-import type { MailAccountView, MailNoticeView, MailTestResult, ServerCheck } from "../service/mail_operations.ts";
+import type { MailAccountView, MailNoticeView, MailTestResult, ServerCheck } from "../mail/mail_operations.ts";
 import { continued, flat } from "./terminal_text.ts";
 
 const NOTHING = "(none)";

@@ -1,0 +1,64 @@
+/**
+ * Email's own tables (S-009 REQ-009, REQ-021, REQ-022; ADR-017 decision 3): the intake record, the saved messages, the
+ * job threads and the outbox, with their schema version in `intern_component_schema`.
+ */
+import type { ComponentSchema } from "../core/api/component.ts";
+
+const MAIL_MIGRATIONS: readonly string[] = [
+    // The core's migration 6 created these tables until ADR-017 decision 3. On a file it migrated, this migration
+    // adopts them as they are, rows and all; on any other it creates them. Their shape is the one migration 6 gave.
+    `
+    CREATE TABLE IF NOT EXISTS intern_mail_intake (
+        account TEXT NOT NULL,
+        uidvalidity INTEGER NOT NULL,
+        next_uid INTEGER NOT NULL,
+        identity TEXT NOT NULL,
+        PRIMARY KEY (account)
+    );
+    CREATE TABLE IF NOT EXISTS intern_mail_messages (
+        id TEXT PRIMARY KEY,
+        account TEXT NOT NULL,
+        uidvalidity INTEGER NOT NULL,
+        uid INTEGER NOT NULL,
+        message_id TEXT,
+        in_reply_to TEXT,
+        refs TEXT,
+        sender TEXT,
+        subject TEXT,
+        date TEXT,
+        raw BLOB,
+        size INTEGER,
+        attachments TEXT,
+        route TEXT,
+        job TEXT,
+        outcome TEXT,
+        UNIQUE (account, uidvalidity, uid)
+    );
+    CREATE TABLE IF NOT EXISTS intern_mail_thread (
+        message_id TEXT NOT NULL,
+        job TEXT NOT NULL,
+        direction TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS intern_mail_thread_by_message ON intern_mail_thread (message_id);
+    CREATE TABLE IF NOT EXISTS intern_mail_outbox (
+        id TEXT PRIMARY KEY,
+        key TEXT NOT NULL,
+        job TEXT NOT NULL,
+        account TEXT,
+        kind TEXT NOT NULL,
+        recipients TEXT NOT NULL,
+        subject TEXT,
+        mail_text TEXT,
+        in_reply_to TEXT,
+        refs TEXT,
+        message_id TEXT,
+        raw BLOB,
+        state TEXT NOT NULL,
+        server_answer TEXT,
+        copied INTEGER,
+        UNIQUE (key)
+    );
+    `,
+];
+
+export const MAIL_SCHEMA: ComponentSchema = { version: MAIL_MIGRATIONS.length, migrations: MAIL_MIGRATIONS };

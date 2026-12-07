@@ -12,11 +12,13 @@ import { describe, it } from "node:test";
 import { type FauxResponseFactory, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { getApiProvider, registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
+import { createAccounts } from "../../src/accounts/accounts.ts";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
 import type { DaemonComponent, ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
 import { createMailComponent } from "../../src/mail/mail_component.ts";
+import { readMail } from "../../src/mail/mail_store.ts";
 import { parseMessage } from "../../src/mail/mime.ts";
 import type { Caller } from "../../src/service/operations.ts";
 import { deferCleanup } from "../support/cleanup.ts";
@@ -98,7 +100,8 @@ async function start(
     const logger = createLogger({ stream: { write: (line) => log.push(String(line)) > 0 } });
     const agents = await createAgentsComponent({ logger });
     const jobs = await createJobsComponent({ agents, logger, turnEndRule: false });
-    const mail = await createMailComponent({ agents, jobs, logger, maxStoredMailBytes: options.bound });
+    const accounts = createAccounts();
+    const mail = await createMailComponent({ logger, maxStoredMailBytes: options.bound, accounts });
     let captured: ServiceContext | undefined;
     const probe: DaemonComponent = {
         name: "probe",
@@ -107,14 +110,16 @@ async function start(
         },
     };
     const daemon = runTestDaemon({
+        agents,
+        jobs,
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,
         logger,
-        sections: [...agents.sections, ...mail.sections],
+        sections: agents.sections,
         components: [agents.component, jobs.component, mail.component, probe],
-        operations: [...agents.operations, ...jobs.operations, ...mail.operations],
-        accountStatus: mail.accountStatus,
+        operations: [...agents.operations, ...jobs.operations],
+        accounts,
         prepareModels: (runtime) => {
             const implementation = getApiProvider(fake.api);
             if (!implementation) throw new Error("the fake model's api is not registered");
@@ -200,8 +205,8 @@ const untilOutboxSettled = (world: World) =>
     until(
         "no outbox row owed or sending",
         async () => {
-            const owed = await world.ctx.jobStore.readMail((tx) => tx.rowsInState("owed"));
-            const sending = await world.ctx.jobStore.readMail((tx) => tx.rowsInState("sending"));
+            const owed = await readMail(world.ctx.jobStore, (tx) => tx.rowsInState("owed"));
+            const sending = await readMail(world.ctx.jobStore, (tx) => tx.rowsInState("sending"));
             return owed.length === 0 && sending.length === 0 ? true : undefined;
         },
         { timeoutMs: WAIT_MS },

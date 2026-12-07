@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, it } from "node:test";
+import { createAccounts } from "../../src/accounts/accounts.ts";
 import type { AgentsComponent } from "../../src/agents/agents_component.ts";
 import type { ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
@@ -100,31 +101,30 @@ async function runMail(env: HermeticEnv, clock: TestClock, points: string[] = []
         AgentsComponent,
         JobsComponent,
     ];
+    const accounts = createAccounts({ clock });
     const mail = await createMailComponent({
-        clock,
-        agents,
-        jobs,
+        accounts,
         logger,
         afterWrite: async (point) => void points.push(point),
     });
     const statuses: string[] = [];
-    mail.accountStatus.onChange((view) => statuses.push(view.status));
+    accounts.status.onChange((view) => statuses.push(view.status));
     const contexts: ServiceContext[] = [];
     const { configDir, stateDir, dataDir, runtimeDir } = env;
     const daemon = runTestDaemon({
+        agents,
+        jobs,
         flags: { configDir, stateDir, dataDir, runtimeDir },
         env: env.env,
         homeDir: env.root,
         logger,
-        sections: mail.sections,
         components: [mail.component, { name: "probe", start: async (ctx) => void contexts.push(ctx) }],
-        operations: mail.operations,
-        accountStatus: mail.accountStatus,
+        accounts,
     });
     await until("intake to watch the inbox", () => (log.join("").includes("mail intake watching") ? true : undefined), {
         timeoutMs: WAIT_MS,
     });
-    return { mail, statuses, daemon, ctx: contexts[0] as ServiceContext };
+    return { mail, accounts, statuses, daemon, ctx: contexts[0] as ServiceContext };
 }
 
 describe("intake", () => {
@@ -166,7 +166,7 @@ describe("intake", () => {
             const second = await runMail(env, clock);
             const lastError = await until(
                 "the last error",
-                () => second.mail.accountStatus.get("mail", "work")?.lastError,
+                () => second.accounts.status.get("mail", "work")?.lastError,
                 { timeoutMs: WAIT_MS },
             );
             assert.match(lastError.message, /could no longer tell old mail from new/);

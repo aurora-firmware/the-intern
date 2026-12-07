@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { describe, it } from "node:test";
+import { COMPONENT_SCHEMAS } from "../../src/cli/component_schemas.ts";
 import { openHostDatabase } from "../../src/host/harness_host.ts";
 import { createJobStore, migrateJobStore, type NewJob } from "../../src/jobs/job_store.ts";
-import type { MailStoreFunctions, NewMessage } from "../../src/mail/mail_store.ts";
+import { type MailStoreFunctions, type NewMessage, readMail, writeMail } from "../../src/mail/mail_store.ts";
 import { deferCleanup } from "../support/cleanup.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 
@@ -11,7 +12,7 @@ async function openStore() {
     const env = await createHermeticEnv();
     const db = await openHostDatabase(join(env.dataDir, "bob.sqlite"));
     deferCleanup(() => db.close());
-    await migrateJobStore(db);
+    await migrateJobStore(db, COMPONENT_SCHEMAS);
     return { db, store: createJobStore(db) };
 }
 
@@ -58,8 +59,10 @@ const daemon = { kind: "daemon" } as const;
 describe("mail store", () => {
     it("keeps the first row and its route when the same email is saved twice", async () => {
         const { db, store } = await openStore();
-        const first = await store.writeMail((tx) => tx.saveMessage(message({ route: "new" })));
-        const second = await store.writeMail((tx) => tx.saveMessage(message({ route: "related", subject: "Changed" })));
+        const first = await writeMail(store, (tx) => tx.saveMessage(message({ route: "new" })));
+        const second = await writeMail(store, (tx) =>
+            tx.saveMessage(message({ route: "related", subject: "Changed" })),
+        );
         assert.equal(second.id, first.id);
         assert.equal(second.route, "new");
         assert.equal(second.subject, "Hello");
@@ -70,7 +73,7 @@ describe("mail store", () => {
     it("appends a mail history entry with old null and the kind, sender, recipients and subject", async () => {
         const { store } = await openStore();
         const { job } = await store.insertJob(newJob());
-        await store.writeMail(async (tx) => {
+        await writeMail(store, async (tx) => {
             await tx.addMailHistory(
                 job.id,
                 {
@@ -167,7 +170,7 @@ describe("mail store", () => {
     it("writes the history entry in the same transaction as the rows", async () => {
         const { db, store } = await openStore();
         const { job } = await store.insertJob(newJob());
-        await store.writeMail(async (tx) => {
+        await writeMail(store, async (tx) => {
             await tx.insertOutbox(outboxRow(job.id, "question:1"));
             await tx.addMailHistory(job.id, { mail: "sent", from: "a@b.c", to: ["d@e.f"], subject: "S" }, daemon);
             const inside = await tx.outboxByKey("question:1");
@@ -182,7 +185,7 @@ describe("mail store", () => {
         const { db, store } = await openStore();
         const { job } = await store.insertJob(newJob());
         await assert.rejects(
-            store.writeMail(async (tx) => {
+            writeMail(store, async (tx) => {
                 await tx.saveMessage(message());
                 await tx.insertOutbox(outboxRow(job.id, "question:1"));
                 await tx.addThread({ messageId: "<one@example.org>", job: job.id, direction: "in" });
@@ -202,12 +205,12 @@ describe("mail store", () => {
         const { store } = await openStore();
         const a = (await store.insertJob(newJob())).job;
         const b = (await store.insertJob(newJob())).job;
-        await store.writeMail(async (tx) => {
+        await writeMail(store, async (tx) => {
             await tx.addThread({ messageId: "<a1@example.org>", job: a.id, direction: "in" });
             await tx.addThread({ messageId: "<a2@example.org>", job: a.id, direction: "out" });
             await tx.addThread({ messageId: "<b1@example.org>", job: b.id, direction: "in" });
         });
-        const found = await store.readMail((tx) =>
+        const found = await readMail(store, (tx) =>
             tx.jobsOfMessageIds(["<a2@example.org>", "<b1@example.org>", "<unknown@example.org>"]),
         );
         assert.deepEqual([...found.entries()].sort(), [
@@ -219,7 +222,7 @@ describe("mail store", () => {
     it("turns the account's owed rows account_removed with an entry each and leaves other rows unchanged", async () => {
         const { store } = await openStore();
         const { job } = await store.insertJob(newJob());
-        const ids = await store.writeMail(async (tx) => {
+        const ids = await writeMail(store, async (tx) => {
             const owed = await tx.insertOutbox(outboxRow(job.id, "question:1"));
             const owedToo = await tx.insertOutbox(outboxRow(job.id, "question:2"));
             const sending = await tx.insertOutbox(outboxRow(job.id, "question:3"));
@@ -229,8 +232,8 @@ describe("mail store", () => {
             await tx.setOutboxState(sent.id, "sent");
             return { owed, owedToo, sending, sent, other };
         });
-        await store.writeMail((tx) => tx.markAccountRemoved("work", "bob@example.org"));
-        const states = await store.readMail(async (tx) => ({
+        await writeMail(store, (tx) => tx.markAccountRemoved("work", "bob@example.org"));
+        const states = await readMail(store, async (tx) => ({
             owed: (await tx.outboxByKey("question:1"))?.state,
             owedToo: (await tx.outboxByKey("question:2"))?.state,
             sending: (await tx.outboxByKey("question:3"))?.state,
@@ -261,25 +264,25 @@ describe("mail store", () => {
     it("records an intake outcome and keeps the route and job it is not given", async () => {
         const { store } = await openStore();
         const { job } = await store.insertJob(newJob());
-        const saved = await store.writeMail((tx) => tx.saveMessage(message({ route: "new" })));
-        await store.writeMail((tx) => tx.recordIntakeOutcome(saved.id, { outcome: "created" }));
-        const first = await store.readMail((tx) => tx.saveMessage(message()));
+        const saved = await writeMail(store, (tx) => tx.saveMessage(message({ route: "new" })));
+        await writeMail(store, (tx) => tx.recordIntakeOutcome(saved.id, { outcome: "created" }));
+        const first = await readMail(store, (tx) => tx.saveMessage(message()));
         assert.equal(first.outcome, "created");
         assert.equal(first.route, "new");
         assert.equal(first.job, null);
-        await store.writeMail((tx) =>
+        await writeMail(store, (tx) =>
             tx.recordIntakeOutcome(saved.id, { outcome: "routed", route: "related", job: job.id }),
         );
-        const second = await store.readMail((tx) => tx.saveMessage(message()));
+        const second = await readMail(store, (tx) => tx.saveMessage(message()));
         assert.deepEqual([second.outcome, second.route, second.job], ["routed", "related", job.id]);
     });
 
     it("reads no intake record before one is written, and an upsert replaces it", async () => {
         const { store } = await openStore();
-        assert.equal(await store.readMail((tx) => tx.readIntake("work")), undefined);
-        await store.writeMail((tx) => tx.writeIntake("work", { uidvalidity: 7, nextUid: 12, identity: "a" }));
-        await store.writeMail((tx) => tx.writeIntake("work", { uidvalidity: 8, nextUid: 1, identity: "b" }));
-        assert.deepEqual(await store.readMail((tx) => tx.readIntake("work")), {
+        assert.equal(await readMail(store, (tx) => tx.readIntake("work")), undefined);
+        await writeMail(store, (tx) => tx.writeIntake("work", { uidvalidity: 7, nextUid: 12, identity: "a" }));
+        await writeMail(store, (tx) => tx.writeIntake("work", { uidvalidity: 8, nextUid: 1, identity: "b" }));
+        assert.deepEqual(await readMail(store, (tx) => tx.readIntake("work")), {
             uidvalidity: 8,
             nextUid: 1,
             identity: "b",
@@ -288,26 +291,26 @@ describe("mail store", () => {
 
     it("removes the intake record of every account not named", async () => {
         const { store } = await openStore();
-        await store.writeMail(async (tx) => {
+        await writeMail(store, async (tx) => {
             for (const account of ["a", "b", "c"]) {
                 await tx.writeIntake(account, { uidvalidity: 1, nextUid: 1, identity: account });
             }
             await tx.removeIntakeExcept(["b"]);
         });
-        const left = await store.readMail(async (tx) => [
+        const left = await readMail(store, async (tx) => [
             await tx.readIntake("a"),
             (await tx.readIntake("b"))?.identity,
             await tx.readIntake("c"),
         ]);
         assert.deepEqual(left, [undefined, "b", undefined]);
-        await store.writeMail((tx) => tx.removeIntakeExcept([]));
-        assert.equal(await store.readMail((tx) => tx.readIntake("b")), undefined);
+        await writeMail(store, (tx) => tx.removeIntakeExcept([]));
+        assert.equal(await readMail(store, (tx) => tx.readIntake("b")), undefined);
     });
 
     it("returns an inserted outbox row owed, and refuses a second insert of its key", async () => {
         const { store } = await openStore();
         const { job } = await store.insertJob(newJob());
-        const row = await store.writeMail((tx) => tx.insertOutbox(outboxRow(job.id, "question:1")));
+        const row = await writeMail(store, (tx) => tx.insertOutbox(outboxRow(job.id, "question:1")));
         assert.deepEqual(
             { ...row, id: undefined },
             {
@@ -321,7 +324,7 @@ describe("mail store", () => {
             },
         );
         await assert.rejects(
-            store.writeMail((tx) => tx.insertOutbox(outboxRow(job.id, "question:1"))),
+            writeMail(store, (tx) => tx.insertOutbox(outboxRow(job.id, "question:1"))),
             /UNIQUE/,
         );
     });
@@ -329,7 +332,7 @@ describe("mail store", () => {
     it("lists the owed rows of one account oldest first, and the rows of a state for one account or all", async () => {
         const { store } = await openStore();
         const { job } = await store.insertJob(newJob());
-        await store.writeMail(async (tx) => {
+        await writeMail(store, async (tx) => {
             const one = await tx.insertOutbox(outboxRow(job.id, "k:1"));
             await tx.insertOutbox(outboxRow(job.id, "k:2", "other"));
             await tx.insertOutbox(outboxRow(job.id, "k:3"));
@@ -338,27 +341,27 @@ describe("mail store", () => {
             await tx.setOutboxState(four.id, "sent");
         });
         const keys = (rows: { key: string }[]) => rows.map((row) => row.key);
-        assert.deepEqual(keys(await store.readMail((tx) => tx.owedRows("work"))), ["k:3"]);
-        assert.deepEqual(keys(await store.readMail((tx) => tx.owedRows("other"))), ["k:2"]);
-        assert.deepEqual(keys(await store.readMail((tx) => tx.rowsInState("sent"))), ["k:1", "k:4"]);
-        assert.deepEqual(keys(await store.readMail((tx) => tx.rowsInState("sent", "other"))), ["k:4"]);
-        assert.deepEqual(await store.readMail((tx) => tx.rowsInState("refused")), []);
+        assert.deepEqual(keys(await readMail(store, (tx) => tx.owedRows("work"))), ["k:3"]);
+        assert.deepEqual(keys(await readMail(store, (tx) => tx.owedRows("other"))), ["k:2"]);
+        assert.deepEqual(keys(await readMail(store, (tx) => tx.rowsInState("sent"))), ["k:1", "k:4"]);
+        assert.deepEqual(keys(await readMail(store, (tx) => tx.rowsInState("sent", "other"))), ["k:4"]);
+        assert.deepEqual(await readMail(store, (tx) => tx.rowsInState("refused")), []);
     });
 
     it("sets a row's state, and keeps each field the change does not give", async () => {
         const { store } = await openStore();
         const { job } = await store.insertJob(newJob());
-        const row = await store.writeMail((tx) => tx.insertOutbox(outboxRow(job.id, "k:1")));
-        await store.writeMail((tx) =>
+        const row = await writeMail(store, (tx) => tx.insertOutbox(outboxRow(job.id, "k:1")));
+        await writeMail(store, (tx) =>
             tx.setOutboxState(row.id, "sending", { messageId: "<m@x>", raw: new Uint8Array([9, 8]), copied: false }),
         );
-        const sending = await store.readMail((tx) => tx.outboxByKey("k:1"));
+        const sending = await readMail(store, (tx) => tx.outboxByKey("k:1"));
         assert.deepEqual(
             [sending?.state, sending?.messageId, sending?.raw, sending?.copied, sending?.serverAnswer],
             ["sending", "<m@x>", new Uint8Array([9, 8]), false, null],
         );
-        await store.writeMail((tx) => tx.setOutboxState(row.id, "refused", { serverAnswer: "550 no", copied: true }));
-        const refused = await store.readMail((tx) => tx.outboxByKey("k:1"));
+        await writeMail(store, (tx) => tx.setOutboxState(row.id, "refused", { serverAnswer: "550 no", copied: true }));
+        const refused = await readMail(store, (tx) => tx.outboxByKey("k:1"));
         assert.deepEqual(
             [refused?.state, refused?.messageId, refused?.raw, refused?.copied, refused?.serverAnswer],
             ["refused", "<m@x>", new Uint8Array([9, 8]), true, "550 no"],
@@ -369,8 +372,8 @@ describe("mail store", () => {
         const { store } = await openStore();
         const a = (await store.insertJob(newJob())).job;
         const b = (await store.insertJob(newJob())).job;
-        assert.equal(await store.readMail((tx) => tx.newestQuestion(a.id)), undefined);
-        await store.writeMail(async (tx) => {
+        assert.equal(await readMail(store, (tx) => tx.newestQuestion(a.id)), undefined);
+        await writeMail(store, async (tx) => {
             await tx.insertOutbox(outboxRow(a.id, "question:1"));
             const second = await tx.insertOutbox(outboxRow(a.id, "question:2"));
             const third = await tx.insertOutbox(outboxRow(a.id, "question:3"));
@@ -379,19 +382,19 @@ describe("mail store", () => {
             await tx.setOutboxState(third.id, "held_back");
             return second;
         });
-        assert.equal((await store.readMail((tx) => tx.newestQuestion(a.id)))?.key, "question:2");
+        assert.equal((await readMail(store, (tx) => tx.newestQuestion(a.id)))?.key, "question:2");
     });
 
     it("lists the saved emails of one job oldest first", async () => {
         const { store } = await openStore();
         const a = (await store.insertJob(newJob())).job;
         const b = (await store.insertJob(newJob())).job;
-        await store.writeMail(async (tx) => {
+        await writeMail(store, async (tx) => {
             await tx.saveMessage(message({ uid: 1, job: a.id }));
             await tx.saveMessage(message({ uid: 2, job: b.id }));
             await tx.saveMessage(message({ uid: 3, job: a.id }));
         });
-        const rows = await store.readMail((tx) => tx.emailRowsOf(a.id));
+        const rows = await readMail(store, (tx) => tx.emailRowsOf(a.id));
         assert.deepEqual(
             rows.map((row) => row.uid),
             [1, 3],
@@ -402,7 +405,7 @@ describe("mail store", () => {
         const { store } = await openStore();
         const a = (await store.insertJob(newJob())).job;
         const b = (await store.insertJob(newJob())).job;
-        await store.writeMail(async (tx) => {
+        await writeMail(store, async (tx) => {
             const one = await tx.insertOutbox(outboxRow(a.id, "k:1"));
             await tx.insertOutbox(outboxRow(b.id, "k:2"));
             const three = await tx.insertOutbox(outboxRow(a.id, "k:3"));
@@ -414,7 +417,7 @@ describe("mail store", () => {
             await tx.setOutboxState(five.id, "sent");
         });
         const keys = async (states: Parameters<MailStoreFunctions["outboxRowsOfJob"]>[1]) =>
-            (await store.readMail((tx) => tx.outboxRowsOfJob(a.id, states))).map((row) => row.key);
+            (await readMail(store, (tx) => tx.outboxRowsOfJob(a.id, states))).map((row) => row.key);
         assert.deepEqual(await keys(["sent"]), ["k:1", "k:4"]);
         assert.deepEqual(await keys(["refused", "sent"]), ["k:1", "k:3", "k:4"]);
         assert.deepEqual(await keys(["owed"]), []);

@@ -7,7 +7,7 @@
 import type { DeskNotice } from "../client/desk_notices.ts";
 import type { JobAuthor, JobStatus } from "../jobs/job_model.ts";
 import type { HistoryEntry, Job, JobAnswer, WorklogEntry } from "../jobs/job_store.ts";
-import type { JobEmail } from "../jobs/mail_policy.ts";
+import type { JobEmail } from "../mail/mail_policy.ts";
 import { continued, flat } from "./terminal_text.ts";
 
 const STATUS_LABELS: Record<JobStatus, string> = {

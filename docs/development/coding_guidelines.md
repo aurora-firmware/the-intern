@@ -45,6 +45,10 @@ accepted ADRs win over this document; when they disagree, fix this document. The
   neither pi-durable nor I/O, and is tested without a harness.
 - **pi-durable sits behind a narrow host module plus the-intern's own extensions** (ADR-001). Nothing else imports
   pi-durable. The API changes between releases; this keeps an upgrade to a few files.
+- **Components reach the core only through `src/core/api/`** (ADR-017). A component (Email, Schedules) imports
+  nothing of the core but `src/core/api/` and no other component's files, and the core imports no component file
+  outside the wiring. A unit test checks it; [architecture.md](architecture.md), Module rule, has the exceptions, and
+  Daemon internals, Adding a component, the steps.
 - **Every job source ends in the same service operation.** A way in or a job source (a team member, a schedule, a
   follow-up) submits through the service layer. Knowledge of one source stays in that source; the core
   never learns source names.

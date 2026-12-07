@@ -62,9 +62,38 @@ describe("daemon.status", () => {
             versions: { intern: "1.2.3", pi: "4.5.6" },
             instance: { configDir: "/cfg", stateDir: "/state", dataDir: "/data", runtimeDir: "/run" },
             workerThreads: { count: 32, inUse: 0, waiting: [] },
-            mailAccounts: [],
             noDefaultModel: null,
         });
+    });
+
+    it("adds the components' fields after the worker threads, and keeps its own over a component's", async () => {
+        const status: StatusSources = {
+            phase: () => "starting",
+            startedAt: STARTED_AT,
+            versions: { intern: "1.2.3", pi: "4.5.6" },
+            dirs: DIRS,
+            admission: () => IDLE,
+            components: () => ({ mailAccounts: [{ name: "work", status: "connecting" }], phase: "ready" }),
+        };
+        const catalogue = createCatalogue([statusOperation], {
+            context: { status },
+            phase: () => "starting",
+            logger: silentLogger,
+        });
+
+        const result = (await catalogue.invoke("daemon.status", {}, CALLER)) as DaemonStatus;
+
+        assert.equal(result.phase, "starting");
+        assert.deepEqual(result.mailAccounts, [{ name: "work", status: "connecting" }]);
+        assert.deepEqual(Object.keys(result), [
+            "phase",
+            "startedAt",
+            "versions",
+            "instance",
+            "workerThreads",
+            "mailAccounts",
+            "noDefaultModel",
+        ]);
     });
 
     it("reports the count in use and each waiting conversation with its position", async () => {

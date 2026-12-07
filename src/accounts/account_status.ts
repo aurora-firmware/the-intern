@@ -44,7 +44,8 @@ export type AccountStatusHub = {
 
 export const MAX_RETRY_PAUSE_SECONDS = 30 * 60;
 
-const realClock: AccountClock = {
+/** The clock of a running daemon: `Date` and `setTimeout`. */
+export const realAccountClock: AccountClock = {
     now: () => new Date(),
     wait: (until, signal) =>
         new Promise<void>((resolve) => {
@@ -74,7 +75,7 @@ const copyOf = (view: AccountStatusView): AccountStatusView => ({
 });
 
 export function createAccountStatusHub(options: { clock?: AccountClock } = {}): AccountStatusHub {
-    const clock = options.clock ?? realClock;
+    const clock = options.clock ?? realAccountClock;
     const entries = new Map<string, Entry>();
     const listeners = new Set<(view: AccountStatusView) => void>();
 

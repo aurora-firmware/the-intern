@@ -11,6 +11,7 @@ import { describe, it } from "node:test";
 import { type FauxResponseFactory, fauxAssistantMessage, fauxToolCall, type Message } from "@earendil-works/pi-ai";
 import { getApiProvider, registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
+import { createAccounts } from "../../src/accounts/accounts.ts";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
 import type { ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
@@ -20,6 +21,7 @@ import { createSeatedConversation } from "../../src/host/seating.ts";
 import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
 import { createMailComponent } from "../../src/mail/mail_component.ts";
 import { sendTool } from "../../src/mail/mail_send_tool.ts";
+import { readMail } from "../../src/mail/mail_store.ts";
 import { composeMessage, parseMessage } from "../../src/mail/mime.ts";
 import { skipsSentCopy } from "../../src/mail/outbox.ts";
 import type { Caller } from "../../src/service/operations.ts";
@@ -170,15 +172,18 @@ async function start(options: { allow?: string[]; notice?: boolean } = {}) {
     const agents = await createAgentsComponent({ logger: quietLogger });
     const jobs = await createJobsComponent({ agents, logger: quietLogger, turnEndRule: false });
     const desk = await createDeskComponent({ agents, jobs, logger: quietLogger });
-    const mail = await createMailComponent({ agents, jobs, logger: quietLogger });
+    const accounts = createAccounts();
+    const mail = await createMailComponent({ logger: quietLogger, accounts });
     let captured: ServiceContext | undefined;
     const daemon = runTestDaemon({
+        agents,
+        jobs,
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,
         logger: quietLogger,
         workerThreadCount: 1,
-        sections: [...agents.sections, ...mail.sections],
+        sections: agents.sections,
         components: [
             agents.component,
             jobs.component,
@@ -191,8 +196,8 @@ async function start(options: { allow?: string[]; notice?: boolean } = {}) {
                 },
             },
         ],
-        operations: [...agents.operations, ...jobs.operations, ...desk.operations, ...mail.operations],
-        accountStatus: mail.accountStatus,
+        operations: [...agents.operations, ...jobs.operations, ...desk.operations],
+        accounts,
         prepareModels: (runtime) => {
             const implementation = getApiProvider(fake.api);
             assert.ok(implementation, "the fake model's api is registered");
@@ -385,7 +390,7 @@ describe("the send tool", { timeout: TEST_TIMEOUT_MS }, () => {
         assert.equal(waiting?.isError, false, waiting?.text);
         assert.match(waiting?.text ?? "", /waits for the server/);
         assert.deepEqual(started.workServer.received(), []);
-        assert.equal((await started.ctx.jobStore.readMail((tx) => tx.rowsInState("owed"))).length, 1);
+        assert.equal((await readMail(started.ctx.jobStore, (tx) => tx.rowsInState("owed"))).length, 1);
 
         started.proxy.setUp(true);
         await started.mail.control.restartAccount(WORK.name);
@@ -415,7 +420,7 @@ describe("the send tool", { timeout: TEST_TIMEOUT_MS }, () => {
         const { conversationId } = await started.seat("sorter");
         started.proxy.setUp(false);
         const [waiting] = await started.run(conversationId, [sendCall({}, "call-1")]);
-        const rowsBefore = await started.ctx.jobStore.readMail((tx) => tx.rowsInState("owed"));
+        const rowsBefore = await readMail(started.ctx.jobStore, (tx) => tx.rowsInState("owed"));
 
         const [refused, repeated] = await started.run(conversationId, [
             sendCall({ subject: "Second" }, "call-2"),
@@ -425,7 +430,7 @@ describe("the send tool", { timeout: TEST_TIMEOUT_MS }, () => {
         assert.equal(refused?.isError, true);
         assert.match(refused?.text ?? "", /not ready/);
         assert.equal(repeated?.text, waiting?.text);
-        assert.deepEqual(await started.ctx.jobStore.readMail((tx) => tx.rowsInState("owed")), rowsBefore);
+        assert.deepEqual(await readMail(started.ctx.jobStore, (tx) => tx.rowsInState("owed")), rowsBefore);
     });
 
     it("refuses a file that can't be read, naming it and saying nothing was sent (REQ-011)", async () => {
@@ -444,18 +449,19 @@ describe("the send tool", { timeout: TEST_TIMEOUT_MS }, () => {
     it("is refused, writing no row, while mail is not started yet", async () => {
         const tool = sendTool({
             connections: () => assert.fail("no connection is opened"),
-            host: () => undefined,
+            core: () => undefined,
             outbox: () => undefined,
         });
 
-        const result = await tool.execute(
-            sendCall().arguments as never,
-            { conversationId: "c-1", callId: "call-1" } as never,
-            {} as never,
-        );
+        const result = await tool.execute(sendCall().arguments as never, {
+            conversationId: "c-1",
+            callId: "call-1",
+            cwd: undefined,
+            signal: undefined,
+        });
 
         assert.equal(result.isError, true);
-        assert.match(JSON.stringify(result.output), /not started/);
+        assert.match(result.text, /not started/);
     });
 
     it("leaves the copy to Gmail and Outlook, whose servers file a submission themselves", () => {

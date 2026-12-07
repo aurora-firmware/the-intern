@@ -1,10 +1,12 @@
 // The job store (S-004 REQ-001, REQ-002, REQ-014; ADR-001 decision 1): the job record in the-intern's own `intern_`
 // tables in the instance's SQLite file. It uses only `HostDatabase`, so it imports no pi package, and it never
-// touches pi-durable's tables. The job schema version lives in `intern_schema`, never in the file's `user_version`.
+// touches pi-durable's tables. The job schema version lives in `intern_schema`, never in the file's `user_version`; it
+// also checks and runs the migrations of the components that own tables, whose versions are rows of
+// `intern_component_schema` (ADR-017 decision 3).
 
 import { randomUUID } from "node:crypto";
 import type { HostDatabase, HostSqlExecutor, HostSqlValue } from "../host/harness_host.ts";
-import { bindMailStore, type MailStoreFunctions } from "../mail/mail_store.ts";
+import type { JobReadHook, JobStatusChangeWork, JobStatusHook, JobTransaction } from "./job_hooks.ts";
 import {
     changeKindOf,
     checkAction,
@@ -21,24 +23,17 @@ import {
     parseJobRef,
     type Resolution,
 } from "./job_model.ts";
-import type { OwedMail } from "./mail_policy.ts";
-import {
-    FIRED_INSTANT_SQL,
-    insertSkip,
-    newestJobId,
-    readScheduleRuns,
-    type ScheduleRunItem,
-    type ScheduleSkip,
-} from "./schedule_history.ts";
 
-export type { ScheduleRunItem, ScheduleSkip };
+/**
+ * A scheduled run's fire time as epoch milliseconds. Fire times are stored as local-offset text, so the text is not in
+ * instant order; migration 5 indexes this expression, and a query that orders runs by it uses that index.
+ */
+export const FIRED_INSTANT_SQL = "CAST(round(unixepoch(schedule_fired_at, 'subsec') * 1000) AS INTEGER)";
 
-/** The input of an action: the model's, and the mail the same write owes (S-004 REQ-018). */
+/** The input of an action: the model's, and what the status-change hooks are asked with. */
 export type ActionInput = ModelActionInput & {
-    /** The email the status change owes: its outbox row is inserted in the same transaction. */
-    owedMail?: OwedMail;
-    /** A completion whose result reply is not sent for lack of a mail text: its `not_sent` entry is written with it. */
-    mailNotSent?: boolean;
+    /** A block's question as the person asked reads it, which the hooks get as the change's text. */
+    questionText?: string;
     /** The answer a complete writes with its resolution (S-004 REQ-025). A cancel writes none. */
     answer?: { text: string; stagedFiles?: string[] };
 };
@@ -46,23 +41,37 @@ export type ActionInput = ModelActionInput & {
 /** The text the lead wrote for the person who asked, and the files it kept with it (S-004 REQ-025). */
 export type JobAnswer = { text: string; files: { path: string; size: number }[] };
 
-export const JOB_SCHEMA_VERSION = 8;
+export const JOB_SCHEMA_VERSION = 9;
 
 const DEFAULT_LIST_LIMIT = 50;
 const MAX_LIST_LIMIT = 500;
 
+/** A component's own tables: one migration per schema version, the version being their count (ADR-017 decision 3). */
+export type ComponentSchema = { version: number; migrations: readonly string[] };
+
+/** A component as the schema checks see it: its name, and its schema when it owns tables. */
+export type SchemaOwner = { name: string; schema?: ComponentSchema | undefined };
+
+/**
+ * The file's job schema is newer than this release's: the core's version, or the schema version of a component this
+ * release has (ADR-017 decision 3). `component` names the component; it is absent for the core's version.
+ */
 export class JobSchemaTooNewError extends Error {
     readonly fileVersion: number;
     readonly supportedVersion: number;
+    readonly component?: string;
 
-    constructor(fileVersion: number) {
+    constructor(fileVersion: number, owner?: { component: string; supportedVersion: number }) {
+        const supportedVersion = owner?.supportedVersion ?? JOB_SCHEMA_VERSION;
+        const what = owner === undefined ? "job schema version" : `schema version of the ${owner.component} component`;
         super(
-            `The database file holds job schema version ${fileVersion}, newer than the version ${JOB_SCHEMA_VERSION} ` +
+            `The database file holds ${what} ${fileVersion}, newer than the version ${supportedVersion} ` +
                 "this release supports. Use a newer release; nothing was changed.",
         );
         this.name = "JobSchemaTooNewError";
         this.fileVersion = fileVersion;
-        this.supportedVersion = JOB_SCHEMA_VERSION;
+        this.supportedVersion = supportedVersion;
+        if (owner !== undefined) this.component = owner.component;
     }
 }
 
@@ -145,10 +154,15 @@ export type NewJob = {
     /** A job to relate the new one to, written in the insert's own transaction. */
     relatedTo?: string;
     /**
-     * The email the job came from: its account, the saved row and the `Message-ID` that starts the job's thread. Set
-     * only by Email's in-process intake. The job gets the request mark false.
+     * The email the job came from: its account and the saved row. Set only by Email's in-process intake. The job gets
+     * the request mark false.
      */
-    email?: { account: string; savedId: string; messageId?: string };
+    email?: { account: string; savedId: string };
+    /**
+     * A component's own write that commits in the insert's transaction, run only when the job is new and not for a
+     * repeat of its key. Set only in-process.
+     */
+    writeOnCreate?: (tx: JobTransaction, jobId: string) => Promise<void>;
     /** The schedule entry that fires the job and the UTC time it fired. Refused while a job of the entry is open. */
     schedule?: { entry: string; firedAt: string };
     /** Who authors that Related link in the history. The daemon when omitted. */
@@ -188,11 +202,6 @@ export type MailHistoryEntry = {
     daemonReason?: string;
 };
 
-/** The mail store's functions in one job store transaction, with the writer of `mail` history entries. */
-export type MailTx = MailStoreFunctions & {
-    addMailHistory(jobId: string, entry: MailHistoryEntry, author: JobAuthor): Promise<void>;
-};
-
 export type EntryPage = { limit?: number; cursor?: string };
 
 export type JobChange =
@@ -201,8 +210,7 @@ export type JobChange =
     | { type: "worklog_added"; number: string; entry: WorklogEntry }
     | { type: "status_changed"; number: string; old: JobStatus; new: JobStatus; blockedReason?: string }
     | { type: "job_done"; number: string; resolution: Resolution; answer?: JobAnswer }
-    | { type: "related_changed"; numbers: [string, string] }
-    | { type: "schedule_fire_skipped"; skip: ScheduleSkip };
+    | { type: "related_changed"; numbers: [string, string] };
 
 /** A kept file of a job's answer: its content is read one chunk at a time, each in its own read. */
 export type AnswerFileRead = { name: string; size: number; content: AsyncGenerator<Uint8Array> };
@@ -228,12 +236,6 @@ export type JobStore = {
     relate(a: string, b: string, author: JobAuthor): Promise<{ a: Job; b: Job }>;
     unrelate(a: string, b: string, author: JobAuthor): Promise<{ a: Job; b: Job }>;
     applyAction(ref: string, action: JobAction, input: ActionInput, author: JobAuthor): Promise<Job>;
-    /** Writes a skipped fire and reports it, unless the entry already has one for that due time (S-007 REQ-016). */
-    recordSkip(skip: ScheduleSkip): Promise<void>;
-    /** The entry's jobs and skipped fires, newest first, a run before a skip at the same minute (S-007 REQ-009). */
-    listScheduleRuns(entry: string, page: EntryPage): Promise<{ items: ScheduleRunItem[]; cursor?: string }>;
-    /** The entry's newest job, or undefined when it has none. */
-    latestScheduledRun(entry: string): Promise<Job | undefined>;
     /** Writes a kept file's row with no position and size 0, and returns its id (S-004 REQ-025). */
     stageAnswerFile(jobRef: string, path: string): Promise<string>;
     /** Writes the next chunk of a staged file and adds its length to the size, in a write of its own (at most 1 MiB). */
@@ -246,10 +248,22 @@ export type JobStore = {
     readAnswerFile(jobRef: string, position: number): Promise<AnswerFileRead>;
     /** Appends one `repair` history entry by the daemon. Reports no change. */
     recordRepair(ref: string, repair: { rule: 1 | 2 | 3 | 4; did: string }): Promise<void>;
-    /** Runs `work` in one job store transaction with the mail store. A throw rolls back everything it wrote. */
-    writeMail<T>(work: (tx: MailTx) => Promise<T>): Promise<T>;
-    /** Runs `work` for reads of the mail store, outside a write. */
-    readMail<T>(work: (tx: MailTx) => Promise<T>): Promise<T>;
+    /**
+     * Runs a component's `work` in one job store transaction. A throw rolls back everything it wrote, and any throw but
+     * a refusal or an unknown job is a failed job store write (S-004 REQ-020).
+     */
+    transaction<T>(work: (tx: JobTransaction) => Promise<T>): Promise<T>;
+    /** Runs a component's `work` for reads, outside a write. */
+    read<T>(work: (tx: JobTransaction) => Promise<T>): Promise<T>;
+    /**
+     * Registers a hook that `applyAction` asks before each status write, in the order of registration. Returns the
+     * function that removes it.
+     */
+    onStatusChange(hook: JobStatusHook): () => void;
+    /** Registers a hook that adds fields to the job `jobs.get` returns. Returns the function that removes it. */
+    onRead(hook: JobReadHook): () => void;
+    /** The fields the read hooks add to the job, in the order of registration; empty without any. */
+    readAdditions(job: Job): Promise<Record<string, unknown>>;
     /** Reports each change after its transaction commits. Returns the function that removes the listener. */
     onCommit(listener: (change: JobChange) => void): () => void;
 };
@@ -264,6 +278,13 @@ export type JobStoreOptions = {
     onWriteFailure?: (error: unknown) => void;
 };
 
+/**
+ * The core's migrations, one per job schema version. They are history: a file at any earlier version runs the rest of
+ * them in order. Migrations 3 and 6 created `intern_schedule_skips` and Email's four `intern_mail_*` tables until those
+ * tables moved to their components' own migrations (ADR-017 decision 3). Those components' first migrations adopt the
+ * tables an older file holds and create them on any other, so the two migrations create them no more, and nothing in
+ * a later core migration reads them.
+ */
 export const JOB_MIGRATIONS: readonly string[] = [
     `
     CREATE TABLE intern_schema (
@@ -329,14 +350,6 @@ export const JOB_MIGRATIONS: readonly string[] = [
     ALTER TABLE intern_jobs ADD COLUMN schedule_entry TEXT;
     ALTER TABLE intern_jobs ADD COLUMN schedule_fired_at TEXT;
     CREATE INDEX intern_jobs_by_schedule ON intern_jobs (schedule_entry, schedule_fired_at);
-    CREATE TABLE intern_schedule_skips (
-        entry TEXT NOT NULL,
-        due_at TEXT NOT NULL,
-        due_time TEXT NOT NULL,
-        reason TEXT NOT NULL,
-        open_run TEXT,
-        PRIMARY KEY (entry, due_at)
-    );
     `,
     `
     CREATE TABLE intern_job_keys (scope TEXT NOT NULL, key TEXT NOT NULL, job TEXT NOT NULL REFERENCES intern_jobs(id),
@@ -355,56 +368,6 @@ export const JOB_MIGRATIONS: readonly string[] = [
         (schedule_entry, ${FIRED_INSTANT_SQL});
     `,
     `
-    CREATE TABLE intern_mail_intake (
-        account TEXT NOT NULL,
-        uidvalidity INTEGER NOT NULL,
-        next_uid INTEGER NOT NULL,
-        identity TEXT NOT NULL,
-        PRIMARY KEY (account)
-    );
-    CREATE TABLE intern_mail_messages (
-        id TEXT PRIMARY KEY,
-        account TEXT NOT NULL,
-        uidvalidity INTEGER NOT NULL,
-        uid INTEGER NOT NULL,
-        message_id TEXT,
-        in_reply_to TEXT,
-        refs TEXT,
-        sender TEXT,
-        subject TEXT,
-        date TEXT,
-        raw BLOB,
-        size INTEGER,
-        attachments TEXT,
-        route TEXT,
-        job TEXT,
-        outcome TEXT,
-        UNIQUE (account, uidvalidity, uid)
-    );
-    CREATE TABLE intern_mail_thread (
-        message_id TEXT NOT NULL,
-        job TEXT NOT NULL,
-        direction TEXT NOT NULL
-    );
-    CREATE INDEX intern_mail_thread_by_message ON intern_mail_thread (message_id);
-    CREATE TABLE intern_mail_outbox (
-        id TEXT PRIMARY KEY,
-        key TEXT NOT NULL,
-        job TEXT NOT NULL,
-        account TEXT,
-        kind TEXT NOT NULL,
-        recipients TEXT NOT NULL,
-        subject TEXT,
-        mail_text TEXT,
-        in_reply_to TEXT,
-        refs TEXT,
-        message_id TEXT,
-        raw BLOB,
-        state TEXT NOT NULL,
-        server_answer TEXT,
-        copied INTEGER,
-        UNIQUE (key)
-    );
     ALTER TABLE intern_jobs ADD COLUMN mail_account TEXT;
     ALTER TABLE intern_jobs ADD COLUMN mail_message TEXT;
     ALTER TABLE intern_jobs ADD COLUMN request_mark TEXT;
@@ -456,17 +419,38 @@ export const JOB_MIGRATIONS: readonly string[] = [
     CREATE INDEX intern_jobs_by_front_desk ON intern_jobs (created_at)
         WHERE json_extract(origin, '$.frontDesk') IS NOT NULL;
     `,
+    // The components' schema versions (ADR-017 decision 3). Raising the core's version here makes every release from
+    // before that decision, which reads only this version, refuse a file written after it.
+    `
+    CREATE TABLE intern_component_schema (
+        component TEXT PRIMARY KEY,
+        version INTEGER NOT NULL
+    );
+    `,
 ];
 
 if (JOB_MIGRATIONS.length !== JOB_SCHEMA_VERSION) throw new Error("JOB_SCHEMA_VERSION and MIGRATIONS are out of step");
 
-async function versionIn(executor: HostSqlExecutor): Promise<number> {
+async function hasTable(executor: HostSqlExecutor, name: string): Promise<boolean> {
     const table = await executor.get<{ name: string }>(
-        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'intern_schema'",
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?",
+        name,
     );
-    if (!table) return 0;
+    return table !== undefined;
+}
+
+async function versionIn(executor: HostSqlExecutor): Promise<number> {
+    if (!(await hasTable(executor, "intern_schema"))) return 0;
     const row = await executor.get<{ version: number }>("SELECT version FROM intern_schema WHERE id = 1");
     return row?.version ?? 0;
+}
+
+async function componentVersionsIn(executor: HostSqlExecutor): Promise<Map<string, number>> {
+    if (!(await hasTable(executor, "intern_component_schema"))) return new Map();
+    const rows = await executor.all<{ component: string; version: number }>(
+        "SELECT component, version FROM intern_component_schema",
+    );
+    return new Map(rows.map((row) => [row.component, row.version]));
 }
 
 /** The job schema version of the file: 0 when there is no `intern_schema` table. */
@@ -474,23 +458,70 @@ export function readJobSchemaVersion(db: HostDatabase): Promise<number> {
     return versionIn(db);
 }
 
-/** Throws `JobSchemaTooNewError` when the file's job schema is newer than this release's. Writes nothing. */
-export async function checkJobSchemaVersion(db: HostDatabase): Promise<void> {
-    const version = await versionIn(db);
-    if (version > JOB_SCHEMA_VERSION) throw new JobSchemaTooNewError(version);
+/** Every component's schema version the file records, by component name: none before job schema version 9. */
+export function readComponentSchemaVersions(db: HostDatabase): Promise<Map<string, number>> {
+    return componentVersionsIn(db);
+}
+
+/**
+ * Throws `JobSchemaTooNewError` when the file's core version, or the version of one of `components`, is newer than
+ * this release's. A component the file records but `components` lacks is no part of the release's job schema and is
+ * not checked. Returns the component versions the file records.
+ */
+async function refuseNewer(
+    executor: HostSqlExecutor,
+    components: readonly SchemaOwner[],
+): Promise<{ core: number; components: Map<string, number> }> {
+    const core = await versionIn(executor);
+    if (core > JOB_SCHEMA_VERSION) throw new JobSchemaTooNewError(core);
+    const versions = await componentVersionsIn(executor);
+    for (const { name, schema } of components) {
+        const version = versions.get(name) ?? 0;
+        if (schema !== undefined && version > schema.version) {
+            throw new JobSchemaTooNewError(version, { component: name, supportedVersion: schema.version });
+        }
+    }
+    return { core, components: versions };
+}
+
+/**
+ * Throws `JobSchemaTooNewError` when the file's core schema, or the schema of one of `components`, is newer than this
+ * release's. Writes nothing.
+ */
+export async function checkJobSchemaVersion(db: HostDatabase, components: readonly SchemaOwner[] = []): Promise<void> {
+    await refuseNewer(db, components);
 }
 
 const SET_VERSION_SQL =
     "INSERT INTO intern_schema (id, version) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET version = excluded.version";
+const SET_COMPONENT_VERSION_SQL =
+    "INSERT INTO intern_component_schema (component, version) VALUES (?, ?) " +
+    "ON CONFLICT (component) DO UPDATE SET version = excluded.version";
 
-/** Runs the missing migrations in one transaction. A file that is already current is left unchanged. */
-export async function migrateJobStore(db: HostDatabase): Promise<void> {
+/**
+ * Runs the missing core migrations, then the missing migrations of each of `components` in their order, all in one
+ * transaction, after checking every version: a newer one throws `JobSchemaTooNewError` with the file unchanged. The
+ * tables and version row of a component the file records but `components` lacks are left as they are. A file that is
+ * already current is left unchanged.
+ */
+export async function migrateJobStore(db: HostDatabase, components: readonly SchemaOwner[] = []): Promise<void> {
+    for (const { name, schema } of components) {
+        if (schema !== undefined && schema.migrations.length !== schema.version) {
+            throw new Error(`The ${name} component's schema version and migrations are out of step`);
+        }
+    }
     await db.transaction(async (tx) => {
-        const version = await versionIn(tx);
-        if (version > JOB_SCHEMA_VERSION) throw new JobSchemaTooNewError(version);
-        for (let next = version + 1; next <= JOB_SCHEMA_VERSION; next++) {
+        const versions = await refuseNewer(tx, components);
+        for (let next = versions.core + 1; next <= JOB_SCHEMA_VERSION; next++) {
             await tx.exec(JOB_MIGRATIONS[next - 1] as string);
             await tx.run(SET_VERSION_SQL, next);
+        }
+        for (const { name, schema } of components) {
+            if (schema === undefined) continue;
+            for (let next = (versions.components.get(name) ?? 0) + 1; next <= schema.version; next++) {
+                await tx.exec(schema.migrations[next - 1] as string);
+                await tx.run(SET_COMPONENT_VERSION_SQL, name, next);
+            }
         }
     });
 }
@@ -793,9 +824,7 @@ async function insertIn(tx: HostSqlExecutor, input: NewJob): Promise<Inserted> {
         input.email === undefined ? null : NO_REQUEST_MARK,
     );
     await writeChange(tx, id, now, "created");
-    if (input.email?.messageId !== undefined) {
-        await mailTxOf(tx).addThread({ messageId: input.email.messageId, job: id, direction: "in" });
-    }
+    if (input.writeOnCreate !== undefined) await input.writeOnCreate(jobTransactionOf(tx), id);
     if (input.idempotencyKey !== undefined) {
         await tx.run(
             "INSERT INTO intern_job_keys (scope, key, job) VALUES (?, ?, ?)",
@@ -851,10 +880,13 @@ async function addMailHistory(
     await addHistory(tx, jobId, { at: new Date().toISOString(), author, field: "mail", old: null, new: detail });
 }
 
-function mailTxOf(tx: HostSqlExecutor): MailTx {
-    const addMail = (jobId: string, entry: MailHistoryEntry, author: JobAuthor) =>
-        addMailHistory(tx, jobId, entry, author);
-    return { ...bindMailStore(tx, addMail), addMailHistory: addMail };
+function jobTransactionOf(tx: HostSqlExecutor): JobTransaction {
+    return {
+        run: (sql, ...params) => tx.run(sql, ...params),
+        get: <T extends object>(sql: string, ...params: HostSqlValue[]) => tx.get<T>(sql, ...params),
+        all: <T extends object>(sql: string, ...params: HostSqlValue[]) => tx.all<T>(sql, ...params),
+        addMailHistory: (jobId, entry, author) => addMailHistory(tx, jobId, entry, author),
+    };
 }
 
 function refuse(check: { code: "conflict" | "invalid_input"; field?: string; message: string }): never {
@@ -1073,13 +1105,17 @@ const ACTION_RESOLUTIONS: Readonly<Partial<Record<JobAction, Resolution["kind"]>
     cancel: "cancelled",
 };
 
-async function writeOwedMail(tx: HostSqlExecutor, row: JobRow, input: ActionInput, author: JobAuthor): Promise<void> {
-    if (input.owedMail !== undefined) await mailTxOf(tx).insertOutbox({ ...input.owedMail, job: row.id });
-    if (input.mailNotSent === true) {
-        const entry: MailHistoryEntry = { mail: "not_sent", from: row.mail_account ?? "", to: [], subject: row.title };
-        await addMailHistory(tx, row.id, entry, author);
-    }
+// The hooks' writes, with the job as it was before the change, in the status write's own transaction.
+async function writeHookWork(tx: HostSqlExecutor, row: JobRow, works: readonly JobStatusChangeWork[]): Promise<void> {
+    if (!works.some((work) => work.write !== undefined)) return;
+    const before = await toJob(tx, row);
+    const hookTx = jobTransactionOf(tx);
+    for (const work of works) await work.write?.(hookTx, before);
 }
+
+// The text a status change gives the person who asked, which the hooks are asked with.
+const changeTextOf = (action: JobAction, input: ActionInput): string | undefined =>
+    action === "block" ? input.questionText : action === "complete" ? input.answer?.text : undefined;
 
 async function applyActionIn(
     tx: HostSqlExecutor,
@@ -1087,6 +1123,7 @@ async function applyActionIn(
     action: JobAction,
     input: ActionInput,
     author: JobAuthor,
+    works: readonly JobStatusChangeWork[],
 ): Promise<Written<Job>> {
     const row = await findRow(tx, ref);
     // The definition of done is a stored field, so a complete that doesn't pass one is judged on the stored one.
@@ -1109,7 +1146,7 @@ async function applyActionIn(
         const entry = action === "block" ? (input.blockedAfterEntry ?? null) : null;
         await tx.run("UPDATE intern_jobs SET blocked_after_entry = ? WHERE id = ?", entry, row.id);
     }
-    await writeOwedMail(tx, row, input, author);
+    await writeHookWork(tx, row, works);
     const kind = ACTION_RESOLUTIONS[action];
     const changeKind = changeKindOf(row.status, check.to, kind);
     if (changeKind !== undefined) await writeChange(tx, row.id, at, changeKind);
@@ -1140,16 +1177,54 @@ async function applyActionIn(
 
 export function createJobStore(db: HostDatabase, options: JobStoreOptions = {}): JobStore {
     const listeners = new Set<(change: JobChange) => void>();
+    const statusHooks = new Set<JobStatusHook>();
+    const readHooks = new Set<JobReadHook>();
+
+    // A listener or a committed callback runs after the commit: its throw leaves the write committed.
+    const afterCommit = (call: () => void): void => {
+        try {
+            call();
+        } catch (error) {
+            if (options.onListenerError) options.onListenerError(error);
+            else process.emitWarning(`A job store listener threw: ${String(error)}`);
+        }
+    };
 
     const report = (change: JobChange): void => {
-        for (const listener of [...listeners]) {
-            try {
-                listener(change);
-            } catch (error) {
-                if (options.onListenerError) options.onListenerError(error);
-                else process.emitWarning(`A job store listener threw: ${String(error)}`);
-            }
+        for (const listener of [...listeners]) afterCommit(() => listener(change));
+    };
+
+    // Asks each status hook before the write; a refusal it throws fails the call with nothing written.
+    const askStatusHooks = async (
+        ref: string,
+        action: JobAction,
+        input: ActionInput,
+        author: JobAuthor,
+    ): Promise<JobStatusChangeWork[]> => {
+        const hooks = [...statusHooks];
+        if (hooks.length === 0) return [];
+        let job: Job;
+        try {
+            job = await toJob(db, await findRow(db, ref));
+        } catch (error) {
+            // This read was part of the action's write before the hooks: a storage error on it still ends the daemon.
+            if (!(error instanceof JobNotFoundError)) options.onWriteFailure?.(error);
+            throw error;
         }
+        const text = changeTextOf(action, input);
+        const works: JobStatusChangeWork[] = [];
+        for (const hook of hooks) {
+            const work = await hook({ action, job, author, ...(text !== undefined && { text }) });
+            if (work !== undefined) works.push(work);
+        }
+        return works;
+    };
+
+    const register = <T>(set: Set<T>, item: T): (() => void) => {
+        set.add(item);
+        return () => {
+            set.delete(item);
+        };
     };
 
     // A refusal or an unknown job is the caller's mistake and changes nothing; any other failure is a storage error.
@@ -1222,24 +1297,23 @@ export function createJobStore(db: HostDatabase, options: JobStoreOptions = {}):
                 page,
                 toHistoryEntry,
             ),
-        async recordSkip(skip) {
-            const wrote = await transact((tx) => insertSkip(tx, skip));
-            if (wrote) report({ type: "schedule_fire_skipped", skip });
+        transaction: (work) => transact((tx) => work(jobTransactionOf(tx))),
+        read: (work) => work(jobTransactionOf(db)),
+        onStatusChange: (hook) => register(statusHooks, hook),
+        onRead: (hook) => register(readHooks, hook),
+        async readAdditions(job) {
+            const added: Record<string, unknown> = {};
+            for (const hook of [...readHooks]) Object.assign(added, await hook(job));
+            return added;
         },
-        async listScheduleRuns(entry, page) {
-            return readScheduleRuns(db, entry, { limit: checkLimit(page.limit), cursor: page.cursor }, async (id) =>
-                toJob(db, await findRow(db, id)),
-            );
-        },
-        async latestScheduledRun(entry) {
-            const id = await newestJobId(db, entry);
-            return id === undefined ? undefined : toJob(db, await findRow(db, id));
-        },
-        writeMail: (work) => transact((tx) => work(mailTxOf(tx))),
-        readMail: (work) => work(mailTxOf(db)),
         relate: (a, b, author) => write((tx) => setLinkByRef(tx, a, b, true, author)),
         unrelate: (a, b, author) => write((tx) => setLinkByRef(tx, a, b, false, author)),
-        applyAction: (ref, action, input, author) => write((tx) => applyActionIn(tx, ref, action, input, author)),
+        async applyAction(ref, action, input, author) {
+            const works = await askStatusHooks(ref, action, input, author);
+            const job = await write((tx) => applyActionIn(tx, ref, action, input, author, works));
+            for (const work of works) afterCommit(() => work.committed?.());
+            return job;
+        },
         async stageAnswerFile(jobRef, path) {
             return transact(async (tx) => {
                 const { id: job } = await findRow(tx, jobRef);
@@ -1317,11 +1391,6 @@ export function createJobStore(db: HostDatabase, options: JobStoreOptions = {}):
                 await addHistory(tx, id, { at, author: DAEMON, field: "repair", old: null, new: repair });
             });
         },
-        onCommit(listener) {
-            listeners.add(listener);
-            return () => {
-                listeners.delete(listener);
-            };
-        },
+        onCommit: (listener) => register(listeners, listener),
     };
 }

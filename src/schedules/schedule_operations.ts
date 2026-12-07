@@ -4,23 +4,30 @@
  */
 import { stat } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
-import type { AgentsComponent } from "../agents/agents_component.ts";
-import { ConfigValueError } from "../config/config_file.ts";
-import { ConfigChangeRefused } from "../config/config_writer.ts";
-import type { ServiceContext } from "../daemon/daemon.ts";
-import { HostInvalidKeyError, settingsResultOnce } from "../host/idempotency.ts";
-import type { JobOriginOnDemand } from "../jobs/job_model.ts";
-import type { JobsComponent } from "../jobs/jobs_component.ts";
-import { RoleRefusedError } from "../roles/role_catalog.ts";
-import type { Seat } from "../roles/role_model.ts";
-import { DEFAULT_LEAD_ROLE } from "../roles/shipped_roles.ts";
-import { checkEntry, type ScheduleEntry } from "../schedules/schedule_model.ts";
-import { scheduleSection } from "../schedules/schedule_section.ts";
-import { localTimeText, nextDueTime, parseCron } from "../schedules/schedule_time.ts";
-import type { SchedulesComponent } from "../schedules/schedules_component.ts";
-import { createJob, type JobView, leadConversationOf, MAX_KEY_LENGTH } from "./job_operations.ts";
-import { asRecord, refusing, requireString, STORE_PAGE_SIZE } from "./job_record_operations.ts";
-import { defineOperation, type Operation, ServiceError } from "./operations.ts";
+import type { CoreApi } from "../core/api/component.ts";
+import { ConfigChangeRefused, ConfigValueError } from "../core/api/config.ts";
+import {
+    DEFAULT_LEAD_ROLE,
+    HostInvalidKeyError,
+    type JobOriginOnDemand,
+    type JobView,
+    RoleRefusedError,
+    type Seat,
+} from "../core/api/jobs.ts";
+import {
+    asRecord,
+    defineOperation,
+    MAX_KEY_LENGTH,
+    type Operation,
+    requireString,
+    ServiceError,
+    STORE_PAGE_SIZE,
+} from "../core/api/operations.ts";
+import { latestScheduledRun as latestRunOf, listScheduleRuns } from "./schedule_history.ts";
+import { checkEntry, type ScheduleEntry } from "./schedule_model.ts";
+import { scheduleSection } from "./schedule_section.ts";
+import { localTimeText, nextDueTime, parseCron } from "./schedule_time.ts";
+import type { SchedulesComponent } from "./schedules_component.ts";
 
 const CLEARABLE_KEYS = ["role", "model", "thinkingLevel", "workspace"];
 const CREATE_SCOPE = "schedules.create";
@@ -28,6 +35,16 @@ type CreateInput = { entry: Record<string, unknown>; idempotencyKey?: string };
 type ChangeInput = { name: string; change: Record<string, unknown> };
 
 export type ScheduleView = ScheduleEntry & { nextDueTime: string };
+
+/** A page of the run history whose limit or cursor is refused is `invalid_input`, as the job operations refuse one. */
+async function refusingPage<T>(page: Promise<T>): Promise<T> {
+    try {
+        return await page;
+    } catch (error) {
+        if (error instanceof RangeError) throw new ServiceError("invalid_input", error.message);
+        throw error;
+    }
+}
 
 function parseName(raw: unknown): { name: string } {
     const name = typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>).name : undefined;
@@ -105,8 +122,7 @@ async function requireFolder(path: string): Promise<void> {
  * later change of the entry leaves the running job as it was (REQ-003).
  */
 export async function startScheduledRun(
-    ctx: ServiceContext,
-    jobs: Pick<JobsComponent, "options">,
+    ctx: CoreApi,
     entry: ScheduleEntry,
     options: ScheduledRunOptions,
 ): Promise<JobView> {
@@ -117,7 +133,7 @@ export async function startScheduledRun(
     };
     let seat: Seat;
     try {
-        seat = jobs.options.agents.runtime().catalog.seatFor(entry.role ?? DEFAULT_LEAD_ROLE, overrides);
+        seat = ctx.roles.seatFor(entry.role ?? DEFAULT_LEAD_ROLE, overrides);
     } catch (error) {
         if (error instanceof RoleRefusedError) throw new ServiceError("invalid_input", error.message);
         throw error;
@@ -130,9 +146,7 @@ export async function startScheduledRun(
         fireTime: options.fireTime,
         ...(options.onDemand !== undefined && { onDemand: options.onDemand }),
     };
-    return createJob(
-        ctx,
-        jobs.options,
+    return ctx.jobs.create(
         {
             text: entry.request,
             ...(entry.role !== undefined && { role: entry.role }),
@@ -144,11 +158,7 @@ export async function startScheduledRun(
     );
 }
 
-export function scheduleOperations(
-    component: Pick<SchedulesComponent, "clock">,
-    agents: Pick<AgentsComponent, "runtime">,
-    jobs?: Pick<JobsComponent, "options">,
-) {
+export function scheduleOperations(component: Pick<SchedulesComponent, "clock">) {
     const view = (entry: ScheduleEntry): ScheduleView => ({
         ...entry,
         nextDueTime: localTimeText(nextDueTime(parseCron(entry.cron), component.clock.now())),
@@ -156,14 +166,14 @@ export function scheduleOperations(
 
     const missing = (name: string) => new ServiceError("not_found", `There is no schedule entry named "${name}".`);
 
-    const listOperation = defineOperation<ServiceContext, Record<string, never>, { schedules: ScheduleView[] }>({
+    const listOperation = defineOperation<CoreApi, Record<string, never>, { schedules: ScheduleView[] }>({
         name: "schedules.list",
         kind: "read",
         parse: () => ({}),
-        run: async ({ config, jobStore }) => ({
+        run: async ({ config, jobs }) => ({
             schedules: await Promise.all(
                 config.current(scheduleSection).map(async (entry) => {
-                    const latestScheduledRun = await jobStore.latestScheduledRun(entry.name);
+                    const latestScheduledRun = await latestRunOf(jobs, entry.name);
                     return { ...view(entry), ...(latestScheduledRun !== undefined && { latestScheduledRun }) };
                 }),
             ),
@@ -186,8 +196,8 @@ export function scheduleOperations(
             const cursor = record.cursor === undefined ? undefined : requireString(record, "cursor");
             return { name, limit, cursor };
         },
-        run: async ({ config, jobStore }: ServiceContext, { name, limit, cursor }) => {
-            const page = await refusing(jobStore.listScheduleRuns(name, { limit, cursor }));
+        run: async ({ config, jobs }: CoreApi, { name, limit, cursor }) => {
+            const page = await refusingPage(listScheduleRuns(jobs, name, { limit, cursor }));
             if (
                 cursor === undefined &&
                 page.items.length === 0 &&
@@ -199,7 +209,7 @@ export function scheduleOperations(
         },
     });
 
-    const getOperation = defineOperation<ServiceContext, { name: string }, { schedule: ScheduleView }>({
+    const getOperation = defineOperation<CoreApi, { name: string }, { schedule: ScheduleView }>({
         name: "schedules.get",
         kind: "read",
         parse: parseName,
@@ -211,14 +221,14 @@ export function scheduleOperations(
     });
 
     // The seat check is the one a fire makes, so a schedule that can't resolve a model is refused when it is created.
-    const checkSeat = (entry: ScheduleEntry): void => {
+    const checkSeat = (ctx: CoreApi, entry: ScheduleEntry): void => {
         const overrides = {
             ...(entry.model === undefined ? {} : { model: entry.model }),
             ...(entry.thinkingLevel === undefined ? {} : { thinkingLevel: entry.thinkingLevel }),
             ...(entry.workspace === undefined ? {} : { workspace: entry.workspace }),
         };
         try {
-            agents.runtime().catalog.seatFor(entry.role ?? DEFAULT_LEAD_ROLE, overrides);
+            ctx.roles.seatFor(entry.role ?? DEFAULT_LEAD_ROLE, overrides);
         } catch (error) {
             if (!(error instanceof RoleRefusedError)) throw error;
             const key = error.kind === "not_found" ? "role" : (error.field ?? "role");
@@ -228,10 +238,11 @@ export function scheduleOperations(
 
     // A crash between the file write and the recorded key leaves the entry in place; the repeat then returns it.
     const createEntry = async (
-        { config }: ServiceContext,
+        ctx: CoreApi,
         raw: Record<string, unknown>,
         isRepeatable: boolean,
     ): Promise<{ schedule: ScheduleView }> => {
+        const { config } = ctx;
         let created: ScheduleEntry | undefined;
         const existing = (entry: ScheduleEntry) => config.current(scheduleSection).find((c) => c.name === entry.name);
         if (isRepeatable) {
@@ -244,14 +255,14 @@ export function scheduleOperations(
             if (current.some((candidate) => candidate.name === entry.name)) {
                 throw new ServiceError("conflict", `There is already a schedule entry named "${entry.name}".`);
             }
-            checkSeat(entry);
+            checkSeat(ctx, entry);
             created = entry;
             return [...current, entry];
         });
         return { schedule: view(created as ScheduleEntry) };
     };
 
-    const createOperation = defineOperation<ServiceContext, CreateInput, { schedule: ScheduleView }>({
+    const createOperation = defineOperation<CoreApi, CreateInput, { schedule: ScheduleView }>({
         name: "schedules.create",
         kind: "control",
         parse: parseCreate,
@@ -259,24 +270,24 @@ export function scheduleOperations(
             mappingRefusals(() =>
                 idempotencyKey === undefined
                     ? createEntry(ctx, entry, false)
-                    : settingsResultOnce(ctx.host, { scope: CREATE_SCOPE, key: idempotencyKey }, () =>
+                    : ctx.jobs.resultOnce({ scope: CREATE_SCOPE, key: idempotencyKey }, () =>
                           createEntry(ctx, entry, true),
                       ),
             ),
     });
 
-    const changeOperation = defineOperation<ServiceContext, ChangeInput, { schedule: ScheduleView }>({
+    const changeOperation = defineOperation<CoreApi, ChangeInput, { schedule: ScheduleView }>({
         name: "schedules.change",
         kind: "control",
         parse: parseChange,
-        run: ({ config }, { name, change }) =>
+        run: (ctx, { name, change }) =>
             mappingRefusals(async () => {
                 let changed: ScheduleEntry | undefined;
-                await config.update(scheduleSection, (current) => {
+                await ctx.config.update(scheduleSection, (current) => {
                     const entry = current.find((candidate) => candidate.name === name);
                     if (entry === undefined) throw missing(name);
                     const merged = checkEntry(mergeChange(entry, change));
-                    checkSeat(merged);
+                    checkSeat(ctx, merged);
                     changed = merged;
                     return current.map((candidate) => (candidate === entry ? merged : candidate));
                 });
@@ -298,7 +309,7 @@ export function scheduleOperations(
             }
             return { name, idempotencyKey: idempotencyKey as string | undefined };
         },
-        run: async (ctx: ServiceContext, { name, idempotencyKey }, { actor }) => {
+        run: async (ctx: CoreApi, { name, idempotencyKey }, { actor }) => {
             let onDemand: JobOriginOnDemand;
             if (actor.kind === "team_member") {
                 onDemand = { wayIn: actor.wayIn ?? "in-process", ...(actor.observed && { observed: actor.observed }) };
@@ -309,16 +320,15 @@ export function scheduleOperations(
             }
             const key = idempotencyKey === undefined ? undefined : `schedules.run:${idempotencyKey}`;
             if (key !== undefined) {
-                const existing = await ctx.jobStore.jobByKey(key);
+                const existing = await ctx.jobs.jobByKey(key);
                 if (existing !== undefined) {
-                    const leadConversation = await leadConversationOf(ctx.host, existing.id);
+                    const leadConversation = await ctx.jobs.leadConversation(existing.id);
                     return { ...existing, ...(leadConversation !== undefined && { leadConversation }) };
                 }
             }
             const entry = ctx.config.current(scheduleSection).find((candidate) => candidate.name === name);
             if (entry === undefined) throw missing(name);
-            if (jobs === undefined) throw new ServiceError("internal", "Schedule runs need the jobs component");
-            return startScheduledRun(ctx, jobs, entry, {
+            return startScheduledRun(ctx, entry, {
                 fireTime: localTimeText(component.clock.now()),
                 onDemand,
                 ...(key !== undefined && { idempotencyKey: key }),
@@ -326,7 +336,7 @@ export function scheduleOperations(
         },
     });
 
-    const removeOperation = defineOperation<ServiceContext, { name: string }, Record<string, never>>({
+    const removeOperation = defineOperation<CoreApi, { name: string }, Record<string, never>>({
         name: "schedules.remove",
         kind: "control",
         parse: parseName,
@@ -341,7 +351,7 @@ export function scheduleOperations(
     });
 
     // biome-ignore lint/suspicious/noExplicitAny: heterogeneous operations cannot share a narrower type
-    const operations: Operation<ServiceContext, any, any>[] = [
+    const operations: Operation<CoreApi, any, any>[] = [
         listOperation,
         runsOperation,
         getOperation,

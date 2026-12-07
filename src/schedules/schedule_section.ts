@@ -1,4 +1,4 @@
-import { ConfigValueError, defineConfigSection } from "../config/config_file.ts";
+import { ConfigValueError, defineConfigSection } from "../core/api/config.ts";
 import { type ScheduleEntry, validateEntry } from "./schedule_model.ts";
 
 const FILE_KEYS: Record<string, string> = { thinkingLevel: "thinking_level" };

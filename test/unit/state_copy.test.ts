@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { chmod, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, it } from "node:test";
+import { COMPONENT_SCHEMAS } from "../../src/cli/component_schemas.ts";
 import { type InstanceDirs, resolveInstanceDirs } from "../../src/daemon/state_layout.ts";
 import { importDatabase } from "../../src/host/database_import.ts";
 import { openHostDatabase } from "../../src/host/harness_host.ts";
@@ -33,7 +34,7 @@ async function newInstance(options: { config?: boolean } = {}): Promise<Instance
         homeDir: env.root,
     });
     const db = await openHostDatabase(dirs.databaseFile);
-    await migrateJobStore(db);
+    await migrateJobStore(db, COMPONENT_SCHEMAS);
     const store = createJobStore(db);
     const jobNumbers: string[] = [];
     for (const letter of ["A", "C"] as const) {
@@ -98,6 +99,7 @@ describe("takeCopy", () => {
         const target = await createHermeticEnv();
 
         await importDatabase({
+            components: COMPONENT_SCHEMAS,
             stateDir: target.stateDir,
             file: join(upgradesDir(dirs.stateDir), name, "database.sqlite"),
         });

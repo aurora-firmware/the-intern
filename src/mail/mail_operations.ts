@@ -4,39 +4,30 @@
  * carries and writes the configuration file as one step of the configuration store's queue, then starts the account
  * afresh or stops it. No result holds a secret.
  */
-import type { AccountStatusHub, AccountStatusKind } from "../accounts/account_status.ts";
-import type { AccountAuth, Credential } from "../accounts/providers.ts";
-import type { SecretsStore } from "../accounts/secrets_store.ts";
-import type { AccountsLayer, SignInStart } from "../accounts/sign_in.ts";
-import type { AgentsComponent } from "../agents/agents_component.ts";
-import { ConfigValueError } from "../config/config_file.ts";
-import { ConfigChangeRefused } from "../config/config_writer.ts";
-import type { ServiceContext } from "../daemon/daemon.ts";
-import { openImap } from "../mail/imap_client.ts";
-import { accountKey, checkNotice, type MailAccount, type MailNotice, MailRuleError } from "../mail/mail_model.ts";
-import { mailAccountSection, mailSection } from "../mail/mail_section.ts";
-import { checkSmtpLogin } from "../mail/smtp_client.ts";
-import { asRecord, requireString } from "./job_record_operations.ts";
-import { defineOperation, ServiceError } from "./operations.ts";
+import type {
+    AccountStatusHub,
+    AccountStatusKind,
+    AccountsLayer,
+    Credential,
+    SecretsStore,
+    SignInStart,
+} from "../core/api/accounts.ts";
+import type { CoreApi } from "../core/api/component.ts";
+import { ConfigChangeRefused, ConfigValueError } from "../core/api/config.ts";
+import { asRecord, defineOperation, requireString, ServiceError } from "../core/api/operations.ts";
+import { openImap } from "./imap_client.ts";
+import { authOf, MAIL_OWNER, scopesOf } from "./mail_auth.ts";
+import { accountKey, checkNotice, type MailAccount, type MailNotice, MailRuleError } from "./mail_model.ts";
+import { mailAccountSection, mailSection } from "./mail_section.ts";
+import { writeMail } from "./mail_store.ts";
+import { checkSmtpLogin } from "./smtp_client.ts";
 
-const MAIL_OWNER = "mail";
 const SECRET_KEYS = ["password", "clientSecret"] as const;
 const CHECK_IDLE_SECONDS = 60;
 const SIGN_IN_KINDS: readonly string[] = ["google", "microsoft"];
 
-const SCOPES: Record<string, readonly string[]> = {
-    google: ["https://mail.google.com/"],
-    microsoft: [
-        "offline_access",
-        "https://outlook.office.com/IMAP.AccessAsUser.All",
-        "https://outlook.office.com/SMTP.Send",
-    ],
-    microsoft_app: ["https://outlook.office365.com/.default"],
-};
-
 /** What the account operations need of the mail component. */
 export type MailOperationsDeps = {
-    agents: Pick<AgentsComponent, "runtime">;
     accounts: Pick<AccountsLayer, "setSecret" | "removeAccount" | "credentialFor" | "startSignIn">;
     /** The store the secrets are kept in; a refused write puts back what it held before the call. */
     secrets: Pick<SecretsStore, "read" | "write">;
@@ -99,17 +90,6 @@ async function mappingRefusals<T>(action: () => Promise<T>): Promise<T> {
 const parseAccount = (table: Record<string, unknown>): MailAccount =>
     mailAccountSection.parse([table])[0] as MailAccount;
 
-function authOf(account: MailAccount): AccountAuth {
-    return {
-        key: accountKey(account.name),
-        kind: account.auth,
-        login: account.login,
-        ...(account.clientId !== undefined && { clientId: account.clientId }),
-        ...(account.tenant !== undefined && { tenant: account.tenant }),
-        ...(account.passwordCommand !== undefined && { passwordCommand: account.passwordCommand }),
-    };
-}
-
 const hasSmtp = (account: MailAccount): boolean =>
     account.kind === "owned" && account.smtpHost !== undefined && account.smtpPort !== undefined;
 
@@ -118,7 +98,7 @@ const failureMessage = (error: unknown): string =>
 
 const hasSecrets = (secrets: Secrets): boolean => Object.keys(secrets).length > 0;
 
-export function mailOperations({ agents, accounts, secrets, accountStatus, control }: MailOperationsDeps) {
+export function mailOperations({ accounts, secrets, accountStatus, control }: MailOperationsDeps) {
     const missing = (name: string) => new ServiceError("not_found", `There is no mail account named "${name}".`);
 
     const view = (account: MailAccount): MailAccountView => {
@@ -133,9 +113,9 @@ export function mailOperations({ agents, accounts, secrets, accountStatus, contr
         };
     };
 
-    const checkRules = (ctx: ServiceContext, account: MailAccount, next: MailAccount[]): void => {
+    const checkRules = (ctx: CoreApi, account: MailAccount, next: MailAccount[]): void => {
         const { triageRole } = account;
-        if (triageRole !== undefined && agents.runtime().catalog.get(triageRole) === undefined) {
+        if (triageRole !== undefined && !ctx.roles.exists(triageRole)) {
             throw new ServiceError(
                 "invalid_input",
                 `triage_role: account ${account.name}: the role "${triageRole}" does not exist.`,
@@ -148,7 +128,7 @@ export function mailOperations({ agents, accounts, secrets, accountStatus, contr
     // The secret goes to the store before the file is written, so a stored account never lacks the secret it was
     // given. The store's fingerprint check comes after this step, so a refused write puts the old secret back.
     const writeAccounts = async (
-        ctx: ServiceContext,
+        ctx: CoreApi,
         name: string,
         newSecrets: Secrets,
         change: (current: MailAccount[]) => MailAccount[],
@@ -180,14 +160,14 @@ export function mailOperations({ agents, accounts, secrets, accountStatus, contr
         return written as MailAccount;
     };
 
-    const listOperation = defineOperation<ServiceContext, Record<string, never>, { accounts: MailAccountView[] }>({
+    const listOperation = defineOperation<CoreApi, Record<string, never>, { accounts: MailAccountView[] }>({
         name: "mail.accounts.list",
         kind: "read",
         parse: () => ({}),
         run: async ({ config }) => ({ accounts: config.current(mailAccountSection).map(view) }),
     });
 
-    const getOperation = defineOperation<ServiceContext, { name: string }, { account: MailAccountView }>({
+    const getOperation = defineOperation<CoreApi, { name: string }, { account: MailAccountView }>({
         name: "mail.accounts.get",
         kind: "read",
         parse: parseName,
@@ -198,7 +178,7 @@ export function mailOperations({ agents, accounts, secrets, accountStatus, contr
         },
     });
 
-    const createOperation = defineOperation<ServiceContext, Change, { account: MailAccountView }>({
+    const createOperation = defineOperation<CoreApi, Change, { account: MailAccountView }>({
         name: "mail.accounts.create",
         kind: "control",
         parse: parseWrite,
@@ -228,7 +208,7 @@ export function mailOperations({ agents, accounts, secrets, accountStatus, contr
         return merged;
     };
 
-    const changeOperation = defineOperation<ServiceContext, Change, { account: MailAccountView }>({
+    const changeOperation = defineOperation<CoreApi, Change, { account: MailAccountView }>({
         name: "mail.accounts.change",
         kind: "control",
         parse: parseWrite,
@@ -244,11 +224,11 @@ export function mailOperations({ agents, accounts, secrets, accountStatus, contr
             }),
     });
 
-    const removeOperation = defineOperation<ServiceContext, { name: string }, Record<string, never>>({
+    const removeOperation = defineOperation<CoreApi, { name: string }, Record<string, never>>({
         name: "mail.accounts.remove",
         kind: "control",
         parse: parseName,
-        run: ({ config, jobStore }, { name }) =>
+        run: ({ config, jobs }, { name }) =>
             mappingRefusals(async () => {
                 let address = name;
                 await config.update(mailAccountSection, (current) => {
@@ -265,7 +245,7 @@ export function mailOperations({ agents, accounts, secrets, accountStatus, contr
                 });
                 await accounts.removeAccount(accountKey(name));
                 // The sender only takes `owed` rows, so an account added again under the name never sends these.
-                await jobStore.writeMail((tx) => tx.markAccountRemoved(name, address));
+                await writeMail(jobs, (tx) => tx.markAccountRemoved(name, address));
                 control.stopAccount(name);
                 return {};
             }),
@@ -274,14 +254,14 @@ export function mailOperations({ agents, accounts, secrets, accountStatus, contr
     const noticeView = (notice: MailNotice | undefined): MailNoticeView =>
         notice === undefined ? {} : { to: notice.to, from: notice.from };
 
-    const getNoticeOperation = defineOperation<ServiceContext, Record<string, never>, { notice: MailNoticeView }>({
+    const getNoticeOperation = defineOperation<CoreApi, Record<string, never>, { notice: MailNoticeView }>({
         name: "mail.notices.get",
         kind: "read",
         parse: () => ({}),
         run: async ({ config }) => ({ notice: noticeView(config.current(mailSection)) }),
     });
 
-    const setNoticeOperation = defineOperation<ServiceContext, MailNoticeView, { notice: MailNoticeView }>({
+    const setNoticeOperation = defineOperation<CoreApi, MailNoticeView, { notice: MailNoticeView }>({
         name: "mail.notices.set",
         kind: "control",
         parse: (raw) => {
@@ -333,7 +313,7 @@ export function mailOperations({ agents, accounts, secrets, accountStatus, contr
         });
     };
 
-    const testOperation = defineOperation<ServiceContext, { name: string }, MailTestResult>({
+    const testOperation = defineOperation<CoreApi, { name: string }, MailTestResult>({
         name: "mail.accounts.test",
         kind: "control",
         parse: parseName,
@@ -343,7 +323,7 @@ export function mailOperations({ agents, accounts, secrets, accountStatus, contr
             const timeoutMs = timings.mailConnectionTimeoutMs;
             let credential: Credential;
             try {
-                credential = await accounts.credentialFor(authOf(account), SCOPES[account.auth] ?? []);
+                credential = await accounts.credentialFor(authOf(account), scopesOf(account));
             } catch (error) {
                 const failed = { ok: false, message: failureMessage(error) };
                 return { imap: failed, ...(hasSmtp(account) && { smtp: failed }) };
@@ -353,7 +333,7 @@ export function mailOperations({ agents, accounts, secrets, accountStatus, contr
         },
     });
 
-    const signInOperation = defineOperation<ServiceContext, { name: string }, SignInStart>({
+    const signInOperation = defineOperation<CoreApi, { name: string }, SignInStart>({
         name: "mail.accounts.signin",
         kind: "control",
         parse: parseName,
@@ -366,7 +346,7 @@ export function mailOperations({ agents, accounts, secrets, accountStatus, contr
                     `The mail account "${name}" uses auth ${account.auth}, which has no sign-in.`,
                 );
             }
-            return accounts.startSignIn(authOf(account), SCOPES[account.auth] ?? [], () => {
+            return accounts.startSignIn(authOf(account), scopesOf(account), () => {
                 // Nobody awaits the callback, so a failed restart goes to the account's status, where the team member sees it.
                 control.restartAccount(name).catch((error: unknown) => {
                     accountStatus.report(MAIL_OWNER, name, { kind: "failing", message: failureMessage(error) });

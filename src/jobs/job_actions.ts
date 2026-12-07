@@ -17,7 +17,6 @@ import { leadConversationOf } from "../service/job_operations.ts";
 import type { JobAuthor } from "./job_model.ts";
 import { type Job, JobNotFoundError } from "./job_store.ts";
 import type { JobsComponentOptions } from "./jobs_component.ts";
-import { type MailDecision, MailTextRequiredError, mailPolicyOf } from "./mail_policy.ts";
 
 /** The request id prefix of the input that `jobs.resume` writes together with the resume. */
 export const RESUME_REQUEST_PREFIX = "resume:";
@@ -45,43 +44,19 @@ async function activeInvocationOf(ctx: ServiceContext, jobId: string): Promise<s
     return undefined;
 }
 
-type MailAsked = { decision: MailDecision; committed: () => void };
-
-// Asks the mail policy, if there is one, before anything is written. Without a policy nothing is required or owed.
-async function askMailPolicy(
-    ctx: ServiceContext,
-    action: "block" | "complete",
-    job: Job,
-    author: JobAuthor,
-    mailText: string | undefined,
-): Promise<MailAsked> {
-    const policy = mailPolicyOf(ctx.host);
-    if (policy === undefined) return { decision: { kind: "none" }, committed: () => {} };
-    const ask = { job, author, mailText };
-    const decision = await (action === "block" ? policy.forBlock(ask) : policy.forComplete(ask));
-    if (decision.kind === "mail_text_required") throw new MailTextRequiredError(job.id);
-    return { decision, committed: () => policy.committed() };
-}
-
-const mailInput = ({ decision }: MailAsked) => ({
-    ...(decision.kind === "owe" && { owedMail: decision.row }),
-    ...(decision.kind === "not_sent" && { mailNotSent: true }),
-});
-
 /**
- * Blocks the job with the reason, then parks its lead conversation to wait for an answer. The mail policy owes the
- * question's email, or requires a mail text.
+ * Blocks the job with the reason, then parks its lead conversation to wait for an answer. The question text, the block
+ * tool's mail text, goes to the job store's status-change hooks, which may refuse the block or write with it.
  */
 export async function blockJob(
     deps: JobActionDeps,
     jobId: string,
     reason: string,
     author: JobAuthor,
-    mailText?: string,
+    questionText?: string,
 ): Promise<Job> {
     const { ctx, options } = deps;
     const job = await ctx.jobStore.getJob(jobId);
-    const asked = await askMailPolicy(ctx, "block", job, author, mailText);
     const activeInvocation = await activeInvocationOf(ctx, job.id);
     const leadId = await leadConversationOf(ctx.host, job.id);
     // Read before the block write, so input the lead takes after it is after this entry (S-004 REQ-018 rule 3).
@@ -93,11 +68,10 @@ export async function blockJob(
             blockedReason: reason,
             ...(activeInvocation !== undefined && { activeInvocation }),
             ...(blockedAfterEntry !== null && { blockedAfterEntry }),
-            ...mailInput(asked),
+            ...(questionText !== undefined && { questionText }),
         },
         author,
     );
-    if (asked.decision.kind === "owe") asked.committed();
     await options.afterWrite?.("job-blocked", job.id);
     if (leadId === undefined) return blocked;
     await parkConversation(ctx.host, leadId, { waitingFor: "answer", continueOn: "each" });
@@ -199,14 +173,8 @@ async function writeFinish(
 ): Promise<Job> {
     try {
         const job = await ctx.jobStore.getJob(jobId);
-        const asked =
-            action === "complete"
-                ? await askMailPolicy(ctx, "complete", job, author, answer?.text)
-                : ({ decision: { kind: "none" }, committed: () => {} } satisfies MailAsked);
-        const input = { justification, ...(answer !== undefined && { answer }), ...mailInput(asked) };
-        const done = await ctx.jobStore.applyAction(job.id, action, input, author);
-        if (asked.decision.kind === "owe") asked.committed();
-        return done;
+        const input = { justification, ...(answer !== undefined && { answer }) };
+        return await ctx.jobStore.applyAction(job.id, action, input, author);
     } catch (error) {
         await ctx.jobStore.removeStagedAnswerFiles(answer?.stagedFiles ?? []).catch((removeError: unknown) => {
             logFinishFailure(ctx, jobId, "could not remove the staged answer files", removeError);

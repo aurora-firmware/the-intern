@@ -172,7 +172,9 @@ export type CreateJobRequest = {
     // Set by an agent's create job call to relate the follow-up to the job it came from; never read from jobs.create input.
     related?: boolean;
     // Set only by Email's in-process intake: the email the job comes from. Never read from jobs.create input.
-    email?: { account: string; savedId: string; messageId?: string };
+    email?: { account: string; savedId: string };
+    // Set only in-process: a component's write in the new job's insert transaction. Never read from jobs.create input.
+    writeOnCreate?: NewJob["writeOnCreate"];
     // Set only by Email's in-process intake: the job a `related` email's job relates to. Never read from jobs.create input.
     relatedTo?: string;
 };
@@ -370,6 +372,7 @@ export async function createJob(
                 idempotencyScope: idempotencyScopeOf(request, origin),
             }),
             ...(request.email !== undefined && { email: request.email }),
+            ...(request.writeOnCreate !== undefined && { writeOnCreate: request.writeOnCreate }),
             ...((relatedTo ?? request.relatedTo) !== undefined && {
                 relatedTo: (relatedTo ?? request.relatedTo) as string,
                 author,

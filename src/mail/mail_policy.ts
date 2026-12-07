@@ -1,0 +1,122 @@
+/**
+ * The mail policy of a block or a completion (S-004 REQ-018; S-009 REQ-014, REQ-015) and of a job's email details
+ * (S-004 Interfaces). Email registers it on the jobs of the component API as a status-change hook and a read hook
+ * (ADR-017 decision 2): the hook refuses a change that needs a mail text, writes the owed outbox row or the `not_sent`
+ * entry in the job write's transaction, and wakes the senders after its commit.
+ */
+import type { CoreJobs } from "../core/api/component.ts";
+import {
+    type Job,
+    type JobAuthor,
+    JobChangeRefusedError,
+    type JobStatusChangeWork,
+    type MailHistoryEntry,
+} from "../core/api/jobs.ts";
+import { mailTxOf } from "./mail_store.ts";
+
+/** One email the job write owes, stored as an outbox row in the same transaction. */
+export type OwedMail = {
+    key: string;
+    account: string;
+    kind: "question" | "result";
+    recipients: string[];
+    subject: string;
+    mailText: string;
+    inReplyTo: string | null;
+    references: string | null;
+};
+
+export type MailDecision =
+    | { kind: "none" }
+    | { kind: "mail_text_required" }
+    | { kind: "owe"; row: OwedMail }
+    | { kind: "not_sent" };
+
+/** The email details `jobs.get` returns for a job that came by email (S-004 Interfaces). */
+export type JobEmail = {
+    account: string;
+    sender: string;
+    subject: string;
+    /** The saved message and its attachments, as paths computed at the read. */
+    message: { path: string; attachments: { name: string; size: number; path: string }[] } | null;
+    thread: {
+        direction: "received" | "sent";
+        sender: string;
+        recipients: string[];
+        subject: string;
+        date: string | null;
+    }[];
+};
+
+/** For a completion, `mailText` carries the answer's text. */
+export type MailAsk = { job: Job; author: JobAuthor; mailText: string | undefined };
+
+export type MailPolicy = {
+    forBlock(ask: MailAsk): Promise<MailDecision>;
+    forComplete(ask: MailAsk): Promise<MailDecision>;
+    emailDetails(job: Job): Promise<JobEmail | undefined>;
+    /** Called after the commit of a job write that owes mail, so the sender can take the row. */
+    committed(): void;
+};
+
+/** A block or completion needs mail text that the caller did not give; nothing was written. */
+export class MailTextRequiredError extends JobChangeRefusedError {
+    constructor(jobId: string) {
+        super(
+            jobId,
+            `Job "${jobId}" needs a mail text: its email is answered with it. Give the mail text and try again.`,
+        );
+        this.name = "MailTextRequiredError";
+    }
+}
+
+// What the job write does for a decision: nothing, a refusal, the owed row with a wake-up, or the `not_sent` entry.
+function workOf(decision: MailDecision, change: MailAsk, policy: MailPolicy): JobStatusChangeWork | undefined {
+    switch (decision.kind) {
+        case "none":
+            return undefined;
+        case "mail_text_required":
+            throw new MailTextRequiredError(change.job.id);
+        case "owe":
+            return {
+                write: async (tx, job) => {
+                    await mailTxOf(tx).insertOutbox({ ...decision.row, job: job.id });
+                },
+                committed: () => policy.committed(),
+            };
+        case "not_sent":
+            return {
+                write: async (tx, job) => {
+                    const entry: MailHistoryEntry = {
+                        mail: "not_sent",
+                        from: job.mailAccount ?? "",
+                        to: [],
+                        subject: job.title,
+                    };
+                    await tx.addMailHistory(job.id, entry, change.author);
+                },
+            };
+    }
+}
+
+/**
+ * Registers the policy as the jobs' status-change hook, asked for a block and a completion, and as their read hook,
+ * which adds `email` to a job that came by email. Returns the function that removes both.
+ */
+export function registerMailPolicy(jobs: Pick<CoreJobs, "onStatusChange" | "onRead">, policy: MailPolicy): () => void {
+    const removeStatusHook = jobs.onStatusChange(async ({ action, job, author, text }) => {
+        if (action !== "block" && action !== "complete") return undefined;
+        const ask: MailAsk = { job, author, mailText: text };
+        const decision = await (action === "block" ? policy.forBlock(ask) : policy.forComplete(ask));
+        return workOf(decision, ask, policy);
+    });
+    const removeReadHook = jobs.onRead(async (job) => {
+        if (job.mailAccount === undefined) return undefined;
+        const email = await policy.emailDetails(job);
+        return email === undefined ? undefined : { email };
+    });
+    return () => {
+        removeStatusHook();
+        removeReadHook();
+    };
+}

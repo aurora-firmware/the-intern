@@ -10,11 +10,13 @@ import { describe, it } from "node:test";
 import { type FauxResponseFactory, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { getApiProvider, registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
+import { createAccounts } from "../../src/accounts/accounts.ts";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
 import type { DaemonComponent, ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
 import { createMailComponent } from "../../src/mail/mail_component.ts";
+import { readMail } from "../../src/mail/mail_store.ts";
 import { parseMessage } from "../../src/mail/mime.ts";
 import type { Caller } from "../../src/service/operations.ts";
 import { deferCleanup } from "../support/cleanup.ts";
@@ -102,7 +104,8 @@ async function start(scripts: Record<string, Step[]>, options: { notice?: string
         logger,
         ...(options.turnEndRule !== undefined && { turnEndRule: options.turnEndRule }),
     });
-    const mail = await createMailComponent({ agents, jobs, logger });
+    const accounts = createAccounts();
+    const mail = await createMailComponent({ logger, accounts });
     let captured: ServiceContext | undefined;
     const probe: DaemonComponent = {
         name: "probe",
@@ -111,14 +114,16 @@ async function start(scripts: Record<string, Step[]>, options: { notice?: string
         },
     };
     const daemon = runTestDaemon({
+        agents,
+        jobs,
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,
         logger,
-        sections: [...agents.sections, ...mail.sections],
+        sections: agents.sections,
         components: [agents.component, jobs.component, mail.component, probe],
-        operations: [...agents.operations, ...jobs.operations, ...mail.operations],
-        accountStatus: mail.accountStatus,
+        operations: [...agents.operations, ...jobs.operations],
+        accounts,
         prepareModels: (runtime) => {
             const implementation = getApiProvider(fake.api);
             if (!implementation) throw new Error("the fake model's api is not registered");
@@ -148,7 +153,7 @@ async function start(scripts: Record<string, Step[]>, options: { notice?: string
         job: async (id: string) => (await invoke("jobs.get", { job: id })) as JobView,
         statusEntries: async (id: string) =>
             (await ctx.jobStore.listHistory(id, { limit: 100 })).entries.filter((entry) => entry.field === "status"),
-        outboxRows: (id: string) => ctx.jobStore.readMail((tx) => tx.outboxRowsOfJob(id, ["owed", "sending", "sent"])),
+        outboxRows: (id: string) => readMail(ctx.jobStore, (tx) => tx.outboxRowsOfJob(id, ["owed", "sending", "sent"])),
         steers: async (id: string) => {
             const { leadConversation } = (await invoke("jobs.get", { job: id })) as JobView;
             const read = (await invoke("conversations.entries", { conversationId: leadConversation, limit: 500 })) as {

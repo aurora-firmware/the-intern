@@ -73,8 +73,9 @@ process and the one database file of ADR-001.
    SMTP, the Gmail API, Microsoft Graph) or a `CalendarProvider`, belongs to its component and is invisible to the
    core. Sign-in and secrets come from the accounts layer of ADR-010, which becomes part of the core so every
    component can use it.
-7. **The rule is checked.** A lint rule on imports fails the quality checks when a component imports anything of the
-   core but `src/core/api/`, or another component's files.
+7. **The rule is checked.** A check on imports, run with the unit tests, fails the quality checks when a component
+   imports anything of the core but `src/core/api/`, or another component's files. It is a test, not a Biome rule,
+   because Biome's import rule can't let through the command line's type-only imports of components (ADR-005).
 
 ## Consequences
 

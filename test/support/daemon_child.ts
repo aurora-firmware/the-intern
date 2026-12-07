@@ -14,6 +14,7 @@ import { getApiProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { defineExtension, defineTool, type StorageWrite } from "@earendil-works/pi-durable";
 import { SqliteStorage } from "@earendil-works/pi-durable/storage/sqlite";
+import { createAccounts } from "../../src/accounts/accounts.ts";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
 import { type DaemonComponent, runDaemon, type ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
@@ -707,26 +708,28 @@ async function main(): Promise<void> {
     const testClock =
         switches.scheduleClock === undefined ? undefined : createTestClock(new Date(switches.scheduleClock));
     const mailClock = switches.mailClock === undefined ? undefined : createTestClock(new Date(switches.mailClock));
-    const mail = await createMailComponent({
-        agents,
-        jobs,
-        logger,
+    const accounts = createAccounts({
         ...(mailClock && { clock: mailClock }),
+        ...(switches.oauthEndpoints && { endpoints: switches.oauthEndpoints }),
+    });
+    const mail = await createMailComponent({
+        logger,
+        accounts,
         ...(switches.mailCrashAt !== undefined && { afterWrite: killingMailAt(switches.mailCrashAt) }),
-        ...(switches.oauthEndpoints && { oauthEndpoints: switches.oauthEndpoints }),
     });
     const schedules = await createSchedulesComponent({
-        agents,
-        jobs,
         logger,
         ...(testClock && { clock: testClock }),
     });
     const daemon = runDaemon({
+        agents,
+        jobs,
         flags,
         env: process.env,
         homeDir: process.env.HOME ?? "",
         logger,
-        sections: [...agents.sections, ...mail.sections, ...schedules.sections, networkSection],
+        // The network listener brings its section; without it the settings operations still read the section.
+        sections: [...agents.sections, ...(network ? [] : [networkSection])],
         // The jobs and desk components and the local socket follow the agents component, as in `src/cli/bob.ts`.
         components: [
             operationsReceivedComponent(operationsReceived),
@@ -750,8 +753,6 @@ async function main(): Promise<void> {
             ...agents.operations,
             ...jobs.operations,
             ...desk.operations,
-            ...mail.operations,
-            ...schedules.operations,
             ...(testClock ? [setClockOperation("test.setClock", testClock)] : []),
             ...(mailClock ? [setClockOperation("test.mail.clock.set", mailClock)] : []),
             blockJobOperation(jobs),
@@ -767,7 +768,7 @@ async function main(): Promise<void> {
                 modelFor: (ctx) => modelFor(ctx, fakeModelId, switches.model),
             }),
         ],
-        accountStatus: mail.accountStatus,
+        accounts,
         ...(switches.workerThreads !== undefined && { workerThreadCount: switches.workerThreads }),
         ...(switches.timings && { timings: switches.timings }),
         ...(fake && { prepareModels: (runtime: InternModels) => modelsWithFake(runtime, fake) }),

@@ -9,6 +9,8 @@ import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, it } from "node:test";
+import { componentToolsExtension } from "../../src/host/intern_tools.ts";
+import { createMailTools } from "../../src/mail/mail_tools.ts";
 import { deliverMessage, type Seen, startToolRig, temporaryWorkspace } from "../support/mail_tool_rig.ts";
 
 const WORK = { name: "work", address: "bob@example.test" };
@@ -221,5 +223,32 @@ describe("the mail tools that read", () => {
         assert.equal((jsonOf(read) as ReadBack).text.trim(), "seen from outside");
         assert.equal(saved?.isError, false, saved?.text);
         assert.deepEqual(await readFile(join(started.workspace, "saved", "data.bin")), BINARY);
+    });
+});
+
+describe("the mail tools as the daemon installs them", () => {
+    it("installs the mail tools with the replay they had as a pi-durable extension: only reading is safe", () => {
+        const extension = componentToolsExtension(
+            "mail",
+            createMailTools({
+                connections: () => assert.fail("no connection is opened"),
+                core: () => undefined,
+                outbox: () => undefined,
+            }),
+        );
+
+        assert.deepEqual(
+            (extension.tools ?? []).map((tool) => [tool.name, tool.replay]),
+            [
+                ["mail_list_folders", "safe"],
+                ["mail_search", "safe"],
+                ["mail_read", "safe"],
+                ["mail_save_attachments", undefined],
+                ["mail_move", undefined],
+                ["mail_set_flags", undefined],
+                ["mail_save_draft", undefined],
+                ["mail_send", undefined],
+            ],
+        );
     });
 });

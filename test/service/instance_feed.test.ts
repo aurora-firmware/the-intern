@@ -9,6 +9,7 @@ import { getApiProvider } from "@earendil-works/pi-ai/compat";
 import { createModels, createProvider } from "@earendil-works/pi-ai/models";
 import { type Admission, createAdmission } from "../../src/admission/admission.ts";
 import { createAdmissionGate } from "../../src/admission/admission_extension.ts";
+import { COMPONENT_SCHEMAS } from "../../src/cli/component_schemas.ts";
 import { defineConfigSection, loadConfig } from "../../src/config/config_file.ts";
 import { type ConfigStore, createConfigStore } from "../../src/config/config_writer.ts";
 import type { ServiceContext } from "../../src/daemon/daemon.ts";
@@ -33,15 +34,9 @@ import {
 } from "../../src/host/seating.ts";
 import { setEnabledSkill } from "../../src/host/skill_set.ts";
 import type { JobAuthor } from "../../src/jobs/job_model.ts";
-import {
-    createJobStore,
-    type Job,
-    type JobStore,
-    migrateJobStore,
-    type NewJob,
-    type ScheduleSkip,
-} from "../../src/jobs/job_store.ts";
+import { createJobStore, type Job, type JobStore, migrateJobStore, type NewJob } from "../../src/jobs/job_store.ts";
 import type { Seat } from "../../src/roles/role_model.ts";
+import { recordSkip, type ScheduleSkip } from "../../src/schedules/schedule_history.ts";
 import { feedOperations } from "../../src/service/feed_operations.ts";
 import { type Caller, ServiceError } from "../../src/service/operations.ts";
 import { createFileChangeHub, type FileChangeHub } from "../../src/skills/file_store.ts";
@@ -114,7 +109,7 @@ async function openFixture(capacity = 2): Promise<Fixture> {
     deferCleanup(() => rm(directory, { recursive: true, force: true }));
     const file = join(directory, "config.toml");
     const config = await createConfigStore(file, [labelSection], await loadConfig(file, [labelSection]));
-    await migrateJobStore(hostDatabase(host));
+    await migrateJobStore(hostDatabase(host), COMPONENT_SCHEMAS);
     const jobStore = createJobStore(hostDatabase(host));
     const modelId = `${fake.getModel().provider}/${fake.getModel().id}`;
     const fileChanges = createFileChangeHub();
@@ -392,6 +387,30 @@ describe("the instance feed", () => {
         feed.close();
 
         assert.equal(listening, 0);
+    });
+
+    it("tells a new subscriber the components' current deltas, then their published ones, in one sequence", async () => {
+        const fixture = await openFixture();
+        const current = [{ type: "mail_account_status", name: "work", status: "connecting" } as const];
+        const feed = await createInstanceFeed({
+            host: fixture.host,
+            admission: fixture.admission,
+            config: fixture.config,
+            jobStore: fixture.jobStore,
+            fileChanges: fixture.fileChanges,
+            currentDeltas: () => current,
+        });
+        deferCleanup(() => feed.close());
+        const subscription = feed.subscribe();
+
+        feed.publish({ type: "mail_account_status", name: "work", status: "ready" });
+        await fixture.config.change(labelSection, { label: "x" });
+
+        assert.deepEqual(await collectUntil(subscription, (deltas) => deltas.length === 3), [
+            { seq: 1, type: "mail_account_status", name: "work", status: "connecting" },
+            { seq: 2, type: "mail_account_status", name: "work", status: "ready" },
+            { seq: 3, type: "settings_changed", section: "label" },
+        ]);
     });
 
     it("delivers every delta to every instance subscriber", async () => {
@@ -797,9 +816,10 @@ describe("the instance feed's schedule fire skipped delta", () => {
 
     it("publishes the entry, due time, reason and open run when a skip is written", async () => {
         const fixture = await openFixture();
-        const subscription = (await fixture.open()).subscribe();
+        const feed = await fixture.open();
+        const subscription = feed.subscribe();
 
-        await fixture.jobStore.recordSkip(skip());
+        await recordSkip({ jobs: fixture.jobStore, instanceFeed: feed }, skip());
 
         const deltas = await collectUntil(subscription, (all) => all.length >= 1);
         assert.deepEqual(deltas, [
@@ -817,9 +837,13 @@ describe("the instance feed's schedule fire skipped delta", () => {
 
     it("leaves out the open run when the skip has none", async () => {
         const fixture = await openFixture();
-        const subscription = (await fixture.open()).subscribe();
+        const feed = await fixture.open();
+        const subscription = feed.subscribe();
 
-        await fixture.jobStore.recordSkip(skip({ openRun: null, reason: "the folder is gone" }));
+        await recordSkip(
+            { jobs: fixture.jobStore, instanceFeed: feed },
+            skip({ openRun: null, reason: "the folder is gone" }),
+        );
 
         const [delta] = await collectUntil(subscription, (all) => all.length >= 1);
         assert.ok(delta && !("openRun" in delta));
@@ -828,10 +852,11 @@ describe("the instance feed's schedule fire skipped delta", () => {
 
     it("publishes nothing when the skip row already exists", async () => {
         const fixture = await openFixture();
-        await fixture.jobStore.recordSkip(skip());
-        const subscription = (await fixture.open()).subscribe();
+        const feed = await fixture.open();
+        await recordSkip({ jobs: fixture.jobStore, instanceFeed: feed }, skip());
+        const subscription = feed.subscribe();
 
-        await fixture.jobStore.recordSkip(skip({ reason: "a different reason" }));
+        await recordSkip({ jobs: fixture.jobStore, instanceFeed: feed }, skip({ reason: "a different reason" }));
         await fixture.config.change(labelSection, { label: "marker" });
 
         const deltas = await collectUntil(subscription, (all) => all.some((d) => d.type === "settings_changed"));

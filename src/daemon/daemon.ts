@@ -5,11 +5,12 @@
  * storage failure runs the shutdown without closing the host and settles with 1. `runDaemon` never throws.
  */
 
-import type { AccountStatusHub } from "../accounts/account_status.ts";
+import { type Accounts, createAccounts } from "../accounts/accounts.ts";
 import { type Admission, createAdmission } from "../admission/admission.ts";
 import { createAdmissionGate } from "../admission/admission_extension.ts";
 import { type ConfigSection, type LoadedConfig, loadConfig } from "../config/config_file.ts";
-import { type ConfigStore, createConfigStore } from "../config/config_writer.ts";
+import { createConfigStore } from "../config/config_writer.ts";
+import type { ComponentShape, CoreApi } from "../core/api/component.ts";
 import { createInstanceFeed, type InstanceFeed } from "../feed/instance_feed.ts";
 import { createObservationFeed, type ObservationFeed } from "../feed/observation_feed.ts";
 import {
@@ -23,6 +24,7 @@ import {
     type Storage,
 } from "../host/harness_host.ts";
 import { logCompactionFailures } from "../host/host_observation.ts";
+import { componentToolsExtension } from "../host/intern_tools.ts";
 import { recordOpenedVersions, runningVersions } from "../host/versions.ts";
 import {
     checkJobSchemaVersion,
@@ -40,6 +42,7 @@ import { runtimeReadOperations } from "../service/runtime_read_operations.ts";
 import { type StatusSources, statusOperation } from "../service/status_operation.ts";
 import { createFileChangeHub, type FileChangeHub } from "../skills/file_store.ts";
 import { DEFAULT_TIMINGS, type Timings, WORKER_THREAD_COUNT } from "./constants.ts";
+import { type CoreParts, createCoreApi } from "./core_api.ts";
 import type { Logger } from "./logger.ts";
 import { acquireOwnership } from "./ownership.ts";
 import { isReportableStateDir, readStartupReport, type StartupReport, writeStartupReport } from "./startup_report.ts";
@@ -51,61 +54,48 @@ import {
     resolveInstanceDirs,
 } from "./state_layout.ts";
 
-const MAIL_OWNER = "mail";
 const DATABASE_STEP = 4;
 const LAST_STEP = 8;
 // The error pi-durable's SQLite migrations throw when the file's data is newer than the library's (no error class).
 const NEWER_DURABLE_SCHEMA_MESSAGE = /SQLite schema version \d+ is newer than supported version/;
 
-export type ServiceContext = {
+/**
+ * What the core's operations and components get: the component API (ADR-017 decision 1), which is all a component
+ * outside the core sees of it, and the core's own parts besides.
+ */
+export type ServiceContext = CoreApi & {
     host: HarnessHost;
     admission: Admission;
     models: InternModels;
-    config: ConfigStore;
     feed: ObservationFeed;
     instanceFeed: InstanceFeed;
     status: StatusSources;
-    dirs: InstanceDirs;
-    logger: Logger;
     catalogue: Catalogue;
     jobStore: JobStore;
     fileChanges: FileChangeHub;
-    accountStatus?: AccountStatusHub;
-    /** The durations the daemon was started with. */
-    timings: Timings;
 };
 
-export type DaemonComponent = {
-    name: string;
+/**
+ * A component as the daemon runs it: a `ComponentDefinition` whose hooks and operations get the service context, with
+ * the pi-durable extensions of the core components. A component outside the core is a `ComponentDefinition`, which sees
+ * only the `CoreApi` part of the context. The daemon installs a component's `tools` as the extension `intern.<name>`
+ * (ADR-017 decision 4), and reads its sections and operations with those it is given apart.
+ */
+export type DaemonComponent = ComponentShape<ServiceContext> & {
     extensions?: readonly Extension[];
     /** Installed like `extensions` but left out of the default selection: a conversation selects them by name. */
     optInExtensions?: readonly Extension[];
-    /**
-     * Step 3, right after the ownership is taken: seeds or converts the component's files. A returned configuration
-     * replaces the one step 4 builds the configuration store from.
-     */
-    prepareFiles?(input: {
-        dirs: InstanceDirs;
-        config: LoadedConfig;
-        logger: Logger;
-    }): Promise<LoadedConfig | undefined>;
-    checkModels?(ctx: ServiceContext): Promise<void>;
-    ensureWorkspaces?(ctx: ServiceContext): Promise<void>;
-    /** Step 7, after admission is restored and before work resumes: brings the component's saved state in step. */
-    repair?(ctx: ServiceContext): Promise<void>;
-    /** Step 7, after the host has resumed: waits for what the repair marked to end, before listeners open. */
-    afterResume?(ctx: ServiceContext): Promise<void>;
-    start?(ctx: ServiceContext): Promise<void>;
-    stop?(): Promise<void>;
 };
 
-export type DaemonOptions = {
+export type DaemonOptions = CoreParts & {
     flags: InstanceDirFlags & { verbose?: boolean };
     env: NodeJS.ProcessEnv;
     homeDir: string;
     logger: Logger;
+    /** Sections besides the components' own, read first. A section given twice is read once. */
     sections?: readonly ConfigSection<unknown>[];
     components?: readonly DaemonComponent[];
+    /** Operations besides the components' own. */
     // biome-ignore lint/suspicious/noExplicitAny: the operations have differing input and output types
     operations?: readonly Operation<ServiceContext, any, any>[];
     /** Test-only: replaces the built-in worker-thread count. */
@@ -120,9 +110,18 @@ export type DaemonOptions = {
     openStorage?: (database: SqliteDatabase) => Promise<Storage>;
     /** Test-only: wraps the database the job store writes to, to make a write fail. */
     wrapJobDatabase?: (database: HostDatabase) => HostDatabase;
-    /** The accounts layer's status hub, created by the mail component with its own clock; the context carries it unchanged. */
-    accountStatus?: AccountStatusHub;
+    /**
+     * The accounts layer, which the wiring also hands to the components that keep accounts; the daemon opens its
+     * secrets store at step 3. Without one the daemon makes its own.
+     */
+    accounts?: Accounts;
 };
+
+/** The component's extensions, its tools' extension after the ones it gives itself. */
+function extensionsOf(component: DaemonComponent): readonly Extension[] {
+    const { extensions = [], tools = [] } = component;
+    return tools.length === 0 ? extensions : [...extensions, componentToolsExtension(component.name, tools)];
+}
 
 /** Calls `onPassed` once `boundMs` has passed, unless the returned function cancels it first. */
 export type StopBoundTimer = (onPassed: () => void, boundMs: number) => () => void;
@@ -189,7 +188,10 @@ function causeChain(error: unknown): unknown[] {
     return chain;
 }
 
-/** Whether step 4 refused the database: its job schema or its pi-durable data is newer than this release's. */
+/**
+ * Whether step 4 refused the database: its job schema (the core's version or a component's, ADR-017 decision 3) or its
+ * pi-durable data is newer than this release's.
+ */
 function isUnreadableDatabase(failure: StartupFailure): boolean {
     if (failure.step !== DATABASE_STEP) return false;
     return causeChain(failure).some(
@@ -201,8 +203,11 @@ function isUnreadableDatabase(failure: StartupFailure): boolean {
 
 export function runDaemon(options: DaemonOptions): RunningDaemon {
     const { logger } = options;
+    const accounts = options.accounts ?? createAccounts();
     const components = options.components ?? [];
-    const sections = options.sections ?? [];
+    const sections = [
+        ...new Set([...(options.sections ?? []), ...components.flatMap((component) => component.sections ?? [])]),
+    ];
     const workerThreadCount = options.workerThreadCount ?? WORKER_THREAD_COUNT;
     const timings: Timings = { ...DEFAULT_TIMINGS, ...options.timings };
     const startedAt = new Date();
@@ -226,12 +231,13 @@ export function runDaemon(options: DaemonOptions): RunningDaemon {
         versions,
         dirs,
         admission: () => admission?.state() ?? { capacity: workerThreadCount, active: [], waiting: [] },
-        mailAccounts: () => options.accountStatus?.list(MAIL_OWNER) ?? [],
+        components: () => Object.assign({}, ...components.map((component) => component.status?.() ?? {})),
         noDefaultModel: () => (modelRuntime?.noDefaultModel() ? { piAgentDir } : null),
     };
     // The operations are rejected by phase until ready, so the context is complete by the time any of them runs.
-    const context = { status, dirs, logger, timings } as ServiceContext;
-    const catalogue = createCatalogue(
+    const context = { status, dirs, logger, timings, accounts } as ServiceContext;
+    Object.assign(context, createCoreApi(context, options));
+    const catalogue = createCatalogue<ServiceContext>(
         [
             statusOperation,
             ...conversationReadOperations,
@@ -239,6 +245,7 @@ export function runDaemon(options: DaemonOptions): RunningDaemon {
             ...conversationControlOperations,
             ...feedOperations,
             ...(options.operations ?? []),
+            ...components.flatMap((component) => component.operations ?? []),
         ],
         { context, phase: () => phase, logger },
     );
@@ -325,11 +332,12 @@ export function runDaemon(options: DaemonOptions): RunningDaemon {
             databaseFile: dirs.databaseFile,
             models: options.prepareModels?.(models) ?? (() => models.current()),
             harnessSettings: models.harnessSettings,
-            extensions: [gate.extension, ...components.flatMap((component) => component.extensions ?? [])],
+            extensions: [gate.extension, ...components.flatMap(extensionsOf)],
             optInExtensions: components.flatMap((component) => component.optInExtensions ?? []),
             defaultCwd: dirs.dataDir,
             logger,
-            beforeStorageOpen: checkJobSchemaVersion,
+            // The core's and every component's schema version, before pi-durable opens the file (ADR-017 decision 3).
+            beforeStorageOpen: (database) => checkJobSchemaVersion(database, components),
             ...(options.openStorage && { openStorage: options.openStorage }),
         });
         // After a storage failure the harness has already closed itself, and closing it again would only fail.
@@ -340,7 +348,7 @@ export function runDaemon(options: DaemonOptions): RunningDaemon {
         undoStack.push(async () => compactionLog.stop());
         const gateAdmission = createAdmission({ host, capacity: workerThreadCount, logger, gate });
         undoStack.push(async () => gateAdmission.stop());
-        await migrateJobStore(hostDatabase(host));
+        await migrateJobStore(hostDatabase(host), components);
         const jobDatabase = hostDatabase(host);
         // A failed write is a storage error: the daemon exits and the supervisor restarts it (S-002 REQ-007).
         const jobStore = createJobStore(options.wrapJobDatabase?.(jobDatabase) ?? jobDatabase, {
@@ -379,6 +387,7 @@ export function runDaemon(options: DaemonOptions): RunningDaemon {
         await step(3, STEP_NAMES.takeOwnership, async () => {
             const ownership = await acquireOwnership(dirs.stateDir);
             undoStack.push(() => ownership.release());
+            accounts.openSecrets(dirs.secretsDir);
             config = await prepareComponentFiles(config);
         });
         const opened = await step(4, STEP_NAMES.createModelRuntime, async () => {
@@ -393,7 +402,7 @@ export function runDaemon(options: DaemonOptions): RunningDaemon {
                 config: store,
                 jobStore: runtime.jobStore,
                 fileChanges,
-                ...(options.accountStatus && { accountStatus: options.accountStatus }),
+                currentDeltas: () => components.flatMap((component) => component.currentDeltas?.() ?? []),
             });
             undoStack.push(async () => instanceFeed.close());
             Object.assign(context, {
@@ -405,7 +414,6 @@ export function runDaemon(options: DaemonOptions): RunningDaemon {
                 feed,
                 instanceFeed,
                 fileChanges,
-                ...(options.accountStatus && { accountStatus: options.accountStatus }),
             });
             return runtime;
         });

@@ -5,7 +5,7 @@
  * `mail_setup_commands.ts`. Imports no daemon code.
  */
 import type { Client } from "../client/client.ts";
-import type { MailAccountView, MailNoticeView, MailTestResult } from "../service/mail_operations.ts";
+import type { MailAccountView, MailNoticeView, MailTestResult } from "../mail/mail_operations.ts";
 import type { CommandInput, CommandSpec } from "./command_line.ts";
 import { EXIT_CODES } from "./command_line.ts";
 import { mailCommand, namePositional, printAnswer } from "./mail_command_kit.ts";
