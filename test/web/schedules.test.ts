@@ -10,6 +10,7 @@ import { holdNextRead, refuseOperations, trackOperations } from "../support/hold
 import { pageUntil } from "../support/page_wait.ts";
 import { scaled } from "../support/time_scale.ts";
 import { until } from "../support/wait.ts";
+import { startWebProxy } from "../support/web_proxy.ts";
 
 const WAIT_MS = scaled(30_000);
 const POLL_MS = 100;
@@ -470,5 +471,20 @@ describe("the Schedules page when the connection is lost, in chrome", () => {
         await page.waitForSelector(cardOf("while-away"), { timeout: WAIT_MS });
         for (const selector of actions) t.assert.equal(await page.locator(selector).isDisabled(), false, selector);
         t.assert.equal(await page.inputValue(`${CREATE_FORM} input[name="name"]`), "typed-name");
+    });
+
+    it("shows the entries once the service answers again after the first read was unavailable (B-085, S-006 REQ-014)", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const { port } = await startServer();
+        const proxy = await startWebProxy();
+        const browser = await launchBrowser(t, "chrome", { proxyPort: proxy.port });
+        if (browser === undefined) return;
+        const page = await browser.newPage();
+
+        proxy.forceUnavailable("schedules.list");
+        await page.goto(pageUrl(port, "/ui/#/schedules"));
+
+        await page.waitForSelector(entryCard, { timeout: WAIT_MS });
     });
 });
