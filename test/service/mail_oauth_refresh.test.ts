@@ -30,7 +30,7 @@ const REVOKED_MESSAGE = "The refresh token was revoked.";
 
 type TestResult = { imap: { ok: boolean; message?: string }; smtp?: { ok: boolean; message?: string } };
 type SignInStart = { code: string };
-type AccountView = { name: string; status: string; lastError?: { message: string } };
+type AccountView = { name: string; status: string; lastError?: { message: string }; lastCheck?: string };
 type Secret = { accessToken?: string; refreshToken?: string };
 type Job = { request: { text: string } };
 
@@ -95,6 +95,7 @@ async function signIn(rig: MailRig, name: string, options: { holdAcceptUntilFail
     const started = (await rig.process().invoke("mail.accounts.signin", { name })) as SignInStart;
     rig.oauth.enterCode(started.code);
     let clock = CLOCK_START + DEVICE_POLL_STEP_MS;
+    let steppedFor: string | undefined;
     await rig.setClock(new Date(clock));
     await until("the first access token to be stored", async () => (await storedSecret(rig, name)).accessToken, {
         timeoutMs: WAIT_BOUND_MS,
@@ -113,7 +114,11 @@ async function signIn(rig: MailRig, name: string, options: { holdAcceptUntilFail
             options.onPoll?.();
             const { status, lastCheck } = await account(rig, name);
             if (status === "failing") {
-                // A failed check retries on the fake clock: accept the token now stored, then let one retry come due.
+                // A failed check stays `failing` until its retry reports. Step the clock once for each failed check,
+                // told apart by its `lastCheck`: another step would age the token and make the retry refresh it.
+                if (lastCheck === steppedFor) return undefined;
+                steppedFor = lastCheck;
+                // Accept the token now stored, then let one retry come due.
                 await acceptStoredToken(rig, name);
                 clock += RETRY_STEP_MS;
                 await rig.setClock(new Date(clock));
