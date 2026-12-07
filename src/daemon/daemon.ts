@@ -54,7 +54,6 @@ import {
     resolveInstanceDirs,
 } from "./state_layout.ts";
 
-const MAIL_OWNER = "mail";
 const DATABASE_STEP = 4;
 const LAST_STEP = 8;
 // The error pi-durable's SQLite migrations throw when the file's data is newer than the library's (no error class).
@@ -225,7 +224,7 @@ export function runDaemon(options: DaemonOptions): RunningDaemon {
         versions,
         dirs,
         admission: () => admission?.state() ?? { capacity: workerThreadCount, active: [], waiting: [] },
-        mailAccounts: () => accounts.status.list(MAIL_OWNER),
+        components: () => Object.assign({}, ...components.map((component) => component.status?.() ?? {})),
         noDefaultModel: () => (modelRuntime?.noDefaultModel() ? { piAgentDir } : null),
     };
     // The operations are rejected by phase until ready, so the context is complete by the time any of them runs.
@@ -394,7 +393,7 @@ export function runDaemon(options: DaemonOptions): RunningDaemon {
                 config: store,
                 jobStore: runtime.jobStore,
                 fileChanges,
-                accountStatus: accounts.status,
+                currentDeltas: () => components.flatMap((component) => component.currentDeltas?.() ?? []),
             });
             undoStack.push(async () => instanceFeed.close());
             Object.assign(context, {

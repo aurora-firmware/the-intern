@@ -1,13 +1,13 @@
 /**
  * The instance scope of the observation feed (S-002 REQ-014, REQ-011, REQ-022): every conversation with its status, the
  * worker threads in use, and then conversations being created, runs starting and finishing, admission changes,
- * settings changes and file changes. Publishing never waits for a subscriber; one that falls too far behind is closed
+ * settings changes, file changes and the components' own deltas. Publishing never waits for a subscriber; one that falls too far behind is closed
  * with reason `lagging`.
  */
 
-import type { AccountStatusHub, AccountStatusKind, AccountStatusView } from "../accounts/account_status.ts";
 import type { Admission, AdmissionSnapshot } from "../admission/admission.ts";
 import type { ConfigStore } from "../config/config_writer.ts";
+import type { ComponentDelta } from "../core/api/component.ts";
 import type { HarnessHost } from "../host/harness_host.ts";
 import { type InstanceEvent, watchConversationMeta, watchInstance } from "../host/host_observation.ts";
 import type { ConversationMeta, SeatSummary } from "../host/seating.ts";
@@ -17,8 +17,6 @@ import type { Job, JobAnswer, JobChange, JobStore } from "../jobs/job_store.ts";
 import { type ConversationListing, conversationStatus } from "../service/conversation_read_operations.ts";
 import type { FileChange, FileChangeHub } from "../skills/file_store.ts";
 import { createSubscription, FEED_MAX_PENDING, type Subscription } from "./observation_feed.ts";
-
-const MAIL_OWNER = "mail";
 
 export type InstanceSnapshot = {
     conversations: Pick<ConversationListing, "id" | "jobId" | "isLead" | "seat" | "enabledSkills" | "status">[];
@@ -35,13 +33,6 @@ export type InstanceDelta = { seq: number } & (
     | { type: "admission_changed"; admission: AdmissionSnapshot }
     | { type: "settings_changed"; section: string }
     | ({ type: "files_changed" } & FileChange)
-    | {
-          type: "mail_account_status";
-          name: string;
-          status: AccountStatusKind;
-          lastError?: { message: string; at: string };
-          lastCheck?: string;
-      }
     | { type: "job_created"; job: Job }
     | { type: "job_changed"; number: string; fields: Extract<JobChange, { type: "job_changed" }>["fields"] }
     | { type: "job_worklog_added"; number: string; entry: Extract<JobChange, { type: "worklog_added" }>["entry"] }
@@ -54,10 +45,13 @@ export type InstanceDelta = { seq: number } & (
       }
     | { type: "job_related_changed"; numbers: [string, string] }
     | { type: "schedule_fire_skipped"; entry: string; dueTime: string; reason: string; openRun?: string }
+    | ComponentDelta
 );
 
 export type InstanceFeed = {
     subscribe(): Subscription<InstanceSnapshot, InstanceDelta>;
+    /** Publishes a component's delta (ADR-017 decision 1). */
+    publish(delta: ComponentDelta): void;
     close(): void;
 };
 
@@ -90,10 +84,11 @@ export async function createInstanceFeed(options: {
     config: ConfigStore;
     jobStore: JobStore;
     fileChanges: FileChangeHub;
-    accountStatus?: AccountStatusHub;
+    /** The components' deltas a new subscriber is told first, for the state they keep that the snapshot lacks. */
+    currentDeltas?: () => readonly ComponentDelta[];
     maxPending?: number;
 }): Promise<InstanceFeed> {
-    const { host, admission, config, jobStore, fileChanges, accountStatus, maxPending = FEED_MAX_PENDING } = options;
+    const { host, admission, config, jobStore, fileChanges, currentDeltas, maxPending = FEED_MAX_PENDING } = options;
     const sinks = new Set<Sink & { nextSeq(): number }>();
     const busyById = new Map<string, boolean>();
     const factsById = new Map<string, ConversationFacts>();
@@ -239,19 +234,6 @@ export async function createInstanceFeed(options: {
     const stopAdmission = admission.onChange((snapshot) => publish({ type: "admission_changed", admission: snapshot }));
     const stopConfig = config.onChange(({ section }) => publish({ type: "settings_changed", section }));
     const stopFiles = fileChanges.onChange(({ path, kind }) => publish({ type: "files_changed", path, kind }));
-    function accountDelta(view: AccountStatusView): DeltaBody {
-        const { name, status, lastError, lastCheck } = view;
-        return {
-            type: "mail_account_status",
-            name,
-            status,
-            ...(lastError && { lastError: { message: lastError.message, at: lastError.at.toISOString() } }),
-            ...(lastCheck && { lastCheck: lastCheck.toISOString() }),
-        };
-    }
-    const stopAccounts = accountStatus?.onChange((view) => {
-        if (view.owner === MAIL_OWNER) publish(accountDelta(view));
-    });
     let isClosed = false;
 
     function snapshot(): InstanceSnapshot {
@@ -278,6 +260,8 @@ export async function createInstanceFeed(options: {
     }
 
     return {
+        // After the close there is no subscriber left, so a late delta goes nowhere.
+        publish,
         subscribe() {
             if (isClosed) throw new Error("The instance feed is closed; it accepts no new subscriptions.");
             let seq = 0;
@@ -303,10 +287,9 @@ export async function createInstanceFeed(options: {
                 nextSeq: () => ++seq,
             };
             sinks.add(sink);
-            // The mail component starts before any client can connect, so a subscriber is told each account's
-            // current status here; the snapshot carries none.
-            for (const view of accountStatus?.list(MAIL_OWNER) ?? []) {
-                sink.push({ ...accountDelta(view), seq: sink.nextSeq() } as InstanceDelta);
+            // A component's state, such as each mail account's status, is in no snapshot: a subscriber is told it here.
+            for (const delta of currentDeltas?.() ?? []) {
+                sink.push({ ...delta, seq: sink.nextSeq() } as InstanceDelta);
             }
             return {
                 ...subscription,
@@ -330,7 +313,6 @@ export async function createInstanceFeed(options: {
             stopAdmission();
             stopConfig();
             stopFiles();
-            stopAccounts?.();
             stopJobs();
             for (const sink of [...sinks]) sink.end("stopped");
             sinks.clear();

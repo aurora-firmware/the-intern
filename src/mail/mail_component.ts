@@ -18,6 +18,7 @@ import { authOf, MAIL_OWNER, scopesOf } from "./mail_auth.ts";
 import { accountKey, checkNotice, type MailAccount, MailRuleError } from "./mail_model.ts";
 import { mailOperations } from "./mail_operations.ts";
 import { mailAccountSection, mailSection } from "./mail_section.ts";
+import { mailAccountStatusDelta, mailAccountStatusOf } from "./mail_status.ts";
 import { createMailTools } from "./mail_tools.ts";
 import { createMailPolicy, createOutbox, type Outbox } from "./outbox.ts";
 import { hasSavedCopy, writeSavedCopy } from "./saved_copy.ts";
@@ -116,6 +117,7 @@ export async function createMailComponent(options: MailComponentOptions): Promis
     const checks = new Map<string, AbortController>();
     let context: CoreApi | undefined;
     let removeMailPolicy: (() => void) | undefined;
+    let stopPublishing: (() => void) | undefined;
     // The senders run only while the component is started: they write through the job store of the context.
     let outbox: Outbox | undefined;
     // The daemon is started with the timeout, so it is known once the component has started.
@@ -231,6 +233,9 @@ export async function createMailComponent(options: MailComponentOptions): Promis
             outbox: () => outbox,
         }),
         operations,
+        status: () => ({ mailAccounts: accountStatus.list(MAIL_OWNER).map(mailAccountStatusOf) }),
+        // The component starts before any client can connect, so a subscriber learns each account's status here.
+        currentDeltas: () => accountStatus.list(MAIL_OWNER).map(mailAccountStatusDelta),
         async checkModels(ctx) {
             removeMailPolicy = ctx.jobs.setMailPolicy(
                 createMailPolicy({
@@ -278,6 +283,9 @@ export async function createMailComponent(options: MailComponentOptions): Promis
         },
         async start(ctx) {
             context = ctx;
+            stopPublishing = accountStatus.onChange((view) => {
+                if (view.owner === MAIL_OWNER) ctx.instanceFeed.publish(mailAccountStatusDelta(view));
+            });
             outbox = createOutbox({
                 jobStore: ctx.jobs,
                 accounts: () => ctx.config.current(mailAccountSection),
@@ -304,6 +312,8 @@ export async function createMailComponent(options: MailComponentOptions): Promis
             for (const account of accountStatus.list(MAIL_OWNER)) accountStatus.stop(MAIL_OWNER, account.name);
             removeMailPolicy?.();
             removeMailPolicy = undefined;
+            stopPublishing?.();
+            stopPublishing = undefined;
             context = undefined;
         },
     };

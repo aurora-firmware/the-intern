@@ -394,6 +394,30 @@ describe("the instance feed", () => {
         assert.equal(listening, 0);
     });
 
+    it("tells a new subscriber the components' current deltas, then their published ones, in one sequence", async () => {
+        const fixture = await openFixture();
+        const current = [{ type: "mail_account_status", name: "work", status: "connecting" } as const];
+        const feed = await createInstanceFeed({
+            host: fixture.host,
+            admission: fixture.admission,
+            config: fixture.config,
+            jobStore: fixture.jobStore,
+            fileChanges: fixture.fileChanges,
+            currentDeltas: () => current,
+        });
+        deferCleanup(() => feed.close());
+        const subscription = feed.subscribe();
+
+        feed.publish({ type: "mail_account_status", name: "work", status: "ready" });
+        await fixture.config.change(labelSection, { label: "x" });
+
+        assert.deepEqual(await collectUntil(subscription, (deltas) => deltas.length === 3), [
+            { seq: 1, type: "mail_account_status", name: "work", status: "connecting" },
+            { seq: 2, type: "mail_account_status", name: "work", status: "ready" },
+            { seq: 3, type: "settings_changed", section: "label" },
+        ]);
+    });
+
     it("delivers every delta to every instance subscriber", async () => {
         const fixture = await openFixture();
         const feed = await fixture.open();

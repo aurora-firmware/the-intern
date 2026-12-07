@@ -329,7 +329,7 @@ small.
 | Admission | Counts worker threads, grants one to each ready agent run, holds the rest in arrival order, and keeps that order across restarts | Implements S-001 REQ-010. pi-durable has no concurrency cap of its own, so admission gates when runs start, including runs that resume after a restart. State kept in the daemon's admission document |
 | Service layer | The catalogue of read and control operations, their validation and their error outcomes | Called by listeners, job sources and agent tools alike |
 | Observation feed | Publishes snapshots and deltas for the instance and for each conversation, never a replay; drops a subscriber that falls too far behind | The source for the command line's and the web interface's live views and for monitoring |
-| Status | Reports whether the daemon is starting, ready or stopping, its versions, start time, instance paths, worker threads in use and waiting, and `noDefaultModel` while pi agent names no default model | A read operation and an instance-scope feed entry. The versions that last opened the database are kept in a daemon document, `intern.versions`, in that database, so a copy of the database carries them (S-002 REQ-020) |
+| Status | Reports whether the daemon is starting, ready or stopping, its versions, start time, instance paths, worker threads in use and waiting, and `noDefaultModel` while pi agent names no default model, with the fields the components add (see The component API) | A read operation and an instance-scope feed entry. The versions that last opened the database are kept in a daemon document, `intern.versions`, in that database, so a copy of the database carries them (S-002 REQ-020) |
 
 - **Start values for tests.** Three durations are values the daemon is started with: the reading period of the pi
   agent folder (S-001 REQ-027), the stop bound (S-002 REQ-005) and the mail clients' connection timeout (S-009
@@ -369,6 +369,7 @@ one object every component's hooks and operations get:
 | `workspaces` | `isRegistered`, `defaultsOf` (a role's default workspaces), `addReferenceSource` |
 | `accounts` | The accounts layer (ADR-010) |
 | `config` | The configuration store: `current`, `change`, `update`, `onChange` |
+| `instanceFeed` | `publish`, a component's delta in the feed's one sequence |
 | `phase`, `dirs`, `timings`, `logger` | The daemon's phase, its directories, the durations it was started with, its logger |
 
 The core's own operations and components get the service context, which is the `CoreApi` with the core's parts
@@ -377,6 +378,15 @@ operation, typed with `CoreApi`, runs on the same object a core operation gets. 
 service context's fields, then the groups `createCoreApi` in `src/daemon/core_api.ts` adds. Those methods read the
 context when called, so they work once step 4 has opened the host and the job store, and they reach the role catalog
 and `createJob` through the agents and jobs components `serve.ts` hands to `runDaemon` as `agents` and `jobs`.
+
+A component publishes its state without the core naming it (S-002 Interfaces). Its `status()` returns its fields of
+`daemon.status`, which the status operation adds after `workerThreads` at each call, in every phase; a field named
+like one of the daemon's own is dropped. Its changes go to `instanceFeed.publish`, and its `currentDeltas()` returns
+the deltas that tell a new subscriber its current state, which the snapshot lacks: the feed sends them first, then
+the published ones, all in its one sequence. A component declares its delta types by augmenting the interface
+`ComponentDeltas` of `component.ts` from its own module, as `src/mail/mail_status.ts` does for
+`mail_account_status`, so the feed's `InstanceDelta` names each one with its fields and a reader narrows on its
+`type`.
 
 The rest of `src/core/api/` re-exports what components build with: `tool.ts` (the `InternTool` type), `config.ts` (the
 section type, `defineConfigSection` and the configuration errors), `operations.ts` (`defineOperation`, the caller,
@@ -1316,6 +1326,7 @@ here can change inside its module.
 | Tools | `src/mail/mail_tools.ts` (lists the tools and holds the read tools), `src/mail/mail_sort_tools.ts` (move, set flags, save draft), `src/mail/mail_send_tool.ts` (send), `src/mail/mail_tool_support.ts` (what they share), `src/mail/tool_connection.ts` | The mail component's `InternTool` values, which `src/host/intern_tools.ts` installs as the pi-durable extension `intern.mail`, and the tools' connection per account |
 | Component | `src/mail/mail_component.ts` | The daemon hooks, the holds on roles, the test switches |
 | Operations | `src/mail/mail_operations.ts` | `mail.*` |
+| Status | `src/mail/mail_status.ts` | The `mailAccounts` field of `daemon.status` and the `mail_account_status` delta, which the component publishes through the component API |
 | Accounts layer terms | `src/mail/mail_auth.ts` | The owner `mail`, an account's `auth` settings and the IMAP and SMTP scopes the component and its operations ask the accounts layer with |
 | Commands | `src/cli/mail_commands.ts` (list, show, test, remove, notices), `src/cli/mail_setup_commands.ts` (create, change, signin), `src/cli/mail_command_kit.ts` (what they share), `src/cli/mail_text.ts`, `src/cli/secret_prompt.ts` | S-005's conventions, on the client library |
 | Pages | `web/ui/pages/mail.ts`, `web/ui/pages/mail_cards.ts` (the account cards, the add form and the notice settings), `web/ui/pages/mail_form.ts` (the form fields and buttons), `web/ui/model/mail.ts`, `web/ui/components/job_email.ts` | The Mail page, its pure model, the Job page's email section |
@@ -1546,10 +1557,12 @@ for a job without an email. It writes `request_mark` through the job store's upd
 - **Operations.** `src/mail/mail_operations.ts` holds the nine `mail.*` operations. Results are built from a type
   with no secret field. `mail.accounts.test` opens fresh IMAP and SMTP connections, logs in and logs out, and reports
   each server's answer.
-- **Feed.** `createInstanceFeed` publishes `mail_account_status` from the change hub of the daemon's accounts layer,
-  as it publishes `files_changed`. Configuration changes arrive as `settings_changed` from the existing listener. Mail
+- **Feed.** From `start` to the end of `stop`, the component publishes each change of a mail account in the change hub
+  of the accounts layer as `mail_account_status` (`src/mail/mail_status.ts`), and its `currentDeltas` gives a new
+  subscriber each account's status. Configuration changes arrive as `settings_changed` from the existing listener. Mail
   history entries arrive as the existing job deltas.
-- **Status.** `daemon.status` adds `mailAccounts`, each with its name, status, last error and its time, and last check.
+- **Status.** The component's `status` adds `mailAccounts` to `daemon.status`, each with its name, status, last error
+  and its time, and last check.
 
 ### Commands and pages
 

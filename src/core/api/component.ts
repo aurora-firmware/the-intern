@@ -74,6 +74,15 @@ export type CoreWorkspaces = {
 };
 
 /**
+ * The deltas the components add to the instance feed, by their `type`. A component declares its own by augmenting this
+ * interface from its own module, so the feed's delta type names each one without the core naming the component.
+ */
+// biome-ignore lint/suspicious/noEmptyInterface: components augment it with their deltas
+export interface ComponentDeltas {}
+
+export type ComponentDelta = ComponentDeltas[keyof ComponentDeltas];
+
+/**
  * What a component's hooks and operations reach the core through. The daemon builds it once, the same object for every
  * component, and it is complete by step 5, the first hook that gets it.
  */
@@ -85,6 +94,8 @@ export type CoreApi = {
     /** The accounts layer of ADR-010, the core's since ADR-017 decision 6. */
     accounts: Accounts;
     config: ConfigStore;
+    /** Publishes a component's delta to every instance feed subscriber, in the feed's one sequence. */
+    instanceFeed: { publish(delta: ComponentDelta): void };
     /** Whether the daemon is starting, ready or stopping. */
     phase(): DaemonPhase;
     dirs: InstanceDirs;
@@ -106,6 +117,10 @@ export type ComponentShape<C> = {
     /** The catalogue operations the component offers. */
     // biome-ignore lint/suspicious/noExplicitAny: the operations have differing input and output types
     operations?: readonly Operation<C, any, any>[];
+    /** The component's fields of `daemon.status`, read at each call, in every phase. */
+    status?(): Record<string, unknown>;
+    /** The deltas that tell a new instance feed subscriber the component's current state, which the snapshot lacks. */
+    currentDeltas?(): readonly ComponentDelta[];
     /**
      * Step 3, right after the ownership is taken: seeds or converts the component's files. A returned configuration
      * replaces the one step 4 builds the configuration store from.

@@ -1,15 +1,18 @@
 /**
  * The mail account status on the instance feed and in `daemon.status` (S-002 REQ-012, REQ-014; S-009 REQ-005): the
- * accounts layer comes into the daemon from the wiring, each change of a mail account is one `mail_account_status`
- * delta in the feed's sequence, and the status operation lists the accounts.
+ * mail component publishes each change of a mail account in its accounts layer as one `mail_account_status` delta in
+ * the feed's sequence, and adds the accounts to the status operation, through the component API.
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { type AccountClock, createAccountStatusHub } from "../../src/accounts/account_status.ts";
 import { type Accounts, createAccounts } from "../../src/accounts/accounts.ts";
+import { createAgentsComponent } from "../../src/agents/agents_component.ts";
 import type { RunningDaemon, ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import type { InstanceDelta } from "../../src/feed/instance_feed.ts";
+import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
+import { createMailComponent } from "../../src/mail/mail_component.ts";
 import type { Caller } from "../../src/service/operations.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
@@ -29,15 +32,27 @@ type Fixture = {
     status(): Promise<{ mailAccounts: unknown }>;
 };
 
-async function startDaemon(accounts: Accounts | undefined): Promise<Fixture> {
+/** A daemon with the mail component, which keeps its accounts in the daemon's accounts layer. */
+async function startDaemon(accounts: Accounts = createAccounts({ clock: fixedClock })): Promise<Fixture> {
     const env = await createHermeticEnv();
     let captured: ServiceContext | undefined;
+    const logger = createLogger({ verbose: false, stream: { write: () => true } });
+    const agents = await createAgentsComponent({ logger });
+    const jobs = await createJobsComponent({ agents, logger, turnEndRule: false });
+    const mail = await createMailComponent({ logger, accounts });
     const daemon = runTestDaemon({
+        agents,
+        jobs,
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,
-        logger: createLogger({ verbose: false, stream: { write: () => true } }),
+        logger,
+        sections: [...agents.sections, ...mail.sections],
+        operations: [...agents.operations, ...jobs.operations, ...mail.operations],
         components: [
+            agents.component,
+            jobs.component,
+            mail.component,
             {
                 name: "capture",
                 start: async (ctx) => {
@@ -45,7 +60,7 @@ async function startDaemon(accounts: Accounts | undefined): Promise<Fixture> {
                 },
             },
         ],
-        ...(accounts && { accounts }),
+        accounts,
     });
     await until("the daemon to be ready", () => daemon.phase() === "ready" && captured !== undefined, {
         timeoutMs: WAIT_TIMEOUT_MS,
@@ -132,8 +147,8 @@ describe("mail account status on the instance feed", () => {
         subscription.close();
     });
 
-    it("publishes no mail_account_status delta for a hub that is not the daemon's accounts layer", async () => {
-        const { context } = await startDaemon(undefined);
+    it("publishes no mail_account_status delta for a hub that is not the mail component's accounts layer", async () => {
+        const { context } = await startDaemon();
         const subscription = context.instanceFeed.subscribe();
         createAccountStatusHub({ clock: fixedClock }).start("mail", "work", START);
         context.fileChanges.publish({ path: "/x", kind: "role" });
@@ -164,8 +179,8 @@ describe("daemon.status mailAccounts", () => {
         ]);
     });
 
-    it("reports an empty list when the daemon is given no accounts layer", async () => {
-        const { status } = await startDaemon(undefined);
+    it("reports an empty list when the mail component's accounts layer holds no mail account", async () => {
+        const { status } = await startDaemon();
         assert.deepEqual((await status()).mailAccounts, []);
     });
 });
