@@ -373,7 +373,7 @@ small.
 - **Start values for tests.** Three durations are values the daemon is started with: the reading period of the pi
   agent folder (S-001 REQ-027), the stop bound (S-002 REQ-005) and the mail clients' connection timeout (S-009
   AC-005.1). `DEFAULT_TIMINGS` in `src/daemon/constants.ts` holds them, and `bob serve` always uses it.
-  `DaemonOptions.timings` replaces some of them, and `ServiceContext.timings` carries the values in effect to the
+  `DaemonOptions.timings` replaces some of them, and `CoreApi.timings` carries the values in effect to the
   components; no flag, environment variable or configuration key reaches them. A test starts the daemon with shorter
   ones, through `timings` of `startDaemon`, the mail rig or the schedule rig, so it waits for the outcome, not a
   length of time. `DaemonOptions.startStopBound` replaces the stop bound's timer, so a test reads the order of the
@@ -433,6 +433,12 @@ jobs and desk components' operations, which their tests also pass apart. The net
 section, and a section given twice is read once, so the file's sections keep their order: the agents component's,
 then the components' in their order.
 
+The rest of `src/core/api/` re-exports what components build with: `tool.ts` (the `InternTool` type), `config.ts` (the
+section type, `defineConfigSection` and the configuration errors), `operations.ts` (`defineOperation`, the caller,
+`ServiceError` and the input checks), `jobs.ts` (job, seat and steer types, the job hook types, `MailHistoryEntry`,
+the core's refusals and `DEFAULT_LEAD_ROLE`), `daemon.ts` (the logger type, the directories, the durations and their
+defaults) and `accounts.ts` (the accounts layer's types and `CredentialFailure`).
+
 #### Job hooks
 
 A component pairs its own writes with a job's status change through the job hooks of `src/jobs/job_hooks.ts`, which
@@ -460,10 +466,29 @@ transaction, where any throw but a refusal or an unknown job is a failed job sto
 it on the connection outside a write. A job created in-process may carry `writeOnCreate`, which runs in the insert's
 transaction when the job is new and not for a repeat of its key; Email starts a job's thread with it.
 
-The rest of `src/core/api/` re-exports what components build with: `tool.ts` (the `InternTool` type), `config.ts` (the
-section type, `defineConfigSection` and the configuration errors), `operations.ts` (`defineOperation`, the caller,
-`ServiceError` and the input checks), `jobs.ts` (job, seat and steer types, the job hook types, `MailHistoryEntry`,
-the core's refusals and `DEFAULT_LEAD_ROLE`) and `daemon.ts` (the logger type, the directories, the durations and their defaults).
+#### Adding a component
+
+A new component, such as a document registry or a calendar, is built this way (ADR-017):
+
+- **A folder** under `src/`, holding a `ComponentDefinition` from a `create<Name>Component` function, as
+  `src/schedules/schedules_component.ts` does. Every import of the core goes through `src/core/api/`.
+- **Configuration.** Its sections, made with `defineConfigSection`, in `sections`; it reads and changes them through
+  `CoreApi.config`.
+- **Tables.** Named `intern_<component>_*`, created and changed by its own migrations, declared as `schema` (see Schema
+  ownership and versions in Runtime shape). A new component's migration 1 creates its tables.
+- **Tools.** `InternTool` values in `tools`, installed as the extension `intern.<name>`.
+- **Operations.** Built with `defineOperation` and typed with `CoreApi`, in `operations`.
+- **Status and feed.** `status()` for its fields of `daemon.status`, its deltas declared on `ComponentDeltas` and
+  published with `instanceFeed.publish`, and `currentDeltas()` for a new subscriber.
+- **Job hooks.** `jobs.onStatusChange` and `jobs.onRead` when it pairs a write with a job change, which amends ADR-001
+  decision 4 first.
+- **Wiring.** One line in `src/cli/serve.ts` creates it and places it in `components`, with the interfaces of the other
+  components it needs as options (ADR-017 decision 5). A component that owns tables also gets a line in
+  `COMPONENT_SCHEMAS`, `src/cli/component_schemas.ts`, for the import step.
+- **The boundary check.** Its folder joins `COMPONENT_FOLDERS` in `test/unit/component_boundaries.test.ts` (see Module
+  rule).
+
+`CoreApi` grows only when a component needs something it lacks (ADR-017 decision 1).
 
 ## Web interface
 
@@ -1411,10 +1436,11 @@ here can change inside its module.
 `serve.ts` places the mail component after the desk component and before the schedules component and the listeners, so
 its `start` hook removes the secrets of removed accounts before any other component starts at step 8 (S-002 REQ-002).
 The daemon reads its sections and operations from its definition. It reaches the role catalog, `createJob`, the job's
-lead and steering through the component API (see Daemon internals), and it is given the accounts layer. `serve.ts`
-creates the accounts layer with `createAccounts` and hands it to the mail component and to `runDaemon`, which opens its
-secrets store in `<state dir>/secrets/` at step 3, once it holds the ownership, and puts it in the `ServiceContext` as
-`accounts`. A daemon given none makes its own.
+lead and steering through the component API (see Daemon internals). `serve.ts` creates the accounts layer with
+`createAccounts` and hands it to `runDaemon`, which opens its secrets store in `<state dir>/secrets/` at step 3, once it
+holds the ownership, and puts it on the `CoreApi` as `accounts`; a daemon given none makes its own. `serve.ts` also
+hands the layer and the logger to the mail component as options, because the component builds its operations and
+account status when it is created, before any hook runs.
 
 ### Startup and stop
 
@@ -2172,7 +2198,7 @@ that defines it.
 | Agents and roles | Roles, seats, the lead and handoff, invoking specialist agents, monitoring of who works on what, the front desk, closed conversations | S-001 (the front desk's tools and job operations also S-004) |
 | Jobs | The job record and the life of a job, blocked jobs and answers, history, export and import | S-004 |
 | Schedules | Starts jobs at set times, with run history and on-demand runs | S-007 |
-| Email | Owned mail accounts as a way in and out, monitored ones that agents read, sort and draft in, the mail tools, and the accounts layer that signs in and keeps account secrets | S-009 |
+| Email | Owned mail accounts as a way in and out, monitored ones that agents read, sort and draft in, and the mail tools. The accounts layer that signs in and keeps account secrets is the core's (ADR-017 decision 6) | S-009 |
 | Web interface | The team's browser view and configuration, built only on service operations | S-006 for jobs, conversations, roles, workspaces, status and the export download; later specs add their own pages |
 | Command line | The `bob` commands, built only on service operations | S-005 |
 | Skills and instructions | The common prompt, the roles' instruction files and the shipped skills in the internal folder, the skill catalog and its search paths, each agent's enabled set, and the `skill` tool | S-008 |
@@ -2204,10 +2230,15 @@ are not described here.
   `mime.ts` import the mail libraries. `src/mail/mail_store.ts` imports no pi package and writes only through a job
   store transaction of the component API. The mail tools are `InternTool` values of `src/core/api/tool.ts` and import no pi-durable
   module; `src/host/intern_tools.ts` adapts them to the extension `intern.mail` (ADR-017 decision 4).
-  No jobs, service or host module imports a mail module: the `intern_mail_` rows a job write carries come from the
-  job hooks the mail component registers (`src/mail/mail_policy.ts`) and from the request's `writeOnCreate`. Email
-  creates and migrates its `intern_mail_` tables in its own migrations, `src/mail/mail_schema.ts` (ADR-017
-  decision 3).
+  The `intern_mail_` rows a job write carries come from the job hooks the mail component registers
+  (`src/mail/mail_policy.ts`) and from the request's `writeOnCreate`. Email creates and migrates its `intern_mail_`
+  tables in its own migrations, `src/mail/mail_schema.ts` (ADR-017 decision 3).
+- **Components reach the core only through the component API** (ADR-017 decisions 5 and 7). A component folder,
+  `src/mail/` or `src/schedules/` today, imports nothing of `src/` but its own files and `src/core/api/`. The core
+  imports no component file, except the wiring, `src/cli/serve.ts` and `src/cli/component_schemas.ts`, and an `import
+  type` in `src/cli/`, which erases before the code runs (ADR-005). `test/unit/component_boundaries.test.ts` checks
+  both on every unit run and names each violation by file and line; its `COMPONENT_FOLDERS` lists the component
+  folders. Biome's `noRestrictedImports` can't tell an `import type` apart, so the check is a test, not a lint rule.
 - **Every job source ends in the same service operation.** Every way in and job source submits through the service layer.
 - **The command table imports no daemon module besides the path layout.** A `bob` command reaches the daemon only
   through the client library, except `serve` and `import`, which load the daemon's code by a dynamic import inside
