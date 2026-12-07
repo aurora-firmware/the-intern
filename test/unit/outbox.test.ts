@@ -9,6 +9,7 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { describe, it } from "node:test";
+import { COMPONENT_SCHEMAS } from "../../src/cli/component_schemas.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { openHostDatabase } from "../../src/host/harness_host.ts";
 import type { JobAuthor } from "../../src/jobs/job_model.ts";
@@ -47,7 +48,7 @@ async function completeWithReport(options: { bound: number; hasNotice: boolean }
     const env = await createHermeticEnv();
     const db = await openHostDatabase(join(env.dataDir, "bob.sqlite"));
     deferCleanup(() => db.close());
-    await migrateJobStore(db);
+    await migrateJobStore(db, COMPONENT_SCHEMAS);
     const jobStore = createJobStore(db);
     const server = await startFakeMailServer();
     server.addAccount({ address: OWNED, login: OWNED, password: PASSWORD });

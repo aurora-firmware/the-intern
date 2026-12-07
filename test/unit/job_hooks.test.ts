@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { describe, it } from "node:test";
+import { COMPONENT_SCHEMAS } from "../../src/cli/component_schemas.ts";
 import { openHostDatabase } from "../../src/host/harness_host.ts";
 import {
     JobChangeRefusedError,
@@ -24,7 +25,7 @@ async function open() {
     const env = await createHermeticEnv();
     const db = await openHostDatabase(join(env.dataDir, "bob.sqlite"));
     deferCleanup(() => db.close());
-    await migrateJobStore(db);
+    await migrateJobStore(db, COMPONENT_SCHEMAS);
     await db.exec(NOTES_TABLE);
     const failures: unknown[] = [];
     const store = createJobStore(db, { onWriteFailure: (error) => failures.push(error) });
@@ -188,7 +189,7 @@ describe("a job status-change hook", () => {
         const env = await createHermeticEnv();
         const db = await openHostDatabase(join(env.dataDir, "bob.sqlite"));
         deferCleanup(() => db.close());
-        await migrateJobStore(db);
+        await migrateJobStore(db, COMPONENT_SCHEMAS);
         const thrown: unknown[] = [];
         const store = createJobStore(db, { onListenerError: (error) => thrown.push(error) });
         const origin = { kind: "request", wayIn: "command line" } as const;

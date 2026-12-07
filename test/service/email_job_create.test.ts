@@ -10,6 +10,7 @@ import { describe, it } from "node:test";
 import { getApiProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
+import { COMPONENT_SCHEMAS } from "../../src/cli/component_schemas.ts";
 import type { DaemonComponent, ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { openHostDatabase } from "../../src/host/harness_host.ts";
@@ -89,7 +90,14 @@ async function start(): Promise<Started> {
         homeDir: env.root,
         logger: quietLogger,
         sections: [...agents.sections, networkSection],
-        components: [agents.component, jobs.component, createLocalSocketComponent(), network, probe],
+        components: [
+            agents.component,
+            jobs.component,
+            createLocalSocketComponent(),
+            network,
+            ...COMPONENT_SCHEMAS,
+            probe,
+        ],
         operations: [...agents.operations, ...jobs.operations],
         prepareModels: (runtime) => {
             const implementation = getApiProvider(fake.api);
@@ -200,7 +208,7 @@ async function openMigrated(): Promise<{ db: Db; store: ReturnType<typeof create
     const env = await createHermeticEnv();
     const db = await openHostDatabase(join(env.dataDir, "bob.sqlite"));
     deferCleanup(() => db.close());
-    await migrateJobStore(db);
+    await migrateJobStore(db, COMPONENT_SCHEMAS);
     return { db, store: createJobStore(db) };
 }
 

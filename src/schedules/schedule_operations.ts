@@ -23,6 +23,7 @@ import {
     ServiceError,
     STORE_PAGE_SIZE,
 } from "../core/api/operations.ts";
+import { latestScheduledRun as latestRunOf, listScheduleRuns } from "./schedule_history.ts";
 import { checkEntry, type ScheduleEntry } from "./schedule_model.ts";
 import { scheduleSection } from "./schedule_section.ts";
 import { localTimeText, nextDueTime, parseCron } from "./schedule_time.ts";
@@ -34,6 +35,16 @@ type CreateInput = { entry: Record<string, unknown>; idempotencyKey?: string };
 type ChangeInput = { name: string; change: Record<string, unknown> };
 
 export type ScheduleView = ScheduleEntry & { nextDueTime: string };
+
+/** A page of the run history whose limit or cursor is refused is `invalid_input`, as the job operations refuse one. */
+async function refusingPage<T>(page: Promise<T>): Promise<T> {
+    try {
+        return await page;
+    } catch (error) {
+        if (error instanceof RangeError) throw new ServiceError("invalid_input", error.message);
+        throw error;
+    }
+}
 
 function parseName(raw: unknown): { name: string } {
     const name = typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>).name : undefined;
@@ -162,7 +173,7 @@ export function scheduleOperations(component: Pick<SchedulesComponent, "clock">)
         run: async ({ config, jobs }) => ({
             schedules: await Promise.all(
                 config.current(scheduleSection).map(async (entry) => {
-                    const latestScheduledRun = await jobs.latestScheduledRun(entry.name);
+                    const latestScheduledRun = await latestRunOf(jobs, entry.name);
                     return { ...view(entry), ...(latestScheduledRun !== undefined && { latestScheduledRun }) };
                 }),
             ),
@@ -186,7 +197,7 @@ export function scheduleOperations(component: Pick<SchedulesComponent, "clock">)
             return { name, limit, cursor };
         },
         run: async ({ config, jobs }: CoreApi, { name, limit, cursor }) => {
-            const page = await jobs.listScheduleRuns(name, { limit, cursor });
+            const page = await refusingPage(listScheduleRuns(jobs, name, { limit, cursor }));
             if (
                 cursor === undefined &&
                 page.items.length === 0 &&

@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { describe, it } from "node:test";
+import { COMPONENT_SCHEMAS } from "../../src/cli/component_schemas.ts";
 import { openHostDatabase } from "../../src/host/harness_host.ts";
 import {
     checkJobSchemaVersion,
     createJobStore,
-    JOB_MIGRATIONS,
     JOB_SCHEMA_VERSION,
     type JobChange,
     JobNotFoundError,
@@ -16,6 +16,8 @@ import {
     OpenScheduledRunError,
     readJobSchemaVersion,
 } from "../../src/jobs/job_store.ts";
+import { latestScheduledRun, listScheduleRuns } from "../../src/schedules/schedule_history.ts";
+import { BASELINE_JOB_MIGRATIONS } from "../support/baseline_job_schema.ts";
 import { deferCleanup } from "../support/cleanup.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 
@@ -30,7 +32,7 @@ async function openDb(): Promise<Db> {
 
 async function openMigrated() {
     const db = await openDb();
-    await migrateJobStore(db);
+    await migrateJobStore(db, COMPONENT_SCHEMAS);
     return { db, store: createJobStore(db) };
 }
 
@@ -48,7 +50,7 @@ describe("job store schema", () => {
     it("creates the tables at the current version and changes nothing when run again", async () => {
         const db = await openDb();
         assert.equal(await readJobSchemaVersion(db), 0);
-        await migrateJobStore(db);
+        await migrateJobStore(db, COMPONENT_SCHEMAS);
         assert.equal(await readJobSchemaVersion(db), JOB_SCHEMA_VERSION);
         const tables = async () =>
             (await db.all<{ name: string }>("SELECT name FROM sqlite_master ORDER BY name")).map((r) => r.name);
@@ -56,7 +58,7 @@ describe("job store schema", () => {
         for (const name of ["schema", "jobs", "counters", "worklog", "history", "related"]) {
             assert.ok(before.includes(`intern_${name}`), name);
         }
-        await migrateJobStore(db);
+        await migrateJobStore(db, COMPONENT_SCHEMAS);
         assert.deepEqual(await tables(), before);
         assert.equal(await readJobSchemaVersion(db), JOB_SCHEMA_VERSION);
         assert.equal((await db.get<{ user_version: number }>("PRAGMA user_version"))?.user_version, 0);
@@ -64,7 +66,7 @@ describe("job store schema", () => {
 
     it("refuses a newer version, naming both, and writes nothing", async () => {
         const db = await openDb();
-        await migrateJobStore(db);
+        await migrateJobStore(db, COMPONENT_SCHEMAS);
         await db.run("UPDATE intern_schema SET version = ?", JOB_SCHEMA_VERSION + 1);
         await assert.rejects(checkJobSchemaVersion(db), (error: Error) => {
             assert.ok(error instanceof JobSchemaTooNewError);
@@ -72,7 +74,7 @@ describe("job store schema", () => {
             assert.match(error.message, new RegExp(`version ${JOB_SCHEMA_VERSION}\\b`));
             return true;
         });
-        await assert.rejects(migrateJobStore(db), JobSchemaTooNewError);
+        await assert.rejects(migrateJobStore(db, COMPONENT_SCHEMAS), JobSchemaTooNewError);
         assert.equal(await readJobSchemaVersion(db), JOB_SCHEMA_VERSION + 1);
     });
 });
@@ -80,7 +82,7 @@ describe("job store schema", () => {
 describe("job store migration 2", () => {
     it("brings a version 1 file to the current version with blockedAfterEntry null and other columns unchanged", async () => {
         const db = await openDb();
-        await db.exec(JOB_MIGRATIONS[0] as string);
+        await db.exec(BASELINE_JOB_MIGRATIONS[0] as string);
         await db.run("INSERT INTO intern_schema (id, version) VALUES (1, 1)");
         const insert =
             "INSERT INTO intern_jobs (id, letter, n, title, description, definition_of_done, status, blocked_reason, " +
@@ -91,7 +93,7 @@ describe("job store migration 2", () => {
         const before = (await db.all("SELECT * FROM intern_jobs ORDER BY id")).map((row) => ({ ...row }));
         assert.equal(await readJobSchemaVersion(db), 1);
 
-        await migrateJobStore(db);
+        await migrateJobStore(db, COMPONENT_SCHEMAS);
 
         assert.equal(await readJobSchemaVersion(db), JOB_SCHEMA_VERSION);
         const after = await db.all<Record<string, unknown>>("SELECT * FROM intern_jobs ORDER BY id");
@@ -126,7 +128,7 @@ describe("scoped idempotency", () => {
         const env = await createHermeticEnv();
         const path = join(env.dataDir, "bob.sqlite");
         const firstDb = await openHostDatabase(path);
-        await migrateJobStore(firstDb);
+        await migrateJobStore(firstDb, COMPONENT_SCHEMAS);
         const firstStore = createJobStore(firstDb);
         const run = await firstStore.insertJob(
             scheduled("daily", { idempotencyKey: "schedules.run:x", idempotencyScope: "schedules.run" }),
@@ -148,7 +150,7 @@ describe("scoped idempotency", () => {
 
     it("does not import legacy scheduled keys into the jobs.create space", async () => {
         const db = await openDb();
-        for (const migration of JOB_MIGRATIONS.slice(0, 3)) await db.exec(migration);
+        for (const migration of BASELINE_JOB_MIGRATIONS.slice(0, 3)) await db.exec(migration);
         await db.run("INSERT INTO intern_schema (id, version) VALUES (1, 3)");
         const insert = `INSERT INTO intern_jobs (id, letter, n, title, description, definition_of_done, status,
             request_text, origin, lead_start, idempotency_key, created_at, updated_at)
@@ -167,7 +169,7 @@ describe("scoped idempotency", () => {
             JSON.stringify({ kind: "schedule", entry: "weekly", fireTime: "t" }),
             "schedule:weekly:t",
         );
-        await migrateJobStore(db);
+        await migrateJobStore(db, COMPONENT_SCHEMAS);
         const store = createJobStore(db);
         assert.equal((await store.jobByKey("schedules.run:x"))?.id, "run");
         assert.equal(
@@ -187,7 +189,7 @@ describe("scoped idempotency", () => {
 
     it("keeps caller keys separate from schedule runs and preserves legacy keys", async () => {
         const db = await openDb();
-        for (const migration of JOB_MIGRATIONS.slice(0, 3)) await db.exec(migration);
+        for (const migration of BASELINE_JOB_MIGRATIONS.slice(0, 3)) await db.exec(migration);
         await db.run("INSERT INTO intern_schema (id, version) VALUES (1, 3)");
         await db.run(`INSERT INTO intern_jobs (id, letter, n, title, description, definition_of_done, status,
             request_text, origin, lead_start, idempotency_key, created_at, updated_at)
@@ -196,7 +198,7 @@ describe("scoped idempotency", () => {
             request_text, origin, lead_start, idempotency_key, created_at, updated_at)
             VALUES ('fire', 'S', 1, '', '', '', 'to_do', 'r', '{"kind":"schedule","entry":"old","fireTime":"t"}', '{}', 'schedule:old:t', 'c', 'u')`);
         await db.run("INSERT INTO intern_counters (letter, last_value) VALUES ('S', 1)");
-        await migrateJobStore(db);
+        await migrateJobStore(db, COMPONENT_SCHEMAS);
         const store = createJobStore(db);
         assert.equal(
             (
@@ -224,13 +226,13 @@ describe("scoped idempotency", () => {
 });
 
 describe("job store schedule runs", () => {
-    it("is at schema version 8", () => {
-        assert.equal(JOB_SCHEMA_VERSION, 8);
+    it("is at schema version 9", () => {
+        assert.equal(JOB_SCHEMA_VERSION, 9);
     });
 
     it("orders the local-offset runs and UTC skips of a version 4 file by instant after migrating", async () => {
         const db = await openDb();
-        for (const migration of JOB_MIGRATIONS.slice(0, 4)) await db.exec(migration);
+        for (const migration of BASELINE_JOB_MIGRATIONS.slice(0, 4)) await db.exec(migration);
         await db.run("INSERT INTO intern_schema (id, version) VALUES (1, 4)");
         const insert = `INSERT INTO intern_jobs (id, letter, n, title, description, definition_of_done, status,
             request_text, origin, lead_start, schedule_entry, schedule_fired_at, created_at, updated_at)
@@ -242,16 +244,16 @@ describe("job store schedule runs", () => {
             "INSERT INTO intern_schedule_skips (entry, due_at, due_time, reason) VALUES ('e', ?, 'local', 'why')",
             "2026-11-08T00:02:00.000Z",
         );
-        await migrateJobStore(db);
+        await migrateJobStore(db, COMPONENT_SCHEMAS);
         assert.equal(await readJobSchemaVersion(db), JOB_SCHEMA_VERSION);
         const store = createJobStore(db);
         const kinds = async (limit: number) =>
-            (await store.listScheduleRuns("e", { limit })).items.map((item) =>
+            (await listScheduleRuns(store, "e", { limit })).items.map((item) =>
                 item.kind === "run" ? item.job.id : "skip",
             );
         assert.deepEqual(await kinds(10), ["newer", "skip", "older"]);
         assert.deepEqual(await kinds(1), ["newer"]);
-        assert.equal((await store.latestScheduledRun("e"))?.id, "newer");
+        assert.equal((await latestScheduledRun(store, "e"))?.id, "newer");
     });
 
     it("refuses a second run of an entry while its job is To do, naming it, and uses no number", async () => {
@@ -270,7 +272,7 @@ describe("job store schedule runs", () => {
 
     it("refuses while the job is In progress and does not call onWriteFailure", async () => {
         const db = await openDb();
-        await migrateJobStore(db);
+        await migrateJobStore(db, COMPONENT_SCHEMAS);
         const failures: unknown[] = [];
         const store = createJobStore(db, { onWriteFailure: (error) => failures.push(error) });
         const first = (await store.insertJob(scheduled("daily"))).job;
@@ -332,20 +334,20 @@ describe("job store schedule runs", () => {
 
     it("migrates a version 2 file to version 3 with its jobs intact", async () => {
         const db = await openDb();
-        await db.exec(JOB_MIGRATIONS[0] as string);
-        await db.exec(JOB_MIGRATIONS[1] as string);
+        await db.exec(BASELINE_JOB_MIGRATIONS[0] as string);
+        await db.exec(BASELINE_JOB_MIGRATIONS[1] as string);
         await db.run("INSERT INTO intern_schema (id, version) VALUES (1, 2)");
         await db.run(
             "INSERT INTO intern_jobs (id, letter, n, title, description, definition_of_done, status, request_text, " +
                 "origin, lead_start, created_at, updated_at) VALUES ('id-1', 'C', 1, 't', 'd', 'x', 'to_do', 'r', " +
                 "'{}', '{}', 'c', 'u')",
         );
-        await migrateJobStore(db);
+        await migrateJobStore(db, COMPONENT_SCHEMAS);
         assert.equal(await readJobSchemaVersion(db), JOB_SCHEMA_VERSION);
         const store = createJobStore(db);
         assert.deepEqual(numbersOf((await store.listJobs({})).jobs), ["C-1"]);
         assert.deepEqual((await store.listJobs({ schedule: "daily" })).jobs, []);
-        const skips = await db.all("SELECT entry, due_at, due_time, reason, open_run FROM intern_schedule_skips");
+        const skips = await db.all("SELECT entry, due_at, due_time, reason, open_run FROM intern_schedules_skips");
         assert.deepEqual(skips, []);
     });
 });

@@ -44,7 +44,6 @@ export type InstanceDelta = { seq: number } & (
           answer?: JobAnswer;
       }
     | { type: "job_related_changed"; numbers: [string, string] }
-    | { type: "schedule_fire_skipped"; entry: string; dueTime: string; reason: string; openRun?: string }
     | ComponentDelta
 );
 
@@ -194,17 +193,6 @@ export async function createInstanceFeed(options: {
             case "related_changed":
                 publish({ type: "job_related_changed", numbers: change.numbers });
                 return;
-            case "schedule_fire_skipped": {
-                const { entry, dueTime, reason, openRun } = change.skip;
-                publish({
-                    type: "schedule_fire_skipped",
-                    entry,
-                    dueTime,
-                    reason,
-                    ...(openRun !== null && { openRun }),
-                });
-                return;
-            }
         }
     }
     const earlyJobChanges: JobChange[] = [];

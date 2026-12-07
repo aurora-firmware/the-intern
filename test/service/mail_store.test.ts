@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { describe, it } from "node:test";
+import { COMPONENT_SCHEMAS } from "../../src/cli/component_schemas.ts";
 import { openHostDatabase } from "../../src/host/harness_host.ts";
 import { createJobStore, migrateJobStore, type NewJob } from "../../src/jobs/job_store.ts";
 import { type MailStoreFunctions, type NewMessage, readMail, writeMail } from "../../src/mail/mail_store.ts";
@@ -11,7 +12,7 @@ async function openStore() {
     const env = await createHermeticEnv();
     const db = await openHostDatabase(join(env.dataDir, "bob.sqlite"));
     deferCleanup(() => db.close());
-    await migrateJobStore(db);
+    await migrateJobStore(db, COMPONENT_SCHEMAS);
     return { db, store: createJobStore(db) };
 }
 

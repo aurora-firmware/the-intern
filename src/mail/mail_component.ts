@@ -17,6 +17,7 @@ import { authOf, MAIL_OWNER, scopesOf } from "./mail_auth.ts";
 import { accountKey, checkNotice, type MailAccount, MailRuleError } from "./mail_model.ts";
 import { mailOperations } from "./mail_operations.ts";
 import { registerMailPolicy } from "./mail_policy.ts";
+import { MAIL_SCHEMA } from "./mail_schema.ts";
 import { mailAccountSection, mailSection } from "./mail_section.ts";
 import { mailAccountStatusDelta, mailAccountStatusOf } from "./mail_status.ts";
 import { readMail, writeMail } from "./mail_store.ts";
@@ -224,6 +225,7 @@ export async function createMailComponent(options: MailComponentOptions): Promis
     const component: ComponentDefinition = {
         name: "mail",
         sections,
+        schema: MAIL_SCHEMA,
         tools: createMailTools({
             connections: () => toolConnections,
             core: () => context,

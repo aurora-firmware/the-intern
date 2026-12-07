@@ -10,7 +10,7 @@ import type { Timings } from "../../daemon/constants.ts";
 import type { Logger } from "../../daemon/logger.ts";
 import type { InstanceDirs } from "../../daemon/state_layout.ts";
 import type { SteerInput } from "../../host/steering.ts";
-import type { JobStore } from "../../jobs/job_store.ts";
+import type { ComponentSchema, JobStore } from "../../jobs/job_store.ts";
 import type { RoleReferenceSource } from "../../roles/role_catalog.ts";
 import type { Seat, SeatOverrides } from "../../roles/role_model.ts";
 import type { CreateJobRequest, JobView } from "../../service/job_operations.ts";
@@ -29,8 +29,6 @@ export type CoreJobs = Pick<
     | "listJobs"
     | "listHistory"
     | "readAnswerFile"
-    | "latestScheduledRun"
-    | "recordSkip"
     | "transaction"
     | "read"
     | "onStatusChange"
@@ -40,8 +38,6 @@ export type CoreJobs = Pick<
     create(request: CreateJobRequest, caller: Caller): Promise<JobView>;
     /** The job's lead conversation; undefined until the lead is seated. */
     leadConversation(jobId: string): Promise<string | undefined>;
-    /** The schedule entry's runs and skips, newest first; a refused page is a `ServiceError`. */
-    listScheduleRuns: JobStore["listScheduleRuns"];
     /**
      * Runs `create` once for the scope and key and records its result; a repeat returns the recorded result. A key
      * that is empty or too long is refused with `HostInvalidKeyError`.
@@ -114,6 +110,11 @@ export type ComponentShape<C> = {
     name: string;
     /** The configuration sections the component reads. */
     sections?: readonly ConfigSection<unknown>[];
+    /**
+     * The component's own tables, named `intern_<name>_*`: its migrations and schema version, which step 4 checks and
+     * migrates after the core's, before anything uses the tables (ADR-017 decision 3).
+     */
+    schema?: ComponentSchema;
     /** The agent tools, installed as the extension `intern.<name>` and selected by default. */
     tools?: readonly InternTool[];
     /** The catalogue operations the component offers. */
@@ -147,3 +148,4 @@ export type ComponentShape<C> = {
 };
 
 export type ComponentDefinition = ComponentShape<CoreApi>;
+export type { ComponentSchema };

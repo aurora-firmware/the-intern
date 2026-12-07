@@ -1,17 +1,18 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { afterEach, describe, it, mock } from "node:test";
+import { COMPONENT_SCHEMAS } from "../../src/cli/component_schemas.ts";
 import { openHostDatabase } from "../../src/host/harness_host.ts";
 import type { JobStatus } from "../../src/jobs/job_model.ts";
 import {
     createJobStore,
-    JOB_MIGRATIONS,
     JOB_SCHEMA_VERSION,
     JobSchemaTooNewError,
     migrateJobStore,
     type NewJob,
 } from "../../src/jobs/job_store.ts";
 import { writeMail } from "../../src/mail/mail_store.ts";
+import { BASELINE_JOB_MIGRATIONS } from "../support/baseline_job_schema.ts";
 import { deferCleanup } from "../support/cleanup.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 
@@ -30,7 +31,7 @@ async function openDb(): Promise<Db> {
 
 async function openMigrated() {
     const db = await openDb();
-    await migrateJobStore(db);
+    await migrateJobStore(db, COMPONENT_SCHEMAS);
     return { db, store: createJobStore(db) };
 }
 
@@ -167,7 +168,7 @@ describe("migration 7", () => {
         const db = await openDb();
         const author = JSON.stringify(daemon);
         await db.transaction(async (tx) => {
-            for (let step = 0; step < 6; step++) await tx.exec(JOB_MIGRATIONS[step] as string);
+            for (let step = 0; step < 6; step++) await tx.exec(BASELINE_JOB_MIGRATIONS[step] as string);
             await tx.run("INSERT INTO intern_schema (id, version) VALUES (1, 6)");
             await tx.run(
                 `INSERT INTO intern_jobs (id, letter, n, title, description, definition_of_done, status,
@@ -200,7 +201,7 @@ describe("migration 7", () => {
             );
         });
 
-        await migrateJobStore(db);
+        await migrateJobStore(db, COMPONENT_SCHEMAS);
 
         assert.equal(
             (await db.get<{ version: number }>("SELECT version FROM intern_schema"))?.version,
@@ -225,7 +226,7 @@ describe("migration 7 for equal times", () => {
         const author = JSON.stringify(daemon);
         const at = "2026-01-01T00:00:00.000Z";
         await db.transaction(async (tx) => {
-            for (let step = 0; step < 6; step++) await tx.exec(JOB_MIGRATIONS[step] as string);
+            for (let step = 0; step < 6; step++) await tx.exec(BASELINE_JOB_MIGRATIONS[step] as string);
             await tx.run("INSERT INTO intern_schema (id, version) VALUES (1, 6)");
             // The job written first has the ID that sorts last, so neither the ID nor the job number gives the order.
             for (const [id, n] of [
@@ -262,7 +263,7 @@ describe("migration 7 for equal times", () => {
             }
         });
 
-        await migrateJobStore(db);
+        await migrateJobStore(db, COMPONENT_SCHEMAS);
 
         const rows = await db.all<{ job: string; kind: string }>(
             "SELECT job, kind FROM intern_job_changes ORDER BY seq",
@@ -277,8 +278,8 @@ describe("migration 7 for equal times", () => {
 describe("job schema version after the current one", () => {
     it("is refused as newer", async () => {
         const db = await openDb();
-        await migrateJobStore(db);
+        await migrateJobStore(db, COMPONENT_SCHEMAS);
         await db.run("UPDATE intern_schema SET version = ?", JOB_SCHEMA_VERSION + 1);
-        await assert.rejects(migrateJobStore(db), JobSchemaTooNewError);
+        await assert.rejects(migrateJobStore(db, COMPONENT_SCHEMAS), JobSchemaTooNewError);
     });
 });

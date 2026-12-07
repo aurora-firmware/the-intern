@@ -4,7 +4,8 @@
  * `flat`, and a value that may hold several lines (a request, a reason, a justification) takes `continued`, so no line
  * of data starts at the margin or where a line of the run history starts.
  */
-import type { Job, ScheduleRunItem } from "../jobs/job_store.ts";
+import type { Job } from "../jobs/job_store.ts";
+import type { ScheduleRunItem } from "../schedules/schedule_history.ts";
 import { continued, flat } from "./terminal_text.ts";
 
 const NOTHING = "(none)";

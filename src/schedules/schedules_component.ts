@@ -1,6 +1,7 @@
 /**
- * The schedules daemon component (S-007): the `schedule` configuration section, the startup check of step 6 that every
- * entry's role exists and its workspace is registered, and the clock the entries are read against.
+ * The schedules daemon component (S-007): the `schedule` configuration section, its own table of skipped fires
+ * (ADR-017 decision 3), the startup check of step 6 that every entry's role exists and its workspace is registered, and
+ * the clock the entries are read against.
  */
 
 import type { ComponentDefinition } from "../core/api/component.ts";
@@ -8,11 +9,13 @@ import { ConfigError } from "../core/api/config.ts";
 import type { Logger } from "../core/api/daemon.ts";
 import { DEFAULT_LEAD_ROLE, ScheduledRunBusyError } from "../core/api/jobs.ts";
 import { ServiceError } from "../core/api/operations.ts";
+import { recordSkip } from "./schedule_history.ts";
 import { fireKey } from "./schedule_model.ts";
 import { scheduleOperations, startScheduledRun } from "./schedule_operations.ts";
 import { scheduleSection } from "./schedule_section.ts";
 import { localTimeText } from "./schedule_time.ts";
 import { createScheduler, type Scheduler } from "./scheduler.ts";
+import { SCHEDULES_SCHEMA } from "./schedules_schema.ts";
 
 /** What the schedules read time from. A test passes its own; the real one is `Date` and `setTimeout`. */
 export type ScheduleClock = {
@@ -55,6 +58,7 @@ export async function createSchedulesComponent(options: SchedulesComponentOption
     const component: ComponentDefinition = {
         name: "schedules",
         sections: [scheduleSection],
+        schema: SCHEDULES_SCHEMA,
         operations: scheduleOperations({ clock }),
         async start(ctx) {
             scheduler = createScheduler({
@@ -78,7 +82,7 @@ export async function createSchedulesComponent(options: SchedulesComponentOption
                         ) {
                             throw error;
                         }
-                        await ctx.jobs.recordSkip({
+                        await recordSkip(ctx, {
                             entry: entry.name,
                             dueAt: dueTime.toISOString(),
                             dueTime: fireTime,

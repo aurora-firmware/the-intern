@@ -11,7 +11,7 @@ export {
     type JobTransaction,
 } from "../../jobs/job_hooks.ts";
 export type { JobAuthor, JobOriginOnDemand, JobStatus } from "../../jobs/job_model.ts";
-export type { Job, MailHistoryEntry } from "../../jobs/job_store.ts";
+export { FIRED_INSTANT_SQL, type Job, type MailHistoryEntry } from "../../jobs/job_store.ts";
 export { RoleRefusedError } from "../../roles/role_catalog.ts";
 export type { Seat } from "../../roles/role_model.ts";
 export { DEFAULT_LEAD_ROLE } from "../../roles/shipped_roles.ts";

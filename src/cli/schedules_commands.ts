@@ -4,7 +4,7 @@
  * Imports no daemon code.
  */
 import type { Client } from "../client/client.ts";
-import type { ScheduleRunItem } from "../jobs/job_store.ts";
+import type { ScheduleRunItem } from "../schedules/schedule_history.ts";
 import type { CommandInput, CommandSpec, OptionSpec } from "./command_line.ts";
 import { EXIT_CODES } from "./command_line.ts";
 import { withClient } from "./connection.ts";

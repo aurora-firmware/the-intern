@@ -10,7 +10,6 @@ import { readConversationMeta } from "../host/seating.ts";
 import { steerConversation } from "../host/steering.ts";
 import type { JobsComponent } from "../jobs/jobs_component.ts";
 import { createJob, leadConversationOf } from "../service/job_operations.ts";
-import { refusing } from "../service/job_record_operations.ts";
 import type { ServiceContext } from "./daemon.ts";
 
 /** The core components the API reaches, which the wiring hands to the daemon. */
@@ -39,9 +38,6 @@ export function createCoreApi(ctx: ServiceContext, parts: CoreParts): CoreApiPar
             listJobs: (filter) => ctx.jobStore.listJobs(filter),
             listHistory: (ref, page) => ctx.jobStore.listHistory(ref, page),
             readAnswerFile: (jobRef, position) => ctx.jobStore.readAnswerFile(jobRef, position),
-            latestScheduledRun: (entry) => ctx.jobStore.latestScheduledRun(entry),
-            listScheduleRuns: (entry, page) => refusing(ctx.jobStore.listScheduleRuns(entry, page)),
-            recordSkip: (skip) => ctx.jobStore.recordSkip(skip),
             transaction: (work) => ctx.jobStore.transaction(work),
             read: (work) => ctx.jobStore.read(work),
             onStatusChange: (hook) => ctx.jobStore.onStatusChange(hook),

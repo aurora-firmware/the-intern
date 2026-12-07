@@ -6,6 +6,7 @@ import { type FauxResponseFactory, fauxAssistantMessage, fauxToolCall } from "@e
 import { getApiProvider, registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
+import { COMPONENT_SCHEMAS } from "../../src/cli/component_schemas.ts";
 import { STOP_BOUND_MS } from "../../src/daemon/constants.ts";
 import type { DaemonComponent, RunningDaemon, ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
@@ -70,7 +71,7 @@ describe("the job store reports a failed write", () => {
         const env = await createHermeticEnv();
         const db = await openHostDatabase(join(env.dataDir, "bob.sqlite"));
         deferCleanup(() => db.close());
-        await migrateJobStore(db);
+        await migrateJobStore(db, COMPONENT_SCHEMAS);
         const store = createJobStore(failingDatabase(db, failure), { onWriteFailure });
         const { job } = await store.insertJob(newJob("renew the certificate"));
         return { store, job };

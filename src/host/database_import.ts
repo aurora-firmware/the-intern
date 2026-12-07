@@ -10,7 +10,12 @@ import { DatabaseSync } from "node:sqlite";
 import { CURRENT_SQLITE_SCHEMA_VERSION } from "@earendil-works/pi-durable/storage/sqlite";
 import { acquireOwnership, OwnershipRefusedError } from "../daemon/ownership.ts";
 import { resolveInstanceDirs } from "../daemon/state_layout.ts";
-import { JOB_SCHEMA_VERSION, readJobSchemaVersion } from "../jobs/job_store.ts";
+import {
+    JOB_SCHEMA_VERSION,
+    readComponentSchemaVersions,
+    readJobSchemaVersion,
+    type SchemaOwner,
+} from "../jobs/job_store.ts";
 import { openHostDatabase } from "./harness_host.ts";
 
 const OWNER_ONLY_FILE_MODE = 0o600;
@@ -80,16 +85,20 @@ async function readDurableSchemaVersion(database: DatabaseSync): Promise<number>
 }
 
 /**
- * Reads both schema versions from the staged copy. A WAL-mode export (SQLite's backup keeps the WAL flag in the file
- * header) makes a read-only open create `-wal` and `-shm` files beside the file it opens, so the checks open the
- * private staged copy, never the file the team member named.
+ * Reads the job schema versions, the core's and those of the release's `components` (ADR-017 decision 3), and the
+ * pi-durable schema version from the staged copy. A component the file records but `components` lacks isn't checked.
+ * A WAL-mode export (SQLite's backup keeps the WAL flag in the file header) makes a read-only open create `-wal` and
+ * `-shm` files beside the file it opens, so the checks open the private staged copy, never the file the team member
+ * named.
  */
-async function refuseNewerSchemas(staged: string, file: string): Promise<void> {
+async function refuseNewerSchemas(staged: string, file: string, components: readonly SchemaOwner[]): Promise<void> {
     let jobVersion: number;
+    let componentVersions: Map<string, number>;
     let durableVersion: number;
     const job = await openHostDatabase(staged, { readOnly: true });
     try {
         jobVersion = await readJobSchemaVersion(job);
+        componentVersions = await readComponentSchemaVersions(job);
     } catch (error) {
         throw new ImportRefusedError(`Refused: ${file} is not a SQLite database.`, { cause: error });
     } finally {
@@ -107,6 +116,15 @@ async function refuseNewerSchemas(staged: string, file: string): Promise<void> {
             `Refused: the file holds job schema version ${jobVersion}, newer than version ${JOB_SCHEMA_VERSION} ` +
                 "this release supports. Use a newer release.",
         );
+    }
+    for (const { name, schema } of components) {
+        const version = componentVersions.get(name) ?? 0;
+        if (schema !== undefined && version > schema.version) {
+            throw new ImportRefusedError(
+                `Refused: the file holds schema version ${version} of the ${name} component, newer than version ` +
+                    `${schema.version} this release supports. Use a newer release.`,
+            );
+        }
     }
     if (durableVersion > CURRENT_SQLITE_SCHEMA_VERSION) {
         throw new ImportRefusedError(
@@ -130,12 +148,17 @@ async function stageCopy(folder: string, file: string): Promise<string> {
     return staged;
 }
 
-async function placeCopy(stateDir: string, databaseFile: string, file: string): Promise<void> {
+async function placeCopy(
+    stateDir: string,
+    databaseFile: string,
+    file: string,
+    components: readonly SchemaOwner[],
+): Promise<void> {
     // mkdtemp makes the folder 0700, so the copy is never readable by others while it is staged and checked.
     const folder = await mkdtemp(join(stateDir, STAGING_PREFIX));
     try {
         const staged = await stageCopy(folder, file);
-        await refuseNewerSchemas(staged, file);
+        await refuseNewerSchemas(staged, file, components);
         // link fails rather than replace a database file that appeared meanwhile.
         await link(staged, databaseFile);
     } finally {
@@ -147,12 +170,13 @@ async function placeCopy(stateDir: string, databaseFile: string, file: string): 
  * Places `file`, an exported database, as the database of the instance whose state directory is `stateDir`. Refuses,
  * naming the reason and changing nothing, when a daemon runs, when the state directory holds the database file or
  * its `-wal` or `-shm` file, when the file isn't a SQLite database, and when its job or pi-durable schema is newer
- * than this release's. With `ownerLockToken` equal to the live owner lock's token, the lock's holder has handed the
- * lock over: the import runs under it and leaves it held. An older job schema is migrated at the next start. The copy
- * is owner-only from its creation.
+ * than this release's. The job schema is the core's version and the versions of `components`, the components of this
+ * release that own tables (ADR-017 decision 3). With `ownerLockToken` equal to the live owner lock's token, the lock's
+ * holder has handed the lock over: the import runs under it and leaves it held. An older job schema is migrated at the
+ * next start. The copy is owner-only from its creation.
  */
 export async function importDatabase(
-    input: { stateDir: string; file: string; ownerLockToken?: string },
+    input: { stateDir: string; file: string; ownerLockToken?: string; components: readonly SchemaOwner[] },
     options: ImportOptions = {},
 ): Promise<void> {
     const { stateDir } = input;
@@ -162,7 +186,7 @@ export async function importDatabase(
     try {
         await refuseLeftovers(databaseFile);
         await options.whileOwned?.();
-        await placeCopy(stateDir, databaseFile, file);
+        await placeCopy(stateDir, databaseFile, file, input.components);
     } finally {
         await ownership.release();
     }

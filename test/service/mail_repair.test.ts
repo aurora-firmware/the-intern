@@ -13,6 +13,7 @@ import { getApiProvider, registerFauxProvider } from "@earendil-works/pi-ai/comp
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { createAccounts } from "../../src/accounts/accounts.ts";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
+import { COMPONENT_SCHEMAS } from "../../src/cli/component_schemas.ts";
 import type { DaemonComponent, RunningDaemon, ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import type { JobAuthor } from "../../src/jobs/job_model.ts";
@@ -117,7 +118,7 @@ async function startDaemon(rig: Rig, withMail: boolean): Promise<Started> {
         homeDir: env.root,
         logger: quietLogger,
         sections: agents.sections,
-        components: [agents.component, jobs.component, ...(mail ? [mail.component] : []), probe],
+        components: [agents.component, jobs.component, ...(mail ? [mail.component] : COMPONENT_SCHEMAS), probe],
         operations: [...agents.operations, ...jobs.operations],
         accounts,
         prepareModels: (runtime) => {

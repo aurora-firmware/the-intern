@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { chmod, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, it } from "node:test";
+import { recordSkip } from "../../src/schedules/schedule_history.ts";
 import { localTimeText } from "../../src/schedules/schedule_time.ts";
 import { ServiceError } from "../../src/service/operations.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
@@ -501,7 +502,7 @@ describe("schedule run history", () => {
                     { kind: "daemon" },
                 );
             }
-            await source.ctx().jobStore.recordSkip({
+            await recordSkip(source.ctx(), {
                 entry: "nightly",
                 dueAt: "2026-11-08T08:00:00.000Z",
                 dueTime: "local time",
@@ -536,20 +537,21 @@ describe("schedule run history", () => {
                 },
             ];
             const fields = (result: unknown) =>
-                (result as { items: import("../../src/jobs/job_store.ts").ScheduleRunItem[] }).items.map((item) =>
-                    item.kind === "skip"
-                        ? { kind: item.kind, dueTime: item.skip.dueTime, reason: item.skip.reason }
-                        : {
-                              kind: item.kind,
-                              number: item.job.number,
-                              firedAt: item.firedAt,
-                              status: item.job.status,
-                              resolution: item.job.resolution,
-                              onDemand:
-                                  item.job.request.origin.kind === "schedule"
-                                      ? item.job.request.origin.onDemand
-                                      : undefined,
-                          },
+                (result as { items: import("../../src/schedules/schedule_history.ts").ScheduleRunItem[] }).items.map(
+                    (item) =>
+                        item.kind === "skip"
+                            ? { kind: item.kind, dueTime: item.skip.dueTime, reason: item.skip.reason }
+                            : {
+                                  kind: item.kind,
+                                  number: item.job.number,
+                                  firedAt: item.firedAt,
+                                  status: item.job.status,
+                                  resolution: item.job.resolution,
+                                  onDemand:
+                                      item.job.request.origin.kind === "schedule"
+                                          ? item.job.request.origin.onDemand
+                                          : undefined,
+                              },
                 );
             assert.deepEqual(fields(await readSource()), expected);
             await source.daemon.stop();
@@ -650,13 +652,16 @@ describe("schedule run history", () => {
                 origin: { kind: "request", wayIn: "command line" },
                 leadStart: {},
             });
-            await store.recordSkip({
-                entry: "nightly",
-                dueAt: "2026-11-08T08:00:00.000Z",
-                dueTime: "local time",
-                reason: "busy",
-                openRun: job.number,
-            });
+            await recordSkip(
+                { jobs: store, instanceFeed: { publish: () => {} } },
+                {
+                    entry: "nightly",
+                    dueAt: "2026-11-08T08:00:00.000Z",
+                    dueTime: "local time",
+                    reason: "busy",
+                    openRun: job.number,
+                },
+            );
             const history = await rig.invoke("schedules.runs", { name: "nightly" });
             const page = history as { items: { kind: string }[] };
             assert.deepEqual(

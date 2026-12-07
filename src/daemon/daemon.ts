@@ -188,7 +188,10 @@ function causeChain(error: unknown): unknown[] {
     return chain;
 }
 
-/** Whether step 4 refused the database: its job schema or its pi-durable data is newer than this release's. */
+/**
+ * Whether step 4 refused the database: its job schema (the core's version or a component's, ADR-017 decision 3) or its
+ * pi-durable data is newer than this release's.
+ */
 function isUnreadableDatabase(failure: StartupFailure): boolean {
     if (failure.step !== DATABASE_STEP) return false;
     return causeChain(failure).some(
@@ -333,7 +336,8 @@ export function runDaemon(options: DaemonOptions): RunningDaemon {
             optInExtensions: components.flatMap((component) => component.optInExtensions ?? []),
             defaultCwd: dirs.dataDir,
             logger,
-            beforeStorageOpen: checkJobSchemaVersion,
+            // The core's and every component's schema version, before pi-durable opens the file (ADR-017 decision 3).
+            beforeStorageOpen: (database) => checkJobSchemaVersion(database, components),
             ...(options.openStorage && { openStorage: options.openStorage }),
         });
         // After a storage failure the harness has already closed itself, and closing it again would only fail.
@@ -344,7 +348,7 @@ export function runDaemon(options: DaemonOptions): RunningDaemon {
         undoStack.push(async () => compactionLog.stop());
         const gateAdmission = createAdmission({ host, capacity: workerThreadCount, logger, gate });
         undoStack.push(async () => gateAdmission.stop());
-        await migrateJobStore(hostDatabase(host));
+        await migrateJobStore(hostDatabase(host), components);
         const jobDatabase = hostDatabase(host);
         // A failed write is a storage error: the daemon exits and the supervisor restarts it (S-002 REQ-007).
         const jobStore = createJobStore(options.wrapJobDatabase?.(jobDatabase) ?? jobDatabase, {

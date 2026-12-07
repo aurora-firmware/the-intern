@@ -3,8 +3,6 @@ import { describe, it } from "node:test";
 import type { AgentsComponent } from "../../src/agents/agents_component.ts";
 import { createCoreApi } from "../../src/daemon/core_api.ts";
 import type { ServiceContext } from "../../src/daemon/daemon.ts";
-import { JobRefusedError } from "../../src/jobs/job_store.ts";
-import { ServiceError } from "../../src/service/operations.ts";
 
 const SEAT = { role: "bob", model: null, workspace: "/work" };
 
@@ -61,23 +59,6 @@ describe("the component API the daemon builds", () => {
 
         assert.equal(core.phase(), "ready");
         assert.deepEqual(await core.jobs.jobByKey("k"), { id: "job of k" });
-    });
-
-    it("turns a refused page of schedule runs into a service error, as the job operations do", async () => {
-        const context = {
-            jobStore: {
-                listScheduleRuns: async () => {
-                    throw new JobRefusedError("invalid_input", "the cursor is not one this store gave");
-                },
-            },
-        } as unknown as ServiceContext;
-        const core = createCoreApi(context, {});
-
-        await assert.rejects(core.jobs.listScheduleRuns("nightly", { cursor: "x" }), (error: unknown) => {
-            assert.ok(error instanceof ServiceError);
-            assert.equal(error.code, "invalid_input");
-            return true;
-        });
     });
 
     it("refuses a role question or a job creation when the daemon was started without the core component", async () => {

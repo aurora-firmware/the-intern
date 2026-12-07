@@ -1,17 +1,18 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { describe, it } from "node:test";
+import { COMPONENT_SCHEMAS } from "../../src/cli/component_schemas.ts";
 import { openHostDatabase } from "../../src/host/harness_host.ts";
 import type { JobAuthor } from "../../src/jobs/job_model.ts";
 import {
     createJobStore,
-    JOB_MIGRATIONS,
     JOB_SCHEMA_VERSION,
     type JobChange,
     JobRefusedError,
     migrateJobStore,
     type NewJob,
 } from "../../src/jobs/job_store.ts";
+import { buildBaselineJobStore } from "../support/baseline_job_schema.ts";
 import { deferCleanup } from "../support/cleanup.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 
@@ -28,7 +29,7 @@ async function openDb(): Promise<Db> {
 
 async function openMigrated() {
     const db = await openDb();
-    await migrateJobStore(db);
+    await migrateJobStore(db, COMPONENT_SCHEMAS);
     return { db, store: createJobStore(db) };
 }
 
@@ -49,20 +50,19 @@ async function inProgressJob(store: ReturnType<typeof createJobStore>) {
 describe("job schema version 8", () => {
     it("migrates a version 7 database, leaves every stored job with no answer and adds the answer tables and index", async () => {
         const db = await openDb();
-        await db.transaction(async (tx) => {
-            for (let step = 0; step < 7; step++) await tx.exec(JOB_MIGRATIONS[step] as string);
-            await tx.run("INSERT INTO intern_schema (id, version) VALUES (1, 7)");
-        });
+        await buildBaselineJobStore(db, 7);
         await db.run(
             `INSERT INTO intern_jobs (id, letter, n, title, description, definition_of_done, status, request_text,
                 origin, lead_start, created_at, updated_at)
              VALUES ('j1', 'E', 1, 'Old job', '', '', 'to_do', 'a request', '{"kind":"request","wayIn":"email"}',
                 '{}', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`,
         );
-        await migrateJobStore(db);
+        await migrateJobStore(db, COMPONENT_SCHEMAS);
 
-        assert.equal(JOB_SCHEMA_VERSION, 8);
-        assert.equal((await db.get<{ version: number }>("SELECT version FROM intern_schema"))?.version, 8);
+        assert.equal(
+            (await db.get<{ version: number }>("SELECT version FROM intern_schema"))?.version,
+            JOB_SCHEMA_VERSION,
+        );
         const read = await createJobStore(db).getJob("E-1");
         assert.equal("answer" in read, false);
         const columns = (await db.all<{ name: string }>("SELECT name FROM pragma_table_info('intern_jobs')")).map(

@@ -16,9 +16,9 @@ import { createLogger } from "../../src/daemon/logger.ts";
 import { openHostDatabase } from "../../src/host/harness_host.ts";
 import { startJob } from "../../src/jobs/job_actions.ts";
 import type { JobAuthor } from "../../src/jobs/job_model.ts";
-import { JOB_MIGRATIONS } from "../../src/jobs/job_store.ts";
 import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
 import type { Caller } from "../../src/service/operations.ts";
+import { buildBaselineJobStore } from "../support/baseline_job_schema.ts";
 import { deferCleanup } from "../support/cleanup.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
@@ -38,10 +38,7 @@ type JobShown = { id: string; status: string; answer?: { text: string; files: un
 async function seedPreviousRelease(env: HermeticEnv): Promise<void> {
     const db = await openHostDatabase(join(env.stateDir, "the-intern.sqlite"));
     try {
-        await db.transaction(async (tx) => {
-            for (let step = 0; step < 7; step++) await tx.exec(JOB_MIGRATIONS[step] as string);
-            await tx.run("INSERT INTO intern_schema (id, version) VALUES (1, 7)");
-        });
+        await buildBaselineJobStore(db, 7);
         await db.run(
             `INSERT INTO intern_jobs (id, letter, n, title, description, definition_of_done, status, resolution_kind,
                 resolution_justification, request_text, origin, lead_start, created_at, updated_at, done_at)
