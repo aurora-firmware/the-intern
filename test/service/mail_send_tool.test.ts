@@ -21,6 +21,7 @@ import { createSeatedConversation } from "../../src/host/seating.ts";
 import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
 import { createMailComponent } from "../../src/mail/mail_component.ts";
 import { sendTool } from "../../src/mail/mail_send_tool.ts";
+import { readMail } from "../../src/mail/mail_store.ts";
 import { composeMessage, parseMessage } from "../../src/mail/mime.ts";
 import { skipsSentCopy } from "../../src/mail/outbox.ts";
 import type { Caller } from "../../src/service/operations.ts";
@@ -389,7 +390,7 @@ describe("the send tool", { timeout: TEST_TIMEOUT_MS }, () => {
         assert.equal(waiting?.isError, false, waiting?.text);
         assert.match(waiting?.text ?? "", /waits for the server/);
         assert.deepEqual(started.workServer.received(), []);
-        assert.equal((await started.ctx.jobStore.readMail((tx) => tx.rowsInState("owed"))).length, 1);
+        assert.equal((await readMail(started.ctx.jobStore, (tx) => tx.rowsInState("owed"))).length, 1);
 
         started.proxy.setUp(true);
         await started.mail.control.restartAccount(WORK.name);
@@ -419,7 +420,7 @@ describe("the send tool", { timeout: TEST_TIMEOUT_MS }, () => {
         const { conversationId } = await started.seat("sorter");
         started.proxy.setUp(false);
         const [waiting] = await started.run(conversationId, [sendCall({}, "call-1")]);
-        const rowsBefore = await started.ctx.jobStore.readMail((tx) => tx.rowsInState("owed"));
+        const rowsBefore = await readMail(started.ctx.jobStore, (tx) => tx.rowsInState("owed"));
 
         const [refused, repeated] = await started.run(conversationId, [
             sendCall({ subject: "Second" }, "call-2"),
@@ -429,7 +430,7 @@ describe("the send tool", { timeout: TEST_TIMEOUT_MS }, () => {
         assert.equal(refused?.isError, true);
         assert.match(refused?.text ?? "", /not ready/);
         assert.equal(repeated?.text, waiting?.text);
-        assert.deepEqual(await started.ctx.jobStore.readMail((tx) => tx.rowsInState("owed")), rowsBefore);
+        assert.deepEqual(await readMail(started.ctx.jobStore, (tx) => tx.rowsInState("owed")), rowsBefore);
     });
 
     it("refuses a file that can't be read, naming it and saying nothing was sent (REQ-011)", async () => {

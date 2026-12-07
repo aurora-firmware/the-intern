@@ -11,6 +11,7 @@ import {
     migrateJobStore,
     type NewJob,
 } from "../../src/jobs/job_store.ts";
+import { writeMail } from "../../src/mail/mail_store.ts";
 import { deferCleanup } from "../support/cleanup.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 
@@ -75,7 +76,7 @@ describe("job changes written with the change", () => {
         await store.addWorklog(job.number, "a note", lead);
         await store.relate(job.number, other.number, member);
         await store.recordRepair(job.number, { rule: 1, did: "owed the first input" });
-        await store.writeMail((tx) =>
+        await writeMail(store, (tx) =>
             tx.addMailHistory(
                 job.id,
                 { mail: "received", from: "a@example.com", to: ["b@example.com"], subject: "s" },

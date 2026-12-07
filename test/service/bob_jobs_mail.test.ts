@@ -17,9 +17,10 @@ import { createLogger } from "../../src/daemon/logger.ts";
 import type { JobAuthor } from "../../src/jobs/job_model.ts";
 import type { Job } from "../../src/jobs/job_store.ts";
 import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
-import { setMailPolicy } from "../../src/jobs/mail_policy.ts";
 import { createLocalSocketComponent } from "../../src/listeners/local_socket.ts";
 import type { MailAccount } from "../../src/mail/mail_model.ts";
+import { registerMailPolicy } from "../../src/mail/mail_policy.ts";
+import { emailJobFields, writeMail } from "../../src/mail/mail_store.ts";
 import { parseMessage } from "../../src/mail/mime.ts";
 import { createMailPolicy, createOutbox } from "../../src/mail/outbox.ts";
 import { runBob } from "../support/bob_process.ts";
@@ -121,8 +122,8 @@ async function start(): Promise<World> {
     });
     deferCleanup(() => outbox.stopAll());
     for (const owned of accounts) outbox.startAccount(owned);
-    setMailPolicy(
-        ctx.host,
+    registerMailPolicy(
+        ctx.jobStore,
         createMailPolicy({
             jobStore: ctx.jobStore,
             accounts: () => accounts,
@@ -143,7 +144,7 @@ async function start(): Promise<World> {
         async emailJob(accountName, uid) {
             const raw = `From: ${SENDER}\r\nSubject: ${SUBJECT}\r\n\r\nhello`;
             const messageId = `<m${uid}@example.test>`;
-            const saved = await ctx.jobStore.writeMail((tx) =>
+            const saved = await writeMail(ctx.jobStore, (tx) =>
                 tx.saveMessage({
                     account: accountName,
                     uidvalidity: 1,
@@ -162,15 +163,14 @@ async function start(): Promise<World> {
                 }),
             );
             const origin = { kind: "request", wayIn: "email" } as const;
-            const email = { account: accountName, savedId: saved.id, messageId };
             const { job } = await ctx.jobStore.insertJob({
                 letter: "E",
                 requestText: "mail",
                 origin,
-                email,
+                ...emailJobFields({ account: accountName, savedId: saved.id, messageId }),
                 leadStart: {},
             });
-            await ctx.jobStore.writeMail((tx) =>
+            await writeMail(ctx.jobStore, (tx) =>
                 tx.recordIntakeOutcome(saved.id, { outcome: "job_created", job: job.id }),
             );
             return startedJob(job);

@@ -1,11 +1,13 @@
 // The mail store (S-009 REQ-009, REQ-021, REQ-022; ADR-001 decision 4): reads and writes the `intern_mail_` tables in
-// the transaction the job store hands it. It imports no pi package, no mail library and no other mail module, and from
-// the job store only types.
+// a job store transaction of the component API (ADR-017 decision 2). It imports no pi package, no mail library and no
+// other mail module.
 
 import { randomUUID } from "node:crypto";
-import type { JobAuthor } from "../core/api/jobs.ts";
-import type { HostSqlExecutor } from "../host/harness_host.ts";
-import type { MailHistoryEntry } from "../jobs/job_store.ts";
+import type { CoreJobs } from "../core/api/component.ts";
+import type { JobAuthor, JobTransaction, MailHistoryEntry } from "../core/api/jobs.ts";
+
+// The SQL of a job store transaction, which every function but `markAccountRemoved` needs alone.
+type SqlExecutor = Pick<JobTransaction, "run" | "get" | "all">;
 
 export type MailRoute = "new" | "related" | "input";
 export type ThreadDirection = "in" | "out";
@@ -66,8 +68,6 @@ export type OutboxChange = {
     serverAnswer?: string;
     copied?: boolean;
 };
-
-export type HistoryWriter = (jobId: string, entry: MailHistoryEntry, author: JobAuthor) => Promise<void>;
 
 type MessageColumns = {
     id: string;
@@ -144,7 +144,7 @@ const toOutbox = (row: OutboxColumns): OutboxRow => ({
 });
 
 /** Keeps an existing row for the same (account, UIDVALIDITY, UID) with its route, and returns the row. */
-async function saveMessage(tx: HostSqlExecutor, message: NewMessage): Promise<MailMessageRow> {
+async function saveMessage(tx: SqlExecutor, message: NewMessage): Promise<MailMessageRow> {
     await tx.run(
         `INSERT OR IGNORE INTO intern_mail_messages
             (id, account, uidvalidity, uid, message_id, in_reply_to, refs, sender, subject, date, raw, size,
@@ -177,7 +177,7 @@ async function saveMessage(tx: HostSqlExecutor, message: NewMessage): Promise<Ma
 }
 
 async function recordIntakeOutcome(
-    tx: HostSqlExecutor,
+    tx: SqlExecutor,
     id: string,
     result: { outcome: string; route?: MailRoute; job?: string },
 ): Promise<void> {
@@ -190,7 +190,7 @@ async function recordIntakeOutcome(
     );
 }
 
-async function readIntake(tx: HostSqlExecutor, account: string): Promise<IntakeRecord | undefined> {
+async function readIntake(tx: SqlExecutor, account: string): Promise<IntakeRecord | undefined> {
     const row = await tx.get<{ uidvalidity: number; next_uid: number; identity: string }>(
         "SELECT uidvalidity, next_uid, identity FROM intern_mail_intake WHERE account = ?",
         account,
@@ -198,7 +198,7 @@ async function readIntake(tx: HostSqlExecutor, account: string): Promise<IntakeR
     return row && { uidvalidity: row.uidvalidity, nextUid: row.next_uid, identity: row.identity };
 }
 
-async function writeIntake(tx: HostSqlExecutor, account: string, record: IntakeRecord): Promise<void> {
+async function writeIntake(tx: SqlExecutor, account: string, record: IntakeRecord): Promise<void> {
     await tx.run(
         `INSERT INTO intern_mail_intake (account, uidvalidity, next_uid, identity) VALUES (?, ?, ?, ?)
          ON CONFLICT (account) DO UPDATE SET
@@ -211,13 +211,13 @@ async function writeIntake(tx: HostSqlExecutor, account: string, record: IntakeR
 }
 
 /** Removes the intake record of every account not named. Saved messages stay: the jobs hold them. */
-async function removeIntakeExcept(tx: HostSqlExecutor, accounts: readonly string[]): Promise<void> {
+async function removeIntakeExcept(tx: SqlExecutor, accounts: readonly string[]): Promise<void> {
     const marks = accounts.map(() => "?").join(", ");
     await tx.run(`DELETE FROM intern_mail_intake WHERE account NOT IN (${marks})`, ...accounts);
 }
 
 async function addThread(
-    tx: HostSqlExecutor,
+    tx: SqlExecutor,
     row: { messageId: string; job: string; direction: ThreadDirection },
 ): Promise<void> {
     await tx.run(
@@ -229,7 +229,7 @@ async function addThread(
 }
 
 /** The job of each recorded `Message-ID` among those given. An unrecorded one is absent from the map. */
-async function jobsOfMessageIds(tx: HostSqlExecutor, messageIds: readonly string[]): Promise<Map<string, string>> {
+async function jobsOfMessageIds(tx: SqlExecutor, messageIds: readonly string[]): Promise<Map<string, string>> {
     const jobs = new Map<string, string>();
     for (const messageId of messageIds) {
         const row = await tx.get<{ job: string }>(
@@ -241,7 +241,7 @@ async function jobsOfMessageIds(tx: HostSqlExecutor, messageIds: readonly string
     return jobs;
 }
 
-async function insertOutbox(tx: HostSqlExecutor, row: NewOutboxRow): Promise<OutboxRow> {
+async function insertOutbox(tx: SqlExecutor, row: NewOutboxRow): Promise<OutboxRow> {
     const id = randomUUID();
     await tx.run(
         `INSERT INTO intern_mail_outbox (id, key, job, account, kind, recipients, subject, mail_text, in_reply_to, refs, state)
@@ -262,18 +262,18 @@ async function insertOutbox(tx: HostSqlExecutor, row: NewOutboxRow): Promise<Out
     return stored;
 }
 
-async function outboxByKey(tx: HostSqlExecutor, key: string): Promise<OutboxRow | undefined> {
+async function outboxByKey(tx: SqlExecutor, key: string): Promise<OutboxRow | undefined> {
     const row = await tx.get<OutboxColumns>("SELECT * FROM intern_mail_outbox WHERE key = ?", key);
     return row && toOutbox(row);
 }
 
 /** The account's `owed` rows, oldest first. */
-function owedRows(tx: HostSqlExecutor, account: string): Promise<OutboxRow[]> {
+function owedRows(tx: SqlExecutor, account: string): Promise<OutboxRow[]> {
     return rowsInState(tx, "owed", account);
 }
 
 async function setOutboxState(
-    tx: HostSqlExecutor,
+    tx: SqlExecutor,
     id: string,
     state: OutboxState,
     change: OutboxChange = {},
@@ -291,7 +291,7 @@ async function setOutboxState(
 }
 
 /** The rows in one state, oldest first, for one account or for all. */
-async function rowsInState(tx: HostSqlExecutor, state: OutboxState, account?: string): Promise<OutboxRow[]> {
+async function rowsInState(tx: SqlExecutor, state: OutboxState, account?: string): Promise<OutboxRow[]> {
     const rows =
         account === undefined
             ? await tx.all<OutboxColumns>("SELECT * FROM intern_mail_outbox WHERE state = ? ORDER BY rowid", state)
@@ -304,7 +304,7 @@ async function rowsInState(tx: HostSqlExecutor, state: OutboxState, account?: st
 }
 
 /** The job's rows in the given states, oldest first; no other job's row is read. */
-async function outboxRowsOfJob(tx: HostSqlExecutor, job: string, states: readonly OutboxState[]): Promise<OutboxRow[]> {
+async function outboxRowsOfJob(tx: SqlExecutor, job: string, states: readonly OutboxState[]): Promise<OutboxRow[]> {
     if (states.length === 0) return [];
     const marks = states.map(() => "?").join(", ");
     const rows = await tx.all<OutboxColumns>(
@@ -316,15 +316,10 @@ async function outboxRowsOfJob(tx: HostSqlExecutor, job: string, states: readonl
 }
 
 /** Turns the account's `owed` rows `account_removed`, each with its history entry by the daemon. */
-async function markAccountRemoved(
-    tx: HostSqlExecutor,
-    addHistory: HistoryWriter,
-    account: string,
-    address: string,
-): Promise<void> {
+async function markAccountRemoved(tx: JobTransaction, account: string, address: string): Promise<void> {
     for (const row of await rowsInState(tx, "owed", account)) {
         await setOutboxState(tx, row.id, "account_removed");
-        await addHistory(
+        await tx.addMailHistory(
             row.job,
             { mail: "account_removed", from: address, to: row.recipients, subject: row.subject ?? "" },
             { kind: "daemon" },
@@ -333,7 +328,7 @@ async function markAccountRemoved(
 }
 
 /** The job's newest question row that wasn't held back, or undefined. */
-async function newestQuestion(tx: HostSqlExecutor, job: string): Promise<OutboxRow | undefined> {
+async function newestQuestion(tx: SqlExecutor, job: string): Promise<OutboxRow | undefined> {
     const row = await tx.get<OutboxColumns>(
         "SELECT * FROM intern_mail_outbox WHERE job = ? AND kind = 'question' AND state <> 'held_back' ORDER BY rowid DESC LIMIT 1",
         job,
@@ -342,13 +337,13 @@ async function newestQuestion(tx: HostSqlExecutor, job: string): Promise<OutboxR
 }
 
 /** The saved emails of one job, oldest first. */
-async function emailRowsOf(tx: HostSqlExecutor, job: string): Promise<MailMessageRow[]> {
+async function emailRowsOf(tx: SqlExecutor, job: string): Promise<MailMessageRow[]> {
     const rows = await tx.all<MessageColumns>("SELECT * FROM intern_mail_messages WHERE job = ? ORDER BY rowid", job);
     return rows.map(toMessage);
 }
 
 /** The store's functions bound to one job store transaction. */
-export function bindMailStore(tx: HostSqlExecutor, addHistory: HistoryWriter) {
+export function bindMailStore(tx: JobTransaction) {
     return {
         saveMessage: (message: NewMessage) => saveMessage(tx, message),
         recordIntakeOutcome: (id: string, result: { outcome: string; route?: MailRoute; job?: string }) =>
@@ -365,10 +360,49 @@ export function bindMailStore(tx: HostSqlExecutor, addHistory: HistoryWriter) {
             setOutboxState(tx, id, state, change),
         rowsInState: (state: OutboxState, account?: string) => rowsInState(tx, state, account),
         outboxRowsOfJob: (job: string, states: readonly OutboxState[]) => outboxRowsOfJob(tx, job, states),
-        markAccountRemoved: (account: string, address: string) => markAccountRemoved(tx, addHistory, account, address),
+        markAccountRemoved: (account: string, address: string) => markAccountRemoved(tx, account, address),
         newestQuestion: (job: string) => newestQuestion(tx, job),
         emailRowsOf: (job: string) => emailRowsOf(tx, job),
     };
 }
 
 export type MailStoreFunctions = ReturnType<typeof bindMailStore>;
+
+/** The mail store's functions in one job store transaction, with the writer of `mail` history entries. */
+export type MailTx = MailStoreFunctions & {
+    addMailHistory(jobId: string, entry: MailHistoryEntry, author: JobAuthor): Promise<void>;
+};
+
+export function mailTxOf(tx: JobTransaction): MailTx {
+    return { ...bindMailStore(tx), addMailHistory: (jobId, entry, author) => tx.addMailHistory(jobId, entry, author) };
+}
+
+/** The jobs a mail write or read goes through: the component API's, or a job store in a test. */
+export type MailJobAccess = Pick<CoreJobs, "transaction" | "read">;
+
+/** Runs `work` in one job store transaction with the mail store. A throw rolls back everything it wrote. */
+export function writeMail<T>(jobs: MailJobAccess, work: (tx: MailTx) => Promise<T>): Promise<T> {
+    return jobs.transaction((tx) => work(mailTxOf(tx)));
+}
+
+/** Runs `work` for reads of the mail store, outside a write. */
+export function readMail<T>(jobs: MailJobAccess, work: (tx: MailTx) => Promise<T>): Promise<T> {
+    return jobs.read((tx) => work(mailTxOf(tx)));
+}
+
+/**
+ * The fields of a job created for an email: its account and saved row, and, when it has a `Message-ID`, the thread row
+ * that starts the job's thread, written in the job's insert transaction.
+ */
+export function emailJobFields(email: { account: string; savedId: string; messageId?: string | undefined }): {
+    email: { account: string; savedId: string };
+    writeOnCreate?: (tx: JobTransaction, jobId: string) => Promise<void>;
+} {
+    const { messageId } = email;
+    const fields = { email: { account: email.account, savedId: email.savedId } };
+    if (messageId === undefined) return fields;
+    return {
+        ...fields,
+        writeOnCreate: (tx, jobId) => bindMailStore(tx).addThread({ messageId, job: jobId, direction: "in" }),
+    };
+}

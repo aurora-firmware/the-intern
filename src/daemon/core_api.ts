@@ -9,7 +9,6 @@ import { settingsResultOnce } from "../host/idempotency.ts";
 import { readConversationMeta } from "../host/seating.ts";
 import { steerConversation } from "../host/steering.ts";
 import type { JobsComponent } from "../jobs/jobs_component.ts";
-import { setMailPolicy } from "../jobs/mail_policy.ts";
 import { createJob, leadConversationOf } from "../service/job_operations.ts";
 import { refusing } from "../service/job_record_operations.ts";
 import type { ServiceContext } from "./daemon.ts";
@@ -43,10 +42,11 @@ export function createCoreApi(ctx: ServiceContext, parts: CoreParts): CoreApiPar
             latestScheduledRun: (entry) => ctx.jobStore.latestScheduledRun(entry),
             listScheduleRuns: (entry, page) => refusing(ctx.jobStore.listScheduleRuns(entry, page)),
             recordSkip: (skip) => ctx.jobStore.recordSkip(skip),
-            readMail: (work) => ctx.jobStore.readMail(work),
-            writeMail: (work) => ctx.jobStore.writeMail(work),
+            transaction: (work) => ctx.jobStore.transaction(work),
+            read: (work) => ctx.jobStore.read(work),
+            onStatusChange: (hook) => ctx.jobStore.onStatusChange(hook),
+            onRead: (hook) => ctx.jobStore.onRead(hook),
             resultOnce: (input, create) => settingsResultOnce(ctx.host, input, create),
-            setMailPolicy: (policy) => setMailPolicy(ctx.host, policy),
         },
         conversations: {
             steer: (conversationId, input) => steerConversation(ctx.host, conversationId, input),

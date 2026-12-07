@@ -20,7 +20,8 @@ import type { Job } from "../../src/jobs/job_store.ts";
 import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
 import { createMailComponent, type MailComponent, type MailWritePoint } from "../../src/mail/mail_component.ts";
 import type { MailAccount } from "../../src/mail/mail_model.ts";
-import type { OutboxRow, OutboxState } from "../../src/mail/mail_store.ts";
+import { registerMailPolicy } from "../../src/mail/mail_policy.ts";
+import { emailJobFields, type OutboxRow, type OutboxState, readMail, writeMail } from "../../src/mail/mail_store.ts";
 import { parseMessage } from "../../src/mail/mime.ts";
 import { createMailPolicy } from "../../src/mail/outbox.ts";
 import { hasSavedCopy, writeSavedCopy } from "../../src/mail/saved_copy.ts";
@@ -153,7 +154,7 @@ let uid = 0;
 async function emailJob(ctx: ServiceContext, account: string): Promise<Job> {
     uid += 1;
     const messageId = `<m${uid}@example.test>`;
-    const saved = await ctx.jobStore.writeMail((tx) =>
+    const saved = await writeMail(ctx.jobStore, (tx) =>
         tx.saveMessage({
             account,
             uidvalidity: 1,
@@ -175,23 +176,27 @@ async function emailJob(ctx: ServiceContext, account: string): Promise<Job> {
         letter: "E",
         requestText: "mail",
         origin: { kind: "request", wayIn: "email" },
-        email: { account, savedId: saved.id, messageId },
+        ...emailJobFields({ account, savedId: saved.id, messageId }),
         leadStart: {},
     });
-    await ctx.jobStore.writeMail((tx) => tx.recordIntakeOutcome(saved.id, { outcome: "job_created", job: job.id }));
+    await writeMail(ctx.jobStore, (tx) => tx.recordIntakeOutcome(saved.id, { outcome: "job_created", job: job.id }));
     await ctx.jobStore.applyAction(job.id, "start", {}, { kind: "daemon" });
     return job;
 }
 
-/** Completes the job with a result reply owed to the sender, as the completion action commits it. */
+/**
+ * Completes the job with a result reply owed to the sender, as the completion action commits it: through the hook of
+ * the mail component when the daemon has one, else through a policy of the rig's account registered for this write.
+ */
 async function completeWithReply(
     rig: Rig,
-    ctx: ServiceContext,
+    started: Started,
     job: Job,
     account: string,
     text: string,
     keptFile?: { path: string; content: Buffer },
 ): Promise<void> {
+    const { ctx } = started;
     const policy = createMailPolicy({
         jobStore: ctx.jobStore,
         accounts: () => [accountOf(rig, account)],
@@ -201,25 +206,24 @@ async function completeWithReply(
     await ctx.jobStore.setRequestMark(job.id, true, teamMember);
     await ctx.jobStore.updateFields(job.id, { definitionOfDone: "Answered" }, teamMember);
     const current = await ctx.jobStore.getJob(job.id);
-    const decision = await policy.forComplete({ job: current, author: lead, mailText: text });
-    assert.equal(decision.kind, "owe");
-    const owedMail = decision.kind === "owe" ? decision.row : undefined;
+    assert.equal((await policy.forComplete({ job: current, author: lead, mailText: text })).kind, "owe");
     const stagedFiles: string[] = [];
     if (keptFile) {
         const id = await ctx.jobStore.stageAnswerFile(job.id, keptFile.path);
         await ctx.jobStore.appendAnswerChunk(id, keptFile.content);
         stagedFiles.push(id);
     }
-    await ctx.jobStore.applyAction(
-        job.id,
-        "complete",
-        {
-            justification: "the internal justification",
-            ...(keptFile && { answer: { text, stagedFiles } }),
-            ...(owedMail && { owedMail }),
-        },
-        lead,
-    );
+    const removePolicy = started.mail === undefined ? registerMailPolicy(ctx.jobStore, policy) : undefined;
+    try {
+        await ctx.jobStore.applyAction(
+            job.id,
+            "complete",
+            { justification: "the internal justification", answer: { text, stagedFiles } },
+            lead,
+        );
+    } finally {
+        removePolicy?.();
+    }
 }
 
 /** Starts a child daemon on the rig's directories; it kills itself with `SIGKILL` at `mailCrashAt` when given. */
@@ -244,7 +248,7 @@ async function untilKilled(child: DaemonProcess): Promise<void> {
 }
 
 const rowsIn = (ctx: ServiceContext, state: OutboxState): Promise<OutboxRow[]> =>
-    ctx.jobStore.readMail((tx) => tx.rowsInState(state));
+    readMail(ctx.jobStore, (tx) => tx.rowsInState(state));
 
 async function mailHistory(ctx: ServiceContext, job: Job): Promise<{ mail: string; [field: string]: unknown }[]> {
     const { entries } = await ctx.jobStore.listHistory(job.id, {});
@@ -258,10 +262,10 @@ describe("the mail repair at startup", () => {
         const rig = await startRig(["work"]);
         const seed = await startDaemon(rig, false);
         const cut = await emailJob(seed.ctx, "work");
-        await completeWithReply(rig, seed.ctx, cut, "work", "Cut short.");
+        await completeWithReply(rig, seed, cut, "work", "Cut short.");
         // The marker is owed after the row that is cut short, so a sender that took that row would take it first.
         const marker = await emailJob(seed.ctx, "work");
-        await completeWithReply(rig, seed.ctx, marker, "work", "Marker.");
+        await completeWithReply(rig, seed, marker, "work", "Marker.");
         await stopDaemon(seed);
         await writeConfig(rig, ["work"]);
         await untilKilled(await startChild(rig, "mail-sending"));
@@ -282,7 +286,7 @@ describe("the mail repair at startup", () => {
         const rig = await startRig(["work"]);
         const seed = await startDaemon(rig, false);
         const job = await emailJob(seed.ctx, "work");
-        await completeWithReply(rig, seed.ctx, job, "work", "All done.");
+        await completeWithReply(rig, seed, job, "work", "All done.");
         await stopDaemon(seed);
         await writeConfig(rig, ["work"]);
         // The paused server keeps the account from being ready, so the killed daemon never began to send.
@@ -311,7 +315,7 @@ describe("the mail repair at startup", () => {
         const seed = await startDaemon(rig, false);
         const job = await emailJob(seed.ctx, "work");
         const content = Buffer.from([0, 1, 2, 250, 251, 252, 10, 13, 65, 66]);
-        await completeWithReply(rig, seed.ctx, job, "work", "All done.", { path: "/work/report.bin", content });
+        await completeWithReply(rig, seed, job, "work", "All done.", { path: "/work/report.bin", content });
         await stopDaemon(seed);
         await writeConfig(rig, ["work"]);
         rig.server.pause();
@@ -340,9 +344,9 @@ describe("the mail repair at startup", () => {
         const rig = await startRig(["work"]);
         const seed = await startDaemon(rig, false);
         const job = await emailJob(seed.ctx, "work");
-        await completeWithReply(rig, seed.ctx, job, "work", "Never goes out.");
+        await completeWithReply(rig, seed, job, "work", "Never goes out.");
         const identityOf = (name: string) => JSON.stringify(["127.0.0.1", address(name), address(name)]);
-        await seed.ctx.jobStore.writeMail(async (tx) => {
+        await writeMail(seed.ctx.jobStore, async (tx) => {
             await tx.writeIntake("work", { uidvalidity: 1, nextUid: 5, identity: identityOf("work") });
             await tx.writeIntake("other", { uidvalidity: 1, nextUid: 5, identity: identityOf("other") });
         });
@@ -354,8 +358,8 @@ describe("the mail repair at startup", () => {
         const [removed] = await rowsIn(without.ctx, "account_removed");
         assert.equal(removed?.account, "work");
         assert.equal((await rowsIn(without.ctx, "owed")).length, 0);
-        assert.equal(await without.ctx.jobStore.readMail((tx) => tx.readIntake("work")), undefined);
-        assert.notEqual(await without.ctx.jobStore.readMail((tx) => tx.readIntake("other")), undefined);
+        assert.equal(await readMail(without.ctx.jobStore, (tx) => tx.readIntake("work")), undefined);
+        assert.notEqual(await readMail(without.ctx.jobStore, (tx) => tx.readIntake("other")), undefined);
         const entry = (await mailHistory(without.ctx, job)).find((each) => each.mail === "account_removed");
         assert.equal(entry?.from, address("work"));
         assert.deepEqual(entry?.to, [SENDER]);
@@ -365,7 +369,7 @@ describe("the mail repair at startup", () => {
         const added = await startDaemon(rig, true);
         await untilReady(added, "work");
         const later = await emailJob(added.ctx, "work");
-        await completeWithReply(rig, added.ctx, later, "work", "Goes out.");
+        await completeWithReply(rig, added, later, "work", "Goes out.");
         await added.mail?.control.restartAccount("work");
         await until("the new reply to be sent", async () => (await rowsIn(added.ctx, "sent")).length === 1, {
             timeoutMs: WAIT_MS,
@@ -382,7 +386,7 @@ describe("the mail repair at startup", () => {
         const rig = await startRig(["work"]);
         const seed = await startDaemon(rig, false);
         const job = await emailJob(seed.ctx, "work");
-        const [email] = await seed.ctx.jobStore.readMail((tx) => tx.emailRowsOf(job.id));
+        const [email] = await readMail(seed.ctx.jobStore, (tx) => tx.emailRowsOf(job.id));
         const savedId = (email as { id: string }).id;
         const mailDir = seed.ctx.dirs.mailDir;
         assert.equal(await hasSavedCopy(mailDir, savedId), false);

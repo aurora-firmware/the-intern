@@ -4,7 +4,7 @@
 
 import { randomUUID } from "node:crypto";
 import type { HostDatabase, HostSqlExecutor, HostSqlValue } from "../host/harness_host.ts";
-import { bindMailStore, type MailStoreFunctions } from "../mail/mail_store.ts";
+import type { JobReadHook, JobStatusChangeWork, JobStatusHook, JobTransaction } from "./job_hooks.ts";
 import {
     changeKindOf,
     checkAction,
@@ -21,7 +21,6 @@ import {
     parseJobRef,
     type Resolution,
 } from "./job_model.ts";
-import type { OwedMail } from "./mail_policy.ts";
 import {
     FIRED_INSTANT_SQL,
     insertSkip,
@@ -33,12 +32,10 @@ import {
 
 export type { ScheduleRunItem, ScheduleSkip };
 
-/** The input of an action: the model's, and the mail the same write owes (S-004 REQ-018). */
+/** The input of an action: the model's, and what the status-change hooks are asked with. */
 export type ActionInput = ModelActionInput & {
-    /** The email the status change owes: its outbox row is inserted in the same transaction. */
-    owedMail?: OwedMail;
-    /** A completion whose result reply is not sent for lack of a mail text: its `not_sent` entry is written with it. */
-    mailNotSent?: boolean;
+    /** A block's question as the person asked reads it, which the hooks get as the change's text. */
+    questionText?: string;
     /** The answer a complete writes with its resolution (S-004 REQ-025). A cancel writes none. */
     answer?: { text: string; stagedFiles?: string[] };
 };
@@ -145,10 +142,15 @@ export type NewJob = {
     /** A job to relate the new one to, written in the insert's own transaction. */
     relatedTo?: string;
     /**
-     * The email the job came from: its account, the saved row and the `Message-ID` that starts the job's thread. Set
-     * only by Email's in-process intake. The job gets the request mark false.
+     * The email the job came from: its account and the saved row. Set only by Email's in-process intake. The job gets
+     * the request mark false.
      */
-    email?: { account: string; savedId: string; messageId?: string };
+    email?: { account: string; savedId: string };
+    /**
+     * A component's own write that commits in the insert's transaction, run only when the job is new and not for a
+     * repeat of its key. Set only in-process.
+     */
+    writeOnCreate?: (tx: JobTransaction, jobId: string) => Promise<void>;
     /** The schedule entry that fires the job and the UTC time it fired. Refused while a job of the entry is open. */
     schedule?: { entry: string; firedAt: string };
     /** Who authors that Related link in the history. The daemon when omitted. */
@@ -186,11 +188,6 @@ export type MailHistoryEntry = {
     serverAnswer?: string;
     /** `refused` by the daemon: its reason. */
     daemonReason?: string;
-};
-
-/** The mail store's functions in one job store transaction, with the writer of `mail` history entries. */
-export type MailTx = MailStoreFunctions & {
-    addMailHistory(jobId: string, entry: MailHistoryEntry, author: JobAuthor): Promise<void>;
 };
 
 export type EntryPage = { limit?: number; cursor?: string };
@@ -246,10 +243,22 @@ export type JobStore = {
     readAnswerFile(jobRef: string, position: number): Promise<AnswerFileRead>;
     /** Appends one `repair` history entry by the daemon. Reports no change. */
     recordRepair(ref: string, repair: { rule: 1 | 2 | 3 | 4; did: string }): Promise<void>;
-    /** Runs `work` in one job store transaction with the mail store. A throw rolls back everything it wrote. */
-    writeMail<T>(work: (tx: MailTx) => Promise<T>): Promise<T>;
-    /** Runs `work` for reads of the mail store, outside a write. */
-    readMail<T>(work: (tx: MailTx) => Promise<T>): Promise<T>;
+    /**
+     * Runs a component's `work` in one job store transaction. A throw rolls back everything it wrote, and any throw but
+     * a refusal or an unknown job is a failed job store write (S-004 REQ-020).
+     */
+    transaction<T>(work: (tx: JobTransaction) => Promise<T>): Promise<T>;
+    /** Runs a component's `work` for reads, outside a write. */
+    read<T>(work: (tx: JobTransaction) => Promise<T>): Promise<T>;
+    /**
+     * Registers a hook that `applyAction` asks before each status write, in the order of registration. Returns the
+     * function that removes it.
+     */
+    onStatusChange(hook: JobStatusHook): () => void;
+    /** Registers a hook that adds fields to the job `jobs.get` returns. Returns the function that removes it. */
+    onRead(hook: JobReadHook): () => void;
+    /** The fields the read hooks add to the job, in the order of registration; empty without any. */
+    readAdditions(job: Job): Promise<Record<string, unknown>>;
     /** Reports each change after its transaction commits. Returns the function that removes the listener. */
     onCommit(listener: (change: JobChange) => void): () => void;
 };
@@ -793,9 +802,7 @@ async function insertIn(tx: HostSqlExecutor, input: NewJob): Promise<Inserted> {
         input.email === undefined ? null : NO_REQUEST_MARK,
     );
     await writeChange(tx, id, now, "created");
-    if (input.email?.messageId !== undefined) {
-        await mailTxOf(tx).addThread({ messageId: input.email.messageId, job: id, direction: "in" });
-    }
+    if (input.writeOnCreate !== undefined) await input.writeOnCreate(jobTransactionOf(tx), id);
     if (input.idempotencyKey !== undefined) {
         await tx.run(
             "INSERT INTO intern_job_keys (scope, key, job) VALUES (?, ?, ?)",
@@ -851,10 +858,13 @@ async function addMailHistory(
     await addHistory(tx, jobId, { at: new Date().toISOString(), author, field: "mail", old: null, new: detail });
 }
 
-function mailTxOf(tx: HostSqlExecutor): MailTx {
-    const addMail = (jobId: string, entry: MailHistoryEntry, author: JobAuthor) =>
-        addMailHistory(tx, jobId, entry, author);
-    return { ...bindMailStore(tx, addMail), addMailHistory: addMail };
+function jobTransactionOf(tx: HostSqlExecutor): JobTransaction {
+    return {
+        run: (sql, ...params) => tx.run(sql, ...params),
+        get: <T extends object>(sql: string, ...params: HostSqlValue[]) => tx.get<T>(sql, ...params),
+        all: <T extends object>(sql: string, ...params: HostSqlValue[]) => tx.all<T>(sql, ...params),
+        addMailHistory: (jobId, entry, author) => addMailHistory(tx, jobId, entry, author),
+    };
 }
 
 function refuse(check: { code: "conflict" | "invalid_input"; field?: string; message: string }): never {
@@ -1073,13 +1083,17 @@ const ACTION_RESOLUTIONS: Readonly<Partial<Record<JobAction, Resolution["kind"]>
     cancel: "cancelled",
 };
 
-async function writeOwedMail(tx: HostSqlExecutor, row: JobRow, input: ActionInput, author: JobAuthor): Promise<void> {
-    if (input.owedMail !== undefined) await mailTxOf(tx).insertOutbox({ ...input.owedMail, job: row.id });
-    if (input.mailNotSent === true) {
-        const entry: MailHistoryEntry = { mail: "not_sent", from: row.mail_account ?? "", to: [], subject: row.title };
-        await addMailHistory(tx, row.id, entry, author);
-    }
+// The hooks' writes, with the job as it was before the change, in the status write's own transaction.
+async function writeHookWork(tx: HostSqlExecutor, row: JobRow, works: readonly JobStatusChangeWork[]): Promise<void> {
+    if (!works.some((work) => work.write !== undefined)) return;
+    const before = await toJob(tx, row);
+    const hookTx = jobTransactionOf(tx);
+    for (const work of works) await work.write?.(hookTx, before);
 }
+
+// The text a status change gives the person who asked, which the hooks are asked with.
+const changeTextOf = (action: JobAction, input: ActionInput): string | undefined =>
+    action === "block" ? input.questionText : action === "complete" ? input.answer?.text : undefined;
 
 async function applyActionIn(
     tx: HostSqlExecutor,
@@ -1087,6 +1101,7 @@ async function applyActionIn(
     action: JobAction,
     input: ActionInput,
     author: JobAuthor,
+    works: readonly JobStatusChangeWork[],
 ): Promise<Written<Job>> {
     const row = await findRow(tx, ref);
     // The definition of done is a stored field, so a complete that doesn't pass one is judged on the stored one.
@@ -1109,7 +1124,7 @@ async function applyActionIn(
         const entry = action === "block" ? (input.blockedAfterEntry ?? null) : null;
         await tx.run("UPDATE intern_jobs SET blocked_after_entry = ? WHERE id = ?", entry, row.id);
     }
-    await writeOwedMail(tx, row, input, author);
+    await writeHookWork(tx, row, works);
     const kind = ACTION_RESOLUTIONS[action];
     const changeKind = changeKindOf(row.status, check.to, kind);
     if (changeKind !== undefined) await writeChange(tx, row.id, at, changeKind);
@@ -1140,16 +1155,47 @@ async function applyActionIn(
 
 export function createJobStore(db: HostDatabase, options: JobStoreOptions = {}): JobStore {
     const listeners = new Set<(change: JobChange) => void>();
+    const statusHooks = new Set<JobStatusHook>();
+    const readHooks = new Set<JobReadHook>();
+
+    // A listener or a committed callback runs after the commit: its throw leaves the write committed.
+    const afterCommit = (call: () => void): void => {
+        try {
+            call();
+        } catch (error) {
+            if (options.onListenerError) options.onListenerError(error);
+            else process.emitWarning(`A job store listener threw: ${String(error)}`);
+        }
+    };
 
     const report = (change: JobChange): void => {
-        for (const listener of [...listeners]) {
-            try {
-                listener(change);
-            } catch (error) {
-                if (options.onListenerError) options.onListenerError(error);
-                else process.emitWarning(`A job store listener threw: ${String(error)}`);
-            }
+        for (const listener of [...listeners]) afterCommit(() => listener(change));
+    };
+
+    // Asks each status hook before the write; a refusal it throws fails the call with nothing written.
+    const askStatusHooks = async (
+        ref: string,
+        action: JobAction,
+        input: ActionInput,
+        author: JobAuthor,
+    ): Promise<JobStatusChangeWork[]> => {
+        const hooks = [...statusHooks];
+        if (hooks.length === 0) return [];
+        const job = await toJob(db, await findRow(db, ref));
+        const text = changeTextOf(action, input);
+        const works: JobStatusChangeWork[] = [];
+        for (const hook of hooks) {
+            const work = await hook({ action, job, author, ...(text !== undefined && { text }) });
+            if (work !== undefined) works.push(work);
         }
+        return works;
+    };
+
+    const register = <T>(set: Set<T>, item: T): (() => void) => {
+        set.add(item);
+        return () => {
+            set.delete(item);
+        };
     };
 
     // A refusal or an unknown job is the caller's mistake and changes nothing; any other failure is a storage error.
@@ -1235,11 +1281,23 @@ export function createJobStore(db: HostDatabase, options: JobStoreOptions = {}):
             const id = await newestJobId(db, entry);
             return id === undefined ? undefined : toJob(db, await findRow(db, id));
         },
-        writeMail: (work) => transact((tx) => work(mailTxOf(tx))),
-        readMail: (work) => work(mailTxOf(db)),
+        transaction: (work) => transact((tx) => work(jobTransactionOf(tx))),
+        read: (work) => work(jobTransactionOf(db)),
+        onStatusChange: (hook) => register(statusHooks, hook),
+        onRead: (hook) => register(readHooks, hook),
+        async readAdditions(job) {
+            const added: Record<string, unknown> = {};
+            for (const hook of [...readHooks]) Object.assign(added, await hook(job));
+            return added;
+        },
         relate: (a, b, author) => write((tx) => setLinkByRef(tx, a, b, true, author)),
         unrelate: (a, b, author) => write((tx) => setLinkByRef(tx, a, b, false, author)),
-        applyAction: (ref, action, input, author) => write((tx) => applyActionIn(tx, ref, action, input, author)),
+        async applyAction(ref, action, input, author) {
+            const works = await askStatusHooks(ref, action, input, author);
+            const job = await write((tx) => applyActionIn(tx, ref, action, input, author, works));
+            for (const work of works) afterCommit(() => work.committed?.());
+            return job;
+        },
         async stageAnswerFile(jobRef, path) {
             return transact(async (tx) => {
                 const { id: job } = await findRow(tx, jobRef);
@@ -1317,11 +1375,6 @@ export function createJobStore(db: HostDatabase, options: JobStoreOptions = {}):
                 await addHistory(tx, id, { at, author: DAEMON, field: "repair", old: null, new: repair });
             });
         },
-        onCommit(listener) {
-            listeners.add(listener);
-            return () => {
-                listeners.delete(listener);
-            };
-        },
+        onCommit: (listener) => register(listeners, listener),
     };
 }

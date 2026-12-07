@@ -11,6 +11,7 @@ import { createJobStore, type JobStore, migrateJobStore } from "../../src/jobs/j
 import type { MailAccount } from "../../src/mail/mail_model.ts";
 import { type MailOperationsDeps, mailOperations } from "../../src/mail/mail_operations.ts";
 import { mailAccountSection } from "../../src/mail/mail_section.ts";
+import { readMail, writeMail } from "../../src/mail/mail_store.ts";
 import { createToolConnections, MailToolRefusal } from "../../src/mail/tool_connection.ts";
 import { deferCleanup } from "../support/cleanup.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
@@ -80,7 +81,7 @@ describe("removing a mail account with owed mail", () => {
             origin: { kind: "request", wayIn: "email" },
             leadStart: { role: "lead" },
         });
-        await store.writeMail(async (tx) => {
+        await writeMail(store, async (tx) => {
             await tx.insertOutbox(owedRow(job.id, "question:1"));
             await tx.insertOutbox(owedRow(job.id, "question:2"));
             await tx.insertOutbox(owedRow(job.id, "question:3", "other"));
@@ -88,13 +89,13 @@ describe("removing a mail account with owed mail", () => {
 
         await remove("work");
 
-        const states = await store.readMail(async (tx) => [
+        const states = await readMail(store, async (tx) => [
             (await tx.outboxByKey("question:1"))?.state,
             (await tx.outboxByKey("question:2"))?.state,
             (await tx.outboxByKey("question:3"))?.state,
         ]);
         assert.deepEqual(states, ["account_removed", "account_removed", "owed"]);
-        const owed = await store.readMail((tx) => tx.rowsInState("owed", "work"));
+        const owed = await readMail(store, (tx) => tx.rowsInState("owed", "work"));
         assert.deepEqual(owed, []);
         const { entries } = await store.listHistory(job.number, {});
         const mail = entries.filter((entry) => entry.field === "mail");

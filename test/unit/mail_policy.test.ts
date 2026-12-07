@@ -10,9 +10,9 @@ import { describe, it } from "node:test";
 import { openHostDatabase } from "../../src/host/harness_host.ts";
 import type { JobAuthor } from "../../src/jobs/job_model.ts";
 import { createJobStore, type Job, type JobStore, migrateJobStore } from "../../src/jobs/job_store.ts";
-import type { MailDecision, OwedMail } from "../../src/jobs/mail_policy.ts";
 import type { MailAccount, MailNotice } from "../../src/mail/mail_model.ts";
-import type { NewOutboxRow } from "../../src/mail/mail_store.ts";
+import type { MailDecision, OwedMail } from "../../src/mail/mail_policy.ts";
+import { emailJobFields, type NewOutboxRow, readMail, writeMail } from "../../src/mail/mail_store.ts";
 import { createMailPolicy } from "../../src/mail/outbox.ts";
 import { writeSavedCopy } from "../../src/mail/saved_copy.ts";
 import { deferCleanup } from "../support/cleanup.ts";
@@ -75,7 +75,7 @@ async function start(): Promise<Started> {
             uid += 1;
             const raw = options.raw ?? `From: ${SENDER}\r\nSubject: ${SUBJECT}\r\n\r\nhello`;
             const messageId = options.messageId ?? `<m${uid}@example.test>`;
-            const saved = await ctx.jobStore.writeMail((tx) =>
+            const saved = await writeMail(ctx.jobStore, (tx) =>
                 tx.saveMessage({
                     account: "work",
                     uidvalidity: 1,
@@ -94,15 +94,14 @@ async function start(): Promise<Started> {
                 }),
             );
             const origin = { kind: "request", wayIn: "email" } as const;
-            const email = { account: "work", savedId: saved.id, messageId };
             const { job } = await ctx.jobStore.insertJob({
                 letter: "E",
                 requestText: "mail",
                 origin,
-                email,
+                ...emailJobFields({ account: "work", savedId: saved.id, messageId }),
                 leadStart: {},
             });
-            await ctx.jobStore.writeMail((tx) =>
+            await writeMail(ctx.jobStore, (tx) =>
                 tx.recordIntakeOutcome(saved.id, { outcome: "job_created", job: job.id }),
             );
             await writeSavedCopy(ctx.dirs.mailDir, saved.id, Buffer.from(raw));
@@ -120,7 +119,7 @@ async function start(): Promise<Started> {
             await ctx.jobStore.applyAction(job.id, "resume", {}, daemon);
         },
         async owe(job, row) {
-            await ctx.jobStore.writeMail((tx) =>
+            await writeMail(ctx.jobStore, (tx) =>
                 tx.insertOutbox({
                     key: `question:${job.id}:1`,
                     job: job.id,
@@ -232,7 +231,7 @@ describe("the mail a block owes", () => {
         const started = await start();
         const job = await started.plainJob();
         const policy = started.policy([account(), NOTICE_ACCOUNT], NOTICE);
-        const first = await started.ctx.jobStore.writeMail((tx) =>
+        const first = await writeMail(started.ctx.jobStore, (tx) =>
             tx.insertOutbox({
                 key: `question:${job.id}:1`,
                 job: job.id,
@@ -248,7 +247,7 @@ describe("the mail a block owes", () => {
         await started.block(job);
         await started.block(job);
         const beforeComposed = owedRow(await policy.forBlock(asked(job, lead, "Second?")));
-        await started.ctx.jobStore.writeMail((tx) =>
+        await writeMail(started.ctx.jobStore, (tx) =>
             tx.setOutboxState(first.id, "sent", { messageId: "<first@example.test>" }),
         );
 
@@ -265,8 +264,8 @@ describe("the mail a block owes", () => {
         const policy = started.policy([account()], NOTICE);
         await started.owe(job, { key: `question:${job.id}:1`, mailText: "Which schema?" });
         await started.owe(job, { key: `question:${job.id}:2`, mailText: "Other?" });
-        const second = await started.ctx.jobStore.readMail((tx) => tx.outboxByKey(`question:${job.id}:2`));
-        await started.ctx.jobStore.writeMail((tx) => tx.setOutboxState(second?.id as string, "held_back"));
+        const second = await readMail(started.ctx.jobStore, (tx) => tx.outboxByKey(`question:${job.id}:2`));
+        await writeMail(started.ctx.jobStore, (tx) => tx.setOutboxState(second?.id as string, "held_back"));
 
         const repeated = await policy.forBlock(asked(job, lead, "Which schema?"));
         const heldBackText = await policy.forBlock(asked(job, lead, "Other?"));
@@ -396,11 +395,11 @@ describe("the email details of a job", () => {
         const started = await start();
         const job = await started.emailJob({ raw: TWO_ATTACHMENTS });
         await started.owe(job, { recipients: [SENDER], subject: "Re: question" });
-        const row = await started.ctx.jobStore.readMail((tx) => tx.outboxByKey(`question:${job.id}:1`));
+        const row = await readMail(started.ctx.jobStore, (tx) => tx.outboxByKey(`question:${job.id}:1`));
         const sentBefore = await started.policy([account()], NOTICE).emailDetails(job);
         const composed =
             "From: bob@example.test\r\nDate: Fri, 20 Nov 2026 08:30:00 +0000\r\nSubject: Re: question\r\n\r\nx";
-        await started.ctx.jobStore.writeMail((tx) =>
+        await writeMail(started.ctx.jobStore, (tx) =>
             tx.setOutboxState(row?.id as string, "sent", { messageId: "<s@example.test>", raw: Buffer.from(composed) }),
         );
 

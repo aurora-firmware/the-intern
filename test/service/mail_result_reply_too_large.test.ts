@@ -18,6 +18,7 @@ import type { DaemonComponent, ServiceContext } from "../../src/daemon/daemon.ts
 import { createLogger } from "../../src/daemon/logger.ts";
 import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
 import { createMailComponent } from "../../src/mail/mail_component.ts";
+import { readMail } from "../../src/mail/mail_store.ts";
 import { parseMessage } from "../../src/mail/mime.ts";
 import type { Caller } from "../../src/service/operations.ts";
 import { deferCleanup } from "../support/cleanup.ts";
@@ -204,8 +205,8 @@ const untilOutboxSettled = (world: World) =>
     until(
         "no outbox row owed or sending",
         async () => {
-            const owed = await world.ctx.jobStore.readMail((tx) => tx.rowsInState("owed"));
-            const sending = await world.ctx.jobStore.readMail((tx) => tx.rowsInState("sending"));
+            const owed = await readMail(world.ctx.jobStore, (tx) => tx.rowsInState("owed"));
+            const sending = await readMail(world.ctx.jobStore, (tx) => tx.rowsInState("sending"));
             return owed.length === 0 && sending.length === 0 ? true : undefined;
         },
         { timeoutMs: WAIT_MS },

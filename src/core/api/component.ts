@@ -11,7 +11,6 @@ import type { Logger } from "../../daemon/logger.ts";
 import type { InstanceDirs } from "../../daemon/state_layout.ts";
 import type { SteerInput } from "../../host/steering.ts";
 import type { JobStore } from "../../jobs/job_store.ts";
-import type { MailPolicy } from "../../jobs/mail_policy.ts";
 import type { RoleReferenceSource } from "../../roles/role_catalog.ts";
 import type { Seat, SeatOverrides } from "../../roles/role_model.ts";
 import type { CreateJobRequest, JobView } from "../../service/job_operations.ts";
@@ -19,7 +18,10 @@ import type { Caller, DaemonPhase, Operation } from "../../service/operations.ts
 import type { WorkspaceReferenceSource } from "../../workspaces/workspace_registry.ts";
 import type { InternTool } from "./tool.ts";
 
-/** Jobs: creating one, its lead, the job record reads and writes components make, and idempotent results. */
+/**
+ * Jobs: creating one, its lead, the job record reads and writes components make, a component's own transactions, the
+ * status-change and read hooks (ADR-017 decision 2), and idempotent results.
+ */
 export type CoreJobs = Pick<
     JobStore,
     | "getJob"
@@ -29,8 +31,10 @@ export type CoreJobs = Pick<
     | "readAnswerFile"
     | "latestScheduledRun"
     | "recordSkip"
-    | "readMail"
-    | "writeMail"
+    | "transaction"
+    | "read"
+    | "onStatusChange"
+    | "onRead"
 > & {
     /** Creates a job and starts its lead, as `jobs.create` does for the caller (S-004 REQ-002). */
     create(request: CreateJobRequest, caller: Caller): Promise<JobView>;
@@ -43,8 +47,6 @@ export type CoreJobs = Pick<
      * that is empty or too long is refused with `HostInvalidKeyError`.
      */
     resultOnce<T>(input: { scope: string; key: string }, create: () => Promise<T>): Promise<T>;
-    /** Registers the policy of owed mail and returns its removal; a job status-change hook replaces it (ADR-017). */
-    setMailPolicy(policy: MailPolicy): () => void;
 };
 
 /** What a component reads of a conversation. */

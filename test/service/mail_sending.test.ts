@@ -18,7 +18,8 @@ import type { JobAuthor } from "../../src/jobs/job_model.ts";
 import type { Job } from "../../src/jobs/job_store.ts";
 import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
 import type { MailAccount, MailNotice } from "../../src/mail/mail_model.ts";
-import type { OutboxRow, OutboxState } from "../../src/mail/mail_store.ts";
+import { registerMailPolicy } from "../../src/mail/mail_policy.ts";
+import { emailJobFields, type OutboxRow, type OutboxState, readMail, writeMail } from "../../src/mail/mail_store.ts";
 import { parseMessage } from "../../src/mail/mime.ts";
 import { createMailPolicy, createOutbox, type Outbox } from "../../src/mail/outbox.ts";
 import { deferCleanup } from "../support/cleanup.ts";
@@ -153,6 +154,7 @@ async function start(): Promise<World> {
         mailDir: ctx.dirs.mailDir,
         committed: () => outbox.wake(),
     });
+    deferCleanup(registerMailPolicy(ctx.jobStore, policy));
     let uid = 0;
     const startedJob = async (job: Job): Promise<Job> => {
         await ctx.jobStore.applyAction(job.id, "start", {}, daemon);
@@ -169,7 +171,7 @@ async function start(): Promise<World> {
             uid += 1;
             const raw = `From: ${SENDER}\r\nSubject: ${SUBJECT}\r\n\r\nhello`;
             const messageId = `<m${uid}@example.test>`;
-            const saved = await ctx.jobStore.writeMail((tx) =>
+            const saved = await writeMail(ctx.jobStore, (tx) =>
                 tx.saveMessage({
                     account: "work",
                     uidvalidity: 1,
@@ -192,10 +194,10 @@ async function start(): Promise<World> {
                 letter: "E",
                 requestText: "mail",
                 origin,
-                email: { account: "work", savedId: saved.id, messageId },
+                ...emailJobFields({ account: "work", savedId: saved.id, messageId }),
                 leadStart: {},
             });
-            await ctx.jobStore.writeMail((tx) =>
+            await writeMail(ctx.jobStore, (tx) =>
                 tx.recordIntakeOutcome(saved.id, { outcome: "job_created", job: job.id }),
             );
             return startedJob(job);
@@ -206,26 +208,28 @@ async function start(): Promise<World> {
             return startedJob(job);
         },
         async block(job, mailText) {
-            const decision = await policy.forBlock({ job, author: lead, mailText });
-            assert.equal(decision.kind, "owe");
-            const owedMail = (decision as { kind: "owe"; row: NonNullable<unknown> }).row as never;
-            await ctx.jobStore.applyAction(job.id, "block", { blockedReason: "needs input", owedMail }, lead);
-            policy.committed();
+            assert.equal((await policy.forBlock({ job, author: lead, mailText })).kind, "owe");
+            await ctx.jobStore.applyAction(
+                job.id,
+                "block",
+                { blockedReason: "needs input", questionText: mailText },
+                lead,
+            );
         },
         async complete(started, mailText) {
             await ctx.jobStore.updateFields(started.id, { definitionOfDone: "Answered" }, teamMember);
             const job = await ctx.jobStore.getJob(started.id);
-            const decision = await policy.forComplete({ job, author: lead, mailText });
-            const owedMail = decision.kind === "owe" ? decision.row : undefined;
             await ctx.jobStore.applyAction(
                 job.id,
                 "complete",
-                { justification: "the internal justification", ...(owedMail && { owedMail }) },
+                {
+                    justification: "the internal justification",
+                    ...(mailText !== undefined && { answer: { text: mailText } }),
+                },
                 lead,
             );
-            policy.committed();
         },
-        rowsIn: (state) => ctx.jobStore.readMail((tx) => tx.rowsInState(state)),
+        rowsIn: (state) => readMail(ctx.jobStore, (tx) => tx.rowsInState(state)),
         async mailHistory(job) {
             const { entries } = await ctx.jobStore.listHistory(job.id, {});
             return entries.filter((entry) => entry.field === "mail").map((entry) => entry.new as never);
@@ -262,7 +266,7 @@ describe("sending owed mail", () => {
         });
         const [row] = await world.rowsIn("sent");
         assert.equal(row?.messageId, parsed.messageId);
-        const thread = await world.ctx.jobStore.readMail((tx) => tx.jobsOfMessageIds([parsed.messageId as string]));
+        const thread = await readMail(world.ctx.jobStore, (tx) => tx.jobsOfMessageIds([parsed.messageId as string]));
         assert.equal(thread.get(parsed.messageId as string), job.id);
         const sent = (await world.mailHistory(job)).filter((entry) => entry.mail === "sent");
         assert.deepEqual(sent, [{ mail: "sent", from: ADDRESS, to: [SENDER], subject: SUBJECT }]);
@@ -398,7 +402,7 @@ describe("sending owed mail", () => {
         world.outbox.startAccount(world.accounts[1] as MailAccount);
         world.server.refuseRecipient("nobody@example.test", "550 5.1.1 no such user");
         const job = await world.emailJob();
-        const row = await world.ctx.jobStore.writeMail((tx) =>
+        const row = await writeMail(world.ctx.jobStore, (tx) =>
             tx.insertOutbox({
                 key: `question:${job.id}:1`,
                 job: job.id,

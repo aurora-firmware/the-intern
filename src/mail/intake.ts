@@ -12,7 +12,7 @@ import { ConversationClosedError, JobDoneError } from "../core/api/jobs.ts";
 import type { Caller } from "../core/api/operations.ts";
 import { type ImapConnection, openImap } from "./imap_client.ts";
 import { type MailAccount, type MailRoute, requestText, routeFor, threadParentOf } from "./mail_model.ts";
-import type { MailMessageRow } from "./mail_store.ts";
+import { emailJobFields, type MailMessageRow, readMail, writeMail } from "./mail_store.ts";
 import { type ParsedMessage, parseMessage } from "./mime.ts";
 import { savedCopyPaths, writeSavedCopy } from "./saved_copy.ts";
 
@@ -48,7 +48,7 @@ const identityOf = (account: MailAccount): string => JSON.stringify([account.ima
 /** The route of an email from the job its thread names: the newest `Message-ID` of `In-Reply-To`, then `References`. */
 async function routeOf(ctx: CoreApi, parsed: ParsedMessage): Promise<{ route: MailRoute; job: string | null }> {
     const ids = [parsed.inReplyTo, ...parsed.references].filter((id): id is string => id !== null);
-    const known = await ctx.jobs.readMail((tx) => tx.jobsOfMessageIds(ids));
+    const known = await readMail(ctx.jobs, (tx) => tx.jobsOfMessageIds(ids));
     const parent = threadParentOf(
         { ...(parsed.inReplyTo !== null && { inReplyTo: parsed.inReplyTo }), references: parsed.references },
         (id) => known.has(id),
@@ -61,7 +61,7 @@ async function routeOf(ctx: CoreApi, parsed: ParsedMessage): Promise<{ route: Ma
 async function save(session: Session, uid: number, uidvalidity: number, raw: Uint8Array, parsed: ParsedMessage) {
     const { ctx, account } = session;
     const { route, job } = await routeOf(ctx, parsed);
-    return ctx.jobs.writeMail((tx) =>
+    return writeMail(ctx.jobs, (tx) =>
         tx.saveMessage({
             account: account.name,
             uidvalidity,
@@ -129,11 +129,11 @@ async function route(session: Session, saved: MailMessageRow, parsed: ParsedMess
                     text,
                     idempotencyKey: requestId,
                     ...(account.triageRole !== undefined && { role: account.triageRole }),
-                    email: {
+                    ...emailJobFields({
                         account: account.name,
                         savedId: saved.id,
                         ...(parsed.messageId !== null && { messageId: parsed.messageId }),
-                    },
+                    }),
                     ...(current === "related" && saved.job !== null && { relatedTo: saved.job }),
                 },
                 callerOf(account, parsed),
@@ -154,7 +154,7 @@ async function takeIn(session: Session, uid: number, uidvalidity: number): Promi
     const raw = await session.imap.fetchRaw(uid);
     if (raw === undefined) {
         const next = { uidvalidity, nextUid: uid + 1, identity: identityOf(account) };
-        return ctx.jobs.writeMail((tx) => tx.writeIntake(account.name, next));
+        return writeMail(ctx.jobs, (tx) => tx.writeIntake(account.name, next));
     }
     const parsed = await parseMessage(raw);
     const saved = await save(session, uid, uidvalidity, raw, parsed);
@@ -163,7 +163,7 @@ async function takeIn(session: Session, uid: number, uidvalidity: number): Promi
     const routed = await route(session, saved, parsed);
     await deps.afterWrite?.("mail-routed");
     const author = { kind: "team_member", wayIn: ORIGIN_WAY_IN } as const;
-    await ctx.jobs.writeMail(async (tx) => {
+    await writeMail(ctx.jobs, async (tx) => {
         await tx.recordIntakeOutcome(saved.id, {
             outcome: routed.route === "input" ? "input_delivered" : "job_created",
             route: routed.route,
@@ -188,9 +188,9 @@ async function check(session: Session): Promise<void> {
     const { account, deps, ctx } = session;
     const { uidValidity, uidNext } = await session.imap.inboxState();
     const identity = identityOf(account);
-    const record = await ctx.jobs.readMail((tx) => tx.readIntake(account.name));
+    const record = await readMail(ctx.jobs, (tx) => tx.readIntake(account.name));
     const startAt = (nextUid: number) =>
-        ctx.jobs.writeMail((tx) => tx.writeIntake(account.name, { uidvalidity: uidValidity, nextUid, identity }));
+        writeMail(ctx.jobs, (tx) => tx.writeIntake(account.name, { uidvalidity: uidValidity, nextUid, identity }));
     if (record === undefined || record.identity !== identity) return startAt(uidNext);
     if (record.uidvalidity !== uidValidity) {
         await startAt(uidNext);

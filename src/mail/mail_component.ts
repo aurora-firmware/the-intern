@@ -16,8 +16,10 @@ import { createIntake } from "./intake.ts";
 import { authOf, MAIL_OWNER, scopesOf } from "./mail_auth.ts";
 import { accountKey, checkNotice, type MailAccount, MailRuleError } from "./mail_model.ts";
 import { mailOperations } from "./mail_operations.ts";
+import { registerMailPolicy } from "./mail_policy.ts";
 import { mailAccountSection, mailSection } from "./mail_section.ts";
 import { mailAccountStatusDelta, mailAccountStatusOf } from "./mail_status.ts";
+import { readMail, writeMail } from "./mail_store.ts";
 import { createMailTools } from "./mail_tools.ts";
 import { createMailPolicy, createOutbox, type Outbox } from "./outbox.ts";
 import { hasSavedCopy, writeSavedCopy } from "./saved_copy.ts";
@@ -64,7 +66,7 @@ function addressOfIdentity(identity: string | undefined, fallback: string): stri
 /** Settles the outbox rows and the intake records the last run left (step 7). */
 async function settleMailRows(ctx: CoreApi, configured: readonly MailAccount[]): Promise<void> {
     const configuredNames = configured.map((account) => account.name);
-    await ctx.jobs.writeMail(async (tx) => {
+    await writeMail(ctx.jobs, async (tx) => {
         for (const row of await tx.rowsInState("sending")) {
             await tx.setOutboxState(row.id, "may_not_have_gone_out");
             const from = configured.find((account) => account.name === row.account)?.address ?? row.account ?? "";
@@ -92,7 +94,7 @@ async function restoreSavedCopies(ctx: CoreApi): Promise<void> {
     do {
         const page = await ctx.jobs.listJobs({ limit: 200, ...(cursor !== undefined && { cursor }) });
         for (const job of page.jobs) {
-            for (const email of await ctx.jobs.readMail((tx) => tx.emailRowsOf(job.id))) {
+            for (const email of await readMail(ctx.jobs, (tx) => tx.emailRowsOf(job.id))) {
                 if (email.raw === null || (await hasSavedCopy(ctx.dirs.mailDir, email.id))) continue;
                 await writeSavedCopy(ctx.dirs.mailDir, email.id, email.raw);
             }
@@ -232,7 +234,8 @@ export async function createMailComponent(options: MailComponentOptions): Promis
         // The component starts before any client can connect, so a subscriber learns each account's status here.
         currentDeltas: () => accountStatus.list(MAIL_OWNER).map(mailAccountStatusDelta),
         async checkModels(ctx) {
-            removeMailPolicy = ctx.jobs.setMailPolicy(
+            removeMailPolicy = registerMailPolicy(
+                ctx.jobs,
                 createMailPolicy({
                     jobStore: ctx.jobs,
                     accounts: () => ctx.config.current(mailAccountSection),

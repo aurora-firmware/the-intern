@@ -15,6 +15,7 @@ import { openImap } from "./imap_client.ts";
 import { authOf, MAIL_OWNER, scopesOf } from "./mail_auth.ts";
 import { accountKey, checkNotice, type MailAccount, type MailNotice, MailRuleError } from "./mail_model.ts";
 import { mailAccountSection, mailSection } from "./mail_section.ts";
+import { writeMail } from "./mail_store.ts";
 import { checkSmtpLogin } from "./smtp_client.ts";
 
 const SECRET_KEYS = ["password", "clientSecret"] as const;
@@ -240,7 +241,7 @@ export function mailOperations({ accounts, secrets, accountStatus, control }: Ma
                 });
                 await accounts.removeAccount(accountKey(name));
                 // The sender only takes `owed` rows, so an account added again under the name never sends these.
-                await jobs.writeMail((tx) => tx.markAccountRemoved(name, address));
+                await writeMail(jobs, (tx) => tx.markAccountRemoved(name, address));
                 control.stopAccount(name);
                 return {};
             }),

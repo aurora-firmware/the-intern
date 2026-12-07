@@ -16,6 +16,7 @@ import type { DaemonComponent, ServiceContext } from "../../src/daemon/daemon.ts
 import { createLogger } from "../../src/daemon/logger.ts";
 import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
 import { createMailComponent } from "../../src/mail/mail_component.ts";
+import { readMail } from "../../src/mail/mail_store.ts";
 import { parseMessage } from "../../src/mail/mime.ts";
 import type { Caller } from "../../src/service/operations.ts";
 import { deferCleanup } from "../support/cleanup.ts";
@@ -152,7 +153,7 @@ async function start(scripts: Record<string, Step[]>, options: { notice?: string
         job: async (id: string) => (await invoke("jobs.get", { job: id })) as JobView,
         statusEntries: async (id: string) =>
             (await ctx.jobStore.listHistory(id, { limit: 100 })).entries.filter((entry) => entry.field === "status"),
-        outboxRows: (id: string) => ctx.jobStore.readMail((tx) => tx.outboxRowsOfJob(id, ["owed", "sending", "sent"])),
+        outboxRows: (id: string) => readMail(ctx.jobStore, (tx) => tx.outboxRowsOfJob(id, ["owed", "sending", "sent"])),
         steers: async (id: string) => {
             const { leadConversation } = (await invoke("jobs.get", { job: id })) as JobView;
             const read = (await invoke("conversations.entries", { conversationId: leadConversation, limit: 500 })) as {

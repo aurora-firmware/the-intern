@@ -16,7 +16,8 @@ import { submitInput, waitForSubmission } from "../../src/host/conversation_cont
 import { createSeatedConversation } from "../../src/host/seating.ts";
 import { JOB_TOOL_NAMES } from "../../src/jobs/job_model.ts";
 import { createJobsComponent, type JobsComponentOptions } from "../../src/jobs/jobs_component.ts";
-import { type MailDecision, type MailPolicy, setMailPolicy } from "../../src/jobs/mail_policy.ts";
+import { type MailDecision, type MailPolicy, registerMailPolicy } from "../../src/mail/mail_policy.ts";
+import { emailJobFields } from "../../src/mail/mail_store.ts";
 import { createJob, type JobView } from "../../src/service/job_operations.ts";
 import type { Caller } from "../../src/service/operations.ts";
 import { deferCleanup } from "../support/cleanup.ts";
@@ -127,7 +128,7 @@ async function start() {
             const request = {
                 text: "Please look at this",
                 idempotencyKey: `mail:${id}`,
-                email: { account: "work", savedId: id, messageId: OBSERVED.messageId },
+                ...emailJobFields({ account: "work", savedId: id, messageId: OBSERVED.messageId }),
             };
             return createJob(ctx, options, request, emailCaller);
         },
@@ -263,7 +264,7 @@ describe("complete_job and block_job with a mail text", () => {
     it("refuses complete_job without an answer, then completes with one and asks the policy with its text", async () => {
         const started = await start();
         const asked: (string | undefined)[] = [];
-        setMailPolicy(started.ctx.host, {
+        registerMailPolicy(started.ctx.jobStore, {
             ...REQUIRING,
             forComplete: async ({ mailText }) => {
                 asked.push(mailText);
@@ -289,7 +290,7 @@ describe("complete_job and block_job with a mail text", () => {
 
     it("refuses block_job without a mail text and the job stays In progress", async () => {
         const started = await start();
-        setMailPolicy(started.ctx.host, REQUIRING);
+        registerMailPolicy(started.ctx.jobStore, REQUIRING);
         const job = await started.emailJob("saved-6");
         const lead = await started.seat(job.id, true);
 
@@ -302,7 +303,7 @@ describe("complete_job and block_job with a mail text", () => {
 
     it("blocks with a mail text", async () => {
         const started = await start();
-        setMailPolicy(started.ctx.host, REQUIRING);
+        registerMailPolicy(started.ctx.jobStore, REQUIRING);
         const job = await started.emailJob("saved-7");
         const lead = await started.seat(job.id, true);
 

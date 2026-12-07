@@ -24,9 +24,9 @@ import type { CreateJobRequest, JobView } from "../service/job_operations.ts";
 import { readJob, refuseFrontDesk } from "../service/job_record_operations.ts";
 import { type Caller, ServiceError } from "../service/operations.ts";
 import { blockJob, completeJob, type JobActionDeps } from "./job_actions.ts";
+import { JobChangeRefusedError } from "./job_hooks.ts";
 import { EDITABLE_FIELDS, type JobAuthor } from "./job_model.ts";
 import { JobNotFoundError, JobRefusedError, type JobStore } from "./job_store.ts";
-import { MailTextRequiredError } from "./mail_policy.ts";
 
 export const JOB_TOOLS_EXTENSION_NAME = "intern.jobs";
 
@@ -84,7 +84,7 @@ async function refusable(tool: string, action: () => Promise<ToolExecutionResult
             error instanceof JobRefusedError ||
             error instanceof JobNotFoundError ||
             error instanceof ServiceError ||
-            error instanceof MailTextRequiredError ||
+            error instanceof JobChangeRefusedError ||
             error instanceof AnswerRefusal
         ) {
             return textResult(`${tool} was refused: ${error.message}`, true);
