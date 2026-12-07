@@ -91,7 +91,7 @@ const intakeWatching = (rig: MailRig, name: string) =>
     );
 
 /** Signs the account in through the device code flow and returns once it is `ready` and intake watches, with the clock's moment. */
-async function signIn(rig: MailRig, name: string, options: { holdAcceptUntilFailing?: boolean } = {}): Promise<number> {
+async function signIn(rig: MailRig, name: string, options: { holdAcceptUntilFailing?: boolean; onPoll?: () => void } = {}): Promise<number> {
     const started = (await rig.process().invoke("mail.accounts.signin", { name })) as SignInStart;
     rig.oauth.enterCode(started.code);
     let clock = CLOCK_START + DEVICE_POLL_STEP_MS;
@@ -110,7 +110,8 @@ async function signIn(rig: MailRig, name: string, options: { holdAcceptUntilFail
     await until(
         `account ${name} to be ready and intake to watch the inbox`,
         async () => {
-            const { status } = await account(rig, name);
+            options.onPoll?.();
+            const { status, lastCheck } = await account(rig, name);
             if (status === "failing") {
                 // A failed check retries on the fake clock: accept the token now stored, then let one retry come due.
                 await acceptStoredToken(rig, name);
@@ -179,6 +180,35 @@ describe("a sign-in whose first login check fails before the token is accepted (
         await signIn(rig, "work", { holdAcceptUntilFailing: true });
 
         assert.equal((await account(rig, "work")).status, "ready");
+    });
+});
+
+describe("a sign-in helper polling while a retry check is still in flight (B-083)", () => {
+    it("steps the clock once for the failed check, however often it polls, and refreshes no token", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async () => {
+        const rig = await start();
+        await createMicrosoftAccount(rig, "work");
+        const DEVICE_STEP_CALLS = 1;
+        const POLLS_IN_FLIGHT = 5;
+        let clockCalls = 0;
+        let pollsInFlight = 0;
+        const holdingRig: MailRig = {
+            ...rig,
+            setClock: async (time) => {
+                clockCalls++;
+                if (clockCalls === DEVICE_STEP_CALLS + 1) rig.server.pause();
+                await rig.setClock(time);
+            },
+        };
+        const onPoll = () => {
+            if (clockCalls > DEVICE_STEP_CALLS && ++pollsInFlight === POLLS_IN_FLIGHT) rig.server.resume();
+        };
+
+        await signIn(holdingRig, "work", { holdAcceptUntilFailing: true, onPoll });
+
+        assert.equal(clockCalls - DEVICE_STEP_CALLS, 1);
+        assert.equal(refreshRequests(rig).length, 0);
     });
 });
 
