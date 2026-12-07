@@ -2,9 +2,9 @@
  * The Schedules page (S-007 REQ-012): each schedule entry with its next due time, its recent scheduled runs linked to
  * their Job pages, and its skipped fires with the reason and any open run's link. A team member adds, changes, runs and
  * removes entries here; the service owns the rules, and its refusal shows next to the form or entry it concerns. The
- * entries are read again after a `shouldRereadSchedules` delta and on each new instance snapshot; a skipped fire joins
- * its entry with `addSkip`. Roles, models and workspaces are native choices from `roles.list`, `models.list` and
- * `workspaces.list`.
+ * entries are read again after a `shouldRereadSchedules` delta, on each new instance snapshot and when the connection
+ * returns; a skipped fire joins its entry with `addSkip`. Roles, models and workspaces are native choices from
+ * `roles.list`, `models.list` and `workspaces.list`.
  */
 import { h } from "preact";
 import { useEffect, useState } from "preact/hooks";
@@ -39,6 +39,13 @@ const attachFeed = (feed: FeedConnection) => {
     if (attachedFeeds.has(feed)) return;
     attachedFeeds.add(feed);
     feed.onInstanceSnapshot(() => void mountedReload?.());
+    // A call that failed as unavailable shows the banner; when the service answers again the page reads afresh
+    // (S-006 REQ-014), though no new snapshot comes when the service never went away.
+    let wasConnected = true;
+    feed.onConnection((isConnected) => {
+        if (isConnected && !wasConnected) void mountedReload?.();
+        wasConnected = isConnected;
+    });
     listen(feed, (event) => {
         if (event.type !== "instance-delta") return;
         const delta = event.delta as ScheduleDelta;
