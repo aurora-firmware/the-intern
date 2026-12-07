@@ -91,7 +91,11 @@ const intakeWatching = (rig: MailRig, name: string) =>
     );
 
 /** Signs the account in through the device code flow and returns once it is `ready` and intake watches, with the clock's moment. */
-async function signIn(rig: MailRig, name: string, options: { holdAcceptUntilFailing?: boolean; onPoll?: () => void } = {}): Promise<number> {
+async function signIn(
+    rig: MailRig,
+    name: string,
+    options: { holdAcceptUntilFailing?: boolean; onPoll?: () => void } = {},
+): Promise<number> {
     const started = (await rig.process().invoke("mail.accounts.signin", { name })) as SignInStart;
     rig.oauth.enterCode(started.code);
     let clock = CLOCK_START + DEVICE_POLL_STEP_MS;
