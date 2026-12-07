@@ -133,9 +133,11 @@ async function start() {
     const jobs = await createJobsComponent({ agents, logger: quietLogger, turnEndRule: false });
     const desk = await createDeskComponent({ agents, jobs, logger: quietLogger });
     const accounts = createAccounts();
-    const mail = await createMailComponent({ agents, jobs, logger: quietLogger, accounts });
+    const mail = await createMailComponent({ logger: quietLogger, accounts });
     let captured: ServiceContext | undefined;
     const daemon = runTestDaemon({
+        agents,
+        jobs,
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,

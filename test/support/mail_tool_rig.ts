@@ -97,7 +97,7 @@ export async function startToolRig(accounts: RigAccount[]) {
     deferCleanup(() => connections.closeAll());
     const options: MailToolsOptions = {
         connections: () => connections,
-        host: () => undefined,
+        core: () => undefined,
         outbox: () => undefined,
     };
     const tools = new Map(

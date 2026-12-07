@@ -104,8 +104,6 @@ async function runMail(env: HermeticEnv, clock: TestClock, points: string[] = []
     const accounts = createAccounts({ clock });
     const mail = await createMailComponent({
         accounts,
-        agents,
-        jobs,
         logger,
         afterWrite: async (point) => void points.push(point),
     });
@@ -114,6 +112,8 @@ async function runMail(env: HermeticEnv, clock: TestClock, points: string[] = []
     const contexts: ServiceContext[] = [];
     const { configDir, stateDir, dataDir, runtimeDir } = env;
     const daemon = runTestDaemon({
+        agents,
+        jobs,
         flags: { configDir, stateDir, dataDir, runtimeDir },
         env: env.env,
         homeDir: env.root,

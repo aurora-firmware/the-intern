@@ -1,4 +1,4 @@
-import { ConfigValueError, defineConfigSection } from "../config/config_file.ts";
+import { ConfigValueError, defineConfigSection } from "../core/api/config.ts";
 import { type MailAccount, type MailNotice, MailRuleError, validateMailAccount } from "./mail_model.ts";
 
 const ACCOUNT_KEYS: readonly string[] = [

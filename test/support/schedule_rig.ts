@@ -121,8 +121,10 @@ export async function startScheduleRig(options: ScheduleRigOptions): Promise<Sch
     const launch = async (): Promise<void> => {
         const agents = await createAgentsComponent({ logger });
         const jobs = await createJobsComponent({ agents, logger, turnEndRule: false });
-        const schedules = await createSchedulesComponent({ agents, jobs, logger, clock });
+        const schedules = await createSchedulesComponent({ logger, clock });
         const daemon = runTestDaemon({
+            agents,
+            jobs,
             flags: {
                 configDir: env.configDir,
                 stateDir: env.stateDir,

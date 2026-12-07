@@ -54,7 +54,6 @@ async function startWorld(options: { toml?: string } = {}) {
     });
     const restarted: string[] = [];
     const operations = mailOperations({
-        agents: { runtime: () => ({ catalog: { get: (role: string) => ({ name: role }) } }) } as never,
         accounts,
         secrets,
         accountStatus,
@@ -63,7 +62,7 @@ async function startWorld(options: { toml?: string } = {}) {
             stopAccount: () => {},
         },
     });
-    const ctx = { config, timings: DEFAULT_TIMINGS } as unknown as ServiceContext;
+    const ctx = { config, timings: DEFAULT_TIMINGS, roles: { exists: () => true } } as unknown as ServiceContext;
     const call = async (name: string, input: Record<string, unknown>): Promise<unknown> => {
         const operation = operations.find((candidate) => candidate.name === name);
         if (operation === undefined) return assert.fail(`no operation ${name}`);
@@ -230,7 +229,6 @@ describe("mail.accounts.signin after the tokens are stored", () => {
             tenant: "contoso",
         };
         const operations = mailOperations({
-            agents: {} as never,
             accounts: {
                 startSignIn: async (_auth: unknown, _scopes: unknown, onSignedIn: () => void) => {
                     signedIn = onSignedIn;

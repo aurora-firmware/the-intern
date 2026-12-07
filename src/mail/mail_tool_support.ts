@@ -2,8 +2,8 @@
  * What the mail tools share (S-009 REQ-011): their options, their results, how a refused call becomes an error
  * result, and the fields that name an account and a message.
  */
+import type { CoreApi } from "../core/api/component.ts";
 import { type InternToolResult, Type } from "../core/api/tool.ts";
-import type { HarnessHost } from "../host/harness_host.ts";
 import { type ImapConnection, ImapFailure, type MessageRef } from "./imap_client.ts";
 import { type ParsedMessage, parseMessage } from "./mime.ts";
 import type { Outbox } from "./outbox.ts";
@@ -11,8 +11,8 @@ import { MailToolRefusal, type ToolConnections } from "./tool_connection.ts";
 
 export type MailToolsOptions = {
     connections(): ToolConnections;
-    /** The host, or undefined until the daemon has opened it. */
-    host(): HarnessHost | undefined;
+    /** The core, or undefined before the mail component starts. */
+    core(): CoreApi | undefined;
     /** The started outbox, or undefined before the mail component starts. */
     outbox(): Outbox | undefined;
 };

@@ -232,7 +232,7 @@ describe("the mail tools as the daemon installs them", () => {
             "mail",
             createMailTools({
                 connections: () => assert.fail("no connection is opened"),
-                host: () => undefined,
+                core: () => undefined,
                 outbox: () => undefined,
             }),
         );

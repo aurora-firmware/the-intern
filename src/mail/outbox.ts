@@ -6,10 +6,10 @@
  */
 import { basename } from "node:path";
 import type { Credential } from "../accounts/providers.ts";
-import { STOP_BOUND_MS } from "../daemon/constants.ts";
-import type { Logger } from "../daemon/logger.ts";
-import type { JobAuthor } from "../jobs/job_model.ts";
-import type { Job, JobStore, MailTx } from "../jobs/job_store.ts";
+import type { CoreJobs } from "../core/api/component.ts";
+import { type Logger, STOP_BOUND_MS } from "../core/api/daemon.ts";
+import type { Job, JobAuthor } from "../core/api/jobs.ts";
+import type { MailTx } from "../jobs/job_store.ts";
 import type { JobEmail, MailAsk, MailDecision, MailPolicy, OwedMail } from "../jobs/mail_policy.ts";
 import { openImap } from "./imap_client.ts";
 import {
@@ -27,8 +27,11 @@ import { type ComposeAttachment, composeMessage, parseMessage } from "./mime.ts"
 import { savedCopyPaths } from "./saved_copy.ts";
 import { type SmtpOutcome, sendRaw } from "./smtp_client.ts";
 
+/** The job record reads and writes the policy and the senders make; a `JobStore` has them too. */
+export type MailJobs = Pick<CoreJobs, "getJob" | "listHistory" | "readAnswerFile" | "readMail" | "writeMail">;
+
 export type MailPolicyDeps = {
-    jobStore: JobStore;
+    jobStore: MailJobs;
     /** The configured accounts, read at each ask so a change to the file is seen. */
     accounts: () => readonly MailAccount[];
     notice: () => MailNotice | undefined;
@@ -52,7 +55,7 @@ const canSend = (account: MailAccount | undefined): account is MailAccount =>
 // The number in a key `question:<jobId>:<n>`.
 const questionNumber = (row: OutboxRow): number => Number(row.key.slice(row.key.lastIndexOf(":") + 1));
 
-async function blockCount(jobStore: JobStore, job: Job): Promise<number> {
+async function blockCount(jobStore: MailJobs, job: Job): Promise<number> {
     let count = 0;
     let cursor: string | undefined;
     do {
@@ -63,7 +66,7 @@ async function blockCount(jobStore: JobStore, job: Job): Promise<number> {
     return count;
 }
 
-const outboxRowsOf = (jobStore: JobStore, jobId: string, states: readonly OutboxState[]): Promise<OutboxRow[]> =>
+const outboxRowsOf = (jobStore: MailJobs, jobId: string, states: readonly OutboxState[]): Promise<OutboxRow[]> =>
     jobStore.readMail((tx) => tx.outboxRowsOfJob(jobId, states));
 
 const headersOf = (received: MailMessageRow[]): { inReplyTo: string | null; references: string | null } => {
@@ -227,7 +230,7 @@ export const MAX_STORED_MAIL_BYTES = 1_000_000_000;
 const TOO_LARGE_REASON = "too large to store";
 
 export type OutboxDeps = {
-    jobStore: JobStore;
+    jobStore: MailJobs;
     /** The configured accounts, read at each send so a change to the file is seen. */
     accounts: () => readonly MailAccount[];
     notice: () => MailNotice | undefined;

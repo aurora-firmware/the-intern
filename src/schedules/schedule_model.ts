@@ -1,6 +1,6 @@
 // The schedule entry and the rules of S-007 REQ-001 that need no other component. Pure: no clock, no I/O.
 import { isAbsolute } from "node:path";
-import { ConfigValueError } from "../config/config_file.ts";
+import { ConfigValueError } from "../core/api/config.ts";
 import { CronError, parseCron } from "./schedule_time.ts";
 
 export type ScheduleEntry = {

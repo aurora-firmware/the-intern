@@ -4,8 +4,8 @@
  * up the older due times and the daemon never needs to see one. See `docs/development/architecture.md`, "The scheduler".
  */
 
-import type { Logger } from "../daemon/logger.ts";
-import type { DaemonPhase } from "../service/operations.ts";
+import type { Logger } from "../core/api/daemon.ts";
+import type { DaemonPhase } from "../core/api/operations.ts";
 import type { ScheduleEntry } from "./schedule_model.ts";
 import { nextDueTime, parseCron } from "./schedule_time.ts";
 import type { ScheduleClock } from "./schedules_component.ts";

@@ -9,8 +9,8 @@ import { type Accounts, createAccounts } from "../accounts/accounts.ts";
 import { type Admission, createAdmission } from "../admission/admission.ts";
 import { createAdmissionGate } from "../admission/admission_extension.ts";
 import { type ConfigSection, type LoadedConfig, loadConfig } from "../config/config_file.ts";
-import { type ConfigStore, createConfigStore } from "../config/config_writer.ts";
-import type { ComponentDefinition } from "../core/api/component.ts";
+import { createConfigStore } from "../config/config_writer.ts";
+import type { ComponentShape, CoreApi } from "../core/api/component.ts";
 import { createInstanceFeed, type InstanceFeed } from "../feed/instance_feed.ts";
 import { createObservationFeed, type ObservationFeed } from "../feed/observation_feed.ts";
 import {
@@ -42,6 +42,7 @@ import { runtimeReadOperations } from "../service/runtime_read_operations.ts";
 import { type StatusSources, statusOperation } from "../service/status_operation.ts";
 import { createFileChangeHub, type FileChangeHub } from "../skills/file_store.ts";
 import { DEFAULT_TIMINGS, type Timings, WORKER_THREAD_COUNT } from "./constants.ts";
+import { type CoreParts, createCoreApi } from "./core_api.ts";
 import type { Logger } from "./logger.ts";
 import { acquireOwnership } from "./ownership.ts";
 import { isReportableStateDir, readStartupReport, type StartupReport, writeStartupReport } from "./startup_report.ts";
@@ -59,37 +60,35 @@ const LAST_STEP = 8;
 // The error pi-durable's SQLite migrations throw when the file's data is newer than the library's (no error class).
 const NEWER_DURABLE_SCHEMA_MESSAGE = /SQLite schema version \d+ is newer than supported version/;
 
-export type ServiceContext = {
+/**
+ * What the core's operations and components get: the component API (ADR-017 decision 1), which is all a component
+ * outside the core sees of it, and the core's own parts besides.
+ */
+export type ServiceContext = CoreApi & {
     host: HarnessHost;
     admission: Admission;
     models: InternModels;
-    config: ConfigStore;
     feed: ObservationFeed;
     instanceFeed: InstanceFeed;
     status: StatusSources;
-    dirs: InstanceDirs;
-    logger: Logger;
     catalogue: Catalogue;
     jobStore: JobStore;
     fileChanges: FileChangeHub;
-    /** The accounts layer (ADR-010), which the components that keep accounts are also given at the wiring. */
-    accounts: Accounts;
-    /** The durations the daemon was started with. */
-    timings: Timings;
 };
 
 /**
- * A component as the daemon runs it: a `ComponentDefinition` without the sections and operations, which the daemon is
- * given apart, and with the pi-durable extensions of the core components. The daemon installs a component's `tools` as
- * the extension `intern.<name>` (ADR-017 decision 4).
+ * A component as the daemon runs it: a `ComponentDefinition` whose hooks get the service context, with the pi-durable
+ * extensions of the core components. A component outside the core is a `ComponentDefinition`, whose hooks see only the
+ * `CoreApi` part of the context. The daemon installs a component's `tools` as the extension `intern.<name>` (ADR-017
+ * decision 4). The sections and operations are given to the daemon apart.
  */
-export type DaemonComponent = Omit<ComponentDefinition, "sections" | "operations"> & {
+export type DaemonComponent = Omit<ComponentShape<ServiceContext>, "sections" | "operations"> & {
     extensions?: readonly Extension[];
     /** Installed like `extensions` but left out of the default selection: a conversation selects them by name. */
     optInExtensions?: readonly Extension[];
 };
 
-export type DaemonOptions = {
+export type DaemonOptions = CoreParts & {
     flags: InstanceDirFlags & { verbose?: boolean };
     env: NodeJS.ProcessEnv;
     homeDir: string;
@@ -231,7 +230,8 @@ export function runDaemon(options: DaemonOptions): RunningDaemon {
     };
     // The operations are rejected by phase until ready, so the context is complete by the time any of them runs.
     const context = { status, dirs, logger, timings, accounts } as ServiceContext;
-    const catalogue = createCatalogue(
+    Object.assign(context, createCoreApi(context, options));
+    const catalogue = createCatalogue<ServiceContext>(
         [
             statusOperation,
             ...conversationReadOperations,

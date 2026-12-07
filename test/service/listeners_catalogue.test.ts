@@ -175,7 +175,7 @@ async function startFixture(options: FixtureOptions = {}): Promise<Fixture> {
     );
     const agents = await createAgentsComponent({ logger: quietLogger });
     const jobs = await createJobsComponent({ agents, logger: quietLogger, turnEndRule: false });
-    const schedules = await createSchedulesComponent({ agents, jobs, logger: quietLogger });
+    const schedules = await createSchedulesComponent({ logger: quietLogger });
     const storageSwitch: StorageSwitch = { isFailing: false };
     let captured: ServiceContext | undefined;
     const probe: DaemonComponent = {
@@ -186,6 +186,8 @@ async function startFixture(options: FixtureOptions = {}): Promise<Fixture> {
     };
     const network = createNetworkListenerComponent({ freePort: true });
     const daemon = runTestDaemon({
+        agents,
+        jobs,
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,

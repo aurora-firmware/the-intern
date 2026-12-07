@@ -94,7 +94,7 @@ async function startDaemon(rig: Rig, withMail: boolean): Promise<Started> {
     const agents = await createAgentsComponent({ logger: quietLogger });
     const jobs = await createJobsComponent({ agents, logger: quietLogger, turnEndRule: false });
     const accounts = createAccounts();
-    const mail = withMail ? await createMailComponent({ agents, jobs, logger: quietLogger, accounts }) : undefined;
+    const mail = withMail ? await createMailComponent({ logger: quietLogger, accounts }) : undefined;
     let captured: ServiceContext | undefined;
     const probe: DaemonComponent = {
         name: "probe",
@@ -109,6 +109,8 @@ async function startDaemon(rig: Rig, withMail: boolean): Promise<Started> {
         JSON.stringify({ defaultProvider: fake.getModel().provider, defaultModel: "model-one" }),
     );
     const running = runTestDaemon({
+        agents,
+        jobs,
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,

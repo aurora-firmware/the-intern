@@ -104,7 +104,7 @@ async function start(scripts: Record<string, Step[]>, options: { notice?: string
         ...(options.turnEndRule !== undefined && { turnEndRule: options.turnEndRule }),
     });
     const accounts = createAccounts();
-    const mail = await createMailComponent({ agents, jobs, logger, accounts });
+    const mail = await createMailComponent({ logger, accounts });
     let captured: ServiceContext | undefined;
     const probe: DaemonComponent = {
         name: "probe",
@@ -113,6 +113,8 @@ async function start(scripts: Record<string, Step[]>, options: { notice?: string
         },
     };
     const daemon = runTestDaemon({
+        agents,
+        jobs,
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,

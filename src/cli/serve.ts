@@ -49,8 +49,8 @@ export async function runServe(flags: ServeFlags): Promise<number> {
     const desk = await createDeskComponent({ agents, jobs, logger });
     // The accounts layer is the core's (ADR-017 decision 6): the daemon opens its store, and mail keeps accounts in it.
     const accounts = createAccounts();
-    const mail = await createMailComponent({ agents, jobs, logger, accounts });
-    const schedules = await createSchedulesComponent({ agents, jobs, logger });
+    const mail = await createMailComponent({ logger, accounts });
+    const schedules = await createSchedulesComponent({ logger });
     const daemon = runDaemon({
         flags: {
             ...(flags["config-dir"] !== undefined && { configDir: flags["config-dir"] }),
@@ -81,6 +81,8 @@ export async function runServe(flags: ServeFlags): Promise<number> {
             ...schedules.operations,
         ],
         accounts,
+        agents,
+        jobs,
     });
 
     // stop() of a running shutdown waits for it, so a repeated signal needs no handling of its own.

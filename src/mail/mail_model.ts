@@ -1,4 +1,4 @@
-import type { JobStatus } from "../jobs/job_model.ts";
+import type { JobStatus } from "../core/api/jobs.ts";
 
 export type MailKind = "owned" | "monitored";
 export type MailSecurity = "tls" | "starttls" | "none";

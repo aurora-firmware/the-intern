@@ -108,10 +108,12 @@ async function startWorld(): Promise<World> {
     const agents = await createAgentsComponent({ logger });
     const jobs = await createJobsComponent({ agents, logger, turnEndRule: false });
     const accounts = createAccounts({ clock: createTestClock(new Date(CLOCK_START)) });
-    const mail = await createMailComponent({ agents, jobs, logger, accounts });
+    const mail = await createMailComponent({ logger, accounts });
     const network = createNetworkListenerComponent({ freePort: true });
     const provider = fake.getModel().provider;
     const daemon = runTestDaemon({
+        agents,
+        jobs,
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,

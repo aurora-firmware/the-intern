@@ -508,14 +508,7 @@ describe("schedule run history", () => {
                 reason: "busy",
                 openRun: null,
             });
-            const operations = scheduleOperations(
-                { clock: { now: () => new Date(), wait: async () => {} } },
-                {
-                    runtime: () => {
-                        throw new Error("not used");
-                    },
-                },
-            );
+            const operations = scheduleOperations({ clock: { now: () => new Date(), wait: async () => {} } });
             const catalogue = createCatalogue(operations, {
                 context: source.ctx(),
                 phase: () => "ready",

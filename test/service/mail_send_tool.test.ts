@@ -172,9 +172,11 @@ async function start(options: { allow?: string[]; notice?: boolean } = {}) {
     const jobs = await createJobsComponent({ agents, logger: quietLogger, turnEndRule: false });
     const desk = await createDeskComponent({ agents, jobs, logger: quietLogger });
     const accounts = createAccounts();
-    const mail = await createMailComponent({ agents, jobs, logger: quietLogger, accounts });
+    const mail = await createMailComponent({ logger: quietLogger, accounts });
     let captured: ServiceContext | undefined;
     const daemon = runTestDaemon({
+        agents,
+        jobs,
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,
@@ -446,7 +448,7 @@ describe("the send tool", { timeout: TEST_TIMEOUT_MS }, () => {
     it("is refused, writing no row, while mail is not started yet", async () => {
         const tool = sendTool({
             connections: () => assert.fail("no connection is opened"),
-            host: () => undefined,
+            core: () => undefined,
             outbox: () => undefined,
         });
 

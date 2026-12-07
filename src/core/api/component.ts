@@ -1,22 +1,103 @@
 /**
- * The component API (ADR-017 decision 1): the one shape of a component, and the core it reaches through its hooks.
- * Each hook runs at its S-002 REQ-002 startup step. A component's tools become the pi-durable extension
+ * The component API (ADR-017 decision 1): the one shape of a component, and the core it reaches through its hooks and
+ * operations. Each hook runs at its S-002 REQ-002 startup step. A component's tools become the pi-durable extension
  * `intern.<name>`, which roles and seating select by that name.
  */
+import type { Accounts } from "../../accounts/accounts.ts";
 import type { ConfigSection, LoadedConfig } from "../../config/config_file.ts";
-import type { ServiceContext } from "../../daemon/daemon.ts";
+import type { ConfigStore } from "../../config/config_writer.ts";
+import type { Timings } from "../../daemon/constants.ts";
 import type { Logger } from "../../daemon/logger.ts";
 import type { InstanceDirs } from "../../daemon/state_layout.ts";
-import type { Operation } from "../../service/operations.ts";
+import type { SteerInput } from "../../host/steering.ts";
+import type { JobStore } from "../../jobs/job_store.ts";
+import type { MailPolicy } from "../../jobs/mail_policy.ts";
+import type { RoleReferenceSource } from "../../roles/role_catalog.ts";
+import type { Seat, SeatOverrides } from "../../roles/role_model.ts";
+import type { CreateJobRequest, JobView } from "../../service/job_operations.ts";
+import type { Caller, DaemonPhase, Operation } from "../../service/operations.ts";
+import type { WorkspaceReferenceSource } from "../../workspaces/workspace_registry.ts";
 import type { InternTool } from "./tool.ts";
 
-/**
- * What a component's hooks reach the core through. For now it is the service context the daemon hands its components;
- * later steps of ADR-017 narrow it to jobs, conversations, accounts, configuration and the logger.
- */
-export type CoreApi = ServiceContext;
+/** Jobs: creating one, its lead, the job record reads and writes components make, and idempotent results. */
+export type CoreJobs = Pick<
+    JobStore,
+    | "getJob"
+    | "jobByKey"
+    | "listJobs"
+    | "listHistory"
+    | "readAnswerFile"
+    | "latestScheduledRun"
+    | "recordSkip"
+    | "readMail"
+    | "writeMail"
+> & {
+    /** Creates a job and starts its lead, as `jobs.create` does for the caller (S-004 REQ-002). */
+    create(request: CreateJobRequest, caller: Caller): Promise<JobView>;
+    /** The job's lead conversation; undefined until the lead is seated. */
+    leadConversation(jobId: string): Promise<string | undefined>;
+    /** The schedule entry's runs and skips, newest first; a refused page is a `ServiceError`. */
+    listScheduleRuns: JobStore["listScheduleRuns"];
+    /**
+     * Runs `create` once for the scope and key and records its result; a repeat returns the recorded result. A key
+     * that is empty or too long is refused with `HostInvalidKeyError`.
+     */
+    resultOnce<T>(input: { scope: string; key: string }, create: () => Promise<T>): Promise<T>;
+    /** Registers the policy of owed mail and returns its removal; a job status-change hook replaces it (ADR-017). */
+    setMailPolicy(policy: MailPolicy): () => void;
+};
 
-export type ComponentDefinition = {
+/** What a component reads of a conversation. */
+export type ConversationFacts = { jobId: string | null; isLead: boolean; role: string };
+
+export type CoreConversations = {
+    /** Steers the conversation, as `conversations.steer` does; a closed one refuses with `ConversationClosedError`. */
+    steer(conversationId: string, input: SteerInput): Promise<{ held: boolean; submissionId?: string }>;
+    /** The conversation's job, whether it is the lead and its seat's role; undefined for an unknown one. */
+    read(conversationId: string): Promise<ConversationFacts | undefined>;
+};
+
+export type CoreRoles = {
+    exists(role: string): boolean;
+    /** The seat a job's agent of the role gets; a refused one throws `RoleRefusedError`. */
+    seatFor(role: string, overrides?: SeatOverrides): Seat;
+    /** Names what refers to a role, so `roles.remove` refuses to remove it. */
+    addReferenceSource(source: RoleReferenceSource): void;
+};
+
+export type CoreWorkspaces = {
+    isRegistered(path: string): boolean;
+    /** The default workspaces of the role. */
+    defaultsOf(role: string): string[];
+    /** Names what refers to a workspace, so `workspaces.remove` refuses to remove it. */
+    addReferenceSource(source: WorkspaceReferenceSource): void;
+};
+
+/**
+ * What a component's hooks and operations reach the core through. The daemon builds it once, the same object for every
+ * component, and it is complete by step 5, the first hook that gets it.
+ */
+export type CoreApi = {
+    jobs: CoreJobs;
+    conversations: CoreConversations;
+    roles: CoreRoles;
+    workspaces: CoreWorkspaces;
+    /** The accounts layer of ADR-010, the core's since ADR-017 decision 6. */
+    accounts: Accounts;
+    config: ConfigStore;
+    /** Whether the daemon is starting, ready or stopping. */
+    phase(): DaemonPhase;
+    dirs: InstanceDirs;
+    /** The durations the daemon was started with. */
+    timings: Timings;
+    logger: Logger;
+};
+
+/**
+ * The shape of a component as the daemon runs it, with the context `C` its hooks and operations get. A component
+ * outside the core gets the `CoreApi`; the core's own components get the daemon's wider service context.
+ */
+export type ComponentShape<C> = {
     name: string;
     /** The configuration sections the component reads. */
     sections?: readonly ConfigSection<unknown>[];
@@ -24,7 +105,7 @@ export type ComponentDefinition = {
     tools?: readonly InternTool[];
     /** The catalogue operations the component offers. */
     // biome-ignore lint/suspicious/noExplicitAny: the operations have differing input and output types
-    operations?: readonly Operation<CoreApi, any, any>[];
+    operations?: readonly Operation<C, any, any>[];
     /**
      * Step 3, right after the ownership is taken: seeds or converts the component's files. A returned configuration
      * replaces the one step 4 builds the configuration store from.
@@ -35,15 +116,17 @@ export type ComponentDefinition = {
         logger: Logger;
     }): Promise<LoadedConfig | undefined>;
     /** Step 5. */
-    checkModels?(core: CoreApi): Promise<void>;
+    checkModels?(core: C): Promise<void>;
     /** Step 6. */
-    ensureWorkspaces?(core: CoreApi): Promise<void>;
+    ensureWorkspaces?(core: C): Promise<void>;
     /** Step 7, after admission is restored and before work resumes: brings the component's saved state in step. */
-    repair?(core: CoreApi): Promise<void>;
+    repair?(core: C): Promise<void>;
     /** Step 7, after the host has resumed: waits for what the repair marked to end, before listeners open. */
-    afterResume?(core: CoreApi): Promise<void>;
+    afterResume?(core: C): Promise<void>;
     /** Step 8. */
-    start?(core: CoreApi): Promise<void>;
+    start?(core: C): Promise<void>;
     /** Shutdown, in the reverse order of the start. */
     stop?(): Promise<void>;
 };
+
+export type ComponentDefinition = ComponentShape<CoreApi>;

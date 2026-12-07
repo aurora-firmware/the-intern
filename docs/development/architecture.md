@@ -355,6 +355,34 @@ small.
   `src/host/host_observation.ts` and handles them in its one serial queue, like the end of a run; the abort itself never
   calls delivery.
 
+### The component API
+
+A component outside the core, Email or Schedules today, reaches the core only through `src/core/api/` (ADR-017
+decision 1). `component.ts` holds `ComponentDefinition`, its hooks at their S-002 REQ-002 steps, and `CoreApi`, the
+one object every component's hooks and operations get:
+
+| Group | Methods |
+|---|---|
+| `jobs` | `create` (as `jobs.create`), `leadConversation`, the job record reads `getJob`, `jobByKey`, `listJobs`, `listHistory`, `readAnswerFile`, the schedule history `latestScheduledRun`, `listScheduleRuns`, `recordSkip`, the idempotent `resultOnce`; and until ADR-017's job hooks replace them, Email's `readMail`, `writeMail` and `setMailPolicy` |
+| `conversations` | `steer` (as `conversations.steer`), `read` (the job, whether it is the lead, the seat's role) |
+| `roles` | `exists`, `seatFor`, `addReferenceSource` |
+| `workspaces` | `isRegistered`, `defaultsOf` (a role's default workspaces), `addReferenceSource` |
+| `accounts` | The accounts layer (ADR-010) |
+| `config` | The configuration store: `current`, `change`, `update`, `onChange` |
+| `phase`, `dirs`, `timings`, `logger` | The daemon's phase, its directories, the durations it was started with, its logger |
+
+The core's own operations and components get the service context, which is the `CoreApi` with the core's parts
+besides (the host, the job store, admission, the feeds). So the catalogue holds one context type, and a component's
+operation, typed with `CoreApi`, runs on the same object a core operation gets. `runDaemon` builds the object: the
+service context's fields, then the groups `createCoreApi` in `src/daemon/core_api.ts` adds. Those methods read the
+context when called, so they work once step 4 has opened the host and the job store, and they reach the role catalog
+and `createJob` through the agents and jobs components `serve.ts` hands to `runDaemon` as `agents` and `jobs`.
+
+The rest of `src/core/api/` re-exports what components build with: `tool.ts` (the `InternTool` type), `config.ts` (the
+section type, `defineConfigSection` and the configuration errors), `operations.ts` (`defineOperation`, the caller,
+`ServiceError` and the input checks), `jobs.ts` (job, seat and steer types, the core's refusals and
+`DEFAULT_LEAD_ROLE`) and `daemon.ts` (the logger type, the directories, the durations and their defaults).
+
 ## Web interface
 
 This is how S-006's behaviour is built. A requirement number with no spec named in this section is S-006's. Technology
@@ -677,8 +705,9 @@ else here can change inside its module, so this feature adds no ADR.
 | Page | `web/ui/pages/schedules.ts`, `web/ui/model/schedules.ts` | The page and its pure model |
 
 `serve.ts` places the component after `desk` and before the listeners, and adds the section to `sections`. The component
-needs the agents component, for the catalog, and the jobs component's options, for `createJob`. The tools reach the
-operations by name through the catalogue, so the jobs and desk components don't import the schedules component.
+reaches the role catalog, the workspaces and `createJob` through the component API (see Daemon internals). The tools
+reach the operations by name through the catalogue, so the jobs and desk components don't import the schedules
+component.
 
 ### Due times
 
@@ -867,9 +896,9 @@ queue. Today's callers compute `next` before they queue it, so two creates at on
 `schedules.create` with a key follows `roles.create`: `settingsResultOnce`, with a body that returns an identical
 existing entry, so a repeat after a crash between the file write and the key's record doesn't answer `conflict`.
 
-**Holds.** The component registers `catalog.addReferenceSource` at step 5. Its `referrersOf(role)` names each entry
+**Holds.** The component registers `roles.addReferenceSource` at step 5. Its `referrersOf(role)` names each entry
 whose `role` is that role, and each entry whose `workspace` is that role's per-role default workspace (S-001 REQ-018),
-listed by `workspaces.list()` with `kind: "role_default"`, because removing the role would unregister the path and the
+listed by `workspaces.defaultsOf(role)`, because removing the role would unregister the path and the
 next start would stop. A role whose default workspace is one a team member set isn't held by that. `WorkspaceRegistry`
 gains the same `addReferenceSource`, and `unregister` refuses with each entry named (REQ-003).
 
@@ -1292,11 +1321,11 @@ here can change inside its module.
 | Pages | `web/ui/pages/mail.ts`, `web/ui/pages/mail_cards.ts` (the account cards, the add form and the notice settings), `web/ui/pages/mail_form.ts` (the form fields and buttons), `web/ui/model/mail.ts`, `web/ui/components/job_email.ts` | The Mail page, its pure model, the Job page's email section |
 | Shipped text | `src/shipped/instructions/roles/triage.md` | The `triage` role's instructions (REQ-019) |
 
-`serve.ts` places the mail component after the desk component and before the schedules component and the listeners,
-and adds its sections to `sections`, so its `start` hook removes the secrets of removed accounts before any other
-component starts at step 8 (S-002 REQ-002). It needs the agents component, for the role catalog, the jobs
-component's options, for `createJob` and the job actions, and the accounts layer. `serve.ts` creates the accounts layer
-with `createAccounts` and hands it to the mail component and to `runDaemon`, which opens its secrets store in
+`serve.ts` places the mail component after the desk component and before the schedules component and the listeners, and
+adds its sections to `sections`, so its `start` hook removes the secrets of removed accounts before any other component
+starts at step 8 (S-002 REQ-002). It reaches the role catalog, `createJob`, the job's lead and steering through the
+component API (see Daemon internals), and it is given the accounts layer. `serve.ts` creates the accounts layer with
+`createAccounts` and hands it to the mail component and to `runDaemon`, which opens its secrets store in
 `<state dir>/secrets/` at step 3, once it holds the ownership, and puts it in the `ServiceContext` as `accounts`. A
 daemon given none makes its own.
 
@@ -1306,8 +1335,8 @@ daemon given none makes its own.
   their uniqueness, kinds, ports, security, `auth` and its companions, the check interval and the allowlist entries
   (REQ-001). A failure is a `ConfigError` naming the file, the account and the key (REQ-002). `mail_account` is a
   top-level array, written back as `[[mail_account]]` sections, as `[[schedule]]` is.
-- **Step 5.** The component registers the mail policy with the jobs component (`setMailPolicy`), as
-  `setJobStatusCheck` is registered, and `catalog.addReferenceSource` naming each owned account whose triage role is
+- **Step 5.** The component registers the mail policy with the jobs component (`jobs.setMailPolicy`), as
+  `setJobStatusCheck` is registered, and `roles.addReferenceSource` naming each owned account whose triage role is
   the role, so `roles.remove` refuses it `conflict` (REQ-001).
 - **Step 6.** `ensureWorkspaces` checks what needs both sections or the catalog: each owned account's triage role
   exists, `notice_from` names an owned account with an SMTP host, and `notice_to` is no owned account's address

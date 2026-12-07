@@ -713,19 +713,17 @@ async function main(): Promise<void> {
         ...(switches.oauthEndpoints && { endpoints: switches.oauthEndpoints }),
     });
     const mail = await createMailComponent({
-        agents,
-        jobs,
         logger,
         accounts,
         ...(switches.mailCrashAt !== undefined && { afterWrite: killingMailAt(switches.mailCrashAt) }),
     });
     const schedules = await createSchedulesComponent({
-        agents,
-        jobs,
         logger,
         ...(testClock && { clock: testClock }),
     });
     const daemon = runDaemon({
+        agents,
+        jobs,
         flags,
         env: process.env,
         homeDir: process.env.HOME ?? "",

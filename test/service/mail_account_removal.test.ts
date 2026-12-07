@@ -50,7 +50,7 @@ async function start() {
     let accounts = [account("work"), account("other")];
     const stopped: string[] = [];
     const ctx = {
-        jobStore: store,
+        jobs: store,
         config: {
             current: (section: unknown) => (section === mailAccountSection ? accounts : undefined),
             update: async (_section: unknown, change: (current: MailAccount[]) => MailAccount[]) => {
@@ -59,7 +59,6 @@ async function start() {
         },
     } as unknown as ServiceContext;
     const deps: MailOperationsDeps = {
-        agents: {} as never,
         accounts: { removeAccount: async () => {} } as never,
         secrets: {} as never,
         accountStatus: {} as never,

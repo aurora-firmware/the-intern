@@ -8,15 +8,10 @@
 import type { CheckOutcome } from "../accounts/account_status.ts";
 import type { Accounts } from "../accounts/accounts.ts";
 import { CredentialFailure } from "../accounts/sign_in.ts";
-import type { AgentsComponent } from "../agents/agents_component.ts";
-import { ConfigError, type ConfigSection } from "../config/config_file.ts";
-import type { ComponentDefinition } from "../core/api/component.ts";
-import { MAIL_CONNECTION_TIMEOUT_MS } from "../daemon/constants.ts";
-import type { ServiceContext } from "../daemon/daemon.ts";
-import type { Logger } from "../daemon/logger.ts";
-import type { JobsComponent } from "../jobs/jobs_component.ts";
-import { setMailPolicy } from "../jobs/mail_policy.ts";
-import type { Operation } from "../service/operations.ts";
+import type { ComponentDefinition, CoreApi } from "../core/api/component.ts";
+import { ConfigError, type ConfigSection } from "../core/api/config.ts";
+import { type Logger, MAIL_CONNECTION_TIMEOUT_MS } from "../core/api/daemon.ts";
+import type { Operation } from "../core/api/operations.ts";
 import { openImap } from "./imap_client.ts";
 import { createIntake } from "./intake.ts";
 import { authOf, MAIL_OWNER, scopesOf } from "./mail_auth.ts";
@@ -33,8 +28,6 @@ import { createToolConnections } from "./tool_connection.ts";
 export type MailWritePoint = "mail-saved" | "mail-routed" | "mail-sending" | "mail-sent";
 
 export type MailComponentOptions = {
-    agents: AgentsComponent;
-    jobs: JobsComponent;
     logger: Logger;
     /** The core's accounts layer, which keeps the accounts' secrets and status under the owner `mail`. */
     accounts: Accounts;
@@ -56,7 +49,7 @@ export type MailComponent = {
     /** The component's sections and operations, for the wiring, which hands them to the daemon apart. */
     sections: readonly ConfigSection<unknown>[];
     // biome-ignore lint/suspicious/noExplicitAny: the operations have differing input and output types
-    operations: Operation<ServiceContext, any, any>[];
+    operations: Operation<CoreApi, any, any>[];
     control: MailControl;
 };
 
@@ -73,9 +66,9 @@ function addressOfIdentity(identity: string | undefined, fallback: string): stri
 }
 
 /** Settles the outbox rows and the intake records the last run left (step 7). */
-async function settleMailRows(ctx: ServiceContext, configured: readonly MailAccount[]): Promise<void> {
+async function settleMailRows(ctx: CoreApi, configured: readonly MailAccount[]): Promise<void> {
     const configuredNames = configured.map((account) => account.name);
-    await ctx.jobStore.writeMail(async (tx) => {
+    await ctx.jobs.writeMail(async (tx) => {
         for (const row of await tx.rowsInState("sending")) {
             await tx.setOutboxState(row.id, "may_not_have_gone_out");
             const from = configured.find((account) => account.name === row.account)?.address ?? row.account ?? "";
@@ -98,12 +91,12 @@ async function settleMailRows(ctx: ServiceContext, configured: readonly MailAcco
 }
 
 /** Writes out again each saved email whose copy folder is missing, as after an import (ADR-011 decision 4). */
-async function restoreSavedCopies(ctx: ServiceContext): Promise<void> {
+async function restoreSavedCopies(ctx: CoreApi): Promise<void> {
     let cursor: string | undefined;
     do {
-        const page = await ctx.jobStore.listJobs({ limit: 200, ...(cursor !== undefined && { cursor }) });
+        const page = await ctx.jobs.listJobs({ limit: 200, ...(cursor !== undefined && { cursor }) });
         for (const job of page.jobs) {
-            for (const email of await ctx.jobStore.readMail((tx) => tx.emailRowsOf(job.id))) {
+            for (const email of await ctx.jobs.readMail((tx) => tx.emailRowsOf(job.id))) {
                 if (email.raw === null || (await hasSavedCopy(ctx.dirs.mailDir, email.id))) continue;
                 await writeSavedCopy(ctx.dirs.mailDir, email.id, email.raw);
             }
@@ -118,10 +111,10 @@ function outcomeOfFailure(error: unknown): CheckOutcome {
 }
 
 export async function createMailComponent(options: MailComponentOptions): Promise<MailComponent> {
-    const { agents, logger, accounts } = options;
+    const { logger, accounts } = options;
     const { clock, status: accountStatus } = accounts;
     const checks = new Map<string, AbortController>();
-    let context: ServiceContext | undefined;
+    let context: CoreApi | undefined;
     let removeMailPolicy: (() => void) | undefined;
     // The senders run only while the component is started: they write through the job store of the context.
     let outbox: Outbox | undefined;
@@ -140,7 +133,6 @@ export async function createMailComponent(options: MailComponentOptions): Promis
             if (context === undefined) throw new Error("intake runs only while the mail component is started");
             return context;
         },
-        jobs: options.jobs.options,
         credential: (account) => accounts.credentialFor(authOf(account), scopesOf(account)),
         clock,
         logger,
@@ -229,28 +221,27 @@ export async function createMailComponent(options: MailComponentOptions): Promis
     };
 
     const sections = [mailSection, mailAccountSection];
-    const operations = mailOperations({ agents, accounts, secrets: accounts.secrets, accountStatus, control });
+    const operations = mailOperations({ accounts, secrets: accounts.secrets, accountStatus, control });
     const component: ComponentDefinition = {
         name: "mail",
         sections,
         tools: createMailTools({
             connections: () => toolConnections,
-            host: () => context?.host,
+            core: () => context,
             outbox: () => outbox,
         }),
         operations,
         async checkModels(ctx) {
-            removeMailPolicy = setMailPolicy(
-                ctx.host,
+            removeMailPolicy = ctx.jobs.setMailPolicy(
                 createMailPolicy({
-                    jobStore: ctx.jobStore,
+                    jobStore: ctx.jobs,
                     accounts: () => ctx.config.current(mailAccountSection),
                     notice: () => ctx.config.current(mailSection),
                     mailDir: ctx.dirs.mailDir,
                     committed: () => outbox?.wake(),
                 }),
             );
-            agents.runtime().catalog.addReferenceSource({
+            ctx.roles.addReferenceSource({
                 name: "mail",
                 referrersOf: (role) =>
                     ctx.config
@@ -260,11 +251,10 @@ export async function createMailComponent(options: MailComponentOptions): Promis
             });
         },
         async ensureWorkspaces(ctx) {
-            const { catalog } = agents.runtime();
             const configured = ctx.config.current(mailAccountSection);
             for (const account of configured) {
                 const { triageRole } = account;
-                if (account.kind !== "owned" || triageRole === undefined || catalog.get(triageRole) !== undefined) {
+                if (account.kind !== "owned" || triageRole === undefined || ctx.roles.exists(triageRole)) {
                     continue;
                 }
                 throw new ConfigError(
@@ -289,7 +279,7 @@ export async function createMailComponent(options: MailComponentOptions): Promis
         async start(ctx) {
             context = ctx;
             outbox = createOutbox({
-                jobStore: ctx.jobStore,
+                jobStore: ctx.jobs,
                 accounts: () => ctx.config.current(mailAccountSection),
                 notice: () => ctx.config.current(mailSection),
                 credential: (account) => accounts.credentialFor(authOf(account), scopesOf(account)),

@@ -3,8 +3,8 @@
 // the job store only types.
 
 import { randomUUID } from "node:crypto";
+import type { JobAuthor } from "../core/api/jobs.ts";
 import type { HostSqlExecutor } from "../host/harness_host.ts";
-import type { JobAuthor } from "../jobs/job_model.ts";
 import type { MailHistoryEntry } from "../jobs/job_store.ts";
 
 export type MailRoute = "new" | "related" | "input";

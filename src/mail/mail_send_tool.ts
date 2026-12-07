@@ -5,7 +5,6 @@
 import { readFile } from "node:fs/promises";
 import { basename, isAbsolute, join } from "node:path";
 import { defineInternTool, Type } from "../core/api/tool.ts";
-import { readConversationMeta } from "../host/seating.ts";
 import {
     accountField,
     jsonResult,
@@ -83,16 +82,16 @@ export const sendTool = (options: MailToolsOptions) =>
         }),
         async execute(args, call) {
             return refusable("mail_send", async () => {
-                const host = options.host();
+                const core = options.core();
                 const outbox = options.outbox();
-                if (host === undefined || outbox === undefined) {
+                if (core === undefined || outbox === undefined) {
                     throw new MailToolRefusal("Mail is not started yet; try again in a moment.");
                 }
                 const refusal = outbox.refusalFor(args.account);
                 if (refusal !== undefined) throw new MailToolRefusal(refusal);
                 const { conversationId } = call;
-                const meta = await readConversationMeta(host, conversationId);
-                if (meta === undefined) throw new Error(`Conversation ${conversationId} has no job.`);
+                const facts = await core.conversations.read(conversationId);
+                if (facts === undefined) throw new Error(`Conversation ${conversationId} has no job.`);
                 const attachments = await readAttachments(call.cwd, args.attachments ?? []);
                 const original =
                     args.replyTo === undefined
@@ -103,8 +102,8 @@ export const sendTool = (options: MailToolsOptions) =>
                 const result = await outbox.sendFromTool({
                     conversationId,
                     callId: call.callId,
-                    role: meta.seat.role,
-                    job: meta.jobId as string,
+                    role: facts.role,
+                    job: facts.jobId as string,
                     account: args.account,
                     to: args.to,
                     subject: args.subject,
