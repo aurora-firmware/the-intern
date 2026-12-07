@@ -2,7 +2,7 @@
  * What Email publishes of its accounts' status (S-009 REQ-005): each account in `daemon.status` as `mailAccounts`, and
  * each change as the instance feed's `mail_account_status` delta (S-002 Interfaces), through the component API.
  */
-import type { AccountStatusKind, AccountStatusView } from "../accounts/account_status.ts";
+import type { AccountStatusKind, AccountStatusView } from "../core/api/accounts.ts";
 
 /** One account as `daemon.status` reports it under `mailAccounts`. */
 export type MailAccountStatus = {

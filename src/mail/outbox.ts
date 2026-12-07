@@ -5,7 +5,7 @@
  * each account, send the `owed` rows once, oldest first.
  */
 import { basename } from "node:path";
-import type { Credential } from "../accounts/providers.ts";
+import type { Credential } from "../core/api/accounts.ts";
 import type { CoreJobs } from "../core/api/component.ts";
 import { type Logger, STOP_BOUND_MS } from "../core/api/daemon.ts";
 import type { Job, JobAuthor } from "../core/api/jobs.ts";

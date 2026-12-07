@@ -5,9 +5,7 @@
  * then a login check in the background that never holds readiness back.
  */
 
-import type { CheckOutcome } from "../accounts/account_status.ts";
-import type { Accounts } from "../accounts/accounts.ts";
-import { CredentialFailure } from "../accounts/sign_in.ts";
+import { type Accounts, type CheckOutcome, CredentialFailure } from "../core/api/accounts.ts";
 import type { ComponentDefinition, CoreApi } from "../core/api/component.ts";
 import { ConfigError } from "../core/api/config.ts";
 import { type Logger, MAIL_CONNECTION_TIMEOUT_MS } from "../core/api/daemon.ts";

@@ -1,7 +1,7 @@
 import { Socket } from "node:net";
 import { PassThrough } from "node:stream";
 import { createTransport } from "nodemailer";
-import type { Credential } from "../accounts/providers.ts";
+import type { Credential } from "../core/api/accounts.ts";
 import { MAIL_CONNECTION_TIMEOUT_MS } from "../core/api/daemon.ts";
 import type { MailSecurity } from "./mail_model.ts";
 

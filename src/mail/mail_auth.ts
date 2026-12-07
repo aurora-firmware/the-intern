@@ -2,7 +2,7 @@
  * What the mail component tells the accounts layer (ADR-010 decision 1): the owner its accounts are kept under, an
  * account's `auth` settings, and the scopes its IMAP and SMTP logins need.
  */
-import type { AccountAuth } from "../accounts/providers.ts";
+import type { AccountAuth } from "../core/api/accounts.ts";
 import { accountKey, type MailAccount } from "./mail_model.ts";
 
 export const MAIL_OWNER = "mail";

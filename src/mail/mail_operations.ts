@@ -4,10 +4,14 @@
  * carries and writes the configuration file as one step of the configuration store's queue, then starts the account
  * afresh or stops it. No result holds a secret.
  */
-import type { AccountStatusHub, AccountStatusKind } from "../accounts/account_status.ts";
-import type { Credential } from "../accounts/providers.ts";
-import type { SecretsStore } from "../accounts/secrets_store.ts";
-import type { AccountsLayer, SignInStart } from "../accounts/sign_in.ts";
+import type {
+    AccountStatusHub,
+    AccountStatusKind,
+    AccountsLayer,
+    Credential,
+    SecretsStore,
+    SignInStart,
+} from "../core/api/accounts.ts";
 import type { CoreApi } from "../core/api/component.ts";
 import { ConfigChangeRefused, ConfigValueError } from "../core/api/config.ts";
 import { asRecord, defineOperation, requireString, ServiceError } from "../core/api/operations.ts";

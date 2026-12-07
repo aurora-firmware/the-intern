@@ -4,8 +4,7 @@
  * and takes each email after the account's starting point into a job, or into the open job of its thread.
  */
 
-import type { AccountClock } from "../accounts/account_status.ts";
-import type { Credential } from "../accounts/providers.ts";
+import type { AccountClock, Credential } from "../core/api/accounts.ts";
 import type { CoreApi } from "../core/api/component.ts";
 import type { Logger } from "../core/api/daemon.ts";
 import { ConversationClosedError, JobDoneError } from "../core/api/jobs.ts";
