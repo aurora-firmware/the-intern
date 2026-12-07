@@ -119,6 +119,40 @@ describe("the job store reports a failed write", () => {
 
         assert.deepEqual(reported, []);
     });
+
+    it("reports a failed read of the job before the status hooks are asked, but not an unknown job", async () => {
+        const env = await createHermeticEnv();
+        const db = await openHostDatabase(join(env.dataDir, "bob.sqlite"));
+        deferCleanup(() => db.close());
+        await migrateJobStore(db, COMPONENT_SCHEMAS);
+        let failReads = false;
+        const readFailing: HostDatabase = {
+            ...failingDatabase(db, { shouldFail: isNoWrite }),
+            get: (sql, ...params) =>
+                failReads && sql.includes("FROM intern_jobs")
+                    ? Promise.reject(new Error(WRITE_REFUSED))
+                    : db.get(sql, ...params),
+        };
+        const reported: unknown[] = [];
+        const store = createJobStore(readFailing, { onWriteFailure: (error) => reported.push(error) });
+        const { job } = await store.insertJob(newJob("renew the certificate"));
+        let asked = 0;
+        store.onStatusChange(async () => {
+            asked += 1;
+            return undefined;
+        });
+
+        await assert.rejects(store.applyAction("A-999", "start", {}, { kind: "daemon" }), JobNotFoundError);
+        assert.deepEqual(reported, []);
+
+        failReads = true;
+        await assert.rejects(
+            store.applyAction(job.id, "start", {}, { kind: "daemon" }),
+            (error: unknown) => error instanceof Error && error.message === WRITE_REFUSED,
+        );
+        assert.equal(reported.length, 1);
+        assert.equal(asked, 0);
+    });
 });
 
 type Call = { name: string; arguments: Record<string, unknown> };

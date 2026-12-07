@@ -1203,7 +1203,14 @@ export function createJobStore(db: HostDatabase, options: JobStoreOptions = {}):
     ): Promise<JobStatusChangeWork[]> => {
         const hooks = [...statusHooks];
         if (hooks.length === 0) return [];
-        const job = await toJob(db, await findRow(db, ref));
+        let job: Job;
+        try {
+            job = await toJob(db, await findRow(db, ref));
+        } catch (error) {
+            // This read was part of the action's write before the hooks: a storage error on it still ends the daemon.
+            if (!(error instanceof JobNotFoundError)) options.onWriteFailure?.(error);
+            throw error;
+        }
         const text = changeTextOf(action, input);
         const works: JobStatusChangeWork[] = [];
         for (const hook of hooks) {
