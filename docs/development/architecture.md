@@ -118,8 +118,47 @@ an error exit, and unfinished work resumes from its checkpoints.
   owner-only and gives the same handle to `SqliteStorage.open` and, through `hostDatabase(host)`, to the job store, so
   both wait in one transaction queue (`src/host/harness_host.ts`, `openOwnerOnlyDatabase`, `openStorageOnHostDatabase`
   and `narrowToHostDatabase`). The job store never reads pi-durable's tables, and the handle it gets can't close the
-  file. Its schema version lives in the `intern_schema` table, not in the file's `user_version`. The store also keeps
-  skipped fires and answers the run history (see Schedules).
+  file. Its schema version lives in the `intern_schema` table, not in the file's `user_version`.
+- **Schema ownership and versions** (ADR-017 decision 3). The core's tables (`intern_jobs`, counters, worklog,
+  history, Related links, keys, changes, answer files) migrate through `JOB_MIGRATIONS` in `src/jobs/job_store.ts`,
+  whose count is `JOB_SCHEMA_VERSION`, kept in `intern_schema`. A component that owns tables declares `schema: {
+  version, migrations }` on its `ComponentDefinition`, and its version is its row in `intern_component_schema
+  (component, version)`. Email's four `intern_mail_*` tables are Email's (`src/mail/mail_schema.ts`), and the skipped
+  fires are Schedules' `intern_schedules_skips` (`src/schedules/schedules_schema.ts`). Core migration 9 creates
+  `intern_component_schema`, so a release from before the decision, which reads only `intern_schema`, refuses every
+  file written after it.
+  - **History stays replayable.** Core migrations 3 and 6 created `intern_schedule_skips` and the mail tables until
+    the move, and create them no more; no later core migration reads them. Each component's migration 1 adopts the
+    table an older file holds or creates it: Email's runs `CREATE TABLE IF NOT EXISTS` and `CREATE INDEX IF NOT
+    EXISTS` with the shapes of migration 6, which SQLite records as the same `CREATE TABLE` text, and Schedules' runs
+    `CREATE TABLE IF NOT EXISTS intern_schedule_skips` with the shape of migration 3, then `ALTER TABLE ... RENAME TO
+    intern_schedules_skips`, which keeps the rows. So a new file, a file from before the tables existed (version 2 or
+    5) and a file at version 8 end with the same tables; `test/service/component_schema.test.ts` compares a new file
+    with an upgraded version 8 file, and `test/service/upgrade_from_baseline.test.ts` starts the daemon, wired as
+    `bob serve`, on a version 8 file built from `test/support/baseline_job_schema.ts`, a frozen copy of release
+    0.19.1's migrations.
+  - **What runs when.** At step 4, before pi-durable opens the file, `beforeStorageOpen` calls
+    `checkJobSchemaVersion(db, components)`: the core's version and the version of each component the daemon was
+    given. A newer one throws `JobSchemaTooNewError`, naming the component when it is one, which stops startup with
+    the file unchanged and makes `isUnreadableDatabase` in `src/daemon/daemon.ts` report an unreadable database
+    (S-010, ADR-013 decision 6). After the host opens, `migrateJobStore(db, components)` runs in one transaction:
+    it checks every version again, runs the missing core migrations, then each component's in the components' order,
+    each with its version row, so the skips' rename commits with its bookkeeping. Nothing uses the tables before.
+  - **A component the release doesn't have.** Its tables and version row are no part of the release's job schema:
+    neither check nor migration reads them, so a release that drops a component still opens its own older files.
+  - **The import step** (`src/host/database_import.ts`) refuses a newer core or component version in the same way,
+    reading `intern_component_schema` with `readComponentSchemaVersions`. It runs without the daemon, so `bob import`
+    passes it `COMPONENT_SCHEMAS` from `src/cli/component_schemas.ts`, the release's components with tables;
+    `test/unit/component_schemas.test.ts` keeps that list equal to the mail and schedules components' definitions.
+  - **S-010's upgrade, switch-back and rollback** read no version themselves: they classify the new version's startup
+    report (`unreadableDatabase`, ADR-013 decision 6) and restore a database with the previous version's import step,
+    so each carries the checks of the version that runs it, and `src/install/` is unchanged.
+  - **Columns of `intern_jobs` stay the core's.** `mail_account`, `request_mark`, `schedule_entry` and
+    `schedule_fired_at` are job fields and `jobs.list` filters of S-004. `mail_message`, the saved email a job came
+    from, is written by the job's insert from `NewJob.email` and read by no code (Email finds a job's emails by
+    `intern_mail_messages.job`). It stays a core column: moving it out would mean rebuilding `intern_jobs`, a risk to
+    every job row for no change in behaviour. Schedules reads the schedule columns, through `jobs.read`, to merge its
+    run history, and never writes them.
 - **Job changes across jobs** (S-004 REQ-024, CR-003). `jobs.changes.list` reads `intern_job_changes` (`seq INTEGER
   PRIMARY KEY`, `job`, `at`, `kind`), indexed on `(at, seq)`. It is an index of the job record, not a second history:
   the store writes one row in the transaction of the change it describes, so `seq` is the order of writing. The job's
@@ -139,32 +178,31 @@ an error exit, and unfinished work resumes from its checkpoints.
   status, COUNT(*) FROM intern_jobs GROUP BY status` on `intern_jobs_by_status`, with a missing status as 0. The
   front desk has no job record, so neither read sees it (S-004 REQ-022). S-004 REQ-019's timing test adds both reads
   over its 10,000 jobs.
-- **Startup steps for jobs** (`src/daemon/daemon.ts`, `startUp`). Step 4 opens the host and, before pi-durable opens
-  the file, reads the job schema version through `beforeStorageOpen: checkJobSchemaVersion`; a newer version stops
-  startup and leaves the file unchanged. It then calls `migrateJobStore`, builds the job store and binds it to the
-  service context. Step 7 restores admission, then runs each component's `repair` hook, then `host.resume()` resumes
-  work. The jobs component's hook (`src/jobs/job_repair.ts`, `repairJobs`) applies the four repair rules of S-004
-  REQ-018 to each job, writes each repair to the job's history, and then runs the turn-end check for In progress
-  jobs. These rules are the only recovery the daemon applies to jobs (ADR-001 decision 4). The hook lists the
-  conversations and reads their `intern.conversation` documents once, before the rules, and finds each job's lead and
-  whether any of its conversations runs, parks or awaits in that index. A Done job with nothing active costs no
+- **Startup steps for jobs** (`src/daemon/daemon.ts`, `startUp`). Step 4 opens the host and, before pi-durable opens the
+  file, reads the job schema version, the core's and each component's, through `beforeStorageOpen`; a newer one stops
+  startup and leaves the file unchanged (see Schema ownership and versions). It then calls `migrateJobStore`, builds the
+  job store and binds it to the service context. Step 7 restores admission, then runs each component's `repair` hook,
+  then `host.resume()` resumes work. The jobs component's hook (`src/jobs/job_repair.ts`, `repairJobs`) applies the four
+  repair rules of S-004 REQ-018 to each job, writes each repair to the job's history, and then runs the turn-end check
+  for In progress jobs. These rules are the only recovery the daemon applies to jobs (ADR-001 decision 4). The hook
+  lists the conversations and reads their `intern.conversation` documents once, before the rules, and finds each job's
+  lead and whether any of its conversations runs, parks or awaits in that index. A Done job with nothing active costs no
   conversation read, so startup does not slow down with every job the instance has run. Rule 1 also covers a start cut
   short: starting a lead is two pi-durable commits (the seated conversation, then the first input with request id
-  `lead:<jobId>`), with the `"lead-created"` write point between them. For a To do job whose lead is known, rule 1
-  reads whether that lead holds a submission with that request id (`hasSubmissionWithRequestId`), and owes the
-  input when it doesn't. That read is made only for To do jobs with a known lead, so it adds nothing for a job in any
-  other status. Rules 2 and 3 and the turn-end check read the lead of each Blocked or In progress job in their own way.
-  Rule 3 reads the lead's transcript newest first, back to the entry the block recorded in the job's internal
-  `blockedAfterEntry`, as `readLastAnswer` in `src/host/reports.ts` does. An input entry is a `pi.user` entry, the
-  steer record or an ADR-004 kind. The read decides whether the rule applies and rebuilds no job field;
-  `blockedAfterEntry` isn't returned by `jobs.get` or recorded in the history.
-  Rule 4 applies to a Done job with a conversation that isn't closed, or that is closed but still runs, has a running
-  compaction or has queued input: it closes the job's conversations and marks them for abort
-  (`markJobConversationsForAbort`). Submitting input turns scheduling on (`Conversation.submit`), which the repair
-  must leave off until `host.resume()`. So the hook submits nothing: it returns the first inputs rule 1 owes, the
-  held messages rule 3 owes a lead (the job stays Blocked until they are delivered, so a crash before then applies
-  the rule again) and the reminders the turn-end check owes, plus the conversations rules 1 and 4 marked. The
-  component's `afterResume` submits them in that order, then waits for the marked conversations to end.
+  `lead:<jobId>`), with the `"lead-created"` write point between them. For a To do job whose lead is known, rule 1 reads
+  whether that lead holds a submission with that request id (`hasSubmissionWithRequestId`), and owes the input when it
+  doesn't. That read is made only for To do jobs with a known lead, so it adds nothing for a job in any other status.
+  Rules 2 and 3 and the turn-end check read the lead of each Blocked or In progress job in their own way. Rule 3 reads
+  the lead's transcript newest first, back to the entry the block recorded in the job's internal `blockedAfterEntry`, as
+  `readLastAnswer` in `src/host/reports.ts` does. An input entry is a `pi.user` entry, the steer record or an ADR-004
+  kind. The read decides whether the rule applies and rebuilds no job field; `blockedAfterEntry` isn't returned by
+  `jobs.get` or recorded in the history. Rule 4 applies to a Done job with a conversation that isn't closed, or that is
+  closed but still runs, has a running compaction or has queued input: it closes the job's conversations and marks them
+  for abort (`markJobConversationsForAbort`). Submitting input turns scheduling on (`Conversation.submit`), which the
+  repair must leave off until `host.resume()`. So the hook submits nothing: it returns the first inputs rule 1 owes, the
+  held messages rule 3 owes a lead (the job stays Blocked until they are delivered, so a crash before then applies the
+  rule again) and the reminders the turn-end check owes, plus the conversations rules 1 and 4 marked. The component's
+  `afterResume` submits them in that order, then waits for the marked conversations to end.
 - **Job operations and tools.** The catalogue carries the `jobs.*` operations: `create`, `get`, `list`, `counts`,
   `changes.list`, `update`, `worklog.add`, `worklog.list`, `history.list`, `relate`, `unrelate`, `resume`,
   `complete`, `cancel` and `export`. `counts` and `changes.list` sit with the other reads in
@@ -177,8 +215,9 @@ an error exit, and unfinished work resumes from its checkpoints.
   `src/jobs/job_actions.ts`, and each job write is committed before the pi-durable change it goes with.
 - **Job feed deltas.** The instance scope of the observation feed carries the jobs that aren't Done in its snapshot,
   then the deltas `job_created`, `job_changed`, `job_worklog_added`, `job_status_changed`, `job_related_changed` (with
-  both short numbers, S-004 REQ-015), `job_done` and `schedule_fire_skipped` (S-007 Interfaces), published after their
-  job store commit (`src/feed/instance_feed.ts`).
+  both short numbers, S-004 REQ-015) and `job_done`, published after their job store commit
+  (`src/feed/instance_feed.ts`). Schedules publishes `schedule_fire_skipped` (S-007 Interfaces) after its skip's commit,
+  through the component API.
 - **Export and import.** `jobs.export` copies the whole database to a new owner-only file with SQLite's online backup
   on the daemon's connection, while work goes on (`src/host/database_copy.ts`, `backupDatabase`). `importDatabase` in
   `src/host/database_import.ts` places an exported file as the database of a stopped instance, under the single-owner
@@ -363,7 +402,7 @@ one object every component's hooks and operations get:
 
 | Group | Methods |
 |---|---|
-| `jobs` | `create` (as `jobs.create`), `leadConversation`, the job record reads `getJob`, `jobByKey`, `listJobs`, `listHistory`, `readAnswerFile`, the schedule history `latestScheduledRun`, `listScheduleRuns`, `recordSkip`, the idempotent `resultOnce`, a component's own `transaction` and `read`, and the hooks `onStatusChange` and `onRead` (see Job hooks) |
+| `jobs` | `create` (as `jobs.create`), `leadConversation`, the job record reads `getJob`, `jobByKey`, `listJobs`, `listHistory`, `readAnswerFile`, the idempotent `resultOnce`, a component's own `transaction` and `read`, and the hooks `onStatusChange` and `onRead` (see Job hooks) |
 | `conversations` | `steer` (as `conversations.steer`), `read` (the job, whether it is the lead, the seat's role) |
 | `roles` | `exists`, `seatFor`, `addReferenceSource` |
 | `workspaces` | `isRegistered`, `defaultsOf` (a role's default workspaces), `addReferenceSource` |
@@ -742,7 +781,7 @@ else here can change inside its module, so this feature adds no ADR.
 | Scheduler | `src/schedules/scheduler.ts` | The tick and the clock. It imports no pi package |
 | Component | `src/schedules/schedules_component.ts` | The daemon hooks, the holds on roles and workspaces, the test clock |
 | Operations | `src/schedules/schedule_operations.ts` | `schedules.*` and `startScheduledRun` |
-| Saved history | `src/jobs/schedule_history.ts`, called by `job_store.ts` | The skip rows and the run history queries |
+| Saved history | `src/schedules/schedule_history.ts`, `src/schedules/schedules_schema.ts` | The skip rows, Schedules' table and migration, and the run history queries, in job transactions of the component API |
 | Front desk tools | `src/desk/desk_schedule_tools.ts` | The schedule tools, including the front desk's `read_schedule_runs` |
 | Commands | `src/cli/schedules_commands.ts`, `src/cli/schedule_text.ts` | S-005's conventions, on the client library |
 | Page | `web/ui/pages/schedules.ts`, `web/ui/model/schedules.ts` | The page and its pure model |
@@ -877,9 +916,11 @@ Job schema version 3 adds, as one migration in `JOB_MIGRATIONS`:
 - `intern_schedule_skips (entry, due_at, due_time, reason, open_run)`, with the primary key `(entry, due_at)`. `due_at`
   is UTC and `due_time` is the local text. `open_run` is a short number or null.
 
-The table sits in the job store's file, so skips survive a restart and travel with `bob export` and `bob import`, and an
-imported older file migrates at its next start (S-004 REQ-017). `recordSkip` inserts and ignores a row that exists, and
-reports a new `JobChange` only when it wrote one.
+Since ADR-017 decision 3 the skips are Schedules' own table, `intern_schedules_skips`, of the same shape: Schedules'
+migration 1 renames the table an older file holds, or creates it (see Runtime shape, Schema ownership and versions).
+The table sits in the instance's file, so skips survive a restart and travel with `bob export` and `bob import`, and
+an imported older file migrates at its next start (S-004 REQ-017). `recordSkip` inserts in a job transaction and
+ignores a row that exists, and publishes the `schedule_fire_skipped` delta only when it wrote one.
 
 Job schema version 4 adds `intern_job_keys (scope, key, job)`, with the primary key `(scope, key)`. Every idempotency
 key of a job is stored there in the space of the operation that wrote it: `jobs.create`, `schedules.run` or
@@ -983,11 +1024,12 @@ member has written. A refusal is an error result and the run goes on.
 
 ### Feed, commands and page
 
-`JobChange` gains `schedule_fire_skipped`, and `instance_feed.ts` publishes it after the commit, as it does the job
-deltas. Entry changes arrive as `settings_changed` with the section `schedule`, from the existing config listener. The
-page reads `schedules.list` again after that delta and after a job delta for an `S` number, and adds a skip from its
-delta. A read can straddle a skip delta, so the page keeps the skips it learned of while a read ran and puts them back
-into that read's result with `addSkips` (B-035). `job_record.ts` shows the origin's entry, fire time and `onDemand`.
+Schedules declares `schedule_fire_skipped` in `ComponentDeltas` and publishes it through `instanceFeed.publish` after
+the skip's commit. Entry changes arrive as `settings_changed` with the section `schedule`, from the existing config
+listener. The page reads `schedules.list` again after that delta and after a job delta for an `S` number, and adds a
+skip from its delta. A read can straddle a skip delta, so the page keeps the skips it learned of while a read ran and
+puts them back into that read's result with `addSkips` (B-035). `job_record.ts` shows the origin's entry, fire time and
+`onDemand`.
 
 ### Removing triggers
 
@@ -1484,7 +1526,9 @@ member's or agent's `jobs.create` naming an origin stays refused (S-002 AC-012.5
 
 ### Job threads and email details
 
-Job schema version 6 adds, as one migration:
+Job schema version 6 adds, as one migration (the four tables are Email's own since ADR-017 decision 3: Email's
+migration 1 adopts them in an older file and creates them in a new one, see Runtime shape, Schema ownership and
+versions):
 
 - `intern_mail_intake (account, uidvalidity, next_uid, identity)`.
 - `intern_mail_messages (id, account, uidvalidity, uid, message_id, in_reply_to, refs, sender, subject, date, raw,
@@ -2161,8 +2205,8 @@ are not described here.
   store transaction of the component API. The mail tools are `InternTool` values of `src/core/api/tool.ts` and import no pi-durable
   module; `src/host/intern_tools.ts` adapts them to the extension `intern.mail` (ADR-017 decision 4).
   No jobs, service or host module imports a mail module: the `intern_mail_` rows a job write carries come from the
-  job hooks the mail component registers (`src/mail/mail_policy.ts`) and from the request's `writeOnCreate`. The
-  job store still creates the `intern_mail_` tables in its migrations until Email owns its tables (ADR-017
+  job hooks the mail component registers (`src/mail/mail_policy.ts`) and from the request's `writeOnCreate`. Email
+  creates and migrates its `intern_mail_` tables in its own migrations, `src/mail/mail_schema.ts` (ADR-017
   decision 3).
 - **Every job source ends in the same service operation.** Every way in and job source submits through the service layer.
 - **The command table imports no daemon module besides the path layout.** A `bob` command reaches the daemon only
