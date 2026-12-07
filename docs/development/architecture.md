@@ -363,7 +363,7 @@ one object every component's hooks and operations get:
 
 | Group | Methods |
 |---|---|
-| `jobs` | `create` (as `jobs.create`), `leadConversation`, the job record reads `getJob`, `jobByKey`, `listJobs`, `listHistory`, `readAnswerFile`, the schedule history `latestScheduledRun`, `listScheduleRuns`, `recordSkip`, the idempotent `resultOnce`; and until ADR-017's job hooks replace them, Email's `readMail`, `writeMail` and `setMailPolicy` |
+| `jobs` | `create` (as `jobs.create`), `leadConversation`, the job record reads `getJob`, `jobByKey`, `listJobs`, `listHistory`, `readAnswerFile`, the schedule history `latestScheduledRun`, `listScheduleRuns`, `recordSkip`, the idempotent `resultOnce`, a component's own `transaction` and `read`, and the hooks `onStatusChange` and `onRead` (see Job hooks) |
 | `conversations` | `steer` (as `conversations.steer`), `read` (the job, whether it is the lead, the seat's role) |
 | `roles` | `exists`, `seatFor`, `addReferenceSource` |
 | `workspaces` | `isRegistered`, `defaultsOf` (a role's default workspaces), `addReferenceSource` |
@@ -394,10 +394,37 @@ jobs and desk components' operations, which their tests also pass apart. The net
 section, and a section given twice is read once, so the file's sections keep their order: the agents component's,
 then the components' in their order.
 
+#### Job hooks
+
+A component pairs its own writes with a job's status change through the job hooks of `src/jobs/job_hooks.ts`, which
+the job store runs and the component API offers as `jobs.onStatusChange` and `jobs.onRead` (ADR-017 decision 2). The
+core passes the change and runs what the hooks return; it names no component.
+
+- **Asked before the write.** `JobStore.applyAction` reads the job, then asks each status-change hook, in the order of
+  registration, with the action, the job as read, the author and the change's text: a block's question as the person
+  asked reads it (the block tool's `mailText`, which `blockJob` passes as `questionText`) or a complete's answer. A
+  hook returns undefined, or the work the change brings. A hook that throws `JobChangeRefusedError` refuses the
+  change: nothing is written and the call fails with that error, which the job tools turn into an error result. A
+  refusal, or any other throw of the ask, happens before the transaction, so it is no failed job store write.
+- **Written in the transaction.** Each work's `write` runs in the status write's transaction, after the status,
+  Blocked reason and `blockedAfterEntry` are written and before the change row and the resolution, with a
+  `JobTransaction` and the job as that transaction read it before the change. A throw rolls back the whole write and
+  is a failed job store write (S-004 REQ-020), as a refusal of the rest of the write rolls the hook's write back.
+- **Called after the commit.** Once the transaction has committed and the store has reported its changes, each work's
+  `committed` runs; one that throws is reported like a throwing listener, and the write stays committed.
+- **Read.** `jobs.get` adds to the job the fields each read hook returns, in the order of registration, after the
+  worklog and history.
+
+A `JobTransaction` is a component's SQL on the one connection (`run`, `get`, `all`) and the `mail` history entry of
+S-004 Interfaces, `addMailHistory`, which the job history owns. `jobs.transaction(work)` runs `work` in one job store
+transaction, where any throw but a refusal or an unknown job is a failed job store write, and `jobs.read(work)` runs
+it on the connection outside a write. A job created in-process may carry `writeOnCreate`, which runs in the insert's
+transaction when the job is new and not for a repeat of its key; Email starts a job's thread with it.
+
 The rest of `src/core/api/` re-exports what components build with: `tool.ts` (the `InternTool` type), `config.ts` (the
 section type, `defineConfigSection` and the configuration errors), `operations.ts` (`defineOperation`, the caller,
-`ServiceError` and the input checks), `jobs.ts` (job, seat and steer types, the core's refusals and
-`DEFAULT_LEAD_ROLE`) and `daemon.ts` (the logger type, the directories, the durations and their defaults).
+`ServiceError` and the input checks), `jobs.ts` (job, seat and steer types, the job hook types, `MailHistoryEntry`,
+the core's refusals and `DEFAULT_LEAD_ROLE`) and `daemon.ts` (the logger type, the directories, the durations and their defaults).
 
 ## Web interface
 
@@ -1325,9 +1352,10 @@ here can change inside its module.
 | Pure model | `src/mail/mail_model.ts` | The rules of REQ-001 that need no other component, allowlist matching (REQ-012), the notice pairing (REQ-013), the route of an email, the subject of a question, the request text, the header list of REQ-016 |
 | Configuration | `src/mail/mail_section.ts` | The `mail` and `mail_account` sections |
 | Adapters | `src/mail/imap_client.ts`, `src/mail/smtp_client.ts`, `src/mail/mime.ts`, `src/mail/html_text.ts` | The only importers of `imapflow`, `nodemailer` and `postal-mime`; HTML to text |
-| Mail store | `src/mail/mail_store.ts`, called by `src/jobs/job_store.ts` | The `intern_mail_` tables, written in the job store's transactions with its history writer |
+| Mail store | `src/mail/mail_store.ts` | The `intern_mail_` tables, read and written in a job store transaction of the component API (`writeMail`, `readMail`), with its `mail` history entries |
+| Mail policy | `src/mail/mail_policy.ts` | The policy's types, `MailTextRequiredError`, and `registerMailPolicy`, which registers the policy as the jobs' status-change and read hooks |
 | Intake | `src/mail/intake.ts` | The intake connection, the check, and taking in one email |
-| Outbox | `src/mail/outbox.ts` | The policy the jobs component asks, the sender of each account, the Sent folder copy |
+| Outbox | `src/mail/outbox.ts` | The mail policy's rules (`createMailPolicy`), the sender of each account, the Sent folder copy |
 | Saved copy | `src/mail/saved_copy.ts` | Writing a saved email out, and the paths `jobs.get` returns |
 | Tools | `src/mail/mail_tools.ts` (lists the tools and holds the read tools), `src/mail/mail_sort_tools.ts` (move, set flags, save draft), `src/mail/mail_send_tool.ts` (send), `src/mail/mail_tool_support.ts` (what they share), `src/mail/tool_connection.ts` | The mail component's `InternTool` values, which `src/host/intern_tools.ts` installs as the pi-durable extension `intern.mail`, and the tools' connection per account |
 | Component | `src/mail/mail_component.ts` | The daemon hooks, the holds on roles, the test switches |
@@ -1352,8 +1380,8 @@ secrets store in `<state dir>/secrets/` at step 3, once it holds the ownership, 
   their uniqueness, kinds, ports, security, `auth` and its companions, the check interval and the allowlist entries
   (REQ-001). A failure is a `ConfigError` naming the file, the account and the key (REQ-002). `mail_account` is a
   top-level array, written back as `[[mail_account]]` sections, as `[[schedule]]` is.
-- **Step 5.** The component registers the mail policy with the jobs component (`jobs.setMailPolicy`), as
-  `setJobStatusCheck` is registered, and `roles.addReferenceSource` naming each owned account whose triage role is
+- **Step 5.** The component registers the mail policy as the jobs' status-change and read hooks
+  (`registerMailPolicy`, see Job hooks), which `stop` removes, and `roles.addReferenceSource` naming each owned account whose triage role is
   the role, so `roles.remove` refuses it `conflict` (REQ-001).
 - **Step 6.** `ensureWorkspaces` checks what needs both sections or the catalog: each owned account's triage role
   exists, `notice_from` names an owned account with an SMTP host, and `notice_to` is no owned account's address
@@ -1443,7 +1471,8 @@ Taking in one email:
 3. **Route.** `new` and `related` call `createJob` in-process with the caller `{ kind: "team_member", wayIn: "email",
    observed: { account, messageId, sender } }`, the account's triage role, the request text from `mail_model.ts`, the
    idempotency key `mail:<savedId>` in the `mail.intake` key space, the saved row as the job's email, and for `related`
-   the Related link (S-004 REQ-009). The job, its key and its thread rows are one commit. `input` calls
+   the Related link (S-004 REQ-009). The job, its key and its thread rows are one commit: the thread row is the
+   request's `writeOnCreate` (`emailJobFields`). `input` calls
    `steerConversation` on the lead with an `intern.steer` follow-up, the same actor and the request id `mail:<savedId>`
    (ADR-004); the existing `resumeAfterLeadInput` resumes a Blocked job. A `ConversationClosedError` or `JobDoneError`
    turns the route to `related` and repeats this step.
@@ -1472,7 +1501,8 @@ request mark. Nothing in it is a secret.
 
 ### Owed mail and the outbox
 
-The jobs component asks the mail policy, never a mail module. Without a mail component nothing is required or owed.
+The jobs component asks its status-change hooks, never a mail module, and the mail component registers its policy as
+one (see Job hooks). Without a mail component nothing is required or owed.
 
 - **Block.** For a block by the lead, the policy names the destination: the sender, in the job thread, from the
   account the job came through, when the job came by email, that account has an SMTP host and its allowlist allows the
@@ -1486,8 +1516,10 @@ The jobs component asks the mail policy, never a mail module. Without a mail com
   mail text; the reply attaches the answer's kept copies (see A job's answer, The result reply). Completed by a team
   member without an answer, the same transaction writes the `not_sent` history entry instead (REQ-015). The allowlist is
   the sender's to check (REQ-012).
-- **One transaction.** `blockJob` and `finishJob` pass the row to the job store's write, which inserts it in the
-  transaction of the job write (ADR-001 decision 4).
+- **One transaction.** The hook's work inserts the owed row, or writes the `not_sent` entry, in the transaction of the
+  job write, and wakes the senders after its commit (ADR-001 decision 4). A block or complete by the lead that needs
+  a mail text and has none is refused by the hook with `MailTextRequiredError` before anything is written (S-009
+  REQ-014).
 
 Each account has one sender, which takes its `owed` rows oldest first after each commit that adds one and whenever
 the account turns `ready`:
@@ -2125,13 +2157,13 @@ are not described here.
 - **Accounts and mail.** `src/accounts/` imports no mail library and no pi package, and only it reads or writes the
   secrets store (ADR-010). `src/mail/mail_model.ts` imports nothing with I/O, so the rules of S-009 REQ-001, REQ-012,
   REQ-013 and REQ-016 are tested without a server. Only the adapters `src/mail/imap_client.ts`, `smtp_client.ts` and
-  `mime.ts` import the mail libraries. `src/mail/mail_store.ts` imports no pi package and writes only through the
-  job store's transaction. The mail tools are `InternTool` values of `src/core/api/tool.ts` and import no pi-durable
+  `mime.ts` import the mail libraries. `src/mail/mail_store.ts` imports no pi package and writes only through a job
+  store transaction of the component API. The mail tools are `InternTool` values of `src/core/api/tool.ts` and import no pi-durable
   module; `src/host/intern_tools.ts` adapts them to the extension `intern.mail` (ADR-017 decision 4).
-  `src/jobs/job_store.ts` calls `src/mail/mail_store.ts` for the `intern_mail_` rows a job write carries, as it calls
-  `schedule_history.ts`; `mail_store.ts` imports no other mail module and no mail library, and imports from the job
-  store only types. No other jobs module imports a mail module: the rules of owed mail come from the policy the mail
-  component registers (`src/jobs/mail_policy.ts`).
+  No jobs, service or host module imports a mail module: the `intern_mail_` rows a job write carries come from the
+  job hooks the mail component registers (`src/mail/mail_policy.ts`) and from the request's `writeOnCreate`. The
+  job store still creates the `intern_mail_` tables in its migrations until Email owns its tables (ADR-017
+  decision 3).
 - **Every job source ends in the same service operation.** Every way in and job source submits through the service layer.
 - **The command table imports no daemon module besides the path layout.** A `bob` command reaches the daemon only
   through the client library, except `serve` and `import`, which load the daemon's code by a dynamic import inside
