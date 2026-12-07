@@ -21,7 +21,10 @@ export type FeedConnection = {
     onNoDefaultModel(listener: (notice: NoDefaultModelNotice | null) => void): void;
     /** The listener hears the current instance view at once when the worker has sent one, and each change after. */
     onInstanceView(listener: (view: InstanceView) => void): void;
-    /** Fires on each new instance snapshot, after a restart or a `lagging` end, so a page reads its records again. */
+    /**
+     * Fires on each new instance snapshot, after a restart or a `lagging` end, and when the connection returns (with
+     * `undefined`), so a page reads its records again.
+     */
     onInstanceSnapshot(listener: (snapshot: unknown) => void): void;
 };
 
@@ -100,7 +103,12 @@ export async function connectFeed(): Promise<FeedConnection> {
         const isReturn = isConnected === false && value;
         isConnected = value;
         for (const listener of connectionListeners) listener(value);
-        if (isReturn) void reloadOnNewVersion(loadedVersion);
+        if (isReturn) {
+            void reloadOnNewVersion(loadedVersion);
+            // A page whose read failed shows nothing until it reads again, and no snapshot comes when the service
+            // never went away (S-006 REQ-014).
+            for (const listener of snapshotListeners) listener(undefined);
+        }
     };
     let isProbing = false;
     // The worker says nothing when its check finds the service healthy, so a tab that showed the banner for its own

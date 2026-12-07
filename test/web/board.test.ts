@@ -222,4 +222,20 @@ describe("the Board in chrome", () => {
         t.assert.equal(await cardsIn(page, "Done").count(), FIRST_DONE_COUNT);
         t.assert.equal(await more.count(), 1);
     });
+
+    it("shows the jobs once the service answers again after the first read was unavailable (B-086, S-006 REQ-014)", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const { daemon, port } = await startNetworkDaemon("echo");
+        const proxy = await startWebProxy();
+        const browser = await launchBrowser(t, "chrome", { proxyPort: proxy.port });
+        if (browser === undefined) return;
+        const page = await browser.newPage();
+
+        await daemon.invoke("jobs.create", { text: "a job to show" });
+        proxy.forceUnavailable("jobs.list");
+        await page.goto(pageUrl(port, "/ui/#/"));
+
+        await page.waitForSelector("main .board-cards li", { timeout: WAIT_MS });
+    });
 });

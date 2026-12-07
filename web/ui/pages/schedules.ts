@@ -39,13 +39,6 @@ const attachFeed = (feed: FeedConnection) => {
     if (attachedFeeds.has(feed)) return;
     attachedFeeds.add(feed);
     feed.onInstanceSnapshot(() => void mountedReload?.());
-    // A call that failed as unavailable shows the banner; when the service answers again the page reads afresh
-    // (S-006 REQ-014), though no new snapshot comes when the service never went away.
-    let wasConnected = true;
-    feed.onConnection((isConnected) => {
-        if (isConnected && !wasConnected) void mountedReload?.();
-        wasConnected = isConnected;
-    });
     listen(feed, (event) => {
         if (event.type !== "instance-delta") return;
         const delta = event.delta as ScheduleDelta;

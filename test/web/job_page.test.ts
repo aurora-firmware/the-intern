@@ -196,4 +196,19 @@ describe("the Job page's record in chrome", () => {
         t.assert.equal(await card.evaluate((el) => getComputedStyle(el).backgroundColor), "rgb(255, 255, 255)");
         t.assert.equal(await card.evaluate((el) => el.classList.contains("card-blocked")), false);
     });
+
+    it("shows the job once the service answers again after the first read was unavailable (B-086, S-006 REQ-014)", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const { port } = await startNetworkDaemon("echo");
+        const proxy = await startWebProxy();
+        const browser = await launchBrowser(t, "chrome", { proxyPort: proxy.port });
+        if (browser === undefined) return;
+        const page = await browser.newPage();
+
+        proxy.forceUnavailable("jobs.get");
+        await page.goto(pageUrl(port, "/ui/#/jobs/1"));
+
+        await page.waitForSelector("main .job-field, main .job-missing", { timeout: WAIT_MS });
+    });
 });
