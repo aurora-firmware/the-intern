@@ -367,4 +367,34 @@ describe("the Status page in chrome", () => {
             tokens,
         );
     });
+
+    it("shows the usage once the service answers again after the first usage read was unavailable (B-086, S-006 REQ-014)", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const { port } = await startServer();
+        const proxy = await startWebProxy();
+        const browser = await launchBrowser(t, "chrome", { proxyPort: proxy.port });
+        if (browser === undefined) return;
+        const page = await browser.newPage();
+
+        proxy.forceUnavailable("usage.get");
+        await page.goto(pageUrl(port, "/ui/#/status"));
+
+        await page.waitForSelector("main .status .status-usage-total", { timeout: WAIT_MS });
+    });
+
+    it("shows the models once the service answers again after the first models read was unavailable (B-086, S-006 REQ-014)", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const { port } = await startServer();
+        const proxy = await startWebProxy();
+        const browser = await launchBrowser(t, "chrome", { proxyPort: proxy.port });
+        if (browser === undefined) return;
+        const page = await browser.newPage();
+
+        proxy.forceUnavailable("models.list");
+        await page.goto(pageUrl(port, "/ui/#/status"));
+
+        await page.waitForSelector("main .status .status-model", { timeout: WAIT_MS });
+    });
 });

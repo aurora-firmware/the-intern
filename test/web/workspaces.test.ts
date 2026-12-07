@@ -200,4 +200,19 @@ describe("the Workspaces page in chrome", () => {
             t.assert.equal(await page.locator(selector).isDisabled(), true, selector);
         }
     });
+
+    it("shows the workspaces once the service answers again after the first read was unavailable (B-086, S-006 REQ-014)", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const { port } = await startServer();
+        const proxy = await startWebProxy();
+        const browser = await launchBrowser(t, "chrome", { proxyPort: proxy.port });
+        if (browser === undefined) return;
+        const page = await browser.newPage();
+
+        proxy.forceUnavailable("workspaces.list");
+        await page.goto(pageUrl(port, "/ui/#/workspaces"));
+
+        await page.waitForSelector("main .workspace-list", { timeout: WAIT_MS });
+    });
 });

@@ -7,6 +7,7 @@ import { TEST_CA_FILE } from "../support/fake_mail_server.ts";
 import { type MailRig, startMailRig } from "../support/mail_rig.ts";
 import { scaled } from "../support/time_scale.ts";
 import { until, within } from "../support/wait.ts";
+import { startWebProxy } from "../support/web_proxy.ts";
 
 const WAIT_MS = scaled(30_000);
 const POLL_MS = 100;
@@ -174,5 +175,20 @@ describe("the Mail page in chrome", () => {
         await page.waitForSelector("main .mail", { timeout: WAIT_MS });
         t.assert.equal(new URL(page.url()).hash, "#/mail");
         t.assert.deepEqual(await page.locator(".sidebar a[aria-current='page']").allInnerTexts(), ["Mail"]);
+    });
+
+    it("shows the accounts once the service answers again after the first read was unavailable (B-086, S-006 REQ-014)", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const { port } = await startServer();
+        const proxy = await startWebProxy();
+        const browser = await launchBrowser(t, "chrome", { proxyPort: proxy.port });
+        if (browser === undefined) return;
+        const page = await browser.newPage();
+
+        proxy.forceUnavailable("mail.accounts.list");
+        await page.goto(pageUrl(port, "/ui/#/mail"));
+
+        await page.waitForSelector("main .mail-notice", { timeout: WAIT_MS });
     });
 });

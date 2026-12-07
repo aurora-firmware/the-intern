@@ -638,4 +638,19 @@ describe("the Skills and instructions section of the Roles page in chrome", () =
         t.assert.equal(await page.locator(`${editor} textarea`).count(), 0);
         t.assert.doesNotMatch((await page.locator(`${editor} .file-view`).textContent()) ?? "", /Typed and dropped/);
     });
+
+    it("shows the roles once the service answers again after the first read was unavailable (B-086, S-006 REQ-014)", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const { port } = await startServer();
+        const proxy = await startWebProxy();
+        const browser = await launchBrowser(t, "chrome", { proxyPort: proxy.port });
+        if (browser === undefined) return;
+        const page = await browser.newPage();
+
+        proxy.forceUnavailable("roles.list");
+        await page.goto(pageUrl(port, "/ui/#/roles"));
+
+        await page.waitForSelector("main .role-card", { timeout: WAIT_MS });
+    });
 });
