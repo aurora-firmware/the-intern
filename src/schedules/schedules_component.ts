@@ -3,11 +3,11 @@
  * entry's role exists and its workspace is registered, and the clock the entries are read against.
  */
 
-import type { ComponentDefinition, CoreApi } from "../core/api/component.ts";
-import { ConfigError, type ConfigSection } from "../core/api/config.ts";
+import type { ComponentDefinition } from "../core/api/component.ts";
+import { ConfigError } from "../core/api/config.ts";
 import type { Logger } from "../core/api/daemon.ts";
 import { DEFAULT_LEAD_ROLE, ScheduledRunBusyError } from "../core/api/jobs.ts";
-import { type Operation, ServiceError } from "../core/api/operations.ts";
+import { ServiceError } from "../core/api/operations.ts";
 import { fireKey } from "./schedule_model.ts";
 import { scheduleOperations, startScheduledRun } from "./schedule_operations.ts";
 import { scheduleSection } from "./schedule_section.ts";
@@ -28,10 +28,6 @@ export type SchedulesComponentOptions = {
 
 export type SchedulesComponent = {
     component: ComponentDefinition;
-    /** The component's sections and operations, for the wiring, which hands them to the daemon apart. */
-    sections: readonly ConfigSection<unknown>[];
-    // biome-ignore lint/suspicious/noExplicitAny: the operations have differing input and output types
-    operations: Operation<CoreApi, any, any>[];
     clock: ScheduleClock;
     /** Test-only: resolves once the fires in flight at the call have settled, at once when the scheduler is not started. */
     firesSettled(): Promise<void>;
@@ -55,15 +51,14 @@ const realClock: ScheduleClock = {
 export async function createSchedulesComponent(options: SchedulesComponentOptions): Promise<SchedulesComponent> {
     let scheduler: Scheduler | undefined;
 
-    const sections = [scheduleSection];
-    const operations: SchedulesComponent["operations"] = [];
+    const clock = options.clock ?? realClock;
     const component: ComponentDefinition = {
         name: "schedules",
-        sections,
-        operations,
+        sections: [scheduleSection],
+        operations: scheduleOperations({ clock }),
         async start(ctx) {
             scheduler = createScheduler({
-                clock: schedules.clock,
+                clock,
                 phase: () => ctx.phase(),
                 entries: () => ctx.config.current(scheduleSection),
                 fire: async (entry, dueTime) => {
@@ -141,15 +136,11 @@ export async function createSchedulesComponent(options: SchedulesComponentOption
         },
     };
 
-    const schedules: SchedulesComponent = {
+    return {
         component,
-        sections,
-        operations,
-        clock: options.clock ?? realClock,
+        clock,
         firesSettled: async () => {
             await scheduler?.settled();
         },
     };
-    schedules.operations.push(...scheduleOperations(schedules));
-    return schedules;
 }

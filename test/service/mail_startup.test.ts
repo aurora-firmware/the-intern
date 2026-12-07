@@ -83,7 +83,7 @@ async function startRig(configToml: (env: HermeticEnv) => string, before?: (env:
         homeDir: env.root,
         logger,
         workerThreadCount: 1,
-        sections: [...agents.sections, ...mail.sections],
+        sections: agents.sections,
         components: [
             agents.component,
             jobs.component,
@@ -95,7 +95,7 @@ async function startRig(configToml: (env: HermeticEnv) => string, before?: (env:
                 },
             },
         ],
-        operations: [...agents.operations, ...jobs.operations, ...mail.operations],
+        operations: [...agents.operations, ...jobs.operations],
         accounts,
     });
     const untilWithLogs: Rig["until"] = async (description, condition) => {

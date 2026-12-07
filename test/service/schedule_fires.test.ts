@@ -69,7 +69,7 @@ async function fireRig(t: TestContext, extra = "", model: FakeModelOptions & { r
         homeDir: env.root,
         logger,
         workerThreadCount: 1,
-        sections: [...agents.sections, ...schedules.sections],
+        sections: agents.sections,
         components: [
             agents.component,
             jobs.component,
@@ -81,7 +81,7 @@ async function fireRig(t: TestContext, extra = "", model: FakeModelOptions & { r
                 },
             },
         ],
-        operations: [...agents.operations, ...jobs.operations, ...schedules.operations],
+        operations: [...agents.operations, ...jobs.operations],
         prepareModels: (runtime) => {
             const implementation = getApiProvider(fake.api);
             assert.ok(implementation);

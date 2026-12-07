@@ -76,12 +76,12 @@ export type ServiceContext = CoreApi & {
 };
 
 /**
- * A component as the daemon runs it: a `ComponentDefinition` whose hooks get the service context, with the pi-durable
- * extensions of the core components. A component outside the core is a `ComponentDefinition`, whose hooks see only the
- * `CoreApi` part of the context. The daemon installs a component's `tools` as the extension `intern.<name>` (ADR-017
- * decision 4). The sections and operations are given to the daemon apart.
+ * A component as the daemon runs it: a `ComponentDefinition` whose hooks and operations get the service context, with
+ * the pi-durable extensions of the core components. A component outside the core is a `ComponentDefinition`, which sees
+ * only the `CoreApi` part of the context. The daemon installs a component's `tools` as the extension `intern.<name>`
+ * (ADR-017 decision 4), and reads its sections and operations with those it is given apart.
  */
-export type DaemonComponent = Omit<ComponentShape<ServiceContext>, "sections" | "operations"> & {
+export type DaemonComponent = ComponentShape<ServiceContext> & {
     extensions?: readonly Extension[];
     /** Installed like `extensions` but left out of the default selection: a conversation selects them by name. */
     optInExtensions?: readonly Extension[];
@@ -92,8 +92,10 @@ export type DaemonOptions = CoreParts & {
     env: NodeJS.ProcessEnv;
     homeDir: string;
     logger: Logger;
+    /** Sections besides the components' own, read first. A section given twice is read once. */
     sections?: readonly ConfigSection<unknown>[];
     components?: readonly DaemonComponent[];
+    /** Operations besides the components' own. */
     // biome-ignore lint/suspicious/noExplicitAny: the operations have differing input and output types
     operations?: readonly Operation<ServiceContext, any, any>[];
     /** Test-only: replaces the built-in worker-thread count. */
@@ -200,7 +202,9 @@ export function runDaemon(options: DaemonOptions): RunningDaemon {
     const { logger } = options;
     const accounts = options.accounts ?? createAccounts();
     const components = options.components ?? [];
-    const sections = options.sections ?? [];
+    const sections = [
+        ...new Set([...(options.sections ?? []), ...components.flatMap((component) => component.sections ?? [])]),
+    ];
     const workerThreadCount = options.workerThreadCount ?? WORKER_THREAD_COUNT;
     const timings: Timings = { ...DEFAULT_TIMINGS, ...options.timings };
     const startedAt = new Date();
@@ -238,6 +242,7 @@ export function runDaemon(options: DaemonOptions): RunningDaemon {
             ...conversationControlOperations,
             ...feedOperations,
             ...(options.operations ?? []),
+            ...components.flatMap((component) => component.operations ?? []),
         ],
         { context, phase: () => phase, logger },
     );

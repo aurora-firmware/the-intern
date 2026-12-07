@@ -9,9 +9,8 @@ import type { CheckOutcome } from "../accounts/account_status.ts";
 import type { Accounts } from "../accounts/accounts.ts";
 import { CredentialFailure } from "../accounts/sign_in.ts";
 import type { ComponentDefinition, CoreApi } from "../core/api/component.ts";
-import { ConfigError, type ConfigSection } from "../core/api/config.ts";
+import { ConfigError } from "../core/api/config.ts";
 import { type Logger, MAIL_CONNECTION_TIMEOUT_MS } from "../core/api/daemon.ts";
-import type { Operation } from "../core/api/operations.ts";
 import { openImap } from "./imap_client.ts";
 import { createIntake } from "./intake.ts";
 import { authOf, MAIL_OWNER, scopesOf } from "./mail_auth.ts";
@@ -47,10 +46,6 @@ export type MailControl = {
 
 export type MailComponent = {
     component: ComponentDefinition;
-    /** The component's sections and operations, for the wiring, which hands them to the daemon apart. */
-    sections: readonly ConfigSection<unknown>[];
-    // biome-ignore lint/suspicious/noExplicitAny: the operations have differing input and output types
-    operations: Operation<CoreApi, any, any>[];
     control: MailControl;
 };
 
@@ -318,10 +313,5 @@ export async function createMailComponent(options: MailComponentOptions): Promis
         },
     };
 
-    return {
-        component,
-        sections,
-        operations,
-        control,
-    };
+    return { component, control };
 }

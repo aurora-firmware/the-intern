@@ -728,7 +728,8 @@ async function main(): Promise<void> {
         env: process.env,
         homeDir: process.env.HOME ?? "",
         logger,
-        sections: [...agents.sections, ...mail.sections, ...schedules.sections, networkSection],
+        // The network listener brings its section; without it the settings operations still read the section.
+        sections: [...agents.sections, ...(network ? [] : [networkSection])],
         // The jobs and desk components and the local socket follow the agents component, as in `src/cli/bob.ts`.
         components: [
             operationsReceivedComponent(operationsReceived),
@@ -752,8 +753,6 @@ async function main(): Promise<void> {
             ...agents.operations,
             ...jobs.operations,
             ...desk.operations,
-            ...mail.operations,
-            ...schedules.operations,
             ...(testClock ? [setClockOperation("test.setClock", testClock)] : []),
             ...(mailClock ? [setClockOperation("test.mail.clock.set", mailClock)] : []),
             blockJobOperation(jobs),

@@ -143,7 +143,7 @@ async function start() {
         homeDir: env.root,
         logger: quietLogger,
         workerThreadCount: 1,
-        sections: [...agents.sections, ...mail.sections],
+        sections: agents.sections,
         components: [
             agents.component,
             jobs.component,
@@ -156,7 +156,7 @@ async function start() {
                 },
             },
         ],
-        operations: [...agents.operations, ...jobs.operations, ...desk.operations, ...mail.operations],
+        operations: [...agents.operations, ...jobs.operations, ...desk.operations],
         accounts,
         prepareModels: (runtime) => {
             const implementation = getApiProvider(fake.api);

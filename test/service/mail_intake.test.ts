@@ -118,9 +118,7 @@ async function runMail(env: HermeticEnv, clock: TestClock, points: string[] = []
         env: env.env,
         homeDir: env.root,
         logger,
-        sections: mail.sections,
         components: [mail.component, { name: "probe", start: async (ctx) => void contexts.push(ctx) }],
-        operations: mail.operations,
         accounts,
     });
     await until("intake to watch the inbox", () => (log.join("").includes("mail intake watching") ? true : undefined), {

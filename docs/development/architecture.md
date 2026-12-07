@@ -388,6 +388,12 @@ the published ones, all in its one sequence. A component declares its delta type
 `mail_account_status`, so the feed's `InstanceDelta` names each one with its fields and a reader narrows on its
 `type`.
 
+`runDaemon` reads a component's sections and operations from its definition, after the sections and operations it is
+given apart. `serve.ts` gives it apart only the core components' own: the agents component's sections, and the agents,
+jobs and desk components' operations, which their tests also pass apart. The network listener's component brings its
+section, and a section given twice is read once, so the file's sections keep their order: the agents component's,
+then the components' in their order.
+
 The rest of `src/core/api/` re-exports what components build with: `tool.ts` (the `InternTool` type), `config.ts` (the
 section type, `defineConfigSection` and the configuration errors), `operations.ts` (`defineOperation`, the caller,
 `ServiceError` and the input checks), `jobs.ts` (job, seat and steer types, the core's refusals and
@@ -714,10 +720,10 @@ else here can change inside its module, so this feature adds no ADR.
 | Commands | `src/cli/schedules_commands.ts`, `src/cli/schedule_text.ts` | S-005's conventions, on the client library |
 | Page | `web/ui/pages/schedules.ts`, `web/ui/model/schedules.ts` | The page and its pure model |
 
-`serve.ts` places the component after `desk` and before the listeners, and adds the section to `sections`. The component
-reaches the role catalog, the workspaces and `createJob` through the component API (see Daemon internals). The tools
-reach the operations by name through the catalogue, so the jobs and desk components don't import the schedules
-component.
+`serve.ts` places the component after `desk` and before the listeners; the daemon reads its section and operations from
+its definition. The component reaches the role catalog, the workspaces and `createJob` through the component API (see
+Daemon internals). The tools reach the operations by name through the catalogue, so the jobs and desk components don't
+import the schedules component.
 
 ### Due times
 
@@ -1332,13 +1338,13 @@ here can change inside its module.
 | Pages | `web/ui/pages/mail.ts`, `web/ui/pages/mail_cards.ts` (the account cards, the add form and the notice settings), `web/ui/pages/mail_form.ts` (the form fields and buttons), `web/ui/model/mail.ts`, `web/ui/components/job_email.ts` | The Mail page, its pure model, the Job page's email section |
 | Shipped text | `src/shipped/instructions/roles/triage.md` | The `triage` role's instructions (REQ-019) |
 
-`serve.ts` places the mail component after the desk component and before the schedules component and the listeners, and
-adds its sections to `sections`, so its `start` hook removes the secrets of removed accounts before any other component
-starts at step 8 (S-002 REQ-002). It reaches the role catalog, `createJob`, the job's lead and steering through the
-component API (see Daemon internals), and it is given the accounts layer. `serve.ts` creates the accounts layer with
-`createAccounts` and hands it to the mail component and to `runDaemon`, which opens its secrets store in
-`<state dir>/secrets/` at step 3, once it holds the ownership, and puts it in the `ServiceContext` as `accounts`. A
-daemon given none makes its own.
+`serve.ts` places the mail component after the desk component and before the schedules component and the listeners, so
+its `start` hook removes the secrets of removed accounts before any other component starts at step 8 (S-002 REQ-002).
+The daemon reads its sections and operations from its definition. It reaches the role catalog, `createJob`, the job's
+lead and steering through the component API (see Daemon internals), and it is given the accounts layer. `serve.ts`
+creates the accounts layer with `createAccounts` and hands it to the mail component and to `runDaemon`, which opens its
+secrets store in `<state dir>/secrets/` at step 3, once it holds the ownership, and puts it in the `ServiceContext` as
+`accounts`. A daemon given none makes its own.
 
 ### Startup and stop
 

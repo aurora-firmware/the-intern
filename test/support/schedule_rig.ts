@@ -134,9 +134,9 @@ export async function startScheduleRig(options: ScheduleRigOptions): Promise<Sch
             env: env.env,
             homeDir: env.root,
             logger,
-            sections: [...agents.sections, ...schedules.sections],
+            sections: agents.sections,
             components: [agents.component, jobs.component, schedules.component],
-            operations: [...agents.operations, ...jobs.operations, ...schedules.operations],
+            operations: [...agents.operations, ...jobs.operations],
             ...(options.timings && { timings: options.timings }),
             prepareModels: (runtime) => {
                 const implementation = getApiProvider(fake.api);

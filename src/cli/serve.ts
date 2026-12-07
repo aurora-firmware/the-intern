@@ -12,7 +12,6 @@ import { createDeskComponent } from "../desk/desk_component.ts";
 import { createJobsComponent } from "../jobs/jobs_component.ts";
 import { createLocalSocketComponent } from "../listeners/local_socket.ts";
 import { createNetworkListenerComponent } from "../listeners/network_listener.ts";
-import { networkSection } from "../listeners/network_section.ts";
 import { createMailComponent } from "../mail/mail_component.ts";
 import { createSchedulesComponent } from "../schedules/schedules_component.ts";
 
@@ -62,7 +61,8 @@ export async function runServe(flags: ServeFlags): Promise<number> {
         env: process.env,
         homeDir: homedir(),
         logger,
-        sections: [...agents.sections, ...mail.sections, ...schedules.sections, networkSection],
+        // The core components' sections and operations come apart; the others' come with their component.
+        sections: agents.sections,
         // The listeners follow the agents component, so they open once the agents are ready (S-003 REQ-001).
         components: [
             agents.component,
@@ -73,13 +73,7 @@ export async function runServe(flags: ServeFlags): Promise<number> {
             createLocalSocketComponent(),
             createNetworkListenerComponent(),
         ],
-        operations: [
-            ...agents.operations,
-            ...jobs.operations,
-            ...desk.operations,
-            ...mail.operations,
-            ...schedules.operations,
-        ],
+        operations: [...agents.operations, ...jobs.operations, ...desk.operations],
         accounts,
         agents,
         jobs,

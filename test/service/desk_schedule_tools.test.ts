@@ -116,7 +116,7 @@ async function start() {
         env: env.env,
         homeDir: env.root,
         logger: quietLogger,
-        sections: [...agents.sections, ...schedules.sections],
+        sections: agents.sections,
         components: [
             agents.component,
             jobs.component,
@@ -130,7 +130,7 @@ async function start() {
                 },
             },
         ],
-        operations: [...agents.operations, ...jobs.operations, ...desk.operations, ...schedules.operations],
+        operations: [...agents.operations, ...jobs.operations, ...desk.operations],
         prepareModels: (runtime) => {
             const implementation = getApiProvider(fake.api);
             assert.ok(implementation, "the fake model's api is registered");

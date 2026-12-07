@@ -108,9 +108,9 @@ async function start(scriptsFor: (root: string) => Record<string, Step[]>) {
         env: env.env,
         homeDir: env.root,
         logger,
-        sections: [...agents.sections, ...mail.sections],
+        sections: agents.sections,
         components: [agents.component, jobs.component, mail.component, probe],
-        operations: [...agents.operations, ...jobs.operations, ...mail.operations],
+        operations: [...agents.operations, ...jobs.operations],
         accounts,
         prepareModels: (runtime) => {
             const implementation = getApiProvider(fake.api);

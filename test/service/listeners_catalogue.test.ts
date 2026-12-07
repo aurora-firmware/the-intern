@@ -19,7 +19,6 @@ import type { JobAuthor } from "../../src/jobs/job_model.ts";
 import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
 import { createLocalSocketComponent } from "../../src/listeners/local_socket.ts";
 import { createNetworkListenerComponent } from "../../src/listeners/network_listener.ts";
-import { networkSection } from "../../src/listeners/network_section.ts";
 import { localSocketPath } from "../../src/listeners/socket_path.ts";
 import { createSchedulesComponent } from "../../src/schedules/schedules_component.ts";
 import { type Caller, ServiceError, type ServiceErrorCode } from "../../src/service/operations.ts";
@@ -192,7 +191,7 @@ async function startFixture(options: FixtureOptions = {}): Promise<Fixture> {
         env: env.env,
         homeDir: env.root,
         logger: quietLogger,
-        sections: [...agents.sections, ...schedules.sections, networkSection],
+        sections: agents.sections,
         components: [
             agents.component,
             jobs.component,
@@ -205,7 +204,6 @@ async function startFixture(options: FixtureOptions = {}): Promise<Fixture> {
         operations: [
             ...agents.operations,
             ...jobs.operations,
-            ...schedules.operations,
             ...createTestOperations({ storageSwitch, modelFor: () => modelId }),
         ],
         prepareModels: (runtime) => {

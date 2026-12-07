@@ -21,7 +21,6 @@ import type { RunningDaemon } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
 import { createNetworkListenerComponent } from "../../src/listeners/network_listener.ts";
-import { networkSection } from "../../src/listeners/network_section.ts";
 import { createMailComponent } from "../../src/mail/mail_component.ts";
 import { composeMessage } from "../../src/mail/mime.ts";
 import { launchBrowser, pageUrl } from "../support/browser.ts";
@@ -118,9 +117,9 @@ async function startWorld(): Promise<World> {
         env: env.env,
         homeDir: env.root,
         logger,
-        sections: [...agents.sections, ...mail.sections, networkSection],
+        sections: agents.sections,
         components: [agents.component, jobs.component, mail.component, network],
-        operations: [...agents.operations, ...jobs.operations, ...mail.operations],
+        operations: [...agents.operations, ...jobs.operations],
         accounts,
         prepareModels: (runtime) => {
             const implementation = getApiProvider(fake.api);

@@ -47,8 +47,8 @@ async function startDaemon(accounts: Accounts = createAccounts({ clock: fixedClo
         env: env.env,
         homeDir: env.root,
         logger,
-        sections: [...agents.sections, ...mail.sections],
-        operations: [...agents.operations, ...jobs.operations, ...mail.operations],
+        sections: agents.sections,
+        operations: [...agents.operations, ...jobs.operations],
         components: [
             agents.component,
             jobs.component,
