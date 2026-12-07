@@ -61,7 +61,8 @@ function decodeCursor(text: string): HistoryCursor {
     } catch {
         // Falls through to the error below.
     }
-    throw new RangeError("cursor is not one this schedule history returned");
+    // The wording of the job store that held this code before ADR-017, kept so the refusal reads as it did.
+    throw new RangeError("cursor is not one this job store returned");
 }
 
 /** Whether the source of `kind` can still hold an item after the cursor, and so the condition that selects them. */
