@@ -217,6 +217,19 @@ library is added.
 **How are times shown?** With the browser's built-in `Intl.DateTimeFormat` in its local time zone, from one module,
 `web/ui/model/time_text.ts`. No date library is added (S-006 REQ-005, CR-003).
 
+**Where do the provider logos on the Status page come from? (CR-006)** From Lobe Icons, the one-colour SVG files of
+`@lobehub/icons-static-svg` 1.107.0, under the MIT licence ("Copyright (c) 2023 LobeHub"). The files used are copied
+once and committed to `web/ui/assets/providers/`, about 30 files of under 5 KB each, with the licence text beside them
+as `LICENSE.txt`. They are not an npm dependency, for the reason the fonts aren't: a logo changes only by a deliberate
+copy, and the pages need no file from the internet (S-006 REQ-017). The logos stay their owners' trademarks; the page
+shows each only to name the provider whose models it lists. Lobe Icons was chosen over Simple Icons (CC0) because it is
+drawn for AI providers: it has a logo for every provider family pi-ai 1.4.0 offers but Radius. A provider without a
+file shows its initial; [architecture.md](architecture.md), "The Status page and the
+Usage report (CR-006)", names the map and the fallback.
+
+**How are costs and token counts shown? (CR-006)** With the browser's built-in `Intl.NumberFormat`, from one module,
+`web/ui/model/number_text.ts`, as times use `Intl.DateTimeFormat`. No library is added.
+
 **How is the pages' usability reviewed?** By a skill for the team's coding agents, kept at
 `docs/development/skills/usability-review/` and linked into `.claude/skills/` by `mise run setup:dev-skills`, with its
 code in `test/usability/` reusing the browser test support (S-006 REQ-026, CR-003). No new tool or package is added.
