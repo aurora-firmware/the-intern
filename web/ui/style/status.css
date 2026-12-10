@@ -1,0 +1,71 @@
+/* The Status page: the verdict and the four checks; the Usage report's styles join them later (S-006 REQ-016). */
+.status-health {
+    margin-bottom: 1.5rem;
+}
+
+.status-verdict,
+.status-state,
+.status-check strong {
+    color: var(--color-dark-blue);
+}
+
+.status-verdict {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-family: var(--font-display);
+}
+
+.status-checks {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 0.5rem;
+}
+
+.status-check {
+    padding: 0.75rem;
+    border: 1px solid var(--color-medium-gray);
+    border-radius: var(--radius-card);
+    background: var(--color-white);
+    box-shadow: var(--shadow-card);
+    color: var(--color-dark-blue);
+}
+
+.status-check-detail a {
+    color: var(--color-dark-blue);
+}
+
+.status-lamp {
+    display: inline-block;
+    width: 0.75rem;
+    height: 0.75rem;
+    margin-right: 0.5rem;
+    border-radius: 50%;
+    background: var(--color-status-gray);
+}
+
+.status-verdict .status-lamp {
+    margin-right: 0;
+}
+
+.status-mark-ok > .status-lamp,
+.status-mark-ok .status-lamp {
+    background: var(--color-success-green);
+}
+
+.status-mark-warning > .status-lamp,
+.status-mark-warning .status-lamp {
+    background: var(--color-orange);
+}
+
+.status-mark-blocking > .status-lamp,
+.status-mark-blocking .status-lamp {
+    background: var(--color-red);
+}
+
+.status-mark-info > .status-lamp,
+.status-mark-info .status-lamp {
+    background: var(--color-status-gray);
+}
