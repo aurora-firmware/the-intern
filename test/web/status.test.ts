@@ -447,6 +447,19 @@ describe("the Status page's mail accounts in chrome", () => {
             page.locator(STATUS).evaluate((root) => JSON.parse(root.getAttribute("data-mail-accounts") ?? "[]"));
         const firstCheck = (await shownChecks())[0]?.lastCheck;
         t.assert.notEqual(firstCheck, undefined);
+        const mailCheck = `${STATUS} [data-check="Mail accounts"]`;
+        await until(
+            "the Mail accounts check to list the failing account",
+            async () => (await page.locator(`${mailCheck} a`).count()) === 1,
+            {
+                timeoutMs: WAIT_MS,
+                pollMs: POLL_MS,
+            },
+        );
+        t.assert.equal(await page.locator(`${mailCheck} a`).getAttribute("href"), "#/mail");
+        t.assert.equal(await page.locator(`${mailCheck} a`).textContent(), MAIL_ACCOUNT.name);
+        t.assert.match((await page.locator(`${mailCheck} li`).textContent()) ?? "", /\(owned\): failing/);
+        t.assert.match((await page.locator(mailCheck).textContent()) ?? "", /Needs a team member/);
         const delta = proxy.nextFeedEvent((event) => event.includes("mail_account_status"));
 
         // The next check of the failing account ends in a status delta with a new last check, and in no settings change.

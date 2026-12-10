@@ -7,12 +7,12 @@
  * read. Each new instance snapshot reads all of them again.
  */
 import { type ComponentChild, h } from "preact";
-import { useContext, useEffect, useState } from "preact/hooks";
+import { useEffect, useState } from "preact/hooks";
 import { listen } from "../components/activity.ts";
 import { ExportDownload } from "../components/export_download.ts";
-import { noDefaultModel } from "../components/no_model_banner.ts";
 import { RefusalMessage } from "../components/refusal.ts";
 import { type FeedConnection, pageClient } from "../feed_connection.ts";
+import { type HealthCondition, healthOf, type SignInPart, signInSteps } from "../model/health.ts";
 import {
     applyStatusDelta,
     type MailAccountView,
@@ -29,6 +29,8 @@ type Totals = { input: number; output: number; totalTokens: number; cost: { tota
 type UsageReport = { models: Record<string, Totals>; tools: Record<string, Totals> };
 type Status = {
     phase: string;
+    defaultModel: { model: string; thinkingLevel?: string } | null;
+    noDefaultModel: { piAgentDir: string } | null;
     startedAt: string;
     versions: { intern: string; pi: string };
     instance: { configDir: string; stateDir: string; dataDir: string; runtimeDir: string };
@@ -101,8 +103,118 @@ const StatusSection = ({ status }: { status: Status }) =>
         ),
     );
 
-const NoModelSection = ({ message }: { message: string }) =>
-    h("section", { class: "status-no-model" }, h("h3", null, "No default model"), h("p", null, message));
+type Mark = "ok" | "warning" | "blocking" | "info";
+
+const MARK_WORDS: Record<Mark, string> = {
+    ok: "OK",
+    warning: "Warning",
+    blocking: "Needs a team member",
+    info: "Info",
+};
+
+const markOf = (conditions: HealthCondition[]): Mark =>
+    conditions.some((condition) => condition.severity === "blocking")
+        ? "blocking"
+        : conditions.length > 0
+          ? "warning"
+          : "ok";
+
+const Check = ({
+    name,
+    mark,
+    className,
+    children,
+}: {
+    name: string;
+    mark: Mark;
+    className?: string;
+    children?: ComponentChild;
+}) =>
+    h(
+        "li",
+        {
+            class: `status-check status-mark-${mark}${className === undefined ? "" : ` ${className}`}`,
+            "data-check": name,
+        },
+        h("span", { class: "status-lamp", "aria-hidden": "true" }),
+        h("strong", null, name),
+        " ",
+        h("span", { class: "status-state" }, MARK_WORDS[mark]),
+        h("div", { class: "status-check-detail" }, children),
+    );
+
+const signInText = (parts: SignInPart[]) =>
+    parts.map((part) => ("code" in part ? h("code", null, part.code) : part.text));
+
+const HealthSection = ({ status, accounts }: { status: Status; accounts: MailAccountView[] }) => {
+    const health = healthOf(status, accounts);
+    const phase = health.conditions.filter((condition) => condition.kind === "phase");
+    const model = health.conditions.filter((condition) => condition.kind === "no_default_model");
+    const mail = health.conditions.filter((condition) => condition.kind === "mail_account");
+    const verdict = {
+        nothing: { mark: "ok", text: "Everything is up" },
+        warnings: { mark: "warning", text: "Up, with a warning" },
+        blocking: { mark: "blocking", text: "Needs a team member" },
+    }[health.outcome] as { mark: Mark; text: string };
+    const { piAgentDir } = status.noDefaultModel ?? { piAgentDir: null };
+    return h(
+        "section",
+        { class: "status-health" },
+        h(
+            "h3",
+            { class: `status-verdict status-mark-${verdict.mark}` },
+            h("span", { class: "status-lamp", "aria-hidden": "true" }),
+            verdict.text,
+        ),
+        h(
+            "ul",
+            { class: "status-checks" },
+            h(Check, { name: "Service", mark: markOf(phase) }, status.phase),
+            h(
+                Check,
+                {
+                    name: "Default model",
+                    mark: markOf(model),
+                    className: status.defaultModel === null ? "status-no-model" : undefined,
+                },
+                status.defaultModel === null
+                    ? [
+                          "None. ",
+                          piAgentDir === null
+                              ? "Sign in to pi and choose a default model."
+                              : signInText(signInSteps(piAgentDir)),
+                      ]
+                    : status.defaultModel.model,
+            ),
+            h(
+                Check,
+                { name: "Mail accounts", mark: markOf(mail) },
+                mail.length === 0
+                    ? "Every account is ready"
+                    : h(
+                          "ul",
+                          null,
+                          mail.map((condition) =>
+                              condition.kind === "mail_account"
+                                  ? h(
+                                        "li",
+                                        { key: condition.name },
+                                        h("a", { href: condition.href }, condition.name),
+                                        ` (${condition.accountKind}): ${condition.status.replaceAll("_", " ")}`,
+                                    )
+                                  : null,
+                          ),
+                      ),
+            ),
+            h(
+                Check,
+                { name: "Agents working", mark: "info" },
+                `${status.workerThreads.inUse} of ${status.workerThreads.count} worker threads in use, ` +
+                    `${status.workerThreads.waiting.length} conversations waiting`,
+            ),
+        ),
+    );
+};
 
 const usageRows = (kind: "model" | "tool", bucket: Record<string, Totals>) =>
     Object.entries(bucket).map(([name, totals]) =>
@@ -152,11 +264,9 @@ const ModelsSection = ({ models }: { models: ModelSummary[] }) =>
 export const StatusPage = ({ feed }: { feed: FeedConnection | null | undefined }) => {
     const [status, setStatus] = useState<Status | undefined>(undefined);
     const [usage, setUsage] = useState<UsageReport | undefined>(undefined);
-    // Kept for the health conditions; the page shows nothing from it yet, and only marks its root with each account's
-    // status and last check, so a test can see that a status delta reached it.
+    // The root also carries each account's status and last check, so a test can see that a status delta reached it.
     const [mailAccounts, setMailAccounts] = useState<MailAccountView[] | undefined>(undefined);
     const [models, setModels] = useState<ModelSummary[] | undefined>(undefined);
-    const notice = useContext(noDefaultModel);
     const [failure, setFailure] = useState<{ error: unknown } | undefined>(undefined);
 
     useEffect(() => {
@@ -207,7 +317,7 @@ export const StatusPage = ({ feed }: { feed: FeedConnection | null | undefined }
 
     const parts: ComponentChild[] = [
         failure !== undefined ? h(RefusalMessage, { error: failure.error }) : null,
-        notice === null ? null : h(NoModelSection, { message: notice.message }),
+        status === undefined ? null : h(HealthSection, { status, accounts: mailAccounts ?? [] }),
         status === undefined ? null : h(StatusSection, { status }),
         usage === undefined ? null : h(UsageSection, { usage }),
         models === undefined ? null : h(ModelsSection, { models }),
