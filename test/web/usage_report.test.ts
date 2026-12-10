@@ -380,8 +380,8 @@ describe("the Usage report in chrome", () => {
         await waitForText(page, [`${tokenText(after.input, locale)} in`, `${tokenText(after.output, locale)} out`]);
         t.assert.equal(await row.count(), 1);
         const summary = await textOf(row.locator("summary"));
-        t.assert.ok(summary.includes(`${tokenText(after.input, locale)} in`), `the row shows ${summary}`);
-        t.assert.ok(summary.includes(`${tokenText(after.output, locale)} out`), `the row shows ${summary}`);
+        assert.ok(summary.includes(`${tokenText(after.input, locale)} in`), `the row shows ${summary}`);
+        assert.ok(summary.includes(`${tokenText(after.output, locale)} out`), `the row shows ${summary}`);
         t.assert.equal(summary.includes(`${tokenText(before.input, locale)} in`), false);
     });
 
