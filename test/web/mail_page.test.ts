@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { Page } from "playwright-core";
-import { timeText } from "../../web/ui/model/time_text.ts";
 import { launchBrowser, pageUrl } from "../support/browser.ts";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import { TEST_CA_FILE } from "../support/fake_mail_server.ts";
+import { pastTimeText } from "../support/local_time_text.ts";
 import { type MailRig, startMailRig } from "../support/mail_rig.ts";
 import { scaled } from "../support/time_scale.ts";
 import { until, within } from "../support/wait.ts";
@@ -121,10 +121,7 @@ describe("the Mail page in chrome", () => {
         await page.goto(pageUrl(port, "/ui/#/mail"));
         await page.waitForSelector(card(GOOD.name), { timeout: WAIT_MS });
 
-        t.assert.equal(
-            await textOf(page, `${card(GOOD.name)} .mail-checked`),
-            timeText(lastCheck, new Date(), TIME_ZONE),
-        );
+        t.assert.equal(await textOf(page, `${card(GOOD.name)} .mail-checked`), pastTimeText(lastCheck, TIME_ZONE));
     });
 
     it("shows a new status of an account when it changes, without a reload", {

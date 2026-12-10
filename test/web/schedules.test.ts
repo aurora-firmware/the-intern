@@ -3,11 +3,11 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import type { Page } from "playwright-core";
-import { timeText } from "../../web/ui/model/time_text.ts";
 import { launchBrowser, pageUrl } from "../support/browser.ts";
 import { type DaemonProcess, freeLoopbackPort, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { holdNextRead, refuseOperations, trackOperations } from "../support/hold_read.ts";
+import { pastTimeText } from "../support/local_time_text.ts";
 import { pageUntil } from "../support/page_wait.ts";
 import { scaled } from "../support/time_scale.ts";
 import { until } from "../support/wait.ts";
@@ -141,7 +141,7 @@ describe("the Schedules page in chrome", () => {
         await page.goto(pageUrl(port, "/ui/#/schedules"));
         await page.waitForSelector(SKIPS, { timeout: WAIT_MS });
 
-        const shown = (iso: string) => timeText(iso, new Date(), TIME_ZONE);
+        const shown = (iso: string) => pastTimeText(iso, TIME_ZONE);
         t.assert.equal(
             ((await page.locator(`${entryCard} .schedule-next`).textContent()) ?? "").trim(),
             shown(nextDueTime),
