@@ -20,8 +20,10 @@ import {
     type MailStatusDelta,
     needsReload,
 } from "../model/mail.ts";
+import { costText, tokenText } from "../model/number_text.ts";
 import { throttled } from "../model/throttle.ts";
 import { timeText } from "../model/time_text.ts";
+import { rowTotals } from "../model/usage.ts";
 
 const REFRESH_INTERVAL_MS = 1000;
 const PERIODIC_READ_MS = 10_000;
@@ -266,22 +268,71 @@ const HealthSection = ({ status, mail: mailRead }: { status: Status; mail: Read<
     );
 };
 
-const usageRows = (kind: "model" | "tool", bucket: Record<string, Totals>) =>
+const usageLines = (kind: "model" | "tool", bucket: Record<string, Totals>) =>
     Object.entries(bucket).map(([name, totals]) =>
         h(
-            "li",
-            { class: "usage-row", "data-kind": kind, "data-name": name, "data-total-tokens": totals.totalTokens },
-            `${kind} ${name}: ${totals.input} in, ${totals.output} out, ${totals.totalTokens} tokens, cost ${totals.cost.total}`,
+            "tr",
+            {
+                class: "status-usage-line",
+                key: `${kind} ${name}`,
+                "data-kind": kind,
+                "data-name": name,
+                "data-total-tokens": totals.totalTokens,
+            },
+            h("td", null, name),
+            h("td", null, tokenText(totals.input)),
+            h("td", null, tokenText(totals.output)),
+            h("td", null, costText(totals.cost.total)),
         ),
     );
 
+const UsageTable = ({
+    title,
+    kind,
+    bucket,
+}: {
+    title: string;
+    kind: "model" | "tool";
+    bucket: Record<string, Totals>;
+}) =>
+    h(
+        "table",
+        { class: "status-usage-table", "data-usage-by": kind },
+        h("caption", null, title),
+        h(
+            "thead",
+            null,
+            h(
+                "tr",
+                null,
+                h("th", null, kind === "model" ? "Model" : "Tool"),
+                h("th", null, "Tokens in"),
+                h("th", null, "Tokens out"),
+                h("th", null, "Cost"),
+            ),
+        ),
+        h("tbody", null, usageLines(kind, bucket)),
+    );
+
 const UsageSection = ({ usage }: { usage: UsageReport }) => {
-    const rows = [...usageRows("model", usage.models), ...usageRows("tool", usage.tools)];
+    const total = rowTotals(usage);
     return h(
         "section",
         { class: "status-usage status-usage-total" },
-        h("h4", null, "Total"),
-        rows.length === 0 ? h("p", null, "No usage yet") : h("ul", null, rows),
+        h(
+            "dl",
+            { class: "status-usage-sum" },
+            field("Cost", "usage-cost", costText(total.cost)),
+            field("Tokens in", "usage-input", tokenText(total.input)),
+            field("Tokens out", "usage-output", tokenText(total.output)),
+        ),
+        Object.keys(usage.models).length === 0
+            ? null
+            : h(UsageTable, { title: "By model", kind: "model", bucket: usage.models }),
+        Object.keys(usage.tools).length === 0
+            ? null
+            : h(UsageTable, { title: "By tool", kind: "tool", bucket: usage.tools }),
+        h("p", null, h("a", { href: "#/usage" }, "Usage per conversation")),
     );
 };
 

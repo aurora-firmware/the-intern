@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { Page } from "playwright-core";
+import { costText, tokenText } from "../../web/ui/model/number_text.ts";
 import { type Clock, throttled } from "../../web/ui/model/throttle.ts";
 import { launchBrowser, pageUrl } from "../support/browser.ts";
 import { type DaemonProcess, type FakeScript, startDaemon } from "../support/daemon_process.ts";
@@ -17,7 +18,7 @@ const WAIT_MS = scaled(30_000);
 const POLL_MS = 100;
 const TEST_TIMEOUT_MS = scaled(120_000);
 const STATUS = "main .status";
-const TOTAL_TOKENS = `${STATUS} .status-usage-total .usage-row[data-kind="model"]`;
+const TOTAL_TOKENS = `${STATUS} .status-usage-total .status-usage-line[data-kind="model"]`;
 
 type Totals = { totalTokens: number };
 type UsageReport = { models: Record<string, Totals>; tools: Record<string, Totals> };
@@ -88,9 +89,11 @@ describe("throttled", () => {
 
 async function startServer(
     script: FakeScript = "echo",
+    isPriced = false,
 ): Promise<{ daemon: DaemonProcess; port: number; desk: string }> {
     const env = await createHermeticEnv();
-    const daemon = startDaemon({ hermetic: env, script, turnEndRule: false, networkListener: true });
+    const hermetic = isPriced ? { ...env, env: { ...env.env, BOB_TEST_PRICED_MODEL: "1" } } : env;
+    const daemon = startDaemon({ hermetic, script, turnEndRule: false, networkListener: true });
     await daemon.ready;
     const { conversationId } = (await daemon.invoke("desk.get", {})) as { conversationId: string };
     return { daemon, port: await daemon.networkPort(), desk: conversationId };
@@ -773,5 +776,110 @@ describe("the Status page's mail conditions in chrome", () => {
         t.assert.equal(await page.locator(`${MAIL_CHECK} li`).count(), 0);
         t.assert.match(await textOfAll(page, MAIL_CHECK), /Every account is ready/);
         t.assert.doesNotMatch(await textOfAll(page, MAIL_CHECK), /Warning|Needs a team member/);
+    });
+});
+
+const LOCALE = "en-US";
+const USAGE_TOTAL = `${STATUS} .status-usage-total`;
+
+type Figures = { input: number; output: number; totalTokens: number; cost: { total: number } };
+type Usage = { models: Record<string, Figures>; tools: Record<string, Figures> };
+
+/** The figures the page shows in total: tokens in, tokens out and cost over the models and the tools. */
+function summed(report: Usage): { input: number; output: number; cost: number } {
+    const sum = { input: 0, output: 0, cost: 0 };
+    for (const each of [...Object.values(report.models), ...Object.values(report.tools)]) {
+        sum.input += each.input;
+        sum.output += each.output;
+        sum.cost += each.cost.total;
+    }
+    return sum;
+}
+
+const shownField = (page: Page, name: string) => page.locator(`${USAGE_TOTAL} [data-field="${name}"]`).textContent();
+
+const shownLines = (page: Page, kind: "model" | "tool") =>
+    page.locator(`${USAGE_TOTAL} .status-usage-line[data-kind="${kind}"]`).evaluateAll((rows) =>
+        rows.map((row) => ({
+            name: row.getAttribute("data-name") ?? "",
+            cells: [...row.querySelectorAll("td")].map((cell) => cell.textContent ?? ""),
+        })),
+    );
+
+const expectedLines = (bucket: Record<string, Figures>) =>
+    Object.entries(bucket).map(([name, each]) => ({
+        name,
+        cells: [name, tokenText(each.input, LOCALE), tokenText(each.output, LOCALE), costText(each.cost.total, LOCALE)],
+    }));
+
+describe("the usage in total on the Status page", () => {
+    it("gives the cost, tokens in and tokens out in total, for each model and for each tool, AC-1", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const { daemon, port, desk } = await startServer("echo", true);
+        const browser = await launchBrowser(t, "chrome");
+        if (browser === undefined) return;
+        await say(daemon, desk, "hello");
+        await waitForUsage(daemon, 0);
+        // The fake model has no tool that reports usage, so the page is served a total with two tools in it.
+        const served: Usage = {
+            ...((await totalUsage(daemon)) as Usage),
+            tools: {
+                invoke: { input: 1200, output: 340, totalTokens: 1540, cost: { total: 0.0123 } },
+                bash: { input: 5, output: 7, totalTokens: 12, cost: { total: 0 } },
+            },
+        };
+        const page = await browser.newPage({ locale: LOCALE });
+        await page.route("**/operations/usage.get", (route) => route.fulfill({ json: { result: served } }));
+
+        await openStatus(page, port);
+        await waitForShownTotal(page, tokensOf(served));
+
+        const total = summed(served);
+        t.assert.equal(await shownField(page, "usage-cost"), costText(total.cost, LOCALE));
+        t.assert.equal(await shownField(page, "usage-input"), tokenText(total.input, LOCALE));
+        t.assert.equal(await shownField(page, "usage-output"), tokenText(total.output, LOCALE));
+        t.assert.deepEqual(await shownLines(page, "model"), expectedLines(served.models));
+        t.assert.deepEqual(await shownLines(page, "tool"), expectedLines(served.tools));
+    });
+
+    it("gives the new total after the daemon works again, with no reload, AC-2", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const { daemon, port, desk } = await startServer("echo", true);
+        const browser = await launchBrowser(t, "chrome");
+        if (browser === undefined) return;
+        await say(daemon, desk, "first");
+        const before = await waitForUsage(daemon, 0);
+        const page = await browser.newPage({ locale: LOCALE });
+        await openStatus(page, port);
+        await waitForShownTotal(page, before);
+        const costBefore = await shownField(page, "usage-cost");
+
+        await say(daemon, desk, "second");
+        await waitForUsage(daemon, before);
+        const report = (await totalUsage(daemon)) as Usage;
+        const expected = summed(report);
+
+        await pageUntil(
+            page,
+            `document.querySelector(${JSON.stringify(`${USAGE_TOTAL} [data-field="usage-cost"]`)})?.textContent === ${JSON.stringify(costText(expected.cost, LOCALE))}`,
+        );
+        t.assert.notEqual(costBefore, costText(expected.cost, LOCALE));
+        t.assert.equal(await shownField(page, "usage-input"), tokenText(expected.input, LOCALE));
+        t.assert.equal(await shownField(page, "usage-output"), tokenText(expected.output, LOCALE));
+    });
+
+    it("opens the Usage report when the link to it is followed, AC-3", { timeout: TEST_TIMEOUT_MS }, async (t) => {
+        const { port } = await startServer();
+        const browser = await launchBrowser(t, "chrome");
+        if (browser === undefined) return;
+        const page = await browser.newPage();
+        await openStatus(page, port);
+
+        await page.getByRole("link", { name: "Usage per conversation" }).click();
+
+        await page.getByRole("heading", { name: "Usage report" }).waitFor({ timeout: WAIT_MS });
+        t.assert.equal(new URL(page.url()).pathname + new URL(page.url()).hash, "/ui/#/usage");
     });
 });
