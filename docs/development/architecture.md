@@ -778,7 +778,8 @@ pages stay what ADR-006 makes them: TypeScript modules with no build step, readi
 hearing changes from the shared worker (ADR-007).
 
 **Two service additions.** No existing operation gives the default model's name or a conversation's usage cheaply, so
-CR-006 needs two read additions to S-002's catalogue. Both are additive; no field or operation changes meaning.
+CR-006 needs two read additions to S-002's catalogue, which the product owner accepted on 2026-12-10. Both are
+additive; no field or operation changes meaning.
 
 - **`daemon.status` gains `defaultModel`:** the `provider/id` that pi agent's settings name as the default, with its
   thinking level when they name one, or `null`. The model runtime already holds it (`defaultChoice()` in
@@ -822,26 +823,35 @@ That is one HTTP request per conversation the instance has ever had, each buildi
 **The Usage report** (`web/ui/pages/usage.ts`, address `/ui/#/usage`, a route in `web/ui/model/routes.ts` with no
 sidebar link) reads:
 
-- `usage.list` with the number of rows shown as `limit` (20, then 40 after "Show more", and so on), and `usage.get`
-  for the instance's usage by tool. "Show more" reads `usage.list` again with a `limit` 20 higher, so there is no
-  cursor and no row is lost or repeated while costs grow.
+- `usage.list` with the number of rows shown as `limit` (20, then 40 after "Show more", and so on). Each listed
+  conversation carries its usage by model and by tool, so the page needs no `usage.get`. "Show more" reads
+  `usage.list` again with a `limit` 20 higher, so there is no cursor and no row is lost or repeated while costs grow.
+  A conversation with no usage isn't in `usage.list`'s answer, so it isn't listed.
 - `conversations.get` for each listed conversation it hasn't named yet, kept by id for as long as the page is open: a
   conversation's job, lead flag, front-desk mark and role don't change, apart from a seat change, which the next
   opening shows. A page of 20 rows costs at most 20 such reads.
-- Again, on each instance snapshot, and after a `run_finished` delta at most once a second: usage grows only as a run
-  commits responses, and S-002 REQ-014 reports the end of every run. That keeps the page current with one or two reads
-  per change, whatever the number of conversations.
+- Again, on each instance snapshot, and after a `run_finished` delta at most once a second (AC-027.4): usage grows
+  only as a run commits responses, and S-002 REQ-014 reports the end of every run. That keeps the page current with
+  one read per change, whatever the number of conversations.
 - **What each row is called** is a pure function in `web/ui/model/usage.ts`: "Front desk" for `isFrontDesk`;
   "W-41 lead · developer" for a lead; "W-41 invoked · reviewer" for another conversation of a job; the job number links
   to `#/jobs/W-41`. A conversation with no job that isn't the front desk (only a test makes one) is called
   "Conversation <id> · <role>".
 
+**Times on the Mail and Schedules pages** (REQ-005 widened). Both pages pass each time through `timeText`
+(`web/ui/model/time_text.ts`), as the Board and the activity do, with the page's `now`: the Mail page's last check
+(`web/ui/pages/mail_cards.ts`), and the Schedules page's next due time and each run's and skipped fire's time
+(`web/ui/components/schedule_entries.ts`). The service's answers keep their ISO 8601 strings; only the text the page
+shows changes. A skipped fire is keyed by its `dueTime` as it is today, not by the text shown. The Job page's history
+and work log are B-088's.
+
 **Presentation decisions** (product owner, 2026-12-10, CR-006; the mock-up is the reference). The tasks build these and
 the Reviewer checks them against this section. They aren't spec requirements, and browser tests check the information,
 never these (S-006 REQ-026).
 
-- **Health first.** The page opens with a lamp and the verdict "The Intern can work", "The Intern can work, with a
-  warning" or "The Intern needs a team member". The lamp is Red for a blocking condition, Orange for warnings only and
+- **Health first.** The page opens with a lamp and one of three verdicts, for REQ-011's three outcomes: "Everything
+  is up" (nothing needs a team member), "Up, with a warning" (only warnings apply) or "Needs a team member" (a blocking
+  condition applies). The lamp is Red for a blocking condition, Orange for warnings only and
   Success Green otherwise (REQ-016's tokens; Orange stands for amber, as the brand has no amber). Under it, four
   checks, each with the same mark: Service (the phase), Default model (its name, or "None" with the sign-in steps),
   Mail accounts (each account not `ready` named, linking to the Mail page) and Agents working (worker threads in use of
@@ -852,8 +862,8 @@ never these (S-006 REQ-026).
 - **Start time** as `timeText` gives it (`web/ui/model/time_text.ts`), followed by how long ago with
   `Intl.RelativeTimeFormat` ("3 days ago"). The versions and the four instance folders are folded under the verdict in
   a `<details>` element, closed by default.
-- **Usage in total**: cost, tokens in and tokens out, then a table by model, and a link "Usage per conversation" to
-  `#/usage`.
+- **Usage in total**: cost, tokens in and tokens out, then a table by model and a table by tool, both from the one
+  `usage.get` total, and a link "Usage per conversation" to `#/usage`.
 - **Numbers.** Costs with `Intl.NumberFormat(undefined, { style: "currency", currency: "USD" })`, two decimals; token
   counts with `Intl.NumberFormat(undefined)` and its thousands separators. One module, `web/ui/model/number_text.ts`,
   formats both on both pages.
@@ -880,7 +890,7 @@ pi-ai 1.4.0's providers to Lobe Icons' one-colour file names: `amazon-bedrock` `
   removed, so the two can't drift apart.
 - **Loading.** Each section of both pages holds one of three states: being read ("Reading…", in a `role="status"`
   element), read, or failed (the refusal's message in the section, REQ-013). No section is left out while it reads.
-- **The Usage report.** A by-tool table for the instance, then one row per conversation in `usage.list`'s order: what
+- **The Usage report.** One row per conversation in `usage.list`'s order: what
   it is called, its models, tokens in, tokens out and cost, summed over its models and tools. Opening a row shows that
   conversation's figures by model and by tool. Below the rows, "Show more" while `count` is larger than the rows shown.
 
@@ -889,7 +899,7 @@ the initial covers any provider the logo map doesn't name. The checks use what e
 
 - the hold and refusal of one read in the test proxy (`test/support/hold_read.ts`) for a section being read and a read
   that fails;
-- Playwright's `timezoneId` for the start time in a zone other than UTC;
+- Playwright's `timezoneId` for the times in a zone other than UTC;
 - the fake mail server (`test/support/mail_rig.ts`) for owned and monitored accounts turning `failing` and back;
 - the isolated pi agent folder for the default model;
 - the fake model given a cost per model, through pi-ai's faux provider's `cost` definition, which
@@ -897,7 +907,7 @@ the initial covers any provider the logo map doesn't name. The checks use what e
 
 | Criterion | Method and scope |
 |---|---|
-| AC-005.y (start time in local time) | Browser test |
+| AC-005.y (local times on the Status, Mail and Schedules pages) | Browser test with Playwright's `timezoneId`, a mail account on the fake mail server and a schedule with a run and a skipped fire (`test/support/schedule_rig.ts`) |
 | AC-011.1 (facts, usage in total and by model, models match the operations) | Browser test comparing the page's text with the operations' answers |
 | AC-011.2 (no default model, then can work, no reload) | Browser test changing the isolated pi agent folder |
 | AC-011.3 (models per provider, the default) | Browser test comparing with `models.list` and `daemon.status`'s `defaultModel` |
@@ -906,6 +916,7 @@ the initial covers any provider the logo map doesn't name. The checks use what e
 | AC-027.1 (each conversation identified, link to the job) | Browser test with a front desk, a lead and an invoked agent |
 | AC-027.2 (figures match `usage.get` per conversation) | Browser test |
 | AC-027.3 (the most costly reachable first) | Browser test with 45 conversations of differing cost on the fake model; `usage.list`'s order and `count` also by a service test |
+| AC-027.4 (kept current) | Browser test: a run finishes while the Usage report is open, and its conversation's figures change with no reload |
 
 `daemon.status`'s `defaultModel` and `usage.list` get service tests in `test/service/`, as S-002's operations have.
 `npm run test:perf` gains no budget: neither page has a speed budget in
