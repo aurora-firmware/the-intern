@@ -208,6 +208,31 @@ describe("stopping and redirecting a conversation from the Job page in chrome", 
         release();
     });
 
+    it("says the Redirect words were sent until the activity shows them", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const rig = await startRig("gated");
+        const browser = await launchBrowser(t, "chrome");
+        if (browser === undefined) return;
+        const page = await browser.newPage();
+        await openJob(page, rig.port, rig, true);
+
+        await page.fill(`main ${REDIRECT_BOX}`, WORDS);
+        await page.click(`main ${REDIRECT_SEND}`);
+
+        const sent = page.locator("main .redirect [role=status]");
+        await sent.waitFor({ timeout: WAIT_MS });
+        t.assert.match((await sent.textContent()) ?? "", /sent.*after its current step/i);
+        t.assert.equal(await page.locator(`main ${REDIRECT_BOX}`).inputValue(), "");
+        rig.daemon.releaseRuns();
+
+        await pageUntil(
+            page,
+            `document.querySelector('main .activity-steer')?.textContent?.includes(${JSON.stringify(WORDS)})`,
+        );
+        await sent.waitFor({ state: "detached", timeout: WAIT_MS });
+    });
+
     it("holds Redirect words for a parked lead, starts no run, and shows the words once when it continues", {
         timeout: TEST_TIMEOUT_MS,
     }, async (t) => {
