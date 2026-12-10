@@ -106,10 +106,15 @@ const Row = ({
     const notes: string[] = [];
     if (facts === undefined) notes.push("its name is being read");
     else if (facts.jobId !== null && jobNumber === null) notes.push("its job is being read");
+    const role = facts?.role ?? null;
+    const roleStart = role !== null && name.text.endsWith(role) ? name.text.length - role.length : name.text.length;
+    const label = name.text.slice(0, roleStart);
     const title: ComponentChild[] =
         name.job === undefined
-            ? [name.text]
-            : [h("a", { href: name.job.href }, name.job.number), name.text.slice(name.job.number.length)];
+            ? [label]
+            : [h("a", { href: name.job.href }, name.job.number), label.slice(name.job.number.length)];
+    // A role's name is the team member's own word for it, not the page's wording.
+    if (role !== null && roleStart < name.text.length) title.push(h("span", { "data-verbatim": "" }, role));
     return h(
         "details",
         { class: "usage-row", "data-conversation": row.conversationId },
