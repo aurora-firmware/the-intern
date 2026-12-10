@@ -1,6 +1,6 @@
 ---
 title: Daemon and host runtime
-version: '0.22'
+version: '0.23'
 status: approved  # draft | review | approved | superseded
 created: '2026-10-16'
 author: planner
@@ -126,7 +126,7 @@ failed (REQ-013). **Contract** (operation names and kinds):
 
 | Operation | Kind | Purpose |
 |---|---|---|
-| `daemon.status` | read | Phase, versions, start time, instance directories, worker threads in use and waiting, each mail account's status, and, while pi agent's settings name no default model, that fact and how to sign in to pi (REQ-003, REQ-011, REQ-020; S-009 REQ-005) |
+| `daemon.status` | read | Phase, versions, start time, instance directories, worker threads in use and waiting, each mail account's status, the default model (`defaultModel`: its `provider/id` and thinking level, or `null` while pi agent's settings name none), and, while pi agent's settings name no default model, that fact and how to sign in to pi (REQ-003, REQ-011, REQ-020; S-009 REQ-005) |
 | `conversations.list`, `conversations.get` | read | Conversations with seat, enabled set, origin, status, depth and invocation links; the list marks the front desk; a seat with no model shows its model as `null` (REQ-012; S-001 REQ-016, REQ-021, REQ-027; S-008 REQ-006) |
 | `desk.get` | read | The front desk's conversation id and seat, whose model is `null` when the seat has no model (REQ-012; S-001 REQ-021, REQ-027) |
 | `conversations.invocations` | read | The conversations a conversation invoked, recursively (S-001 REQ-016) |
@@ -137,6 +137,7 @@ failed (REQ-013). **Contract** (operation names and kinds):
 | `workspaces.list` | read | Registered workspaces |
 | `models.list` | read | Available models and thinking levels |
 | `usage.get` | read | Usage per conversation and in total |
+| `usage.list` | read | Input `{ limit }`: the `limit` conversations with any usage that cost most, each with its usage, and `count`, the number of conversations with any usage (REQ-012) |
 | `tasks.live` | read | Live pi-durable tasks per conversation |
 | `feed.subscribe` | read | Subscribe to the instance or a conversation (REQ-014) |
 | `jobs.get`, `jobs.list`, `jobs.worklog.list`, `jobs.history.list` | read | Jobs, their worklogs and their histories (S-004 REQ-010, REQ-011, REQ-014) |
@@ -346,6 +347,10 @@ operation SHALL stop reporting it at the daemon's next reading of the pi agent f
 REQ-027). When the settings stop naming a default model while the daemon runs, the status operation SHALL report it
 again at the next reading. Reading the pi agent folder for this writes nothing into it (REQ-018).
 
+The status operation SHALL also give the default model, as its `provider/id` and the thinking level the settings name
+with it, or `null` while pi agent's settings name none (product owner, 2026-12-10, CR-006). No other operation gives the
+default model's name.
+
 #### AC-003.1 — Starting until ready
 
 - **Given:** a daemon held in step 8
@@ -376,6 +381,15 @@ versions and the worker-thread count"), `test/service/bob_serve.test.ts`.
 
 **Verification:** test — `test/unit/status_operation.test.ts`, a service test changing the isolated pi agent folder
 while the daemon runs.
+
+#### AC-003.4 — The default model in the status
+
+- **Given:** a ready daemon whose isolated pi agent folder names the fake model as the default, and a ready daemon whose
+  isolated pi agent folder names none
+- **When:** `daemon.status` is called on each
+- **Then:** the first answer gives the fake model's `provider/id` as the default model; the second gives `null`
+
+**Verification:** test — a service test with the isolated pi agent folder.
 
 ### REQ-004 — Supervision contract
 
@@ -571,8 +585,8 @@ names):
   context; read a submission's state; wait for a submission to settle, for a time the caller chooses, at most 5
   minutes; list roles with their instructions and the instructions' version token, tools, default skill names and
   defaults (S-008 REQ-007); list registered workspaces; list available models and
-  thinking levels; read usage per conversation and in total; inspect live pi-durable tasks per conversation;
-  subscribe to the observation feed (REQ-014).
+  thinking levels; read usage per conversation and in total; list the conversations that cost most, with their usage;
+  inspect live pi-durable tasks per conversation; subscribe to the observation feed (REQ-014).
 - Control: submit input with a request id and a busy mode (follow-up, steer or reject); withdraw a queued input;
   abort a conversation (with S-001's cascade); reset a conversation; compact a conversation; change a conversation's
   seat (S-001 REQ-004); create, change, restore and remove a role (S-001 REQ-003); register a workspace and unregister
@@ -586,6 +600,11 @@ names):
 - Mail: the `mail.*` operations of S-009, read and control as Interfaces marks them. Those that change the
   configuration file (mail accounts, the notice settings) follow REQ-022, and none returns a secret (S-009 REQ-020).
   The status operation reports each mail account's status (S-009 REQ-005).
+
+Listing the conversations that cost most (`usage.list`, product owner, 2026-12-10, CR-006) takes `limit`, a positive
+integer, 20 when not given; another value is refused as invalid input. It returns the `limit` conversations with any
+usage, each with its usage, ordered by cost, highest first; equal costs by total tokens, highest first, then by
+conversation id; and `count`, the number of conversations with any usage.
 
 A submit to a conversation whose seat has no model (S-001 REQ-027) is accepted: the input is placed in the transcript
 and its submission settles `unanswered` with reason `no_model`. The input is not lost: it is answered once a model is
@@ -690,6 +709,16 @@ agent whose input names an origin is refused as `invalid_input` (S-004 Interface
 - **Then:** each is refused `conflict` naming the conversation as closed, and the conversation is unchanged
 
 **Verification:** test — the service test of S-001 AC-026.2.
+
+#### AC-012.8 — The conversations that cost most
+
+- **Given:** conversations with usage, some of which share a cost, and a conversation with none
+- **When:** `usage.list` is called with a `limit` smaller than the number with usage, called again, and called with
+  `limit` 0
+- **Then:** it returns at most `limit` conversations in the order REQ-012 states, the same on every call, and `count` is
+  the number of conversations with any usage; `limit` 0 is refused `invalid_input`
+
+**Verification:** test — a service test on the fake model.
 
 ### REQ-013 — Operation contract
 
@@ -1097,7 +1126,8 @@ records the two capacity constants by amendment.
 ## Implementation Order
 
 Delivered: phases 1 to 5 are implemented, apart from live acceptance test 3, which waits for Installation's
-supervisor registration. Phase 6 comes with CR-002 and the v0.19 amendment.
+supervisor registration. Phase 6 comes with CR-002 and the v0.19 amendment, and phase 7 with CR-006 and the v0.23
+amendment.
 
 | Phase | What | Depends On |
 |---|---|---|
@@ -1107,6 +1137,7 @@ supervisor registration. Phase 6 comes with CR-002 and the v0.19 amendment.
 | 4 | Admission and worker threads, durable across restarts | Phase 3 |
 | 5 | Supervision: storage-failure exit, shutdown bound, live tests 2 and 3 with the installed supervisor registration | Phases 1–4, the bootstrap plan's supervisor registration |
 | 6 | Startup with no model, the no-default-model notice in the status, and noticing a default model that appears or disappears while the daemon runs (CR-002) | Phases 1–5 |
+| 7 | The default model in `daemon.status` (`defaultModel`) and the read operation `usage.list` (CR-006) | Phase 6 |
 
 S-001 phase 1 needs phases 1 to 3 of this spec. S-001 phase 4 needs phase 4.
 
@@ -1156,3 +1187,4 @@ The two design questions CR-002 left to its Feature Architecture are resolved:
 | 2026-12-01 | v0.21, same version, revised on the planning branch with CR-004's Feature Architecture (ADR-016). Interfaces, the operation catalogue: the answer file read is `jobs.answer.read`, a read whose result is a stream, like `feed.subscribe`, served only at S-003's answer file route; it is a `jobs.*` operation, so REQ-012 takes it unchanged. Open Questions: resolved. No identifier added, changed or retired. | CR-004 Feature Architecture, ADR-016, Spec finding 2, 2026-12-01. | CR-004's tasks |
 | 2026-12-03 | v0.22. Interfaces, REQ-003, AC-003.3 and Configuration Requirements: a default model that appears or disappears is noticed at the daemon's next reading of the pi agent folder (S-001 REQ-027), in place of "within 30 seconds". REQ-005, AC-005.2, AC-005.3 and AC-007.1: the criteria name the stop bound, a value the daemon is started with, in place of 10 seconds; AC-005.3 is verified on a shorter bound by the order of events. No behaviour changes. | Product owner, 2026-12-03, after the test review of 2026-12-02: a requirement that names a duration says whether it is a period the product keeps, an order of events or a speed budget, so that no test measures or waits out wall-clock time. | The test rewrite on `chore/testable-timing-requirements` |
 | 2026-12-04 | spec-truth reconciliation — PASS | S-002 v0.22 checked after CR-004's reconciliation against ed00f06d, 00b87523 and d6c9d10e: the stop bound is 10 s by default and only a test shortens it, and overrunning it logs an error and exits 1 (REQ-005, AC-005.3 on a shorter bound by the order of events); the outbox's wait at stop follows it; no drift | none |
+| 2026-12-10 | v0.23. Two read additions for S-006's Status page and Usage report (CR-006). The change-request's approved statement: "`daemon.status` gains `defaultModel`: the default model's `provider/id` and thinking level, or `null` when pi agent names none"; "New read operation `usage.list {limit}`: the `limit` conversations that cost most, each with its usage, and `count`, the number of conversations with any usage. `limit` is a positive integer, 20 when not given. Conversations are ordered by cost, highest first; equal costs by total tokens, highest first, then by conversation id"; another value of `limit` is refused as invalid input. REQ-003 changed and new AC-003.4: the status operation gives the default model, or `null`. REQ-012 changed and new AC-012.8: the read operation that lists the conversations that cost most, its input rule and its order. Interfaces (the `daemon.status` row and a new `usage.list` row) and Implementation Order (phase 7) follow. No existing operation, caller or answer field changes; no identifier retired. | CR-006, approved by the product owner on 2026-12-10 (the Architect's findings F1 and F2), with the Architect's pass of the same day. | CR-006's tasks |
