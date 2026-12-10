@@ -353,6 +353,7 @@ const INPUT_BUILDERS: Record<string, InputBuilder> = {
     "submissions.get": async (_f, seed) => ({ input: { submissionId: seed.submissionId } }),
     "submissions.wait": async (_f, seed) => ({ input: { submissionId: seed.submissionId, timeoutMs: 0 } }),
     "usage.get": async (_f, seed) => ({ input: { conversationId: seed.conversationId } }),
+    "usage.list": async () => ({ input: { limit: 5 } }),
     "tasks.live": async (_f, seed) => ({ input: { conversationId: seed.conversationId } }),
     "models.list": async () => ({ input: {} }),
     "roles.list": async () => ({ input: {} }),
