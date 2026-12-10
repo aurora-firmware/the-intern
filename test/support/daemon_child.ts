@@ -52,9 +52,13 @@ type Switches = Omit<StartDaemonOptions, "hermetic">;
 
 type Request = { id: number; op: string; input: unknown };
 
-/** A price per million tokens, so conversations differ in cost by their tokens (the Usage report orders by cost). */
+/**
+ * A price per million tokens, so conversations differ in cost by their tokens (the Usage report orders by cost). A
+ * priced fake model has a provider name of its own, not `faux`, which many tests name in settings they write, so only
+ * a test that sets `PRICED_MODEL_ENV` in the daemon's environment gets it.
+ */
 const FAKE_MODEL_PRICE = { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 };
-const PRICED_PROVIDER_PREFIX = "faux-priced-";
+const PRICED_MODEL_ENV = "BOB_TEST_PRICED_MODEL";
 
 function lastUserText(transcript: FakeTranscript): string {
     return transcript.findLast((turn) => turn.role === "user")?.text ?? "";
@@ -323,19 +327,15 @@ function modelFor(ctx: ServiceContext, fakeModelId: string | undefined, requeste
 
 /**
  * The front desk is created at startup and needs a model, so a daemon on the fake model gets the pi agent folder's
- * default from it, unless the test wrote its own settings before starting. A priced fake model has a provider name of
- * its own for each process, so the default an earlier daemon of the same folder wrote is replaced.
+ * default from it, unless the test wrote its own settings before starting.
  */
 async function writeFakeModelDefault(fake: ReturnType<typeof createFakeModel>): Promise<void> {
     const { provider, id } = fake.getModel();
     const settings = JSON.stringify({ defaultProvider: provider, defaultModel: id });
-    const path = join(process.env.PI_CODING_AGENT_DIR ?? "", "settings.json");
     try {
-        await writeFile(path, settings, { flag: "wx" });
+        await writeFile(join(process.env.PI_CODING_AGENT_DIR ?? "", "settings.json"), settings, { flag: "wx" });
     } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-        const earlier = (JSON.parse(await readFile(path, "utf8")) as { defaultProvider?: string }).defaultProvider;
-        if (earlier?.startsWith(PRICED_PROVIDER_PREFIX)) await writeFile(path, settings);
     }
 }
 
@@ -678,7 +678,7 @@ async function main(): Promise<void> {
     const fake = switches.realModels
         ? undefined
         : createFakeModel((transcript) => replyFor(switches.script ?? "echo", transcript), {
-              cost: FAKE_MODEL_PRICE,
+              ...(process.env[PRICED_MODEL_ENV] === "1" && { cost: FAKE_MODEL_PRICE }),
               delayMs: (transcript) => delayFor(switches, transcript),
               onRequest: (transcript) =>
                   modelRequests.push({

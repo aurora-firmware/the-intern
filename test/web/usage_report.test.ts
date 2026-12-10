@@ -82,7 +82,11 @@ const PAGE_ROWS = 20;
  */
 async function startManyConversations(): Promise<{ daemon: DaemonProcess; port: number }> {
     const env = await createHermeticEnv();
-    const daemon = startDaemon({ hermetic: env, script: "echo", networkListener: true });
+    const daemon = startDaemon({
+        hermetic: { ...env, env: { ...env.env, BOB_TEST_PRICED_MODEL: "1" } },
+        script: "echo",
+        networkListener: true,
+    });
     await daemon.ready;
     for (let index = 1; index <= MANY_JOBS; index++) {
         await daemon.invoke("jobs.create", { text: `job ${index} ${"word ".repeat(index * 40)}` });
