@@ -790,9 +790,9 @@ additive; no field or operation changes meaning.
   first, then by total tokens highest first, then by conversation id ascending; `count` is how many conversations hold
   usage. `models` and `tools` have `usage.get`'s shape. `src/host/host_inspection.ts` reads each conversation's
   `pi.usage` document with pi-durable's `Session.snapshot(UsageDoc, id)`, as `harness.usage()` does for the total, so
-  one call costs one document read per conversation inside the daemon and builds no conversation view. The operation sits beside `usage.get` in
-  `src/service/runtime_read_operations.ts`, and both listeners and the client library get it with no change (S-003
-  REQ-003).
+  one call costs one document read per conversation inside the daemon and builds no conversation view. The operation
+  sits beside `usage.get` in `src/service/runtime_read_operations.ts`, and both listeners and the client library get
+  it with no change (S-003 REQ-003).
 
 The rejected way is the one the Status page uses today: `conversations.list`, then one `usage.get` per conversation.
 That is one HTTP request per conversation the instance has ever had, each building the conversation's whole view
