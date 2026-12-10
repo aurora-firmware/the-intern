@@ -1,0 +1,195 @@
+/**
+ * The Usage report (S-006 REQ-027): one row for each conversation that holds usage, named by what it belongs to, with
+ * its figures and, when opened, its usage by model and by tool. `usage.list` is read on opening and on each new
+ * instance snapshot. A conversation's facts (`conversations.get`) and its job's short number (`jobs.get`) are read once
+ * for each conversation and job, and kept while the page is open, since neither changes.
+ */
+import { type ComponentChild, h } from "preact";
+import { useEffect, useState } from "preact/hooks";
+import { RefusalMessage } from "../components/refusal.ts";
+import { type FeedConnection, pageClient } from "../feed_connection.ts";
+import { costText, tokenText } from "../model/number_text.ts";
+import { type ConversationFacts, conversationName, rowTotals, type UsageFigures } from "../model/usage.ts";
+
+const ROW_LIMIT = 20;
+
+type Usage = { models: Record<string, UsageFigures>; tools: Record<string, UsageFigures> };
+type UsageRow = Usage & { conversationId: string };
+type Listing = {
+    id: string;
+    isFrontDesk: boolean;
+    jobId: string | null;
+    isLead: boolean;
+    seat: { role: string } | null;
+};
+
+// A feed connection has no way to remove a listener, so it gets one that speaks to the mounted page.
+let mountedRead: (() => void) | undefined;
+const attachedFeeds = new WeakSet<FeedConnection>();
+
+const attachFeed = (feed: FeedConnection) => {
+    if (attachedFeeds.has(feed)) return;
+    attachedFeeds.add(feed);
+    feed.onInstanceSnapshot(() => mountedRead?.());
+};
+
+const factsOf = (listing: Listing): ConversationFacts => ({
+    id: listing.id,
+    isFrontDesk: listing.isFrontDesk,
+    jobId: listing.jobId,
+    isLead: listing.isLead,
+    role: listing.seat?.role ?? null,
+});
+
+const unreadFacts = (id: string): ConversationFacts => ({
+    id,
+    isFrontDesk: false,
+    jobId: null,
+    isLead: false,
+    role: null,
+});
+
+const figuresRows = (kind: "model" | "tool", bucket: Record<string, UsageFigures>) =>
+    Object.entries(bucket).map(([name, figures]) =>
+        h(
+            "tr",
+            { key: `${kind} ${name}` },
+            h("td", null, kind),
+            h("td", null, name),
+            h("td", null, tokenText(figures.input)),
+            h("td", null, tokenText(figures.output)),
+            h("td", null, costText(figures.cost.total)),
+        ),
+    );
+
+const FiguresTable = ({ usage }: { usage: Usage }) =>
+    h(
+        "table",
+        { class: "usage-figures" },
+        h(
+            "thead",
+            null,
+            h(
+                "tr",
+                null,
+                h("th", null, "Kind"),
+                h("th", null, "Name"),
+                h("th", null, "In"),
+                h("th", null, "Out"),
+                h("th", null, "Cost"),
+            ),
+        ),
+        h("tbody", null, ...figuresRows("model", usage.models), ...figuresRows("tool", usage.tools)),
+    );
+
+const Row = ({
+    row,
+    facts,
+    jobNumber,
+}: {
+    row: UsageRow;
+    facts: ConversationFacts | undefined;
+    jobNumber: string | null;
+}) => {
+    const name = conversationName(facts ?? unreadFacts(row.conversationId), jobNumber);
+    const totals = rowTotals(row);
+    const notes: string[] = [];
+    if (facts === undefined) notes.push("its name is being read");
+    else if (facts.jobId !== null && jobNumber === null) notes.push("its job is being read");
+    const title: ComponentChild[] =
+        name.job === undefined
+            ? [name.text]
+            : [h("a", { href: name.job.href }, name.job.number), name.text.slice(name.job.number.length)];
+    return h(
+        "details",
+        { class: "usage-row", "data-conversation": row.conversationId },
+        h(
+            "summary",
+            null,
+            h("span", { class: "usage-name" }, ...title),
+            " ",
+            h("span", { class: "usage-models" }, Object.keys(row.models).join(", ")),
+            " ",
+            h("span", { class: "usage-in" }, `${tokenText(totals.input)} in`),
+            " ",
+            h("span", { class: "usage-out" }, `${tokenText(totals.output)} out`),
+            " ",
+            h("span", { class: "usage-cost" }, costText(totals.cost)),
+            notes.map((note) => h("span", { class: "usage-note", role: "status", key: note }, ` (${note})`)),
+        ),
+        h(FiguresTable, { usage: row }),
+    );
+};
+
+/** The conversations that hold usage, with their figures, kept current. */
+export const UsagePage = ({ feed }: { feed: FeedConnection | null | undefined }) => {
+    const [rows, setRows] = useState<UsageRow[] | undefined>(undefined);
+    const [facts, setFacts] = useState<Record<string, ConversationFacts>>({});
+    const [jobNumbers, setJobNumbers] = useState<Record<string, string>>({});
+    const [failure, setFailure] = useState<{ error: unknown } | undefined>(undefined);
+
+    useEffect(() => {
+        // `undefined` means the tab is still connecting: the first read waits for the feed.
+        if (feed === undefined) return;
+        let isClosed = false;
+        let latestRead = 0;
+        // What has been asked for, so each conversation and each job is read once; a refused read is asked again.
+        const asked = new Set<string>();
+        const readOnce = (key: string, read: () => Promise<void>) => {
+            if (asked.has(key)) return;
+            asked.add(key);
+            read().catch((error) => {
+                asked.delete(key);
+                if (!isClosed) setFailure({ error });
+            });
+        };
+        const readJobNumber = (jobId: string) =>
+            readOnce(`job ${jobId}`, async () => {
+                const job = (await pageClient().invoke("jobs.get", { job: jobId })) as { number: string };
+                if (!isClosed) setJobNumbers((held) => ({ ...held, [jobId]: job.number }));
+            });
+        const readFacts = (conversationId: string) =>
+            readOnce(`conversation ${conversationId}`, async () => {
+                const listing = (await pageClient().invoke("conversations.get", { conversationId })) as Listing;
+                if (isClosed) return;
+                setFacts((held) => ({ ...held, [conversationId]: factsOf(listing) }));
+                if (listing.jobId !== null) readJobNumber(listing.jobId);
+            });
+        // Reads overlap and finish in any order: only the one that started last may show what it read.
+        const read = async () => {
+            const thisRead = ++latestRead;
+            try {
+                const answer = (await pageClient().invoke("usage.list", { limit: ROW_LIMIT })) as {
+                    conversations: UsageRow[];
+                };
+                if (isClosed || thisRead !== latestRead) return;
+                setRows(answer.conversations);
+                setFailure(undefined);
+                for (const { conversationId } of answer.conversations) readFacts(conversationId);
+            } catch (error) {
+                if (!isClosed && thisRead === latestRead) setFailure({ error });
+            }
+        };
+        const reload = () => void read();
+        mountedRead = reload;
+        if (feed !== null) attachFeed(feed);
+        void read();
+        return () => {
+            isClosed = true;
+            if (mountedRead === reload) mountedRead = undefined;
+        };
+    }, [feed]);
+
+    return h(
+        "div",
+        { class: "usage-report" },
+        failure === undefined ? null : h(RefusalMessage, { error: failure.error }),
+        rows === undefined && failure === undefined ? h("p", { role: "status" }, "Reading…") : null,
+        rows?.length === 0 ? h("p", null, "No usage yet") : null,
+        ...(rows ?? []).map((row) => {
+            const rowFacts = facts[row.conversationId];
+            const jobNumber = rowFacts?.jobId == null ? null : (jobNumbers[rowFacts.jobId] ?? null);
+            return h(Row, { row, facts: rowFacts, jobNumber, key: row.conversationId });
+        }),
+    );
+};

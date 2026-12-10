@@ -1,11 +1,12 @@
+import assert from "node:assert/strict";
 import { describe, it, type TestContext } from "node:test";
-import type { Page } from "playwright-core";
+import type { Locator, Page } from "playwright-core";
 import { costText, tokenText } from "../../web/ui/model/number_text.ts";
 import { launchBrowser, pageUrl } from "../support/browser.ts";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { holdNextRead } from "../support/hold_read.ts";
-import { pageUntil } from "../support/page_wait.ts";
+import { DEFAULT_PAGE_POLL_MS } from "../support/page_wait.ts";
 import { scaled } from "../support/time_scale.ts";
 import { until } from "../support/wait.ts";
 
@@ -18,7 +19,13 @@ const MAIN = "main";
 type Figures = { input: number; output: number; totalTokens: number; cost: { total: number } };
 type Usage = { models: Record<string, Figures>; tools: Record<string, Figures> };
 type UsageList = { conversations: ({ conversationId: string } & Usage)[]; count: number };
-type Listing = { id: string; isFrontDesk: boolean; isLead: boolean; jobId: string | null; seat: { role: string } | null };
+type Listing = {
+    id: string;
+    isFrontDesk: boolean;
+    isLead: boolean;
+    jobId: string | null;
+    seat: { role: string } | null;
+};
 type Job = { id: string; number: string; status: string };
 type World = { daemon: DaemonProcess; port: number; desk: string; job: Job };
 
@@ -71,14 +78,22 @@ async function openReport(t: TestContext): Promise<Page | undefined> {
     return browser.newPage();
 }
 
-const reportText = (page: Page) => page.locator(MAIN).innerText();
+const textOf = async (locator: Locator) => (await locator.textContent()) ?? "";
+
+const reportText = (page: Page) => textOf(page.locator(MAIN));
+
+/** Waits in the page until its text holds every one of `wanted`. */
+const waitForText = (page: Page, wanted: string[]) =>
+    page.waitForFunction((words) => words.every((word) => (document.body.textContent ?? "").includes(word)), wanted, {
+        timeout: WAIT_MS,
+        polling: DEFAULT_PAGE_POLL_MS,
+    });
 
 const waitForRows = (page: Page, count: number) =>
-    pageUntil(
-        page,
+    page.waitForFunction(
         ({ selector, expected }) => document.querySelectorAll(selector).length === expected,
         { selector: ROWS, expected: count },
-        { timeoutMs: WAIT_MS, pollMs: POLL_MS },
+        { timeout: WAIT_MS, polling: DEFAULT_PAGE_POLL_MS },
     );
 
 describe("the Usage report in chrome", () => {
@@ -92,7 +107,7 @@ describe("the Usage report in chrome", () => {
         await page.goto(pageUrl(port, "/ui/#/usage"));
 
         await page.getByRole("heading", { name: "Usage report" }).waitFor({ timeout: WAIT_MS });
-        const links = await page.locator("nav a").allInnerTexts();
+        const links = await page.locator("nav a").evaluateAll((all) => all.map((each) => each.textContent ?? ""));
         t.assert.equal(
             links.some((text) => /usage/i.test(text)),
             false,
@@ -108,9 +123,7 @@ describe("the Usage report in chrome", () => {
         if (page === undefined) return;
         const listed = await usageList(daemon);
         const names = await Promise.all(
-            listed.conversations.map(async ({ conversationId }) =>
-                nameOf(await listing(daemon, conversationId), job),
-            ),
+            listed.conversations.map(async ({ conversationId }) => nameOf(await listing(daemon, conversationId), job)),
         );
         t.assert.equal(names.filter((name) => name === "Front desk").length, 1);
         t.assert.equal(names.filter((name) => name.includes(" lead · ")).length, 1);
@@ -118,24 +131,15 @@ describe("the Usage report in chrome", () => {
 
         await page.goto(pageUrl(port, "/ui/#/usage"));
         await waitForRows(page, listed.conversations.length);
-        await pageUntil(
-            page,
-            (wanted) => wanted.every((name) => document.body.innerText.includes(name)),
-            names,
-            { timeoutMs: WAIT_MS, pollMs: POLL_MS },
-        );
+        await waitForText(page, names);
 
-        const rows = await page.locator(ROWS).allInnerTexts();
+        const rows = await page.locator(ROWS).evaluateAll((rows) => rows.map((row) => row.textContent ?? ""));
         const rowOf = (name: string) => rows.filter((text) => text.includes(name));
         for (const name of names) t.assert.equal(rowOf(name).length, 1, `one row names ${name}`);
 
         await page.locator(ROWS).filter({ hasText: " lead · " }).getByRole("link", { name: job.number }).click();
-        await pageUntil(page, (number) => document.body.innerText.includes(number), job.number, {
-            timeoutMs: WAIT_MS,
-            pollMs: POLL_MS,
-        });
+        await page.getByRole("heading", { name: job.number }).waitFor({ timeout: WAIT_MS });
         t.assert.equal(new URL(page.url()).hash, `#/jobs/${job.number}`);
-        t.assert.ok((await reportText(page)).includes(job.number), "the Job page shows the job's short number");
     });
 
     it("gives each conversation's figures and its usage by model and tool as usage.get does, and lists none without usage, AC-027.2", {
@@ -159,20 +163,44 @@ describe("the Usage report in chrome", () => {
             const name = nameOf(await listing(daemon, conversationId), job);
             const row = page.locator(ROWS).filter({ hasText: name });
             await row.locator("summary").click();
-            const text = await row.innerText();
+            const text = await textOf(row);
             const all = [...Object.entries(usage.models), ...Object.entries(usage.tools)];
-            t.assert.ok(all.length > 0);
+            assert.ok(all.length > 0);
             for (const [figureName, figures] of all) {
-                t.assert.ok(text.includes(figureName), `${name} shows ${figureName}`);
-                t.assert.ok(text.includes(tokenText(figures.input, locale)), `${name} shows ${figureName}'s tokens in`);
-                t.assert.ok(text.includes(tokenText(figures.output, locale)), `${name} shows ${figureName}'s tokens out`);
-                t.assert.ok(text.includes(costText(figures.cost.total, locale)), `${name} shows ${figureName}'s cost`);
+                assert.ok(text.includes(figureName), `${name} shows ${figureName}`);
+                assert.ok(text.includes(tokenText(figures.input, locale)), `${name} shows ${figureName}'s tokens in`);
+                assert.ok(text.includes(tokenText(figures.output, locale)), `${name} shows ${figureName}'s tokens out`);
+                assert.ok(text.includes(costText(figures.cost.total, locale)), `${name} shows ${figureName}'s cost`);
             }
             const sum = (pick: (figures: Figures) => number) => all.reduce((total, [, each]) => total + pick(each), 0);
-            const summary = await row.locator("summary").innerText();
-            t.assert.ok(summary.includes(tokenText(sum((each) => each.input), locale)), `${name}: tokens in`);
-            t.assert.ok(summary.includes(tokenText(sum((each) => each.output), locale)), `${name}: tokens out`);
-            t.assert.ok(summary.includes(costText(sum((each) => each.cost.total), locale)), `${name}: cost`);
+            const summary = await textOf(row.locator("summary"));
+            assert.ok(
+                summary.includes(
+                    tokenText(
+                        sum((each) => each.input),
+                        locale,
+                    ),
+                ),
+                `${name}: tokens in`,
+            );
+            assert.ok(
+                summary.includes(
+                    tokenText(
+                        sum((each) => each.output),
+                        locale,
+                    ),
+                ),
+                `${name}: tokens out`,
+            );
+            assert.ok(
+                summary.includes(
+                    costText(
+                        sum((each) => each.cost.total),
+                        locale,
+                    ),
+                ),
+                `${name}: cost`,
+            );
         }
     });
 
@@ -221,22 +249,19 @@ describe("the Usage report in chrome", () => {
         await held.isRead;
         await waitForRows(page, 2);
 
-        const rows = await page.locator(ROWS).allInnerTexts();
+        const rows = await page.locator(ROWS).evaluateAll((rows) => rows.map((row) => row.textContent ?? ""));
         t.assert.equal(rows.length, 2);
         for (const text of rows) {
-            t.assert.ok(text.includes("its job is being read"), `the row says so: ${text}`);
+            assert.ok(text.includes("its job is being read"), `the row says so: ${text}`);
             t.assert.equal(text.includes(job.number), false);
         }
         const [first] = (await usageList(daemon)).conversations;
         const usage = (await daemon.invoke("usage.get", { conversationId: first?.conversationId })) as Usage;
         const [model] = Object.keys(usage.models);
-        t.assert.ok(model !== undefined && rows.some((text) => text.includes(model)), "a row shows its usage");
+        assert.ok(model !== undefined && rows.some((text) => text.includes(model)), "a row shows its usage");
 
         held.release();
-        await pageUntil(page, (number) => document.body.innerText.includes(`${number} lead`), job.number, {
-            timeoutMs: WAIT_MS,
-            pollMs: POLL_MS,
-        });
+        await waitForText(page, [`${job.number} lead`]);
         t.assert.equal((await reportText(page)).includes("its job is being read"), false);
     });
 });

@@ -8,6 +8,7 @@ export type Route =
     | { page: "schedules" }
     | { page: "mail" }
     | { page: "status" }
+    | { page: "usage" }
     | { page: "unknown" };
 
 const JOB_PREFIX = "#/jobs/";
@@ -19,6 +20,7 @@ const FIXED_PAGES = new Map<string, Route>([
     ["#/schedules", { page: "schedules" }],
     ["#/mail", { page: "mail" }],
     ["#/status", { page: "status" }],
+    ["#/usage", { page: "usage" }],
 ]);
 
 export const parseRoute = (hash: string): Route => {
@@ -53,6 +55,7 @@ export const routeHash = (route: Route): string => {
         case "schedules":
         case "mail":
         case "status":
+        case "usage":
             return `#/${route.page}`;
         case "board":
         case "unknown":
