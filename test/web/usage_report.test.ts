@@ -73,6 +73,20 @@ const listing = async (daemon: DaemonProcess, conversationId: string) =>
 const nameOf = (facts: Listing, job: Job): string =>
     facts.isFrontDesk ? "Front desk" : `${job.number} ${facts.isLead ? "lead" : "invoked"} · ${facts.seat?.role}`;
 
+const usageOf = async (daemon: DaemonProcess, conversationId: string) =>
+    (await daemon.invoke("usage.get", { conversationId })) as Usage;
+
+const totalsOf = (usage: Usage) => {
+    const figures = Object.values(usage.models);
+    return {
+        input: figures.reduce((total, each) => total + each.input, 0),
+        output: figures.reduce((total, each) => total + each.output, 0),
+    };
+};
+
+const submitToDesk = (daemon: DaemonProcess, conversationId: string, requestId: string) =>
+    daemon.invoke("conversations.submit", { conversationId, content: "job hello", requestId, busyMode: "followUp" });
+
 const MANY_JOBS = 45;
 const PAGE_ROWS = 20;
 
@@ -339,5 +353,81 @@ describe("the Usage report in chrome", () => {
         await waitForRows(page, MANY_JOBS);
         t.assert.deepEqual(await shownIds(page), expected);
         t.assert.equal(await showMore.count(), 0, "Show more is not offered once every conversation is shown");
+    });
+
+    it("gives a conversation's new figures with no reload when its run finishes, AC-027.4", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const { daemon, port, desk } = await startWorld(true);
+        const page = await openReport(t);
+        if (page === undefined) return;
+        await page.goto(pageUrl(port, "/ui/#/usage"));
+        await waitForRows(page, 3);
+        const locale = await page.evaluate(() => navigator.language);
+        const before = totalsOf(await usageOf(daemon, desk));
+
+        await submitToDesk(daemon, desk, "usage-report-again");
+        const after = await until(
+            "the desk's usage to grow",
+            async () => {
+                const totals = totalsOf(await usageOf(daemon, desk));
+                return totals.input > before.input ? totals : undefined;
+            },
+            { timeoutMs: WAIT_MS, pollMs: POLL_MS },
+        );
+
+        const row = page.locator(ROWS).filter({ hasText: "Front desk" });
+        await waitForText(page, [`${tokenText(after.input, locale)} in`, `${tokenText(after.output, locale)} out`]);
+        t.assert.equal(await row.count(), 1);
+        const summary = await textOf(row.locator("summary"));
+        t.assert.ok(summary.includes(`${tokenText(after.input, locale)} in`), `the row shows ${summary}`);
+        t.assert.ok(summary.includes(`${tokenText(after.output, locale)} out`), `the row shows ${summary}`);
+        t.assert.equal(summary.includes(`${tokenText(before.input, locale)} in`), false);
+    });
+
+    it("lists a conversation by its name when it gets its first usage with no reload, AC-027.4", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const { daemon, port, desk } = await startWorld(false);
+        const page = await openReport(t);
+        if (page === undefined) return;
+        await page.goto(pageUrl(port, "/ui/#/usage"));
+        await waitForRows(page, 2);
+        t.assert.equal((await reportText(page)).includes("Front desk"), false);
+
+        await submitToDesk(daemon, desk, "usage-report-first");
+
+        await waitForRows(page, 3);
+        await waitForText(page, ["Front desk"]);
+        t.assert.equal(await page.locator(ROWS).filter({ hasText: "Front desk" }).count(), 1);
+    });
+
+    it("keeps the newer read when an older read finishes after it, AC-027.4", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const { daemon, port, desk } = await startWorld(false);
+        const page = await openReport(t);
+        if (page === undefined) return;
+        const held = await holdNextRead(page, port, "usage.list");
+        let isHeldReadFinished = false;
+        page.on("requestfinished", (request) => {
+            if (request.url().endsWith("/operations/usage.list") && !isHeldReadFinished) isHeldReadFinished = true;
+        });
+
+        await page.goto(pageUrl(port, "/ui/#/usage"));
+        await held.isRead;
+        await submitToDesk(daemon, desk, "usage-report-overlap");
+        await waitForRows(page, 3);
+
+        held.release();
+        await until("the older read to reach the page", async () => isHeldReadFinished, {
+            timeoutMs: WAIT_MS,
+            pollMs: POLL_MS,
+        });
+        await page.evaluate(
+            () => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
+        );
+
+        t.assert.equal(await page.locator(ROWS).count(), 3, "the older read, from before the run, did not replace it");
     });
 });
