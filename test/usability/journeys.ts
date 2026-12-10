@@ -145,12 +145,13 @@ async function journeySeven(world: World, shoot: Shoot): Promise<void> {
     await page.getByText(/^(Everything is up|Up, with a warning|Needs a team member)$/).waitFor(visible);
     await shoot(page, "j7-status-health");
     await page.getByRole("link", { name: "Usage per conversation", exact: true }).click();
-    await page.getByRole("columnheader", { name: "Kind", exact: true }).waitFor(visible);
+    const row = page.locator(".usage-row").first();
+    await row.or(page.getByText("No usage yet", { exact: true })).waitFor(visible);
+    if ((await row.count()) > 0) await row.locator("summary").click();
     await shoot(page, "j7-usage-report");
     await page.getByRole("link", { name: "Status", exact: true }).click();
-    const download = page
-        .getByRole("region", { name: "Export the-intern data" })
-        .getByRole("button", { name: "Download", exact: true });
+    await page.getByRole("heading", { name: "Export the-intern data", exact: true }).waitFor(visible);
+    const download = page.getByRole("button", { name: "Download", exact: true });
     await download.waitFor(visible);
     await download.click();
     await shoot(page, "j7-export-confirmation");
