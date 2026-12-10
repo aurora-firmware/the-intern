@@ -144,8 +144,9 @@ An entry's `cron` value has five fields separated by spaces: minute, hour, day o
 field takes `*`, numbers, lists with `,`, ranges with `-` and steps with `/`. Day of week runs from 0 to 7, where 0 and
 7 are Sunday. When you restrict both day fields, a time matching either one is due.
 
-Every entry uses the local time of the machine where the service runs. There is no time zone for each entry. Times
-that the manual, the commands and the page show carry their offset from UTC.
+Every entry uses the local time of the machine where the service runs. There is no time zone for each entry. The
+commands show times with their offset from UTC. The Schedules page shows each time in your browser's local time, which
+can differ from the service machine's.
 
 - When a clock change repeats a local time, that time is due once.
 - When a clock change removes a local time, nothing fires at that time that day.
