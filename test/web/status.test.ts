@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { Page } from "playwright-core";
 import { type Clock, throttled } from "../../web/ui/model/throttle.ts";
@@ -393,8 +394,9 @@ describe("the Status page in chrome", () => {
         await calls.settled();
 
         t.assert.equal(callsTo(proxy, "conversations.list"), 0);
-        // One read of the usage is one call, though the instance has a conversation: no call asks for one's usage.
-        t.assert.equal(callsTo(proxy, "usage.get"), 2);
+        // Each read of the state calls the status once and the usage once, however many reads the 10-second timer
+        // adds, and the status is read elsewhere too. A call per conversation would put the usage calls above them.
+        assert.ok(callsTo(proxy, "usage.get") <= callsTo(proxy, "daemon.status"));
         t.assert.equal(await page.locator(`${STATUS} .status-usage-conversation`).count(), 0);
     });
 });
@@ -441,6 +443,10 @@ describe("the Status page's mail accounts in chrome", () => {
         await calls.settled();
         const statusReads = callsTo(proxy, "daemon.status");
         const accountReads = callsTo(proxy, "mail.accounts.list");
+        const shownChecks = () =>
+            page.locator(STATUS).evaluate((root) => JSON.parse(root.getAttribute("data-mail-accounts") ?? "[]"));
+        const firstCheck = (await shownChecks())[0]?.lastCheck;
+        t.assert.notEqual(firstCheck, undefined);
         const delta = proxy.nextFeedEvent((event) => event.includes("mail_account_status"));
 
         // The next check of the failing account ends in a status delta with a new last check, and in no settings change.
@@ -456,6 +462,13 @@ describe("the Status page's mail accounts in chrome", () => {
         await calls.settled();
 
         t.assert.equal(callsTo(proxy, "mail.accounts.list"), accountReads);
+        const listed = (
+            (await daemon.invoke("mail.accounts.list", {})) as {
+                accounts: { name: string; lastCheck?: string }[];
+            }
+        ).accounts.find((account) => account.name === MAIL_ACCOUNT.name);
+        t.assert.notEqual(listed?.lastCheck, firstCheck);
+        t.assert.equal((await shownChecks())[0]?.lastCheck, listed?.lastCheck);
     });
 
     it("reads the accounts again after a settings_changed delta of a mail section (AC-3)", {

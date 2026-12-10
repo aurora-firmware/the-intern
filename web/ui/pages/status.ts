@@ -152,8 +152,9 @@ const ModelsSection = ({ models }: { models: ModelSummary[] }) =>
 export const StatusPage = ({ feed }: { feed: FeedConnection | null | undefined }) => {
     const [status, setStatus] = useState<Status | undefined>(undefined);
     const [usage, setUsage] = useState<UsageReport | undefined>(undefined);
-    // Kept for the health conditions, which read it; the page shows nothing from it yet.
-    const [, setMailAccounts] = useState<MailAccountView[] | undefined>(undefined);
+    // Kept for the health conditions; the page shows nothing from it yet, and only marks its root with each account's
+    // status and last check, so a test can see that a status delta reached it.
+    const [mailAccounts, setMailAccounts] = useState<MailAccountView[] | undefined>(undefined);
     const [models, setModels] = useState<ModelSummary[] | undefined>(undefined);
     const notice = useContext(noDefaultModel);
     const [failure, setFailure] = useState<{ error: unknown } | undefined>(undefined);
@@ -212,5 +213,6 @@ export const StatusPage = ({ feed }: { feed: FeedConnection | null | undefined }
         models === undefined ? null : h(ModelsSection, { models }),
         h(ExportDownload, null),
     ];
-    return h("div", { class: "status" }, ...parts);
+    const mailMarks = mailAccounts?.map(({ name, status, lastCheck }) => ({ name, status, lastCheck }));
+    return h("div", { class: "status", "data-mail-accounts": JSON.stringify(mailMarks ?? []) }, ...parts);
 };
