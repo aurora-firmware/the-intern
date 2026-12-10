@@ -24,9 +24,11 @@ function makeStatus(
     phase: DaemonPhase,
     admission: AdmissionSnapshot,
     noDefaultModel?: StatusSources["noDefaultModel"],
+    defaultModel?: StatusSources["defaultModel"],
 ) {
     const status: StatusSources = {
         ...(noDefaultModel && { noDefaultModel }),
+        ...(defaultModel && { defaultModel }),
         phase: () => phase,
         startedAt: STARTED_AT,
         versions: { intern: "1.2.3", pi: "4.5.6" },
@@ -63,6 +65,7 @@ describe("daemon.status", () => {
             instance: { configDir: "/cfg", stateDir: "/state", dataDir: "/data", runtimeDir: "/run" },
             workerThreads: { count: 32, inUse: 0, waiting: [] },
             noDefaultModel: null,
+            defaultModel: null,
         });
     });
 
@@ -93,7 +96,51 @@ describe("daemon.status", () => {
             "workerThreads",
             "mailAccounts",
             "noDefaultModel",
+            "defaultModel",
         ]);
+    });
+
+    describe("defaultModel", () => {
+        const invokeDefault = async (source?: StatusSources["defaultModel"]) =>
+            ((await makeStatus("ready", IDLE, undefined, source).invoke("daemon.status", {}, CALLER)) as DaemonStatus)
+                .defaultModel;
+
+        it("gives the model and the thinking level the source reports (AC-1)", async () => {
+            assert.deepEqual(await invokeDefault(() => ({ model: "faux/faux-1", thinkingLevel: "high" })), {
+                model: "faux/faux-1",
+                thinkingLevel: "high",
+            });
+        });
+
+        it("gives the model alone when the source reports no thinking level (AC-1)", async () => {
+            assert.deepEqual(await invokeDefault(() => ({ model: "faux/faux-1" })), { model: "faux/faux-1" });
+        });
+
+        it("is null while the source reports none, and when the daemon has no such source (AC-2)", async () => {
+            assert.equal(await invokeDefault(() => null), null);
+            assert.equal(await invokeDefault(), null);
+        });
+
+        it("keeps the daemon's own over a component's field of the same name (AC-3)", async () => {
+            const status: StatusSources = {
+                phase: () => "ready",
+                startedAt: STARTED_AT,
+                versions: { intern: "1.2.3", pi: "4.5.6" },
+                dirs: DIRS,
+                admission: () => IDLE,
+                components: () => ({ defaultModel: { model: "component/wrong" } }),
+                defaultModel: () => ({ model: "faux/faux-1" }),
+            };
+            const catalogue = createCatalogue([statusOperation], {
+                context: { status },
+                phase: () => "ready",
+                logger: silentLogger,
+            });
+
+            const result = (await catalogue.invoke("daemon.status", {}, CALLER)) as DaemonStatus;
+
+            assert.deepEqual(result.defaultModel, { model: "faux/faux-1" });
+        });
     });
 
     it("reports the count in use and each waiting conversation with its position", async () => {

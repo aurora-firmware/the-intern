@@ -233,6 +233,7 @@ export function runDaemon(options: DaemonOptions): RunningDaemon {
         admission: () => admission?.state() ?? { capacity: workerThreadCount, active: [], waiting: [] },
         components: () => Object.assign({}, ...components.map((component) => component.status?.() ?? {})),
         noDefaultModel: () => (modelRuntime?.noDefaultModel() ? { piAgentDir } : null),
+        defaultModel: () => modelRuntime?.defaultChoice() ?? null,
     };
     // The operations are rejected by phase until ready, so the context is complete by the time any of them runs.
     const context = { status, dirs, logger, timings, accounts } as ServiceContext;
