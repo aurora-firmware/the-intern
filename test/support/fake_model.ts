@@ -1,5 +1,6 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
+    type AssistantMessage,
     type AssistantMessageEvent,
     type AssistantMessageEventStream,
     createAssistantMessageEventStream,
@@ -53,7 +54,10 @@ export type FakeModelOptions = {
      * pieces let an answer of megabytes stream in few events.
      */
     tokenSize?: { min: number; max: number };
-    /** The model's price per million tokens, so conversations on models of different cost differ in what they spend. */
+    /**
+     * The model's price per million tokens, so conversations on models of different cost differ in what they spend. A
+     * priced model gets a provider name of its own, so two of them stay apart where one models registry holds both.
+     */
     cost?: { input: number; output: number; cacheRead: number; cacheWrite: number };
 };
 
@@ -170,6 +174,55 @@ function pauseStreamsAfterFirstText(registration: FauxProviderRegistration, gate
     return () => unregisterApiProviders(sourceId);
 }
 
+type Price = NonNullable<FakeModelOptions["cost"]>;
+
+/** The message with the cost of its usage worked out from the price per million tokens; the faux provider leaves it 0. */
+function withCost<T extends { usage: AssistantMessage["usage"] }>(message: T, price: Price): T {
+    const { usage } = message;
+    const cost = {
+        input: (usage.input * price.input) / 1_000_000,
+        output: (usage.output * price.output) / 1_000_000,
+        cacheRead: (usage.cacheRead * price.cacheRead) / 1_000_000,
+        cacheWrite: (usage.cacheWrite * price.cacheWrite) / 1_000_000,
+    };
+    return {
+        ...message,
+        usage: { ...usage, cost: { ...cost, total: cost.input + cost.output + cost.cacheRead + cost.cacheWrite } },
+    };
+}
+
+async function forwardPriced(
+    source: AssistantMessageEventStream,
+    target: AssistantMessageEventStream,
+    price: Price,
+): Promise<void> {
+    for await (const event of source) {
+        if (event.type === "done") target.push({ ...event, message: withCost(event.message, price) });
+        else if (event.type === "error") target.push({ ...event, error: withCost(event.error, price) });
+        else target.push(event);
+    }
+    target.end(withCost(await source.result(), price));
+}
+
+/** Replaces the registration's api provider with one whose answers carry the cost the price gives their usage. */
+function priceStreams(registration: FauxProviderRegistration, price: Price): () => void {
+    const inner = getApiProvider(registration.api);
+    if (!inner) throw new Error("The fake model's api is not registered");
+    const sourceId = `priced-stream-${registration.api}`;
+    const pricing =
+        (stream: typeof inner.stream): typeof inner.stream =>
+        (model, context, options) => {
+            const target = createAssistantMessageEventStream();
+            void forwardPriced(stream(model, context, options), target, price);
+            return target;
+        };
+    registerApiProvider(
+        { api: registration.api, stream: pricing(inner.stream), streamSimple: pricing(inner.streamSimple) },
+        sourceId,
+    );
+    return () => unregisterApiProviders(sourceId);
+}
+
 /**
  * Registers a pi-ai faux model whose answer is the pure function `reply` of the transcript it receives.
  *
@@ -185,7 +238,12 @@ export function createFakeModel(
 ): FauxProviderRegistration {
     const registration = registerFauxProvider({
         ...(options.tokenSize ? { tokenSize: options.tokenSize } : {}),
-        ...(options.cost ? { models: [{ id: "faux-1", name: "Faux Model", cost: options.cost }] } : {}),
+        ...(options.cost
+            ? {
+                  provider: `faux-priced-${randomUUID()}`,
+                  models: [{ id: "faux-1", name: "Faux Model", cost: options.cost }],
+              }
+            : {}),
     });
     const answerFromTranscript: FauxResponseFactory = async (context, streamOptions) => {
         registration.appendResponses([answerFromTranscript]);
@@ -198,13 +256,16 @@ export function createFakeModel(
         return messageFor(reply(transcript), transcript);
     };
     registration.setResponses([answerFromTranscript]);
-    if (options.streamGate === undefined) {
+    const unregisterLayers: (() => void)[] = [];
+    if (options.cost) unregisterLayers.push(priceStreams(registration, options.cost));
+    if (options.streamGate !== undefined)
+        unregisterLayers.push(pauseStreamsAfterFirstText(registration, options.streamGate));
+    if (unregisterLayers.length === 0) {
         deferCleanup(() => registration.unregister());
         return registration;
     }
-    const unregisterPause = pauseStreamsAfterFirstText(registration, options.streamGate);
     const unregister = () => {
-        unregisterPause();
+        for (const unregisterLayer of unregisterLayers.reverse()) unregisterLayer();
         registration.unregister();
     };
     deferCleanup(unregister);

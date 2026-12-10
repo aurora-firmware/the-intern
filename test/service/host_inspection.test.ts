@@ -173,6 +173,7 @@ async function openUsageFixture(priced: Record<string, PricedModel>): Promise<Us
 }
 
 const PER_MILLION_TOKENS = 1_000_000;
+const FREE = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 const CHEAP = { input: PER_MILLION_TOKENS, output: PER_MILLION_TOKENS, cacheRead: 0, cacheWrite: 0 };
 const DEAR = { input: 5 * PER_MILLION_TOKENS, output: 5 * PER_MILLION_TOKENS, cacheRead: 0, cacheWrite: 0 };
 
@@ -203,8 +204,8 @@ describe("listUsage", () => {
 
     it("orders equal costs by total tokens highest first, ac_1", async () => {
         const { host, conversationOn } = await openUsageFixture({
-            short: { reply: "ok" },
-            long: { reply: "a much longer answer ".repeat(40) },
+            short: { cost: FREE, reply: "ok" },
+            long: { cost: FREE, reply: "a much longer answer ".repeat(40) },
         });
         const short = await conversationOn("short");
         const long = await conversationOn("long");
@@ -222,20 +223,23 @@ describe("listUsage", () => {
     it("orders equal costs and tokens by conversation id as a number, ac_1", async () => {
         const { host, conversationOn } = await openUsageFixture({ same: { reply: "ok" } });
         const ids: string[] = [];
-        for (let index = 0; index < 12; index += 1) ids.push(await conversationOn("same"));
-        const nine = ids.find((id) => id === "9");
-        const ten = ids.find((id) => id === "10");
-        assert.ok(nine && ten, `the conversations include ids 9 and 10: ${ids.join(",")}`);
-        await answer(host, ten, "req-1");
-        await answer(host, nine, "req-2");
-        const [nineUsage, tenUsage] = await Promise.all([conversationUsage(host, nine), conversationUsage(host, ten)]);
-        assert.deepEqual(nineUsage, tenUsage, "the two conversations are equal in cost and tokens");
+        while (ids.length < 2 || Number(ids.at(-1)) < 10) ids.push(await conversationOn("same"));
+        // The first id with one digit and the first with two: a text comparison puts "10" before "8".
+        const oneDigit = ids.filter((id) => id.length === 1).at(-1) as string;
+        const twoDigits = ids.find((id) => id.length === 2) as string;
+        await answer(host, twoDigits, "req-1");
+        await answer(host, oneDigit, "req-2");
+        const [oneUsage, twoUsage] = await Promise.all([
+            conversationUsage(host, oneDigit),
+            conversationUsage(host, twoDigits),
+        ]);
+        assert.deepEqual(oneUsage, twoUsage, "the two conversations are equal in cost and tokens");
 
         const list = await listUsage(host, 10);
 
         assert.deepEqual(
             list.conversations.map((entry) => entry.conversationId),
-            [nine, ten],
+            [oneDigit, twoDigits],
         );
     });
 
