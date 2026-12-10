@@ -83,6 +83,7 @@ const pagesToOpen = (job: Job): PageToOpen[] => [
     { name: "Role", path: "/ui/#/roles/gp", ready: "main .role" },
     { name: "Workspaces", path: "/ui/#/workspaces", ready: "main .workspace-register" },
     { name: "Status", path: "/ui/#/status", ready: "main .status" },
+    { name: "Usage report", path: "/ui/#/usage", ready: "main .usage-row" },
     { name: "Schedules", path: "/ui/#/schedules", ready: "main .schedule" },
     {
         name: "Role with the Skills panel and a file open",
