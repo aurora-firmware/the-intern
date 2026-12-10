@@ -6,11 +6,11 @@
  * after a `settings_changed` delta of a mail section. A `mail_account_status` delta sets that account's status with no
  * read. Each new instance snapshot reads all of them again.
  */
-import { type ComponentChild, h } from "preact";
+import { type ComponentChild, Fragment, h } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import { listen } from "../components/activity.ts";
 import { ExportDownload } from "../components/export_download.ts";
-import { RefusalMessage } from "../components/refusal.ts";
+import { RefusalMessage, refusalText } from "../components/refusal.ts";
 import { type FeedConnection, pageClient } from "../feed_connection.ts";
 import { type HealthCondition, healthOf, type SignInPart, signInSteps } from "../model/health.ts";
 import {
@@ -21,6 +21,7 @@ import {
     needsReload,
 } from "../model/mail.ts";
 import { throttled } from "../model/throttle.ts";
+import { timeText } from "../model/time_text.ts";
 
 const REFRESH_INTERVAL_MS = 1000;
 const PERIODIC_READ_MS = 10_000;
@@ -37,6 +38,8 @@ type Status = {
     workerThreads: { count: number; inUse: number; waiting: unknown[] };
 };
 type ModelSummary = { model: string; thinkingLevels: string[] };
+/** What a part of the page holds: nothing yet (being read), its data, a refusal of its latest read, or data and refusal. */
+type Read<T> = { value?: T; failure?: { error: unknown } };
 type Refresh = {
     readState: () => void;
     readModels: () => void;
@@ -73,34 +76,78 @@ const readMail = async (): Promise<MailAccountView[]> =>
 const readModels = async (): Promise<ModelSummary[]> =>
     (await pageClient().invoke("models.list", {})) as ModelSummary[];
 
-const field = (label: string, name: string, value: string | number, isVerbatim = false) =>
+const field = (label: string, name: string, value: ComponentChild, isVerbatim = false) =>
     h(
         "div",
         null,
         h("dt", null, label),
-        h("dd", { "data-field": name, ...(isVerbatim ? { "data-verbatim": "" } : {}) }, String(value)),
+        h("dd", { "data-field": name, ...(isVerbatim ? { "data-verbatim": "" } : {}) }, value),
     );
 
-const StatusSection = ({ status }: { status: Status }) =>
-    h(
-        "section",
-        { class: "status-daemon" },
-        h("h3", null, "Daemon"),
+const AGO_UNITS: [Intl.RelativeTimeFormatUnit, number][] = [
+    ["day", 86_400],
+    ["hour", 3600],
+    ["minute", 60],
+    ["second", 1],
+];
+
+/** How long before `now` the time `at` was, in the browser's language ("3 days ago"). */
+const howLongAgo = (at: string, now: Date): string => {
+    const seconds = Math.round((Date.parse(at) - now.getTime()) / 1000);
+    const [unit, size] = AGO_UNITS.find(([, each]) => Math.abs(seconds) >= each) ?? ["second", 1];
+    return new Intl.RelativeTimeFormat(undefined, { numeric: "auto" }).format(Math.trunc(seconds / size), unit);
+};
+
+/** The start time and how long ago, then the versions and the four folders folded away. */
+const FactsSection = ({ status }: { status: Status }) => {
+    const now = new Date();
+    return h(
+        "div",
+        { class: "status-facts" },
         h(
             "dl",
             null,
-            field("Phase", "phase", status.phase),
-            field("Started", "startedAt", status.startedAt),
-            field("The Intern", "intern", status.versions.intern),
-            field("pi", "pi", status.versions.pi),
-            field("Config directory", "configDir", status.instance.configDir, true),
-            field("State directory", "stateDir", status.instance.stateDir, true),
-            field("Data directory", "dataDir", status.instance.dataDir, true),
-            field("Runtime directory", "runtimeDir", status.instance.runtimeDir, true),
-            field("Worker threads", "workerThreadCount", status.workerThreads.count),
-            field("Worker threads in use", "workerThreadsInUse", status.workerThreads.inUse),
-            field("Worker threads waiting", "workerThreadsWaiting", status.workerThreads.waiting.length),
+            field(
+                "Started",
+                "startedAt",
+                h(
+                    Fragment,
+                    null,
+                    h("span", { class: "status-started-time" }, timeText(status.startedAt, now)),
+                    " ",
+                    h("span", { class: "status-started-ago" }, howLongAgo(status.startedAt, now)),
+                ),
+            ),
         ),
+        h(
+            "details",
+            { class: "status-details" },
+            h("summary", null, "Versions and folders"),
+            h(
+                "dl",
+                null,
+                field("The Intern", "intern", status.versions.intern),
+                field("pi", "pi", status.versions.pi),
+                field("Config directory", "configDir", status.instance.configDir, true),
+                field("State directory", "stateDir", status.instance.stateDir, true),
+                field("Data directory", "dataDir", status.instance.dataDir, true),
+                field("Runtime directory", "runtimeDir", status.instance.runtimeDir, true),
+            ),
+        ),
+    );
+};
+
+/** Shows the data of a read part, or says it is being read, and gives the refusal of its read in the part. */
+const readPart = <T>(read: Read<T>, show: (value: T) => ComponentChild) =>
+    h(
+        Fragment,
+        null,
+        read.failure === undefined ? null : h(RefusalMessage, { error: read.failure.error }),
+        read.value !== undefined
+            ? show(read.value)
+            : read.failure !== undefined && refusalText(read.failure.error) !== undefined
+              ? null
+              : h("p", { role: "status" }, "Reading…"),
     );
 
 type Mark = "ok" | "warning" | "blocking" | "info";
@@ -146,8 +193,8 @@ const Check = ({
 const signInText = (parts: SignInPart[]) =>
     parts.map((part) => ("code" in part ? h("code", null, part.code) : part.text));
 
-const HealthSection = ({ status, accounts }: { status: Status; accounts: MailAccountView[] }) => {
-    const health = healthOf(status, accounts);
+const HealthSection = ({ status, mail: mailRead }: { status: Status; mail: Read<MailAccountView[]> }) => {
+    const health = healthOf(status, mailRead.value ?? []);
     const phase = health.conditions.filter((condition) => condition.kind === "phase");
     const model = health.conditions.filter((condition) => condition.kind === "no_default_model");
     const mail = health.conditions.filter((condition) => condition.kind === "mail_account");
@@ -158,8 +205,8 @@ const HealthSection = ({ status, accounts }: { status: Status; accounts: MailAcc
     }[health.outcome] as { mark: Mark; text: string };
     const { piAgentDir } = status.noDefaultModel ?? { piAgentDir: null };
     return h(
-        "section",
-        { class: "status-health" },
+        Fragment,
+        null,
         h(
             "h3",
             { class: `status-verdict status-mark-${verdict.mark}` },
@@ -189,22 +236,24 @@ const HealthSection = ({ status, accounts }: { status: Status; accounts: MailAcc
             h(
                 Check,
                 { name: "Mail accounts", mark: markOf(mail) },
-                mail.length === 0
-                    ? "Every account is ready"
-                    : h(
-                          "ul",
-                          null,
-                          mail.map((condition) =>
-                              condition.kind === "mail_account"
-                                  ? h(
-                                        "li",
-                                        { key: condition.name },
-                                        h("a", { href: condition.href }, condition.name),
-                                        ` (${condition.accountKind}): ${condition.status.replaceAll("_", " ")}`,
-                                    )
-                                  : null,
+                readPart(mailRead, () =>
+                    mail.length === 0
+                        ? "Every account is ready"
+                        : h(
+                              "ul",
+                              null,
+                              mail.map((condition) =>
+                                  condition.kind === "mail_account"
+                                      ? h(
+                                            "li",
+                                            { key: condition.name },
+                                            h("a", { href: condition.href }, condition.name),
+                                            ` (${condition.accountKind}): ${condition.status.replaceAll("_", " ")}`,
+                                        )
+                                      : null,
+                              ),
                           ),
-                      ),
+                ),
             ),
             h(
                 Check,
@@ -213,6 +262,7 @@ const HealthSection = ({ status, accounts }: { status: Status; accounts: MailAcc
                     `${status.workerThreads.waiting.length} conversations waiting`,
             ),
         ),
+        h(FactsSection, { status }),
     );
 };
 
@@ -229,63 +279,51 @@ const UsageSection = ({ usage }: { usage: UsageReport }) => {
     const rows = [...usageRows("model", usage.models), ...usageRows("tool", usage.tools)];
     return h(
         "section",
-        { class: "status-usage-section" },
-        h("h3", null, "Usage"),
-        h(
-            "section",
-            { class: "status-usage status-usage-total" },
-            h("h4", null, "Total"),
-            rows.length === 0 ? h("p", null, "No usage yet") : h("ul", null, rows),
-        ),
+        { class: "status-usage status-usage-total" },
+        h("h4", null, "Total"),
+        rows.length === 0 ? h("p", null, "No usage yet") : h("ul", null, rows),
     );
 };
 
-const ModelsSection = ({ models }: { models: ModelSummary[] }) =>
+const ModelsList = ({ models }: { models: ModelSummary[] }) =>
     h(
-        "section",
-        { class: "status-models" },
-        h("h3", null, "Models"),
-        h(
-            "ul",
-            null,
-            models.map(({ model, thinkingLevels }) =>
-                h(
-                    "li",
-                    { class: "status-model", "data-model": model, key: model },
-                    h("code", null, model),
-                    " ",
-                    h("span", { class: "status-model-levels" }, thinkingLevels.join(", ")),
-                ),
+        "ul",
+        null,
+        models.map(({ model, thinkingLevels }) =>
+            h(
+                "li",
+                { class: "status-model", "data-model": model, key: model },
+                h("code", null, model),
+                " ",
+                h("span", { class: "status-model-levels" }, thinkingLevels.join(", ")),
             ),
         ),
     );
 
 /** The daemon's state, the usage and the models, kept current. */
 export const StatusPage = ({ feed }: { feed: FeedConnection | null | undefined }) => {
-    const [status, setStatus] = useState<Status | undefined>(undefined);
-    const [usage, setUsage] = useState<UsageReport | undefined>(undefined);
+    const [status, setStatus] = useState<Read<Status>>({});
+    const [usage, setUsage] = useState<Read<UsageReport>>({});
     // The root also carries each account's status and last check, so a test can see that a status delta reached it.
-    const [mailAccounts, setMailAccounts] = useState<MailAccountView[] | undefined>(undefined);
-    const [models, setModels] = useState<ModelSummary[] | undefined>(undefined);
-    const [failure, setFailure] = useState<{ error: unknown } | undefined>(undefined);
+    const [mailAccounts, setMailAccounts] = useState<Read<MailAccountView[]>>({});
+    const [models, setModels] = useState<Read<ModelSummary[]>>({});
 
     useEffect(() => {
         // `undefined` means the tab is still connecting: the first read waits for the feed.
         if (feed === undefined) return;
         let isClosed = false;
         // Reads of one kind overlap and finish in any order: only the one that started last may show what it read.
-        // The kinds are independent, so each has its own counter.
-        const load = <T>(read: () => Promise<T>, show: (value: T) => void) => {
+        // The kinds are independent, so each has its own counter, and each part keeps its own refusal.
+        const load = <T>(read: () => Promise<T>, show: (update: (previous: Read<T>) => Read<T>) => void) => {
             let latestRead = 0;
             return async () => {
                 const thisRead = ++latestRead;
                 try {
                     const value = await read();
                     if (isClosed || thisRead !== latestRead) return;
-                    show(value);
-                    setFailure(undefined);
+                    show(() => ({ value }));
                 } catch (error) {
-                    if (!isClosed && thisRead === latestRead) setFailure({ error });
+                    if (!isClosed && thisRead === latestRead) show((previous) => ({ ...previous, failure: { error } }));
                 }
             };
         };
@@ -294,15 +332,30 @@ export const StatusPage = ({ feed }: { feed: FeedConnection | null | undefined }
         const loadModels = load(readModels, setModels);
         const readState = throttled(() => void Promise.all([loadStatus(), loadUsage()]), REFRESH_INTERVAL_MS);
         const loadMail = load(readMail, setMailAccounts);
+        // A read of the accounts is a picture from before a status delta that arrives while it is under way, and it
+        // would put the older status back. So a delta that comes during a read makes the page read again.
+        let statusDeltas = 0;
+        const loadMailCurrent = async (): Promise<void> => {
+            const seen = statusDeltas;
+            await loadMail();
+            if (statusDeltas !== seen && !isClosed) await loadMailCurrent();
+        };
         const refresh: Refresh = {
             readState,
             readModels: () => void loadModels(),
-            readMail: () => void loadMail(),
-            applyMailStatus: (delta) =>
-                setMailAccounts((accounts) =>
-                    accounts === undefined ? accounts : applyStatusDelta({ accounts, notice: {} }, delta).accounts,
-                ),
-            readAll: () => void Promise.all([loadStatus(), loadUsage(), loadModels(), loadMail()]),
+            readMail: () => void loadMailCurrent(),
+            applyMailStatus: (delta) => {
+                statusDeltas += 1;
+                setMailAccounts((previous) =>
+                    previous.value === undefined
+                        ? previous
+                        : {
+                              ...previous,
+                              value: applyStatusDelta({ accounts: previous.value, notice: {} }, delta).accounts,
+                          },
+                );
+            },
+            readAll: () => void Promise.all([loadStatus(), loadUsage(), loadModels(), loadMailCurrent()]),
         };
         mountedRefresh = refresh;
         if (feed !== null) attachFeed(feed);
@@ -315,14 +368,31 @@ export const StatusPage = ({ feed }: { feed: FeedConnection | null | undefined }
         };
     }, [feed]);
 
-    const parts: ComponentChild[] = [
-        failure !== undefined ? h(RefusalMessage, { error: failure.error }) : null,
-        status === undefined ? null : h(HealthSection, { status, accounts: mailAccounts ?? [] }),
-        status === undefined ? null : h(StatusSection, { status }),
-        usage === undefined ? null : h(UsageSection, { usage }),
-        models === undefined ? null : h(ModelsSection, { models }),
-        h(ExportDownload, null),
-    ];
-    const mailMarks = mailAccounts?.map(({ name, status, lastCheck }) => ({ name, status, lastCheck }));
-    return h("div", { class: "status", "data-mail-accounts": JSON.stringify(mailMarks ?? []) }, ...parts);
+    const mailMarks = mailAccounts.value?.map(({ name, status, lastCheck }) => ({ name, status, lastCheck }));
+    return h(
+        "div",
+        { class: "status", "data-mail-accounts": JSON.stringify(mailMarks ?? []) },
+        h(
+            "div",
+            { class: "status-lead" },
+            h(
+                "section",
+                { class: "status-health" },
+                readPart(status, (value) => h(HealthSection, { status: value, mail: mailAccounts })),
+            ),
+            h(ExportDownload, null),
+        ),
+        h(
+            "section",
+            { class: "status-usage-section" },
+            h("h3", null, "Usage"),
+            readPart(usage, (value) => h(UsageSection, { usage: value })),
+        ),
+        h(
+            "section",
+            { class: "status-models" },
+            h("h3", null, "Models"),
+            readPart(models, (value) => h(ModelsList, { models: value })),
+        ),
+    );
 };

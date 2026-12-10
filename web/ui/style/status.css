@@ -69,3 +69,23 @@
 .status-mark-info .status-lamp {
     background: var(--color-status-gray);
 }
+
+.status-lead {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1.5rem;
+    align-items: flex-start;
+}
+
+.status-lead > .status-health {
+    flex: 1 1 24rem;
+}
+
+.status-facts dl {
+    margin: 0.5rem 0;
+}
+
+.status-details summary {
+    cursor: pointer;
+    color: var(--color-dark-blue);
+}
