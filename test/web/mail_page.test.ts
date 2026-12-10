@@ -4,6 +4,7 @@ import type { Page } from "playwright-core";
 import { launchBrowser, pageUrl } from "../support/browser.ts";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import { TEST_CA_FILE } from "../support/fake_mail_server.ts";
+import { pastTimeText } from "../support/local_time_text.ts";
 import { type MailRig, startMailRig } from "../support/mail_rig.ts";
 import { scaled } from "../support/time_scale.ts";
 import { until, within } from "../support/wait.ts";
@@ -19,11 +20,12 @@ const GOOD = { name: "work", address: "work@example.test", password: "work-secre
 const BROKEN = { name: "broken", address: "broken@example.test", password: "x", isKnownToServer: false };
 const NOTICE_TO = "team@example.test";
 const ADDED = "added";
+const TIME_ZONE = "Asia/Kolkata";
 
 const card = (name: string) => `main .mail-account[data-account="${name}"]`;
 const NOTICE = "main .mail-notice";
 
-type Listed = { accounts: { name: string; status: string; lastError?: { message: string } }[] };
+type Listed = { accounts: { name: string; status: string; lastCheck?: string; lastError?: { message: string } }[] };
 
 /** The rig's daemon has no network listener, so another with one takes its directories, as `listeners_mail` does. */
 async function startServer(): Promise<{ rig: MailRig; daemon: DaemonProcess; port: number }> {
@@ -103,6 +105,23 @@ describe("the Mail page in chrome", () => {
         t.assert.equal(await textOf(page, `${card(BROKEN.name)} .mail-error`), broken?.lastError?.message);
         t.assert.equal(await textOf(page, `${NOTICE} .mail-notice-to`), NOTICE_TO);
         t.assert.equal(await textOf(page, `${NOTICE} .mail-notice-from`), GOOD.name);
+    });
+
+    it("shows an account's last check in the browser's time zone, not as the service's ISO string (S-006 AC-005.6)", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const { daemon, port } = await startServer();
+        await waitForReady(daemon);
+        const lastCheck = (await listAccounts(daemon)).find((account) => account.name === GOOD.name)?.lastCheck;
+        assert.ok(lastCheck !== undefined);
+        const browser = await launchBrowser(t, "chrome");
+        if (browser === undefined) return;
+        const page = await (await browser.newContext({ timezoneId: TIME_ZONE, locale: "en-US" })).newPage();
+
+        await page.goto(pageUrl(port, "/ui/#/mail"));
+        await page.waitForSelector(card(GOOD.name), { timeout: WAIT_MS });
+
+        t.assert.equal(await textOf(page, `${card(GOOD.name)} .mail-checked`), pastTimeText(lastCheck, TIME_ZONE));
     });
 
     it("shows a new status of an account when it changes, without a reload", {
