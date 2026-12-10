@@ -66,6 +66,38 @@ for (const name of BROWSERS) {
             t.assert.equal(await page.evaluate(() => "notReloaded" in globalThis), true);
         });
 
+        it("gives the Blocked count on the Usage report, follows it to the Board and lowers it there after an answer (AC-2)", {
+            timeout: TEST_TIMEOUT_MS,
+        }, async (t) => {
+            const { daemon, port } = await startNetworkDaemon("block-with-reason");
+            const browser = await launchBrowser(t, name);
+            if (browser === undefined) return;
+            const page = await (await browser.newContext()).newPage();
+            await page.goto(pageUrl(port, "/ui/#/usage"));
+            await shows(blockedLink(page, 0));
+            await page.evaluate(() => Object.assign(globalThis, { notReloaded: true }));
+
+            const job = (await daemon.invoke("jobs.create", { text: JOB_TEXT })) as Job;
+
+            await shows(blockedLink(page, 1));
+            await blockedLink(page, 1).click();
+            await shows(page.getByText(JOB_TEXT).first());
+            t.assert.equal(new URL(page.url()).hash, "#/");
+
+            await page.evaluate(() => {
+                location.hash = "#/usage";
+            });
+            await shows(blockedLink(page, 1));
+            const second = await (await browser.newContext()).newPage();
+            await second.goto(pageUrl(port, `/ui/#/jobs/${job.number}`));
+            await second.getByRole("textbox", { name: /^$/ }).fill("blue");
+            await second.getByRole("button", { name: "Send", exact: true }).click();
+
+            await shows(blockedLink(page, 0));
+            t.assert.equal(new URL(page.url()).hash, "#/usage");
+            t.assert.equal(await page.evaluate(() => "notReloaded" in globalThis), true);
+        });
+
         it("shows the Blocked count and the running marker whenever a page's content is shown", {
             timeout: TEST_TIMEOUT_MS,
         }, async (t) => {
