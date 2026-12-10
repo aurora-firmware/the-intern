@@ -50,6 +50,30 @@ async function openBlockedJob(page: Page, port: number, number: string): Promise
 }
 
 describe("answering a Blocked job from its page in chrome", () => {
+    it("puts the blocked reason and the Answer box before the Actions section", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const { port, job } = await startBlockedJob();
+        const browser = await launchBrowser(t, "chrome");
+        if (browser === undefined) return;
+        const page = await browser.newPage();
+        await openBlockedJob(page, port, job.number);
+
+        const order = await page.evaluate(() => {
+            const follows = (first: string, second: string) => {
+                const earlier = document.querySelector(first);
+                const later = document.querySelector(second);
+                if (earlier === null || later === null) return false;
+                return Boolean(earlier.compareDocumentPosition(later) & Node.DOCUMENT_POSITION_FOLLOWING);
+            };
+            return {
+                reasonBeforeAnswer: follows('main .job-field[data-field="blocked-reason"]', "main .answer"),
+                answerBeforeActions: follows("main .answer", "main .job-actions"),
+            };
+        });
+        t.assert.deepEqual(order, { reasonBeforeAnswer: true, answerBeforeActions: true });
+    });
+
     it("delivers the answer to the lead, moves the job to In progress and clears the reason, with no reload", {
         timeout: TEST_TIMEOUT_MS,
     }, async (t) => {

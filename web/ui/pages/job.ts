@@ -180,18 +180,18 @@ export const JobPage = ({ feed, number }: { feed: FeedConnection | null | undefi
                       ? h(JobAnswer, { number, answer: view.record.answer })
                       : null,
                   h(JobFields, { record: view.record }),
+                  h(AnswerBox, { number, isBlocked: view.record.status === "blocked" }),
                   h(RelatedJobs, {
                       numbers: view.record.related ?? [],
                       action: (other) => h(UnrelateButton, { number, other }),
                   }),
                   h(JobEmail, { record: view.record as EmailJobRecord }),
                   h(JobActions, { record: view.record }),
-                  h(AnswerBox, { number, isBlocked: view.record.status === "blocked" }),
                   h(JobActivity, {
                       feed,
                       jobId: view.record.id,
                       leadConversation: view.record.leadConversation,
-                      controls: (conversationId, state) =>
+                      controls: (conversationId, state, entries) =>
                           h(
                               Fragment,
                               { key: conversationId },
@@ -199,6 +199,7 @@ export const JobPage = ({ feed, number }: { feed: FeedConnection | null | undefi
                                   number,
                                   conversationId,
                                   state,
+                                  steerCount: entries.filter((entry) => entry.kind === "intern.steer").length,
                                   isBlockedLead:
                                       view.record?.status === "blocked" &&
                                       conversationId === view.record.leadConversation,
