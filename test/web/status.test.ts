@@ -172,7 +172,7 @@ async function openStatusThroughProxy(t: Parameters<typeof launchBrowser>[0], po
     const page = await browser.newPage();
     await openStatus(page, port);
     if (isUsageAwaited) await page.waitForSelector(`${STATUS} .status-usage-total`, { timeout: WAIT_MS });
-    await page.waitForSelector(`${STATUS} .status-model`, { timeout: WAIT_MS });
+    await page.waitForSelector(`${STATUS} .status-provider`, { timeout: WAIT_MS });
     await waitForFeed(proxy);
     return { page, proxy };
 }
@@ -376,7 +376,7 @@ describe("the Status page in chrome", () => {
         proxy.forceUnavailable("models.list");
         await page.goto(pageUrl(port, "/ui/#/status"));
 
-        await page.waitForSelector("main .status .status-model", { timeout: WAIT_MS });
+        await page.waitForSelector("main .status .status-provider", { timeout: WAIT_MS });
     });
 
     it("reads neither the conversations nor the usage of one, and shows no usage per conversation (AC-1)", {
@@ -623,7 +623,7 @@ describe("the Status page's mail accounts in chrome", () => {
 
         proxy.forceUnavailable("mail.accounts.list");
         await page.goto(pageUrl(port, "/ui/#/status"));
-        await page.waitForSelector(`${STATUS} .status-model`, { timeout: WAIT_MS });
+        await page.waitForSelector(`${STATUS} .status-provider`, { timeout: WAIT_MS });
         const reads = () => callsTo(proxy, "mail.accounts.list");
         await until("the accounts read to be made again", async () => reads() >= 2, {
             timeoutMs: WAIT_MS,
@@ -883,3 +883,130 @@ describe("the usage in total on the Status page", () => {
         t.assert.equal(new URL(page.url()).pathname + new URL(page.url()).hash, "/ui/#/usage");
     });
 });
+
+describe("the models by provider on the Status page", () => {
+    const PROVIDERS = `${STATUS} .status-models .status-provider`;
+    const EXTRA_MODELS: ModelSummary[] = [
+        { model: "anthropic/sonnet-x", thinkingLevels: ["off", "low", "high"] },
+        { model: "anthropic/haiku-x", thinkingLevels: ["off"] },
+        { model: "openai/gpt-x", thinkingLevels: ["minimal", "medium"] },
+        { model: "radius/zeta", thinkingLevels: ["off", "xhigh"] },
+    ];
+
+    /** Opens the page with `models.list` answered by the daemon's own list and the extra models, and the logo requests noted. */
+    async function openWithModels(t: Parameters<typeof launchBrowser>[0]) {
+        const { daemon, port } = await startServer();
+        const browser = await launchBrowser(t, "chrome");
+        if (browser === undefined) return undefined;
+        const real = (await daemon.invoke("models.list", {})) as ModelSummary[];
+        const served = [...real, ...EXTRA_MODELS];
+        const status = (await daemon.invoke("daemon.status", {})) as { defaultModel: { model: string } | null };
+        const page = await browser.newPage();
+        const logoRequests: string[] = [];
+        page.on("request", (request) => {
+            if (request.url().includes("/assets/providers/")) logoRequests.push(request.url());
+        });
+        await page.route("**/operations/models.list", (route) => route.fulfill({ json: { result: served } }));
+        await openStatus(page, port);
+        await page.waitForSelector(PROVIDERS, { timeout: WAIT_MS });
+        return { page, served, defaultModel: status.defaultModel?.model, logoRequests };
+    }
+
+    const providerOf = (model: string) => model.split("/", 1)[0] as string;
+
+    it("gives each provider with the number of its models, AC-1", { timeout: TEST_TIMEOUT_MS }, async (t) => {
+        const opened = await openWithModels(t);
+        if (opened === undefined) return;
+
+        const shown = await shownProviders(opened.page);
+
+        const expected = new Map<string, number>();
+        for (const { model } of opened.served) {
+            expected.set(providerOf(model), (expected.get(providerOf(model)) ?? 0) + 1);
+        }
+        t.assert.deepEqual(
+            shown.map(({ name, count }) => [name, count]),
+            [...expected].map(([name, count]) => [name, String(count)]),
+        );
+        t.assert.equal(await opened.page.locator(`${PROVIDERS}[open]`).count(), 0);
+    });
+
+    it("marks the default model and its provider as default, and no other, AC-2", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const opened = await openWithModels(t);
+        if (opened === undefined) return;
+        assert.ok(opened.defaultModel !== undefined, "the test daemon names a default model");
+        const defaultModel = opened.defaultModel as string;
+
+        const marked = await opened.page
+            .locator(`${PROVIDERS} [data-default]`)
+            .evaluateAll((all) =>
+                all.map((each) => ({ kind: each.getAttribute("data-default"), text: each.textContent?.trim() })),
+            );
+
+        t.assert.deepEqual(marked, [
+            { kind: providerOf(defaultModel), text: "default" },
+            { kind: defaultModel, text: "default" },
+        ]);
+    });
+
+    it("gives each model's thinking levels when its provider is opened, AC-3", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const opened = await openWithModels(t);
+        if (opened === undefined) return;
+
+        await opened.page.locator(`${PROVIDERS}[data-provider="anthropic"] > summary`).click();
+
+        const shown = await opened.page
+            .locator(`${PROVIDERS}[data-provider="anthropic"] .status-model`)
+            .evaluateAll((all) =>
+                all.map((each) => ({
+                    model: each.getAttribute("data-model"),
+                    levels: each.querySelector(".status-model-levels")?.textContent,
+                    isVisible: each.getClientRects().length > 0,
+                })),
+            );
+        t.assert.deepEqual(
+            shown,
+            opened.served
+                .filter(({ model }) => providerOf(model) === "anthropic")
+                .map(({ model, thinkingLevels }) => ({ model, levels: thinkingLevels.join(", "), isVisible: true })),
+        );
+    });
+
+    it("shows the initial of a provider with no logo and requests no file for it, AC-4", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const opened = await openWithModels(t);
+        if (opened === undefined) return;
+        const radius = `${PROVIDERS}[data-provider="radius"]`;
+        const anthropic = `${PROVIDERS}[data-provider="anthropic"]`;
+
+        t.assert.equal(await opened.page.locator(`${radius} > summary .status-provider-initial`).textContent(), "R");
+        t.assert.equal(await opened.page.locator(`${radius} > summary img`).count(), 0);
+        t.assert.equal(await opened.page.locator(`${anthropic} > summary .status-provider-initial`).count(), 0);
+        await pageUntil(
+            opened.page,
+            `document.querySelector(${JSON.stringify(`${anthropic} > summary img`)})?.complete === true`,
+        );
+        t.assert.equal(
+            await opened.page.locator(`${anthropic} > summary img`).getAttribute("src"),
+            "assets/providers/anthropic.svg",
+        );
+        assert.ok(opened.logoRequests.some((url) => url.endsWith("/assets/providers/anthropic.svg")));
+        t.assert.deepEqual(
+            opened.logoRequests.filter((url) => url.includes("radius")),
+            [],
+        );
+    });
+});
+
+const shownProviders = (page: Page) =>
+    page.locator(`${STATUS} .status-models .status-provider`).evaluateAll((all) =>
+        all.map((each) => ({
+            name: each.getAttribute("data-provider") ?? "",
+            count: each.querySelector(".status-provider-count")?.textContent ?? "",
+        })),
+    );

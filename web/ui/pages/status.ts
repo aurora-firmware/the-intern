@@ -21,6 +21,7 @@ import {
     needsReload,
 } from "../model/mail.ts";
 import { costText, tokenText } from "../model/number_text.ts";
+import { providerLogo, providerOf } from "../model/provider_logos.ts";
 import { throttled } from "../model/throttle.ts";
 import { timeText } from "../model/time_text.ts";
 import { rowTotals } from "../model/usage.ts";
@@ -336,17 +337,63 @@ const UsageSection = ({ usage }: { usage: UsageReport }) => {
     );
 };
 
-const ModelsList = ({ models }: { models: ModelSummary[] }) =>
+/** The models grouped by provider, in the order each provider first appears in `models.list`. */
+const byProvider = (models: ModelSummary[]): Map<string, ModelSummary[]> => {
+    const groups = new Map<string, ModelSummary[]>();
+    for (const summary of models) {
+        const provider = providerOf(summary.model);
+        groups.set(provider, [...(groups.get(provider) ?? []), summary]);
+    }
+    return groups;
+};
+
+const DefaultMark = ({ of }: { of: string }) =>
+    h("span", { class: "status-default-mark", "data-default": of }, "default");
+
+/** A provider's logo, or, with none in the map, its initial in a circle of the same size; no file is requested then. */
+const ProviderLogo = ({ provider }: { provider: string }) => {
+    const logo = providerLogo(provider);
+    return logo === undefined
+        ? h(
+              "span",
+              { class: "status-provider-logo status-provider-initial", "aria-hidden": "true" },
+              provider.charAt(0).toUpperCase(),
+          )
+        : h("img", { class: "status-provider-logo", src: logo, alt: "" });
+};
+
+const ModelsList = ({ models, defaultModel }: { models: ModelSummary[]; defaultModel: string | null }) =>
     h(
-        "ul",
-        null,
-        models.map(({ model, thinkingLevels }) =>
+        "div",
+        { class: "status-providers" },
+        [...byProvider(models)].map(([provider, own]) =>
             h(
-                "li",
-                { class: "status-model", "data-model": model, key: model },
-                h("code", null, model),
-                " ",
-                h("span", { class: "status-model-levels" }, thinkingLevels.join(", ")),
+                "details",
+                { class: "status-provider", "data-provider": provider, key: provider },
+                h(
+                    "summary",
+                    null,
+                    h(ProviderLogo, { provider }),
+                    h("span", { class: "status-provider-name" }, provider),
+                    h("span", { class: "status-provider-count" }, String(own.length)),
+                    defaultModel !== null && providerOf(defaultModel) === provider
+                        ? h(DefaultMark, { of: provider })
+                        : null,
+                ),
+                h(
+                    "ul",
+                    null,
+                    own.map(({ model, thinkingLevels }) =>
+                        h(
+                            "li",
+                            { class: "status-model", "data-model": model, key: model },
+                            h("code", null, model),
+                            " ",
+                            h("span", { class: "status-model-levels" }, thinkingLevels.join(", ")),
+                            model === defaultModel ? h(DefaultMark, { of: model }) : null,
+                        ),
+                    ),
+                ),
             ),
         ),
     );
@@ -443,7 +490,9 @@ export const StatusPage = ({ feed }: { feed: FeedConnection | null | undefined }
             "section",
             { class: "status-models" },
             h("h3", null, "Models"),
-            readPart(models, (value) => h(ModelsList, { models: value })),
+            readPart(models, (value) =>
+                h(ModelsList, { models: value, defaultModel: status.value?.defaultModel?.model ?? null }),
+            ),
         ),
     );
 };
