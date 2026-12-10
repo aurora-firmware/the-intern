@@ -1,8 +1,10 @@
 /**
- * The Status page (S-006 REQ-011): the daemon's state as `daemon.status` reports it, the usage in total and per
- * conversation (`usage.get`, `conversations.list`), and the available models and thinking levels (`models.list`).
- * Status and usage are read again after each instance delta, at most once a second, and the models after a
- * `settings_changed` delta. Each new instance snapshot reads all of them again.
+ * The Status page (S-006 REQ-011): the daemon's state as `daemon.status` reports it, the usage in total (`usage.get`),
+ * the available models and thinking levels (`models.list`), and the mail accounts (`mail.accounts.list`) it keeps for
+ * the health conditions. Status and the usage total are read on opening, after each instance delta at most once a
+ * second, and every 10 seconds while the page is open; the models after a `settings_changed` delta, and the accounts
+ * after a `settings_changed` delta of a mail section. A `mail_account_status` delta sets that account's status with no
+ * read. Each new instance snapshot reads all of them again.
  */
 import { type ComponentChild, h } from "preact";
 import { useContext, useEffect, useState } from "preact/hooks";
@@ -11,9 +13,17 @@ import { ExportDownload } from "../components/export_download.ts";
 import { noDefaultModel } from "../components/no_model_banner.ts";
 import { RefusalMessage } from "../components/refusal.ts";
 import { type FeedConnection, pageClient } from "../feed_connection.ts";
+import {
+    applyStatusDelta,
+    type MailAccountView,
+    type MailDelta,
+    type MailStatusDelta,
+    needsReload,
+} from "../model/mail.ts";
 import { throttled } from "../model/throttle.ts";
 
 const REFRESH_INTERVAL_MS = 1000;
+const PERIODIC_READ_MS = 10_000;
 
 type Totals = { input: number; output: number; totalTokens: number; cost: { total: number } };
 type UsageReport = { models: Record<string, Totals>; tools: Record<string, Totals> };
@@ -25,8 +35,13 @@ type Status = {
     workerThreads: { count: number; inUse: number; waiting: unknown[] };
 };
 type ModelSummary = { model: string; thinkingLevels: string[] };
-type Usage = { total: UsageReport; conversations: { id: string; report: UsageReport }[] };
-type Refresh = { readState: () => void; readModels: () => void; readAll: () => void };
+type Refresh = {
+    readState: () => void;
+    readModels: () => void;
+    readMail: () => void;
+    applyMailStatus: (delta: MailStatusDelta) => void;
+    readAll: () => void;
+};
 
 // A feed connection has no way to remove a listener, so it gets one that speaks to the mounted page.
 let mountedRefresh: Refresh | undefined;
@@ -39,24 +54,19 @@ const attachFeed = (feed: FeedConnection) => {
     listen(feed, (event) => {
         if (event.type !== "instance-delta") return;
         mountedRefresh?.readState();
-        if ((event.delta as { type?: string }).type === "settings_changed") mountedRefresh?.readModels();
+        const delta = event.delta as MailDelta;
+        if (delta.type === "settings_changed") mountedRefresh?.readModels();
+        if (needsReload(delta)) mountedRefresh?.readMail();
+        if (delta.type === "mail_account_status") mountedRefresh?.applyMailStatus(delta as MailStatusDelta);
     });
 };
 
 const readStatus = async (): Promise<Status> => (await pageClient().invoke("daemon.status")) as Status;
 
-const readUsage = async (): Promise<Usage> => {
-    const client = pageClient();
-    const total = (await client.invoke("usage.get", {})) as UsageReport;
-    const listed = (await client.invoke("conversations.list", {})) as { id: string }[];
-    const conversations = await Promise.all(
-        listed.map(async ({ id }) => ({
-            id,
-            report: (await client.invoke("usage.get", { conversationId: id })) as UsageReport,
-        })),
-    );
-    return { total, conversations };
-};
+const readUsage = async (): Promise<UsageReport> => (await pageClient().invoke("usage.get", {})) as UsageReport;
+
+const readMail = async (): Promise<MailAccountView[]> =>
+    ((await pageClient().invoke("mail.accounts.list", {})) as { accounts: MailAccountView[] }).accounts;
 
 const readModels = async (): Promise<ModelSummary[]> =>
     (await pageClient().invoke("models.list", {})) as ModelSummary[];
@@ -103,42 +113,20 @@ const usageRows = (kind: "model" | "tool", bucket: Record<string, Totals>) =>
         ),
     );
 
-const UsageBlock = ({
-    heading,
-    report,
-    className,
-    conversationId,
-}: {
-    heading: string;
-    report: UsageReport;
-    className: string;
-    conversationId?: string;
-}) => {
-    const rows = [...usageRows("model", report.models), ...usageRows("tool", report.tools)];
+const UsageSection = ({ usage }: { usage: UsageReport }) => {
+    const rows = [...usageRows("model", usage.models), ...usageRows("tool", usage.tools)];
     return h(
-        "section",
-        { class: `status-usage ${className}`, "data-conversation": conversationId },
-        h("h4", null, heading),
-        rows.length === 0 ? h("p", null, "No usage yet") : h("ul", null, rows),
-    );
-};
-
-const UsageSection = ({ usage }: { usage: Usage }) =>
-    h(
         "section",
         { class: "status-usage-section" },
         h("h3", null, "Usage"),
-        h(UsageBlock, { heading: "Total", report: usage.total, className: "status-usage-total" }),
-        usage.conversations.map(({ id, report }) =>
-            h(UsageBlock, {
-                heading: `Conversation ${id}`,
-                report,
-                className: "status-usage-conversation",
-                conversationId: id,
-                key: id,
-            }),
+        h(
+            "section",
+            { class: "status-usage status-usage-total" },
+            h("h4", null, "Total"),
+            rows.length === 0 ? h("p", null, "No usage yet") : h("ul", null, rows),
         ),
     );
+};
 
 const ModelsSection = ({ models }: { models: ModelSummary[] }) =>
     h(
@@ -163,7 +151,9 @@ const ModelsSection = ({ models }: { models: ModelSummary[] }) =>
 /** The daemon's state, the usage and the models, kept current. */
 export const StatusPage = ({ feed }: { feed: FeedConnection | null | undefined }) => {
     const [status, setStatus] = useState<Status | undefined>(undefined);
-    const [usage, setUsage] = useState<Usage | undefined>(undefined);
+    const [usage, setUsage] = useState<UsageReport | undefined>(undefined);
+    // Kept for the health conditions, which read it; the page shows nothing from it yet.
+    const [, setMailAccounts] = useState<MailAccountView[] | undefined>(undefined);
     const [models, setModels] = useState<ModelSummary[] | undefined>(undefined);
     const notice = useContext(noDefaultModel);
     const [failure, setFailure] = useState<{ error: unknown } | undefined>(undefined);
@@ -192,16 +182,24 @@ export const StatusPage = ({ feed }: { feed: FeedConnection | null | undefined }
         const loadUsage = load(readUsage, setUsage);
         const loadModels = load(readModels, setModels);
         const readState = throttled(() => void Promise.all([loadStatus(), loadUsage()]), REFRESH_INTERVAL_MS);
+        const loadMail = load(readMail, setMailAccounts);
         const refresh: Refresh = {
             readState,
             readModels: () => void loadModels(),
-            readAll: () => void Promise.all([loadStatus(), loadUsage(), loadModels()]),
+            readMail: () => void loadMail(),
+            applyMailStatus: (delta) =>
+                setMailAccounts((accounts) =>
+                    accounts === undefined ? accounts : applyStatusDelta({ accounts, notice: {} }, delta).accounts,
+                ),
+            readAll: () => void Promise.all([loadStatus(), loadUsage(), loadModels(), loadMail()]),
         };
         mountedRefresh = refresh;
         if (feed !== null) attachFeed(feed);
         refresh.readAll();
+        const periodicRead = setInterval(readState, PERIODIC_READ_MS);
         return () => {
             isClosed = true;
+            clearInterval(periodicRead);
             if (mountedRefresh === refresh) mountedRefresh = undefined;
         };
     }, [feed]);

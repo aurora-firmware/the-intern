@@ -3,11 +3,13 @@ import type { Page } from "playwright-core";
 import { type Clock, throttled } from "../../web/ui/model/throttle.ts";
 import { launchBrowser, pageUrl } from "../support/browser.ts";
 import { type DaemonProcess, type FakeScript, startDaemon } from "../support/daemon_process.ts";
+import { TEST_CA_FILE } from "../support/fake_mail_server.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { holdNextRead, refuseOperations, trackOperations } from "../support/hold_read.ts";
+import { type MailRig, startMailRig } from "../support/mail_rig.ts";
 import { pageUntil } from "../support/page_wait.ts";
 import { scaled } from "../support/time_scale.ts";
-import { until } from "../support/wait.ts";
+import { until, within } from "../support/wait.ts";
 import { startWebProxy, type WebProxy } from "../support/web_proxy.ts";
 
 const WAIT_MS = scaled(30_000);
@@ -171,11 +173,6 @@ async function openStatusThroughProxy(t: Parameters<typeof launchBrowser>[0], po
     return { page, proxy };
 }
 
-/** How many calls one read of the usage makes: the total, and one per conversation. */
-async function usageCallsPerRead(daemon: DaemonProcess): Promise<number> {
-    return 1 + ((await daemon.invoke("conversations.list", {})) as unknown[]).length;
-}
-
 describe("the Status page in chrome", () => {
     it("shows the state, usage and models the operations return", { timeout: TEST_TIMEOUT_MS }, async (t) => {
         const { daemon, port, desk } = await startServer();
@@ -202,22 +199,6 @@ describe("the Status page in chrome", () => {
             (await shownTokens(page)).reduce((sum, each) => sum + each, 0),
             tokens,
         );
-        const conversations = (await daemon.invoke("conversations.list", {})) as { id: string }[];
-        for (const { id } of conversations) {
-            const report = (await daemon.invoke("usage.get", { conversationId: id })) as UsageReport;
-            const rows = page.locator(
-                `${STATUS} .status-usage[data-conversation="${id}"] .usage-row[data-kind="model"]`,
-            );
-            const shown = await rows.evaluateAll((all) =>
-                all.map((row) => Number(row.getAttribute("data-total-tokens"))),
-            );
-            t.assert.deepEqual(
-                shown,
-                Object.values(report.models).map((each) => each.totalTokens),
-                `conversation ${id}`,
-            );
-        }
-
         const models = (await daemon.invoke("models.list", {})) as ModelSummary[];
         const listed = await page.locator(`${STATUS} .status-model`).evaluateAll((all) =>
             all.map((each) => ({
@@ -291,7 +272,7 @@ describe("the Status page in chrome", () => {
     });
 
     it("keeps the newer usage when an older read is refused last", { timeout: TEST_TIMEOUT_MS }, async (t) => {
-        const { daemon, port } = await startServer();
+        const { port } = await startServer();
         const opened = await openStatusThroughProxy(t, port);
         if (opened === undefined) return;
         const { page, proxy } = opened;
@@ -300,7 +281,7 @@ describe("the Status page in chrome", () => {
         await reconnectFeed(proxy);
         await held.isRead;
         const before = callsTo(proxy, "usage.get");
-        const newerCalls = await usageCallsPerRead(daemon);
+        const newerCalls = 1;
 
         await reconnectFeed(proxy);
         await until("the newer read's usage calls", async () => callsTo(proxy, "usage.get") >= before + newerCalls, {
@@ -396,5 +377,127 @@ describe("the Status page in chrome", () => {
         await page.goto(pageUrl(port, "/ui/#/status"));
 
         await page.waitForSelector("main .status .status-model", { timeout: WAIT_MS });
+    });
+
+    it("reads neither the conversations nor the usage of one, and shows no usage per conversation (AC-1)", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const { daemon, port, desk } = await startServer();
+        await say(daemon, desk, "hello");
+        await waitForUsage(daemon, 0);
+        const opened = await openStatusThroughProxy(t, port);
+        if (opened === undefined) return;
+        const { page, proxy } = opened;
+        const calls = trackOperations(page);
+        await reconnectFeed(proxy);
+        await calls.settled();
+
+        t.assert.equal(callsTo(proxy, "conversations.list"), 0);
+        // One read of the usage is one call, though the instance has a conversation: no call asks for one's usage.
+        t.assert.equal(callsTo(proxy, "usage.get"), 2);
+        t.assert.equal(await page.locator(`${STATUS} .status-usage-conversation`).count(), 0);
+    });
+});
+
+const MAIL_ACCOUNT = { name: "work", address: "work@example.test", password: "work-secret", isKnownToServer: false };
+const CHECK_STEP_MS = 3_600_000;
+const MAIL_CLOCK_START = "2026-03-02T09:00:00.000Z";
+const STOP_TIMEOUT_MS = scaled(20_000);
+
+/** The rig's daemon has no network listener, so another with one takes its directories, as `mail_page` does. */
+async function startMailServer(): Promise<{ rig: MailRig; daemon: DaemonProcess; port: number }> {
+    const rig = await startMailRig({ accounts: [MAIL_ACCOUNT], clockStart: new Date(MAIL_CLOCK_START) });
+    const first = rig.process();
+    first.signal("SIGTERM");
+    await within(first.exited, STOP_TIMEOUT_MS, "the rig's daemon to stop").catch(() => undefined);
+    const daemon = startDaemon({
+        hermetic: { ...rig.env, env: { ...rig.env.env, NODE_EXTRA_CA_CERTS: TEST_CA_FILE } },
+        mailClock: MAIL_CLOCK_START,
+        oauthEndpoints: rig.oauth.endpoints,
+        networkListener: true,
+    });
+    await daemon.ready;
+    return { rig, daemon, port: await daemon.networkPort() };
+}
+
+const accountStatus = async (daemon: DaemonProcess): Promise<string | undefined> =>
+    ((await daemon.invoke("mail.accounts.list", {})) as { accounts: { name: string; status: string }[] }).accounts.find(
+        (account) => account.name === MAIL_ACCOUNT.name,
+    )?.status;
+
+describe("the Status page's mail accounts in chrome", () => {
+    it("sets an account's status from a mail_account_status delta with no read of the accounts (AC-2)", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const { daemon, port } = await startMailServer();
+        await until("the account to fail its first check", async () => (await accountStatus(daemon)) === "failing", {
+            timeoutMs: WAIT_MS,
+            pollMs: POLL_MS,
+        });
+        const opened = await openStatusThroughProxy(t, port);
+        if (opened === undefined) return;
+        const { page, proxy } = opened;
+        const calls = trackOperations(page);
+        await calls.settled();
+        const statusReads = callsTo(proxy, "daemon.status");
+        const accountReads = callsTo(proxy, "mail.accounts.list");
+        const delta = proxy.nextFeedEvent((event) => event.includes("mail_account_status"));
+
+        // The next check of the failing account ends in a status delta with a new last check, and in no settings change.
+        await daemon.invoke("test.mail.clock.set", {
+            time: new Date(Date.parse(MAIL_CLOCK_START) + CHECK_STEP_MS).toISOString(),
+        });
+        await delta;
+        // The delta is an instance delta, so the status is read again after it: by then the page has handled the delta.
+        await until("the status read after the delta", async () => callsTo(proxy, "daemon.status") > statusReads, {
+            timeoutMs: WAIT_MS,
+            pollMs: POLL_MS,
+        });
+        await calls.settled();
+
+        t.assert.equal(callsTo(proxy, "mail.accounts.list"), accountReads);
+    });
+
+    it("reads the accounts again after a settings_changed delta of a mail section (AC-3)", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const { daemon, port } = await startMailServer();
+        const opened = await openStatusThroughProxy(t, port);
+        if (opened === undefined) return;
+        const { page, proxy } = opened;
+        const calls = trackOperations(page);
+        await calls.settled();
+        const accountReads = callsTo(proxy, "mail.accounts.list");
+
+        await daemon.invoke("mail.notices.set", { to: "team@example.test", from: MAIL_ACCOUNT.name });
+
+        await until(
+            "the accounts read after the mail settings change",
+            async () => {
+                return callsTo(proxy, "mail.accounts.list") > accountReads;
+            },
+            { timeoutMs: WAIT_MS, pollMs: POLL_MS },
+        );
+    });
+
+    it("shows the status page although a mail accounts read started after another and the first was unavailable (AC-4, B-086)", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const { port } = await startMailServer();
+        const proxy = await startWebProxy();
+        const browser = await launchBrowser(t, "chrome", { proxyPort: proxy.port });
+        if (browser === undefined) return;
+        const page = await browser.newPage();
+
+        proxy.forceUnavailable("mail.accounts.list");
+        await page.goto(pageUrl(port, "/ui/#/status"));
+        await page.waitForSelector(`${STATUS} .status-model`, { timeout: WAIT_MS });
+        const reads = () => callsTo(proxy, "mail.accounts.list");
+        await until("the accounts read to be made again", async () => reads() >= 2, {
+            timeoutMs: WAIT_MS,
+            pollMs: POLL_MS,
+        });
+
+        t.assert.equal(await page.locator(`${STATUS} .refusal`).count(), 0);
     });
 });
