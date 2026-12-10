@@ -830,10 +830,21 @@ sidebar link) reads:
 - `conversations.get` for each listed conversation it hasn't named yet, kept by id for as long as the page is open: a
   conversation's job, lead flag, front-desk mark and role don't change, apart from a seat change, which the next
   opening shows. A page of 20 rows costs at most 20 such reads.
+- `jobs.get` with `{ job: <jobId> }`, where `jobId` is what `conversations.get` gave, once for each job among the
+  listed conversations that the page hasn't read yet, for the job's short number. `jobId` is the job's internal id
+  (a UUID), which `jobs.get` accepts (S-004 AC-002.2: it "names ... the job's ID"); the short number is what the row
+  shows and links to. The page keeps each job's number by its id for as long as it is open, because a job's number
+  never changes. 20 rows name at most 20 jobs, so 20 rows cost at most 20 such reads, and a conversation of a job
+  already read costs none. `jobs.get` also returns the job's worklog and history, which the page doesn't use; the
+  reads stay bounded by the rows shown, and no operation changes. Rejected: `usage.list` rows carrying each
+  conversation's naming facts and job number, or `conversations.get` giving the job's number. Each widens a service
+  contract for one page, and `usage.list` was just amended into S-002. While a row's `jobs.get` hasn't answered, the
+  row shows its usage and says its job is being read (REQ-027).
 - Again, on each instance snapshot, and after a `run_finished` delta at most once a second (AC-027.4): usage grows
   only as a run commits responses, and S-002 REQ-014 reports the end of every run. That keeps the page current with
   one read per change, whatever the number of conversations.
-- **What each row is called** is a pure function in `web/ui/model/usage.ts`: "Front desk" for `isFrontDesk`;
+- **What each row is called** is a pure function in `web/ui/model/usage.ts`, given the conversation's facts from
+  `conversations.get` and its job's short number from `jobs.get`: "Front desk" for `isFrontDesk`;
   "W-41 lead · developer" for a lead; "W-41 invoked · reviewer" for another conversation of a job; the job number links
   to `#/jobs/W-41`. A conversation with no job that isn't the front desk (only a test makes one) is called
   "Conversation <id> · <role>".
@@ -911,7 +922,7 @@ the initial covers any provider the logo map doesn't name. The checks use what e
 
 | Criterion | Method and scope |
 |---|---|
-| AC-005.y (local times on the Status, Mail, Schedules and Job pages) | Browser test with Playwright's `timezoneId`, a mail account on the fake mail server, a job that came by email through it, and a schedule with a run and a skipped fire (`test/support/schedule_rig.ts`); the three forms of an email's date also by a unit test |
+| AC-005.6 (local times on the Status, Mail, Schedules and Job pages) | Browser test with Playwright's `timezoneId`, a mail account on the fake mail server, a job that came by email through it, and a schedule with a run and a skipped fire (`test/support/schedule_rig.ts`); the three forms of an email's date also by a unit test |
 | AC-011.1 (facts, usage in total and by model, models match the operations) | Browser test comparing the page's text with the operations' answers |
 | AC-011.2 (no default model, then can work, no reload) | Browser test changing the isolated pi agent folder |
 | AC-011.3 (models per provider, the default) | Browser test comparing with `models.list` and `daemon.status`'s `defaultModel` |
