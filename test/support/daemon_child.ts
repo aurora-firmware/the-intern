@@ -52,6 +52,9 @@ type Switches = Omit<StartDaemonOptions, "hermetic">;
 
 type Request = { id: number; op: string; input: unknown };
 
+/** A price per million tokens, so conversations differ in cost by their tokens (the Usage report orders by cost). */
+const FAKE_MODEL_PRICE = { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 };
+
 function lastUserText(transcript: FakeTranscript): string {
     return transcript.findLast((turn) => turn.role === "user")?.text ?? "";
 }
@@ -670,6 +673,7 @@ async function main(): Promise<void> {
     const fake = switches.realModels
         ? undefined
         : createFakeModel((transcript) => replyFor(switches.script ?? "echo", transcript), {
+              cost: FAKE_MODEL_PRICE,
               delayMs: (transcript) => delayFor(switches, transcript),
               onRequest: (transcript) =>
                   modelRequests.push({
