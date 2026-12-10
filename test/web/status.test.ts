@@ -931,10 +931,12 @@ describe("the models by provider on the Status page", () => {
         t.assert.equal(await opened.page.locator(`${PROVIDERS}[open]`).count(), 0);
     });
 
-    it("marks the default model and its provider as default, and no other, AC-2", { timeout: TEST_TIMEOUT_MS }, async (t) => {
+    it("marks the default model and its provider as default, and no other, AC-2", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
         const opened = await openWithModels(t);
         if (opened === undefined) return;
-        t.assert.ok(opened.defaultModel !== undefined, "the test daemon names a default model");
+        assert.ok(opened.defaultModel !== undefined, "the test daemon names a default model");
         const defaultModel = opened.defaultModel as string;
 
         const marked = await opened.page
@@ -949,7 +951,9 @@ describe("the models by provider on the Status page", () => {
         ]);
     });
 
-    it("gives each model's thinking levels when its provider is opened, AC-3", { timeout: TEST_TIMEOUT_MS }, async (t) => {
+    it("gives each model's thinking levels when its provider is opened, AC-3", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
         const opened = await openWithModels(t);
         if (opened === undefined) return;
 
@@ -991,7 +995,7 @@ describe("the models by provider on the Status page", () => {
             await opened.page.locator(`${anthropic} > summary img`).getAttribute("src"),
             "assets/providers/anthropic.svg",
         );
-        t.assert.ok(opened.logoRequests.some((url) => url.endsWith("/assets/providers/anthropic.svg")));
+        assert.ok(opened.logoRequests.some((url) => url.endsWith("/assets/providers/anthropic.svg")));
         t.assert.deepEqual(
             opened.logoRequests.filter((url) => url.includes("radius")),
             [],
