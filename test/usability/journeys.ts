@@ -116,7 +116,7 @@ async function journeySix(world: World, shoot: Shoot): Promise<void> {
     await page.getByRole("button", { name: "+ New role" }).waitFor(visible);
     await shoot(page, "j6-roles");
     await page.getByRole("link", { name: /^bob/ }).click();
-    await page.getByRole("heading", { name: "Instructions" }).waitFor(visible);
+    await page.getByRole("heading", { name: "Instructions", exact: true }).waitFor(visible);
     await shoot(page, "j6-role-read");
     await page.getByRole("button", { name: "Edit", exact: true }).click();
     await page.getByRole("textbox", { name: "Instructions" }).waitFor(visible);
