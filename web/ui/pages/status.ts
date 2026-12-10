@@ -332,11 +332,20 @@ export const StatusPage = ({ feed }: { feed: FeedConnection | null | undefined }
         const loadModels = load(readModels, setModels);
         const readState = throttled(() => void Promise.all([loadStatus(), loadUsage()]), REFRESH_INTERVAL_MS);
         const loadMail = load(readMail, setMailAccounts);
+        // A read of the accounts is a picture from before a status delta that arrives while it is under way, and it
+        // would put the older status back. So a delta that comes during a read makes the page read again.
+        let statusDeltas = 0;
+        const loadMailCurrent = async (): Promise<void> => {
+            const seen = statusDeltas;
+            await loadMail();
+            if (statusDeltas !== seen && !isClosed) await loadMailCurrent();
+        };
         const refresh: Refresh = {
             readState,
             readModels: () => void loadModels(),
-            readMail: () => void loadMail(),
-            applyMailStatus: (delta) =>
+            readMail: () => void loadMailCurrent(),
+            applyMailStatus: (delta) => {
+                statusDeltas += 1;
                 setMailAccounts((previous) =>
                     previous.value === undefined
                         ? previous
@@ -344,8 +353,9 @@ export const StatusPage = ({ feed }: { feed: FeedConnection | null | undefined }
                               ...previous,
                               value: applyStatusDelta({ accounts: previous.value, notice: {} }, delta).accounts,
                           },
-                ),
-            readAll: () => void Promise.all([loadStatus(), loadUsage(), loadModels(), loadMail()]),
+                );
+            },
+            readAll: () => void Promise.all([loadStatus(), loadUsage(), loadModels(), loadMailCurrent()]),
         };
         mountedRefresh = refresh;
         if (feed !== null) attachFeed(feed);
