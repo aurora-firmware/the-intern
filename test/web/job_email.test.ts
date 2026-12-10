@@ -222,7 +222,7 @@ describe("the Job page's email section in chrome", () => {
 
         await page.waitForSelector("main .job-email .job-thread-entry");
         const entry = (await page.locator("main .job-email .job-thread-entry").textContent()) ?? "";
-        t.assert.ok(entry.endsWith(`, ${pastTimeText(DATE_ISO, TIME_ZONE)}`), entry);
+        t.assert.equal(entry.endsWith(`, ${pastTimeText(DATE_ISO, TIME_ZONE)}`), true, entry);
         t.assert.doesNotMatch(entry, /\d{4}-\d{2}-\d{2}T/);
     });
 
