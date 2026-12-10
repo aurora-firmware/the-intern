@@ -142,9 +142,16 @@ async function journeySix(world: World, shoot: Shoot): Promise<void> {
 async function journeySeven(world: World, shoot: Shoot): Promise<void> {
     const page = await newPage(world);
     await open(page, world.port, "status");
-    const download = page.getByRole("button", { name: "Download a copy", exact: true });
+    await page.getByText(/^(Everything is up|Up, with a warning|Needs a team member)$/).waitFor(visible);
+    await shoot(page, "j7-status-health");
+    await page.getByRole("link", { name: "Usage per conversation", exact: true }).click();
+    await page.getByRole("columnheader", { name: "Kind", exact: true }).waitFor(visible);
+    await shoot(page, "j7-usage-report");
+    await page.getByRole("link", { name: "Status", exact: true }).click();
+    const download = page
+        .getByRole("region", { name: "Export the-intern data" })
+        .getByRole("button", { name: "Download", exact: true });
     await download.waitFor(visible);
-    await shoot(page, "j7-status-and-usage");
     await download.click();
     await shoot(page, "j7-export-confirmation");
     await page.getByRole("dialog").getByRole("button", { name: "Download", exact: true }).click();
@@ -184,7 +191,7 @@ async function journeyNine(world: World, shoot: Shoot): Promise<void> {
     await page.getByRole("button", { name: "Send", exact: true }).click();
     await shoot(page, "j9-message-waiting-for-a-model");
     await open(page, port, "status");
-    await page.getByRole("heading", { name: "No default model" }).waitFor(visible);
+    await page.getByText(/pi agent names no default model in/).waitFor(visible);
     await shoot(page, "j9-status-says-how-to-sign-in");
 }
 
