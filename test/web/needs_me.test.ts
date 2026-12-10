@@ -8,7 +8,7 @@ import { scaled } from "../support/time_scale.ts";
 const BROWSERS: BrowserName[] = ["chrome", "msedge", "firefox"];
 const WAIT_MS = scaled(30_000);
 const TEST_TIMEOUT_MS = scaled(120_000);
-const SIDEBAR_HASHES = ["#/", "#/desk", "#/roles", "#/workspaces", "#/schedules", "#/mail", "#/status"];
+const PAGE_HASHES = ["#/", "#/desk", "#/roles", "#/workspaces", "#/schedules", "#/mail", "#/status", "#/usage"];
 const JOB_TEXT = "which colour";
 
 type Job = { id: string; number: string };
@@ -43,7 +43,7 @@ for (const name of BROWSERS) {
             const job = (await daemon.invoke("jobs.create", { text: JOB_TEXT })) as Job;
 
             await shows(blockedLink(page, 1));
-            for (const hash of [...SIDEBAR_HASHES, `#/jobs/${job.number}`]) {
+            for (const hash of [...PAGE_HASHES, `#/jobs/${job.number}`]) {
                 await page.evaluate((to) => {
                     location.hash = to;
                 }, hash);
@@ -63,6 +63,38 @@ for (const name of BROWSERS) {
             await second.getByRole("button", { name: "Send", exact: true }).click();
 
             await shows(blockedLink(page, 0));
+            t.assert.equal(await page.evaluate(() => "notReloaded" in globalThis), true);
+        });
+
+        it("gives the Blocked count on the Usage report, follows it to the Board and lowers it there after an answer (AC-2)", {
+            timeout: TEST_TIMEOUT_MS,
+        }, async (t) => {
+            const { daemon, port } = await startNetworkDaemon("block-with-reason");
+            const browser = await launchBrowser(t, name);
+            if (browser === undefined) return;
+            const page = await (await browser.newContext()).newPage();
+            await page.goto(pageUrl(port, "/ui/#/usage"));
+            await shows(blockedLink(page, 0));
+            await page.evaluate(() => Object.assign(globalThis, { notReloaded: true }));
+
+            const job = (await daemon.invoke("jobs.create", { text: JOB_TEXT })) as Job;
+
+            await shows(blockedLink(page, 1));
+            await blockedLink(page, 1).click();
+            await shows(page.getByText(JOB_TEXT).first());
+            t.assert.equal(new URL(page.url()).hash, "#/");
+
+            await page.evaluate(() => {
+                location.hash = "#/usage";
+            });
+            await shows(blockedLink(page, 1));
+            const second = await (await browser.newContext()).newPage();
+            await second.goto(pageUrl(port, `/ui/#/jobs/${job.number}`));
+            await second.getByRole("textbox", { name: /^$/ }).fill("blue");
+            await second.getByRole("button", { name: "Send", exact: true }).click();
+
+            await shows(blockedLink(page, 0));
+            t.assert.equal(new URL(page.url()).hash, "#/usage");
             t.assert.equal(await page.evaluate(() => "notReloaded" in globalThis), true);
         });
 
