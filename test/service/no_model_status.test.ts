@@ -1,7 +1,8 @@
 /**
- * `daemon.status` and the default model (S-002 REQ-003, AC-003.3; ADR-014): the daemon reports `noDefaultModel` while
- * pi agent's settings name no default, and follows `settings.json` in its isolated pi agent folder both ways without a
- * restart. The daemon starts with a short reading period of the folder, and each test waits for the state it expects.
+ * `daemon.status` and the default model (S-002 REQ-003, AC-003.3, AC-003.4; ADR-014): the daemon reports
+ * `noDefaultModel` while pi agent's settings name no default, and follows `settings.json` in its isolated pi agent
+ * folder both ways without a restart. The daemon starts with a short reading period of the folder, and each test waits
+ * for the state it expects.
  */
 import assert from "node:assert/strict";
 import { readdir, writeFile } from "node:fs/promises";
@@ -72,5 +73,26 @@ describe("daemon.status noDefaultModel", () => {
         await untilStatus(daemon, "no default model to return", (status) => status.noDefaultModel !== null);
 
         assert.equal((await statusOf(daemon)).noDefaultModel?.piAgentDir, env.piAgentDir);
+    });
+});
+
+describe("daemon.status defaultModel", () => {
+    it("names the model the settings name, and its thinking level when they name one (AC-003.4)", async () => {
+        const { daemon } = await startWith(JSON.stringify({ defaultProvider: "faux", defaultModel: "faux-1" }));
+        assert.deepEqual((await statusOf(daemon)).defaultModel, { model: "faux/faux-1" });
+
+        const withLevel = await startWith(
+            JSON.stringify({ defaultProvider: "faux", defaultModel: "faux-1", defaultThinkingLevel: "high" }),
+        );
+        assert.deepEqual((await statusOf(withLevel.daemon)).defaultModel, {
+            model: "faux/faux-1",
+            thinkingLevel: "high",
+        });
+    });
+
+    it("is null while the settings name none (AC-003.4)", async () => {
+        const { daemon } = await startWith("{}");
+
+        assert.equal((await statusOf(daemon)).defaultModel, null);
     });
 });

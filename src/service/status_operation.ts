@@ -6,6 +6,7 @@
 import type { AdmissionSnapshot } from "../admission/admission.ts";
 import type { InstanceDirs } from "../daemon/state_layout.ts";
 import type { Versions } from "../host/versions.ts";
+import type { ModelChoice } from "../models/model_runtime.ts";
 import { type DaemonPhase, defineOperation } from "./operations.ts";
 
 export type StatusSources = {
@@ -18,6 +19,8 @@ export type StatusSources = {
     components?(): Record<string, unknown>;
     /** `null` until the model runtime opens and while pi agent's settings name a default model. */
     noDefaultModel?(): { piAgentDir: string } | null;
+    /** The model pi agent's settings name as the default, with its thinking level; `null` while they name none. */
+    defaultModel?(): ModelChoice | null;
 };
 
 export type NoDefaultModelStatus = { piAgentDir: string; message: string };
@@ -29,6 +32,7 @@ export type DaemonStatus = {
     instance: { configDir: string; stateDir: string; dataDir: string; runtimeDir: string };
     workerThreads: { count: number; inUse: number; waiting: { conversationId: string; position: number }[] };
     noDefaultModel: NoDefaultModelStatus | null;
+    defaultModel: ModelChoice | null;
 } & { readonly [componentField: string]: unknown };
 
 export const statusOperation = defineOperation<{ status: StatusSources }, Record<string, never>, DaemonStatus>({
@@ -51,11 +55,20 @@ export const statusOperation = defineOperation<{ status: StatusSources }, Record
             },
             ...componentFields(status.components?.() ?? {}),
             noDefaultModel: noDefaultModelStatusOf(status.noDefaultModel?.() ?? null),
+            defaultModel: status.defaultModel?.() ?? null,
         };
     },
 });
 
-const DAEMON_FIELDS = new Set(["phase", "startedAt", "versions", "instance", "workerThreads", "noDefaultModel"]);
+const DAEMON_FIELDS = new Set([
+    "phase",
+    "startedAt",
+    "versions",
+    "instance",
+    "workerThreads",
+    "noDefaultModel",
+    "defaultModel",
+]);
 
 function componentFields(fields: Record<string, unknown>): Record<string, unknown> {
     return Object.fromEntries(Object.entries(fields).filter(([name]) => !DAEMON_FIELDS.has(name)));
