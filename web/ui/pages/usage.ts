@@ -1,8 +1,9 @@
 /**
  * The Usage report (S-006 REQ-027): one row for each conversation that holds usage, named by what it belongs to, with
  * its figures and, when opened, its usage by model and by tool. `usage.list` is read on opening and on each new
- * instance snapshot, and again with 20 more rows each time "Show more" is pressed. A conversation's facts (`conversations.get`) and its job's short number (`jobs.get`) are read once
- * for each conversation and job, and kept while the page is open, since neither changes.
+ * instance snapshot, and again with 20 more rows each time "Show more" is pressed. A conversation's facts
+ * (`conversations.get`) and its job's short number (`jobs.get`) are read once for each conversation and job, and
+ * kept while the page is open, since neither changes.
  */
 import { type ComponentChild, h } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
@@ -203,7 +204,7 @@ export const UsagePage = ({ feed }: { feed: FeedConnection | null | undefined })
                   "button",
                   {
                       type: "button",
-                      class: "usage-more",
+                      class: "button button-secondary usage-more",
                       onClick: () => {
                           limit.current += ROW_STEP;
                           readAgain.current();

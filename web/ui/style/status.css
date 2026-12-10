@@ -1,4 +1,4 @@
-/* The Status page: the verdict and the four checks; the Usage report's styles join them later (S-006 REQ-016). */
+/* The Status page: the verdict and the four checks and the Usage report (S-006 REQ-016). */
 .status-health {
     margin-bottom: 1.5rem;
 }
@@ -88,4 +88,57 @@
 .status-details summary {
     cursor: pointer;
     color: var(--color-dark-blue);
+}
+
+.usage-row {
+    margin: 0.25rem 0;
+    padding: 0.5rem 0.75rem;
+    border: 1px solid var(--color-medium-gray);
+    border-radius: 0.25rem;
+    background: var(--color-white);
+}
+
+.usage-row > summary {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 1rem;
+    align-items: baseline;
+    cursor: pointer;
+    color: var(--color-dark-blue);
+}
+
+.usage-name {
+    font-weight: 600;
+}
+
+.usage-models,
+.usage-note {
+    color: var(--color-text-gray);
+}
+
+.usage-cost {
+    margin-left: auto;
+    font-weight: 600;
+}
+
+.usage-figures {
+    width: 100%;
+    margin-top: 0.5rem;
+    border-collapse: collapse;
+}
+
+.usage-figures th,
+.usage-figures td {
+    padding: 0.25rem 0.5rem;
+    border-bottom: 1px solid var(--color-medium-gray);
+    text-align: left;
+}
+
+.usage-figures th {
+    background: var(--color-light-gray);
+    color: var(--color-dark-blue);
+}
+
+.usage-more {
+    margin-top: 0.75rem;
 }
