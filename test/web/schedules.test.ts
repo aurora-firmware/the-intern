@@ -3,6 +3,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import type { Page } from "playwright-core";
+import { timeText } from "../../web/ui/model/time_text.ts";
 import { launchBrowser, pageUrl } from "../support/browser.ts";
 import { type DaemonProcess, freeLoopbackPort, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
@@ -16,10 +17,13 @@ const WAIT_MS = scaled(30_000);
 const POLL_MS = 100;
 const TEST_TIMEOUT_MS = scaled(120_000);
 const ENTRY = "nightly";
+const TIME_ZONE = "Asia/Kolkata";
 const REQUEST_TEXT = "Run nightly.";
 const at = (day: number, hour: number, minute = 0): string => new Date(2026, 10, day, hour, minute, 0).toISOString();
 
-type RunItem = { kind: "run"; job: { number: string } } | { kind: "skip"; skip: { reason: string; openRun: string } };
+type RunItem =
+    | { kind: "run"; firedAt: string; job: { number: string } }
+    | { kind: "skip"; skip: { reason: string; openRun: string; dueTime: string } };
 
 const entryCard = `main .schedule[data-entry="${ENTRY}"]`;
 const RUN_LINKS = `${entryCard} .schedule-run a`;
@@ -106,6 +110,49 @@ describe("the Schedules page in chrome", () => {
         await pageUntil(
             page,
             `document.querySelector('${entryCard} .schedule-next')?.textContent !== ${JSON.stringify(nextBefore)}`,
+        );
+    });
+
+    it("shows the next due time, a run and a skipped fire in the browser's time zone (S-006 AC-005.6)", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const { daemon, port } = await startServer();
+        const browser = await launchBrowser(t, "chrome");
+        if (browser === undefined) return;
+        const page = await (await browser.newContext({ timezoneId: TIME_ZONE, locale: "en-US" })).newPage();
+        await setClock(daemon, at(8, 2));
+        const number = await untilRun(daemon);
+        await setClock(daemon, at(9, 2));
+        await until(
+            "the entry to hold a skipped fire",
+            async () => (await itemsOf(daemon)).some((item) => item.kind === "skip"),
+            { timeoutMs: WAIT_MS, pollMs: POLL_MS },
+        );
+        const items = await itemsOf(daemon);
+        const run = items.find((item) => item.kind === "run");
+        const skip = items.find((item) => item.kind === "skip");
+        assert.ok(run?.kind === "run" && skip?.kind === "skip" && number === run.job.number);
+        const listed = (await daemon.invoke("schedules.list", {})) as {
+            entries: { name: string; nextDueTime: string }[];
+        };
+        const nextDueTime = listed.schedules.find((entry) => entry.name === ENTRY)?.nextDueTime;
+        assert.ok(nextDueTime !== undefined);
+
+        await page.goto(pageUrl(port, "/ui/#/schedules"));
+        await page.waitForSelector(SKIPS, { timeout: WAIT_MS });
+
+        const shown = (iso: string) => timeText(iso, new Date(), TIME_ZONE);
+        t.assert.equal(
+            ((await page.locator(`${entryCard} .schedule-next`).textContent()) ?? "").trim(),
+            shown(nextDueTime),
+        );
+        t.assert.ok(
+            ((await page.locator(`${entryCard} .schedule-run`).first().textContent()) ?? "").startsWith(
+                `${shown(run.firedAt)} `,
+            ),
+        );
+        t.assert.ok(
+            ((await page.locator(SKIPS).first().textContent()) ?? "").startsWith(`${shown(skip.skip.dueTime)} skipped`),
         );
     });
 
