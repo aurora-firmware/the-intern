@@ -64,13 +64,42 @@ async function startWorld(isDeskUsed: boolean): Promise<World> {
     return { daemon, port: await daemon.networkPort(), desk, job };
 }
 
-const usageList = async (daemon: DaemonProcess) => (await daemon.invoke("usage.list", {})) as UsageList;
+const usageList = async (daemon: DaemonProcess, limit?: number) =>
+    (await daemon.invoke("usage.list", limit === undefined ? {} : { limit })) as UsageList;
 const listing = async (daemon: DaemonProcess, conversationId: string) =>
     (await daemon.invoke("conversations.get", { conversationId })) as Listing;
 
 /** What the Usage report calls a conversation of this world, worked out from the service's own answers. */
 const nameOf = (facts: Listing, job: Job): string =>
     facts.isFrontDesk ? "Front desk" : `${job.number} ${facts.isLead ? "lead" : "invoked"} · ${facts.seat?.role}`;
+
+const MANY_JOBS = 45;
+const PAGE_ROWS = 20;
+
+/**
+ * A daemon on the `echo` script with 45 jobs whose texts differ in length, so their conversations differ in cost: the
+ * fake model costs each token, and a longer text is more tokens. Returns once `usage.list` counts every one of them.
+ */
+async function startManyConversations(): Promise<{ daemon: DaemonProcess; port: number }> {
+    const env = await createHermeticEnv();
+    const daemon = startDaemon({
+        hermetic: { ...env, env: { ...env.env, BOB_TEST_PRICED_MODEL: "1" } },
+        script: "echo",
+        networkListener: true,
+    });
+    await daemon.ready;
+    for (let index = 1; index <= MANY_JOBS; index++) {
+        await daemon.invoke("jobs.create", { text: `job ${index} ${"word ".repeat(index * 40)}` });
+    }
+    await until("usage in every job's conversation", async () => (await usageList(daemon)).count >= MANY_JOBS, {
+        timeoutMs: WAIT_MS,
+        pollMs: POLL_MS,
+    });
+    return { daemon, port: await daemon.networkPort() };
+}
+
+const shownIds = (page: Page) =>
+    page.locator(ROWS).evaluateAll((rows) => rows.map((row) => row.getAttribute("data-conversation") ?? ""));
 
 async function openReport(t: TestContext): Promise<Page | undefined> {
     const browser = await launchBrowser(t, "chrome");
@@ -263,5 +292,52 @@ describe("the Usage report in chrome", () => {
         held.release();
         await waitForText(page, [`${job.number} lead`]);
         t.assert.equal((await reportText(page)).includes("its job is being read"), false);
+    });
+
+    it("gives the three conversations that cost most first, as usage.list orders them, AC-027.3", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const { daemon, port } = await startManyConversations();
+        const page = await openReport(t);
+        if (page === undefined) return;
+        const everything = await usageList(daemon, MANY_JOBS);
+        const costs = everything.conversations.map(({ models }) =>
+            Object.values(models).reduce((total, figures) => total + figures.cost.total, 0),
+        );
+        assert.ok(costs[0] !== undefined && costs[0] > 0, "the conversations have a cost");
+        assert.equal(new Set(costs).size, MANY_JOBS, "no two conversations cost the same");
+
+        await page.goto(pageUrl(port, "/ui/#/usage"));
+        await waitForRows(page, PAGE_ROWS);
+
+        const shown = await shownIds(page);
+        t.assert.deepEqual(
+            shown.slice(0, 3),
+            everything.conversations.slice(0, 3).map((each) => each.conversationId),
+        );
+    });
+
+    it("adds the next conversations in order with Show more, none lost or repeated, until count is shown, AC-027.3", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const { daemon, port } = await startManyConversations();
+        const page = await openReport(t);
+        if (page === undefined) return;
+        const expected = (await usageList(daemon, MANY_JOBS)).conversations.map((each) => each.conversationId);
+        const showMore = page.getByRole("button", { name: "Show more" });
+
+        await page.goto(pageUrl(port, "/ui/#/usage"));
+        await waitForRows(page, PAGE_ROWS);
+        t.assert.equal(await showMore.count(), 1, "Show more is offered while count is larger than the rows");
+        t.assert.deepEqual(await shownIds(page), expected.slice(0, PAGE_ROWS));
+
+        await showMore.click();
+        await waitForRows(page, PAGE_ROWS * 2);
+        t.assert.deepEqual(await shownIds(page), expected.slice(0, PAGE_ROWS * 2));
+
+        await showMore.click();
+        await waitForRows(page, MANY_JOBS);
+        t.assert.deepEqual(await shownIds(page), expected);
+        t.assert.equal(await showMore.count(), 0, "Show more is not offered once every conversation is shown");
     });
 });

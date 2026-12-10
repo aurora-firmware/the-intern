@@ -1,17 +1,18 @@
 /**
  * The Usage report (S-006 REQ-027): one row for each conversation that holds usage, named by what it belongs to, with
  * its figures and, when opened, its usage by model and by tool. `usage.list` is read on opening and on each new
- * instance snapshot. A conversation's facts (`conversations.get`) and its job's short number (`jobs.get`) are read once
- * for each conversation and job, and kept while the page is open, since neither changes.
+ * instance snapshot, and again with 20 more rows each time "Show more" is pressed. A conversation's facts
+ * (`conversations.get`) and its job's short number (`jobs.get`) are read once for each conversation and job, and
+ * kept while the page is open, since neither changes.
  */
 import { type ComponentChild, h } from "preact";
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import { RefusalMessage } from "../components/refusal.ts";
 import { type FeedConnection, pageClient } from "../feed_connection.ts";
 import { costText, tokenText } from "../model/number_text.ts";
 import { type ConversationFacts, conversationName, rowTotals, type UsageFigures } from "../model/usage.ts";
 
-const ROW_LIMIT = 20;
+const ROW_STEP = 20;
 
 type Usage = { models: Record<string, UsageFigures>; tools: Record<string, UsageFigures> };
 type UsageRow = Usage & { conversationId: string };
@@ -126,6 +127,10 @@ export const UsagePage = ({ feed }: { feed: FeedConnection | null | undefined })
     const [rows, setRows] = useState<UsageRow[] | undefined>(undefined);
     const [facts, setFacts] = useState<Record<string, ConversationFacts>>({});
     const [jobNumbers, setJobNumbers] = useState<Record<string, string>>({});
+    const [count, setCount] = useState(0);
+    // The number of rows asked for: each "Show more" raises it by a step and reads again, so there is no cursor.
+    const limit = useRef(ROW_STEP);
+    const readAgain = useRef<() => void>(() => undefined);
     const [failure, setFailure] = useState<{ error: unknown } | undefined>(undefined);
 
     useEffect(() => {
@@ -159,11 +164,13 @@ export const UsagePage = ({ feed }: { feed: FeedConnection | null | undefined })
         const read = async () => {
             const thisRead = ++latestRead;
             try {
-                const answer = (await pageClient().invoke("usage.list", { limit: ROW_LIMIT })) as {
+                const answer = (await pageClient().invoke("usage.list", { limit: limit.current })) as {
                     conversations: UsageRow[];
+                    count: number;
                 };
                 if (isClosed || thisRead !== latestRead) return;
                 setRows(answer.conversations);
+                setCount(answer.count);
                 setFailure(undefined);
                 for (const { conversationId } of answer.conversations) readFacts(conversationId);
             } catch (error) {
@@ -171,6 +178,7 @@ export const UsagePage = ({ feed }: { feed: FeedConnection | null | undefined })
             }
         };
         const reload = () => void read();
+        readAgain.current = reload;
         mountedRead = reload;
         if (feed !== null) attachFeed(feed);
         void read();
@@ -191,5 +199,19 @@ export const UsagePage = ({ feed }: { feed: FeedConnection | null | undefined })
             const jobNumber = rowFacts?.jobId == null ? null : (jobNumbers[rowFacts.jobId] ?? null);
             return h(Row, { row, facts: rowFacts, jobNumber, key: row.conversationId });
         }),
+        rows !== undefined && count > rows.length
+            ? h(
+                  "button",
+                  {
+                      type: "button",
+                      class: "button button-secondary usage-more",
+                      onClick: () => {
+                          limit.current += ROW_STEP;
+                          readAgain.current();
+                      },
+                  },
+                  "Show more",
+              )
+            : null,
     );
 };
