@@ -428,9 +428,9 @@ async function startMailServer(
 const markDocument = (page: Page) => page.evaluate(() => Object.assign(globalThis, { notReloaded: true }));
 const isMarked = (page: Page) => page.evaluate(() => (globalThis as { notReloaded?: boolean }).notReloaded === true);
 
-const accountStatus = async (daemon: DaemonProcess): Promise<string | undefined> =>
+const accountStatus = async (daemon: DaemonProcess, name = MAIL_ACCOUNT.name): Promise<string | undefined> =>
     ((await daemon.invoke("mail.accounts.list", {})) as { accounts: { name: string; status: string }[] }).accounts.find(
-        (account) => account.name === MAIL_ACCOUNT.name,
+        (account) => account.name === name,
     )?.status;
 
 describe("the Status page's mail accounts in chrome", () => {
@@ -541,15 +541,10 @@ const WRONG_PASSWORD = "not-the-password";
 const VERDICT = `${STATUS} .status-verdict`;
 const MAIL_CHECK = `${STATUS} [data-check="Mail accounts"]`;
 
-const statusOfAccount = async (daemon: DaemonProcess, name: string): Promise<string | undefined> =>
-    ((await daemon.invoke("mail.accounts.list", {})) as { accounts: { name: string; status: string }[] }).accounts.find(
-        (account) => account.name === name,
-    )?.status;
-
 const waitForAccount = (daemon: DaemonProcess, name: string, isWanted: (status: string | undefined) => boolean) =>
     until(
         `account ${name} to reach the wanted status`,
-        async () => (isWanted(await statusOfAccount(daemon, name)) ? true : undefined),
+        async () => (isWanted(await accountStatus(daemon, name)) ? true : undefined),
         { timeoutMs: WAIT_MS, pollMs: POLL_MS },
     );
 
@@ -562,24 +557,28 @@ const waitForText = (page: Page, selector: string, test: (text: string) => boole
         pollMs: POLL_MS,
     });
 
-let mailClockSteps = 0;
-
-/** Changes an account's password and moves the mail clock by an hour at a time until the account has the status. */
-async function setPassword(daemon: DaemonProcess, name: string, password: string, status: string): Promise<void> {
-    await daemon.invoke("mail.accounts.change", { name, password });
-    await until(
-        `account ${name} to be ${status}`,
-        async () => {
-            if ((await statusOfAccount(daemon, name)) === status) return true;
-            mailClockSteps += 1;
-            await daemon.invoke("test.mail.clock.set", {
-                time: new Date(Date.parse(MAIL_CLOCK_START) + mailClockSteps * CHECK_STEP_MS).toISOString(),
-            });
-            return undefined;
-        },
-        { timeoutMs: WAIT_MS, pollMs: POLL_MS },
-    );
-}
+/**
+ * Returns a function that changes an account's password and moves the daemon's mail clock by an hour at a time until
+ * the account has the status. The clock's steps are counted per daemon, so each test starts at the first.
+ */
+const passwordSetter = (daemon: DaemonProcess) => {
+    let steps = 0;
+    return async (name: string, password: string, status: string): Promise<void> => {
+        await daemon.invoke("mail.accounts.change", { name, password });
+        await until(
+            `account ${name} to be ${status}`,
+            async () => {
+                if ((await accountStatus(daemon, name)) === status) return true;
+                steps += 1;
+                await daemon.invoke("test.mail.clock.set", {
+                    time: new Date(Date.parse(MAIL_CLOCK_START) + steps * CHECK_STEP_MS).toISOString(),
+                });
+                return undefined;
+            },
+            { timeoutMs: WAIT_MS, pollMs: POLL_MS },
+        );
+    };
+};
 
 /** An owned and a monitored account on the test mail server, both ready, and the Status page open on them. */
 async function openWithBothAccounts(t: Parameters<typeof launchBrowser>[0]) {
@@ -609,7 +608,7 @@ async function openWithBothAccounts(t: Parameters<typeof launchBrowser>[0]) {
         (text) => text.includes("Everything is up"),
         "the verdict to say all is up",
     );
-    return { daemon, page: opened.page };
+    return { daemon, page: opened.page, setPassword: passwordSetter(daemon) };
 }
 
 describe("the Status page's mail conditions in chrome", () => {
@@ -618,10 +617,10 @@ describe("the Status page's mail conditions in chrome", () => {
     }, async (t) => {
         const opened = await openWithBothAccounts(t);
         if (opened === undefined) return;
-        const { daemon, page } = opened;
+        const { setPassword, page } = opened;
         await markDocument(page);
 
-        await setPassword(daemon, OWNED_NAME, WRONG_PASSWORD, "failing");
+        await setPassword(OWNED_NAME, WRONG_PASSWORD, "failing");
         await waitForText(page, VERDICT, (text) => text.includes("Needs a team member"), "the blocking verdict");
         await waitForText(page, MAIL_CHECK, (text) => text.includes(OWNED_NAME), "the owned account's condition");
 
@@ -629,7 +628,7 @@ describe("the Status page's mail conditions in chrome", () => {
         t.assert.match(await textOfAll(page, `${MAIL_CHECK} li`), /work \(owned\)/);
         t.assert.doesNotMatch(await textOfAll(page, MAIL_CHECK), new RegExp(MONITORED_NAME));
 
-        await setPassword(daemon, OWNED_NAME, READY_ACCOUNT.password, "ready");
+        await setPassword(OWNED_NAME, READY_ACCOUNT.password, "ready");
         await waitForText(page, VERDICT, (text) => text.includes("Everything is up"), "the verdict to clear");
 
         t.assert.equal(await page.locator(`${MAIL_CHECK} li`).count(), 0);
@@ -641,10 +640,10 @@ describe("the Status page's mail conditions in chrome", () => {
     }, async (t) => {
         const opened = await openWithBothAccounts(t);
         if (opened === undefined) return;
-        const { daemon, page } = opened;
+        const { setPassword, page } = opened;
         await markDocument(page);
 
-        await setPassword(daemon, MONITORED_NAME, WRONG_PASSWORD, "failing");
+        await setPassword(MONITORED_NAME, WRONG_PASSWORD, "failing");
         await waitForText(page, VERDICT, (text) => text.includes("Up, with a warning"), "the warning verdict");
         await waitForText(
             page,
@@ -658,7 +657,7 @@ describe("the Status page's mail conditions in chrome", () => {
         t.assert.match(await textOfAll(page, `${MAIL_CHECK} li`), /watch \(monitored\)/);
         t.assert.doesNotMatch(await textOfAll(page, MAIL_CHECK), /work/);
 
-        await setPassword(daemon, MONITORED_NAME, READY_ACCOUNT.password, "ready");
+        await setPassword(MONITORED_NAME, READY_ACCOUNT.password, "ready");
         await waitForText(page, VERDICT, (text) => text.includes("Everything is up"), "the verdict to clear");
 
         t.assert.equal(await page.locator(`${MAIL_CHECK} li`).count(), 0);
