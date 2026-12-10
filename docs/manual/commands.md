@@ -122,7 +122,8 @@ waiting. With `--json` it prints the answer of `daemon.status`.
 
 While pi's settings name no default model, the text ends with one more line: the daemon's notice, which says where pi
 agent's folder is and how to sign in to pi. The line is gone once a model is named, with no restart of the daemon. The
-`--json` output is unchanged; it holds the notice as the `noDefaultModel` field of the answer.
+`--json` answer holds the notice as the `noDefaultModel` field. It gives the default model as `defaultModel`: its
+`provider/id` and its thinking level, or `null` while pi's settings name none.
 
 Options: `--json`, `--runtime-dir <value>`, `--help`.
 

@@ -89,7 +89,7 @@ From the command line, run [`bob export <file>`](commands.md#bob-export-file). T
 machine itself.
 
 The network listener also serves the same copy as a download: `GET /export` answers with the copy as a file. The
-[web interface](web_interface.md#download-a-copy-of-the-database) uses it on the Status page.
+[web interface](web_interface.md#export-the-intern-data) uses it on the Status page.
 
 - One download runs at a time. A second request while one runs is refused as `409 busy`.
 - If the disk has too little free space for the copy, the request is refused as `409 conflict`.
