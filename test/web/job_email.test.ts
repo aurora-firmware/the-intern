@@ -28,6 +28,7 @@ import { deferCleanup } from "../support/cleanup.ts";
 import { type FakeMailServer, startFakeMailServer } from "../support/fake_mail_server.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
+import { pastTimeText } from "../support/local_time_text.ts";
 import { createTestClock } from "../support/schedule_rig.ts";
 import { scaled } from "../support/time_scale.ts";
 import { until } from "../support/wait.ts";
@@ -41,6 +42,9 @@ const CLOCK_START = "2026-03-02T11:00:00.000Z";
 const UNUSED_CONFIGURED_PORT = 1;
 const HOLD_MARKER = "hold the mark";
 const REPORT = { filename: "report.pdf", contentType: "application/pdf", content: Buffer.alloc(10_240, 7) };
+const TIME_ZONE = "Asia/Kolkata";
+const DATE_HEADER = "Thu, 05 Mar 2026 10:09:00 +0000";
+const DATE_ISO = "2026-03-05T10:09:00.000Z";
 const NOTE = { filename: "note.txt", contentType: "text/plain", content: Buffer.from("remember the milk") };
 
 type Job = { id: string; number: string };
@@ -144,9 +148,18 @@ async function startWorld(): Promise<World> {
 
 const asTeamMember = { actor: { kind: "team_member", wayIn: "command line" } } as const;
 
-async function deliver(world: World, subject: string, attachments: (typeof REPORT)[] = []): Promise<Job> {
+async function deliver(
+    world: World,
+    subject: string,
+    attachments: (typeof REPORT)[] = [],
+    dateHeader?: string,
+): Promise<Job> {
     const sent = await composeMessage({ from: SENDER, to: [ADDRESS], subject, text: "please look", attachments });
-    world.server.deliver(ADDRESS, sent.raw);
+    const raw =
+        dateHeader === undefined
+            ? sent.raw
+            : Buffer.from(sent.raw.toString().replace(/^Date: .*$/m, `Date: ${dateHeader}`));
+    world.server.deliver(ADDRESS, raw);
     return until(
         "the job of the email",
         async () => {
@@ -194,6 +207,23 @@ describe("the Job page's email section in chrome", () => {
         t.assert.match(thread[0] ?? "", /bob@example\.test/);
         t.assert.match(thread[0] ?? "", /Files for you/);
         t.assert.equal(await emailField(page, "request-mark").locator(".job-value").textContent(), "Not set");
+    });
+
+    it("shows an email's date in the browser's time zone, not as an ISO string (S-006 AC-005.6)", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const world = await startWorld();
+        const job = await deliver(world, "Dated", [], DATE_HEADER);
+        const browser = await launchBrowser(t, "chrome");
+        if (browser === undefined) return;
+        const page = await (await browser.newContext({ timezoneId: TIME_ZONE, locale: "en-US" })).newPage();
+
+        await openJob(page, world.port, job.number);
+
+        await page.waitForSelector("main .job-email .job-thread-entry");
+        const entry = (await page.locator("main .job-email .job-thread-entry").textContent()) ?? "";
+        t.assert.equal(entry.endsWith(`, ${pastTimeText(DATE_ISO, TIME_ZONE)}`), true, entry);
+        t.assert.doesNotMatch(entry, /\d{4}-\d{2}-\d{2}T/);
     });
 
     it("offers no link or button that fetches an attachment", { timeout: TEST_TIMEOUT_MS }, async (t) => {
