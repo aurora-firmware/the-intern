@@ -407,8 +407,10 @@ const MAIL_CLOCK_START = "2026-03-02T09:00:00.000Z";
 const STOP_TIMEOUT_MS = scaled(20_000);
 
 /** The rig's daemon has no network listener, so another with one takes its directories, as `mail_page` does. */
-async function startMailServer(): Promise<{ rig: MailRig; daemon: DaemonProcess; port: number }> {
-    const rig = await startMailRig({ accounts: [MAIL_ACCOUNT], clockStart: new Date(MAIL_CLOCK_START) });
+async function startMailServer(
+    accounts: (typeof MAIL_ACCOUNT)[] = [MAIL_ACCOUNT],
+): Promise<{ rig: MailRig; daemon: DaemonProcess; port: number }> {
+    const rig = await startMailRig({ accounts, clockStart: new Date(MAIL_CLOCK_START) });
     const first = rig.process();
     first.signal("SIGTERM");
     await within(first.exited, STOP_TIMEOUT_MS, "the rig's daemon to stop").catch(() => undefined);
@@ -422,9 +424,13 @@ async function startMailServer(): Promise<{ rig: MailRig; daemon: DaemonProcess;
     return { rig, daemon, port: await daemon.networkPort() };
 }
 
-const accountStatus = async (daemon: DaemonProcess): Promise<string | undefined> =>
+/** Marks the document, so a later check can tell that the page was not reloaded. */
+const markDocument = (page: Page) => page.evaluate(() => Object.assign(globalThis, { notReloaded: true }));
+const isMarked = (page: Page) => page.evaluate(() => (globalThis as { notReloaded?: boolean }).notReloaded === true);
+
+const accountStatus = async (daemon: DaemonProcess, name = MAIL_ACCOUNT.name): Promise<string | undefined> =>
     ((await daemon.invoke("mail.accounts.list", {})) as { accounts: { name: string; status: string }[] }).accounts.find(
-        (account) => account.name === MAIL_ACCOUNT.name,
+        (account) => account.name === name,
     )?.status;
 
 describe("the Status page's mail accounts in chrome", () => {
@@ -525,5 +531,150 @@ describe("the Status page's mail accounts in chrome", () => {
         });
 
         t.assert.equal(await page.locator(`${STATUS} .refusal`).count(), 0);
+    });
+});
+
+const READY_ACCOUNT = { address: "work@example.test", password: "work-secret" };
+const OWNED_NAME = "work";
+const MONITORED_NAME = "watch";
+const WRONG_PASSWORD = "not-the-password";
+const VERDICT = `${STATUS} .status-verdict`;
+const MAIL_CHECK = `${STATUS} [data-check="Mail accounts"]`;
+
+const waitForAccount = (daemon: DaemonProcess, name: string, isWanted: (status: string | undefined) => boolean) =>
+    until(
+        `account ${name} to reach the wanted status`,
+        async () => (isWanted(await accountStatus(daemon, name)) ? true : undefined),
+        { timeoutMs: WAIT_MS, pollMs: POLL_MS },
+    );
+
+const textOfAll = async (page: Page, selector: string): Promise<string> =>
+    (await page.locator(selector).allTextContents()).join(" ");
+
+const waitForText = (page: Page, selector: string, test: (text: string) => boolean, what: string) =>
+    until(what, async () => (test(await textOfAll(page, selector)) ? true : undefined), {
+        timeoutMs: WAIT_MS,
+        pollMs: POLL_MS,
+    });
+
+/**
+ * Returns a function that changes an account's password and moves the daemon's mail clock by an hour at a time until
+ * the account has the status. The clock's steps are counted per daemon, so each test starts at the first.
+ */
+const passwordSetter = (daemon: DaemonProcess) => {
+    let steps = 0;
+    return async (name: string, password: string, status: string): Promise<void> => {
+        await daemon.invoke("mail.accounts.change", { name, password });
+        await until(
+            `account ${name} to be ${status}`,
+            async () => {
+                if ((await accountStatus(daemon, name)) === status) return true;
+                steps += 1;
+                await daemon.invoke("test.mail.clock.set", {
+                    time: new Date(Date.parse(MAIL_CLOCK_START) + steps * CHECK_STEP_MS).toISOString(),
+                });
+                return undefined;
+            },
+            { timeoutMs: WAIT_MS, pollMs: POLL_MS },
+        );
+    };
+};
+
+/** An owned and a monitored account on the test mail server, both ready, and the Status page open on them. */
+async function openWithBothAccounts(t: Parameters<typeof launchBrowser>[0]) {
+    // The rig's accounts use a password command, which a password change does not touch: both are created here.
+    const { rig, daemon, port } = await startMailServer([]);
+    rig.server.addAccount({ ...READY_ACCOUNT, login: READY_ACCOUNT.address });
+    const imap = { imap_host: "127.0.0.1", imap_port: rig.server.imapPort, imap_security: "none" };
+    const login = { address: READY_ACCOUNT.address, auth: "password", password: READY_ACCOUNT.password };
+    await daemon.invoke("mail.accounts.create", {
+        ...imap,
+        ...login,
+        name: OWNED_NAME,
+        kind: "owned",
+        smtp_host: "127.0.0.1",
+        smtp_port: rig.server.smtpPort,
+        smtp_security: "none",
+    });
+    await daemon.invoke("mail.accounts.create", { ...imap, ...login, name: MONITORED_NAME, kind: "monitored" });
+    for (const name of [OWNED_NAME, MONITORED_NAME]) {
+        await waitForAccount(daemon, name, (status) => status === "ready");
+    }
+    const opened = await openStatusThroughProxy(t, port);
+    if (opened === undefined) return undefined;
+    await waitForText(
+        opened.page,
+        VERDICT,
+        (text) => text.includes("Everything is up"),
+        "the verdict to say all is up",
+    );
+    return { daemon, page: opened.page, setPassword: passwordSetter(daemon) };
+}
+
+describe("the Status page's mail conditions in chrome", () => {
+    it("says a blocking condition applies and names the owned account while it fails, and drops it when ready again (AC-1, AC-3)", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const opened = await openWithBothAccounts(t);
+        if (opened === undefined) return;
+        const { setPassword, page } = opened;
+        await markDocument(page);
+
+        await setPassword(OWNED_NAME, WRONG_PASSWORD, "failing");
+        await waitForText(page, VERDICT, (text) => text.includes("Needs a team member"), "the blocking verdict");
+        await waitForText(page, MAIL_CHECK, (text) => text.includes(OWNED_NAME), "the owned account's condition");
+
+        t.assert.match(await textOfAll(page, MAIL_CHECK), /Needs a team member/);
+        t.assert.match(await textOfAll(page, `${MAIL_CHECK} li`), /work \(owned\)/);
+        t.assert.doesNotMatch(await textOfAll(page, MAIL_CHECK), new RegExp(MONITORED_NAME));
+
+        await setPassword(OWNED_NAME, READY_ACCOUNT.password, "ready");
+        await waitForText(page, VERDICT, (text) => text.includes("Everything is up"), "the verdict to clear");
+
+        t.assert.equal(await page.locator(`${MAIL_CHECK} li`).count(), 0);
+        t.assert.equal(await isMarked(page), true);
+    });
+
+    it("says only warnings apply and names the monitored account while it fails, and drops it when ready again (AC-2, AC-3)", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const opened = await openWithBothAccounts(t);
+        if (opened === undefined) return;
+        const { setPassword, page } = opened;
+        await markDocument(page);
+
+        await setPassword(MONITORED_NAME, WRONG_PASSWORD, "failing");
+        await waitForText(page, VERDICT, (text) => text.includes("Up, with a warning"), "the warning verdict");
+        await waitForText(
+            page,
+            MAIL_CHECK,
+            (text) => text.includes(MONITORED_NAME),
+            "the monitored account's condition",
+        );
+
+        t.assert.doesNotMatch(await textOfAll(page, VERDICT), /Needs a team member/);
+        t.assert.match(await textOfAll(page, MAIL_CHECK), /Warning/);
+        t.assert.match(await textOfAll(page, `${MAIL_CHECK} li`), /watch \(monitored\)/);
+        t.assert.doesNotMatch(await textOfAll(page, MAIL_CHECK), /work/);
+
+        await setPassword(MONITORED_NAME, READY_ACCOUNT.password, "ready");
+        await waitForText(page, VERDICT, (text) => text.includes("Everything is up"), "the verdict to clear");
+
+        t.assert.equal(await page.locator(`${MAIL_CHECK} li`).count(), 0);
+        t.assert.equal(await isMarked(page), true);
+    });
+
+    it("gives no mail condition while the instance has no mail account (AC-4)", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const { port } = await startServer();
+        const opened = await openStatusThroughProxy(t, port);
+        if (opened === undefined) return;
+        const { page } = opened;
+        await page.waitForSelector(MAIL_CHECK, { timeout: WAIT_MS });
+
+        t.assert.equal(await page.locator(`${MAIL_CHECK} li`).count(), 0);
+        t.assert.match(await textOfAll(page, MAIL_CHECK), /Every account is ready/);
+        t.assert.doesNotMatch(await textOfAll(page, MAIL_CHECK), /Warning|Needs a team member/);
     });
 });
