@@ -24,7 +24,7 @@ const NOTICE = "main .status-no-model";
 const VERDICT = "main .status-verdict";
 const NO_DEFAULT = "{}";
 const LOOPBACK_DEFAULT = JSON.stringify({ defaultProvider: "loopback", defaultModel: MODEL_ID });
-const PAGES = ["#/", "#/desk", "#/roles", "#/workspaces", "#/schedules", "#/mail", "#/status"];
+const PAGES = ["#/", "#/desk", "#/roles", "#/workspaces", "#/schedules", "#/mail", "#/status", "#/usage"];
 
 type Rig = { env: HermeticEnv; daemon: DaemonProcess; port: number };
 
@@ -85,7 +85,7 @@ const openPage = async (page: Page, port: number, hash: string) => {
 };
 
 describe("the no-model banner in chrome", () => {
-    it("shows the banner on each sidebar page and on a Job page while the folder names no default model", {
+    it("shows the banner on each sidebar page, on the Usage report and on a Job page while the folder names no default model", {
         timeout: TEST_TIMEOUT_MS,
     }, async (t) => {
         const rig = await startNoModelDaemon();
@@ -111,6 +111,27 @@ describe("the no-model banner in chrome", () => {
         if (browser === undefined) return;
         const page = await browser.newPage();
         await openPage(page, rig.port, "#/roles");
+        await waitForCount(page, BANNER, 1);
+        await page.evaluate(() => {
+            Object.assign(globalThis, { notReloaded: true });
+        });
+
+        await setDefault(rig, LOOPBACK_DEFAULT, true);
+        await waitForCount(page, BANNER, 0);
+        await setDefault(rig, NO_DEFAULT, false);
+        await waitForCount(page, BANNER, 1);
+
+        t.assert.equal(await page.evaluate(() => (globalThis as { notReloaded?: boolean }).notReloaded), true);
+    });
+
+    it("removes the banner from the Usage report and shows it again with no reload as the folder names a default model and stops", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const rig = await startNoModelDaemon();
+        const browser = await launchBrowser(t, "chrome");
+        if (browser === undefined) return;
+        const page = await browser.newPage();
+        await openPage(page, rig.port, "#/usage");
         await waitForCount(page, BANNER, 1);
         await page.evaluate(() => {
             Object.assign(globalThis, { notReloaded: true });

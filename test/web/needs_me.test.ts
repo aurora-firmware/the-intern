@@ -8,7 +8,7 @@ import { scaled } from "../support/time_scale.ts";
 const BROWSERS: BrowserName[] = ["chrome", "msedge", "firefox"];
 const WAIT_MS = scaled(30_000);
 const TEST_TIMEOUT_MS = scaled(120_000);
-const SIDEBAR_HASHES = ["#/", "#/desk", "#/roles", "#/workspaces", "#/schedules", "#/mail", "#/status"];
+const PAGE_HASHES = ["#/", "#/desk", "#/roles", "#/workspaces", "#/schedules", "#/mail", "#/status", "#/usage"];
 const JOB_TEXT = "which colour";
 
 type Job = { id: string; number: string };
@@ -43,7 +43,7 @@ for (const name of BROWSERS) {
             const job = (await daemon.invoke("jobs.create", { text: JOB_TEXT })) as Job;
 
             await shows(blockedLink(page, 1));
-            for (const hash of [...SIDEBAR_HASHES, `#/jobs/${job.number}`]) {
+            for (const hash of [...PAGE_HASHES, `#/jobs/${job.number}`]) {
                 await page.evaluate((to) => {
                     location.hash = to;
                 }, hash);
