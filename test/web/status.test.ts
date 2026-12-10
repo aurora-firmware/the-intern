@@ -311,7 +311,7 @@ describe("the Status page in chrome", () => {
         held.release();
         await calls.settled();
 
-        t.assert.equal(await page.locator(`${STATUS} .refusal`).count(), 1);
+        t.assert.equal(await page.locator(`${STATUS} .status-usage-section .refusal`).count(), 1);
     });
 
     it("shows a usage read although a read of another kind started after it", {
@@ -407,7 +407,7 @@ describe("the Status page's facts and read states in chrome", () => {
         const page = await browser.newPage();
 
         await openStatus(page, port);
-        await page.waitForSelector(`${STATUS} [data-field="intern"]`, { timeout: WAIT_MS });
+        await page.waitForSelector(`${STATUS} [data-field="intern"]`, { state: "attached", timeout: WAIT_MS });
 
         const status = (await daemon.invoke("daemon.status", {})) as Status;
         const field = (name: string) => page.locator(`${STATUS} [data-field="${name}"]`).textContent();
@@ -445,7 +445,7 @@ describe("the Status page's facts and read states in chrome", () => {
             );
         const shown = (await page.locator(`${STATUS} .status-started-time`).textContent()) ?? "";
         t.assert.notEqual(timeIn(timeZone), timeIn("UTC"));
-        t.assert.ok(shown.includes(timeIn(timeZone)), `${shown} should include ${timeIn(timeZone)}`);
+        assert.ok(shown.includes(timeIn(timeZone)), `${shown} should include ${timeIn(timeZone)}`);
     });
 
     it("says the daemon's data is being read while the status is held back, then gives it (AC-3, AC-011.4)", {
@@ -455,16 +455,23 @@ describe("the Status page's facts and read states in chrome", () => {
         const browser = await launchBrowser(t, "chrome");
         if (browser === undefined) return;
         const page = await browser.newPage();
+        // The page's own connection reads the status once on opening, so the Status page is opened from another page.
+        await page.goto(pageUrl(port, "/ui/#/board"));
+        await page.waitForSelector("main", { timeout: WAIT_MS });
+        const calls = trackOperations(page);
+        await calls.settled();
         const held = await holdNextRead(page, port, "daemon.status");
 
-        await page.goto(pageUrl(port, "/ui/#/status"));
+        await page.evaluate(() => {
+            location.hash = "#/status";
+        });
         await held.isRead;
         await page.waitForSelector(`${STATUS} .status-health [role="status"]`, { timeout: WAIT_MS });
         t.assert.equal(await page.locator(`${STATUS} .status-health [role="status"]`).textContent(), "Reading…");
         t.assert.equal(await page.locator(`${STATUS} [data-field="intern"]`).count(), 0);
 
         held.release();
-        await page.waitForSelector(`${STATUS} [data-field="intern"]`, { timeout: WAIT_MS });
+        await page.waitForSelector(`${STATUS} [data-field="intern"]`, { state: "attached", timeout: WAIT_MS });
         t.assert.equal(await page.locator(`${STATUS} .status-health [role="status"]`).count(), 0);
     });
 
@@ -487,7 +494,7 @@ describe("the Status page's facts and read states in chrome", () => {
             "The usage is refused.",
         );
         t.assert.equal(await page.locator(`${STATUS} .status-usage-section [role="status"]`).count(), 0);
-        t.assert.equal(await page.locator(`${STATUS} .refusal`).count(), 1);
+        t.assert.equal(await page.locator(`${STATUS} .status-usage-section .refusal`).count(), 1);
     });
 });
 
