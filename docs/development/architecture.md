@@ -788,9 +788,9 @@ additive; no field or operation changes meaning.
   refused `invalid_input`. Result `{ conversations: [{ conversationId, models, tools }], count }`: the `limit`
   conversations whose ledger holds any usage, ordered by cost (`cost.total` summed over models and tools) highest
   first, then by total tokens highest first, then by conversation id ascending; `count` is how many conversations hold
-  usage. `models` and `tools` have `usage.get`'s shape. `src/host/host_inspection.ts` reads each conversation's `pi.usage` document with pi-durable's
-  `Session.snapshot(UsageDoc, id)`, as `harness.usage()` does for the total, so one call costs one document read per
-  conversation inside the daemon and builds no conversation view. The operation sits beside `usage.get` in
+  usage. `models` and `tools` have `usage.get`'s shape. `src/host/host_inspection.ts` reads each conversation's
+  `pi.usage` document with pi-durable's `Session.snapshot(UsageDoc, id)`, as `harness.usage()` does for the total, so
+  one call costs one document read per conversation inside the daemon and builds no conversation view. The operation sits beside `usage.get` in
   `src/service/runtime_read_operations.ts`, and both listeners and the client library get it with no change (S-003
   REQ-003).
 
