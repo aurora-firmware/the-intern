@@ -1,18 +1,21 @@
 /**
  * The Usage report (S-006 REQ-027): one row for each conversation that holds usage, named by what it belongs to, with
  * its figures and, when opened, its usage by model and by tool. `usage.list` is read on opening and on each new
- * instance snapshot, and again with 20 more rows each time "Show more" is pressed. A conversation's facts
- * (`conversations.get`) and its job's short number (`jobs.get`) are read once for each conversation and job, and
- * kept while the page is open, since neither changes.
+ * instance snapshot and after a `run_finished` delta (at most once a second), and again with 20 more rows each time
+ * "Show more" is pressed. A conversation's facts (`conversations.get`) and its job's short number (`jobs.get`) are
+ * read once for each conversation and job, and kept while the page is open, since neither changes.
  */
 import { type ComponentChild, h } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
+import { listen } from "../components/activity.ts";
 import { RefusalMessage } from "../components/refusal.ts";
 import { type FeedConnection, pageClient } from "../feed_connection.ts";
 import { costText, tokenText } from "../model/number_text.ts";
+import { throttled } from "../model/throttle.ts";
 import { type ConversationFacts, conversationName, rowTotals, type UsageFigures } from "../model/usage.ts";
 
 const ROW_STEP = 20;
+const REFRESH_INTERVAL_MS = 1000;
 
 type Usage = { models: Record<string, UsageFigures>; tools: Record<string, UsageFigures> };
 type UsageRow = Usage & { conversationId: string };
@@ -26,12 +29,18 @@ type Listing = {
 
 // A feed connection has no way to remove a listener, so it gets one that speaks to the mounted page.
 let mountedRead: (() => void) | undefined;
+let mountedRunFinished: (() => void) | undefined;
 const attachedFeeds = new WeakSet<FeedConnection>();
 
 const attachFeed = (feed: FeedConnection) => {
     if (attachedFeeds.has(feed)) return;
     attachedFeeds.add(feed);
     feed.onInstanceSnapshot(() => mountedRead?.());
+    listen(feed, (event) => {
+        if (event.type === "instance-delta" && (event.delta as { type?: string }).type === "run_finished") {
+            mountedRunFinished?.();
+        }
+    });
 };
 
 const factsOf = (listing: Listing): ConversationFacts => ({
@@ -180,11 +189,14 @@ export const UsagePage = ({ feed }: { feed: FeedConnection | null | undefined })
         const reload = () => void read();
         readAgain.current = reload;
         mountedRead = reload;
+        const reloadSoon = throttled(reload, REFRESH_INTERVAL_MS);
+        mountedRunFinished = reloadSoon;
         if (feed !== null) attachFeed(feed);
         void read();
         return () => {
             isClosed = true;
             if (mountedRead === reload) mountedRead = undefined;
+            if (mountedRunFinished === reloadSoon) mountedRunFinished = undefined;
         };
     }, [feed]);
 
