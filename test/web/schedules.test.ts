@@ -133,7 +133,7 @@ describe("the Schedules page in chrome", () => {
         const skip = items.find((item) => item.kind === "skip");
         assert.ok(run?.kind === "run" && skip?.kind === "skip" && number === run.job.number);
         const listed = (await daemon.invoke("schedules.list", {})) as {
-            entries: { name: string; nextDueTime: string }[];
+            schedules: { name: string; nextDueTime: string }[];
         };
         const nextDueTime = listed.schedules.find((entry) => entry.name === ENTRY)?.nextDueTime;
         assert.ok(nextDueTime !== undefined);
@@ -146,12 +146,12 @@ describe("the Schedules page in chrome", () => {
             ((await page.locator(`${entryCard} .schedule-next`).textContent()) ?? "").trim(),
             shown(nextDueTime),
         );
-        t.assert.ok(
+        assert.ok(
             ((await page.locator(`${entryCard} .schedule-run`).first().textContent()) ?? "").startsWith(
                 `${shown(run.firedAt)} `,
             ),
         );
-        t.assert.ok(
+        assert.ok(
             ((await page.locator(SKIPS).first().textContent()) ?? "").startsWith(`${shown(skip.skip.dueTime)} skipped`),
         );
     });
