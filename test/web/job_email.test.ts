@@ -28,8 +28,8 @@ import { deferCleanup } from "../support/cleanup.ts";
 import { type FakeMailServer, startFakeMailServer } from "../support/fake_mail_server.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
-import { createTestClock } from "../support/schedule_rig.ts";
 import { pastTimeText } from "../support/local_time_text.ts";
+import { createTestClock } from "../support/schedule_rig.ts";
 import { scaled } from "../support/time_scale.ts";
 import { until } from "../support/wait.ts";
 
