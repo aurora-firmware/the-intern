@@ -54,6 +54,7 @@ type Request = { id: number; op: string; input: unknown };
 
 /** A price per million tokens, so conversations differ in cost by their tokens (the Usage report orders by cost). */
 const FAKE_MODEL_PRICE = { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 };
+const PRICED_PROVIDER_PREFIX = "faux-priced-";
 
 function lastUserText(transcript: FakeTranscript): string {
     return transcript.findLast((turn) => turn.role === "user")?.text ?? "";
@@ -322,15 +323,19 @@ function modelFor(ctx: ServiceContext, fakeModelId: string | undefined, requeste
 
 /**
  * The front desk is created at startup and needs a model, so a daemon on the fake model gets the pi agent folder's
- * default from it, unless the test wrote its own settings before starting.
+ * default from it, unless the test wrote its own settings before starting. A priced fake model has a provider name of
+ * its own for each process, so the default an earlier daemon of the same folder wrote is replaced.
  */
 async function writeFakeModelDefault(fake: ReturnType<typeof createFakeModel>): Promise<void> {
     const { provider, id } = fake.getModel();
     const settings = JSON.stringify({ defaultProvider: provider, defaultModel: id });
+    const path = join(process.env.PI_CODING_AGENT_DIR ?? "", "settings.json");
     try {
-        await writeFile(join(process.env.PI_CODING_AGENT_DIR ?? "", "settings.json"), settings, { flag: "wx" });
+        await writeFile(path, settings, { flag: "wx" });
     } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+        const earlier = (JSON.parse(await readFile(path, "utf8")) as { defaultProvider?: string }).defaultProvider;
+        if (earlier?.startsWith(PRICED_PROVIDER_PREFIX)) await writeFile(path, settings);
     }
 }
 
