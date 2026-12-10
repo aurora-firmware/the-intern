@@ -784,11 +784,11 @@ additive; no field or operation changes meaning.
 - **`daemon.status` gains `defaultModel`:** the `provider/id` that pi agent's settings name as the default, with its
   thinking level when they name one, or `null`. The model runtime already holds it (`defaultChoice()` in
   `src/models/model_runtime.ts`). `noDefaultModel` stays as it is, so `bob status` prints the same text.
-- **New read operation `usage.list`:** input `{ limit? }`, a positive integer, 20 by default. Result
-  `{ conversations: [{ conversationId, models, tools }], count }`: the `limit` conversations whose ledger holds any
-  usage, ordered by cost (`cost.total` summed over models and tools) highest first, then by total tokens highest first,
-  then by conversation id ascending; `count` is how many conversations hold usage. `models` and `tools` have
-  `usage.get`'s shape. `src/host/host_inspection.ts` reads each conversation's `pi.usage` document with pi-durable's
+- **New read operation `usage.list`:** input `{ limit? }`, a positive integer, 20 by default; any other value is
+  refused `invalid_input`. Result `{ conversations: [{ conversationId, models, tools }], count }`: the `limit`
+  conversations whose ledger holds any usage, ordered by cost (`cost.total` summed over models and tools) highest
+  first, then by total tokens highest first, then by conversation id ascending; `count` is how many conversations hold
+  usage. `models` and `tools` have `usage.get`'s shape. `src/host/host_inspection.ts` reads each conversation's `pi.usage` document with pi-durable's
   `Session.snapshot(UsageDoc, id)`, as `harness.usage()` does for the total, so one call costs one document read per
   conversation inside the daemon and builds no conversation view. The operation sits beside `usage.get` in
   `src/service/runtime_read_operations.ts`, and both listeners and the client library get it with no change (S-003
@@ -838,12 +838,16 @@ sidebar link) reads:
   to `#/jobs/W-41`. A conversation with no job that isn't the front desk (only a test makes one) is called
   "Conversation <id> · <role>".
 
-**Times on the Mail and Schedules pages** (REQ-005 widened). Both pages pass each time through `timeText`
+**Times on the Mail, Schedules and Job pages** (REQ-005 widened). Each time passes through `timeText`
 (`web/ui/model/time_text.ts`), as the Board and the activity do, with the page's `now`: the Mail page's last check
-(`web/ui/pages/mail_cards.ts`), and the Schedules page's next due time and each run's and skipped fire's time
-(`web/ui/components/schedule_entries.ts`). The service's answers keep their ISO 8601 strings; only the text the page
-shows changes. A skipped fire is keyed by its `dueTime` as it is today, not by the text shown. The Job page's history
-and work log are B-088's.
+(`web/ui/pages/mail_cards.ts`), the Schedules page's next due time and each run's and skipped fire's time
+(`web/ui/components/schedule_entries.ts`), and each email's date in a Job page's email section
+(`web/ui/components/job_email.ts`). The service's answers keep their ISO 8601 strings; only the text the page shows
+changes. A skipped fire is keyed by its `dueTime` as it is today, not by the text shown. An email's date is what
+postal-mime read from its `Date` header: an ISO 8601 string when the header parses, which the page shows through
+`timeText`; `null` when there is none, shown as "no date" as today; and the header's own text when it doesn't parse
+(`Date.parse` gives `NaN`), shown as it came, since it names no time the page can convert. The Job page's history and
+work log are B-088's.
 
 **Presentation decisions** (product owner, 2026-12-10, CR-006; the mock-up is the reference). The tasks build these and
 the Reviewer checks them against this section. They aren't spec requirements, and browser tests check the information,
@@ -907,7 +911,7 @@ the initial covers any provider the logo map doesn't name. The checks use what e
 
 | Criterion | Method and scope |
 |---|---|
-| AC-005.y (local times on the Status, Mail and Schedules pages) | Browser test with Playwright's `timezoneId`, a mail account on the fake mail server and a schedule with a run and a skipped fire (`test/support/schedule_rig.ts`) |
+| AC-005.y (local times on the Status, Mail, Schedules and Job pages) | Browser test with Playwright's `timezoneId`, a mail account on the fake mail server, a job that came by email through it, and a schedule with a run and a skipped fire (`test/support/schedule_rig.ts`); the three forms of an email's date also by a unit test |
 | AC-011.1 (facts, usage in total and by model, models match the operations) | Browser test comparing the page's text with the operations' answers |
 | AC-011.2 (no default model, then can work, no reload) | Browser test changing the isolated pi agent folder |
 | AC-011.3 (models per provider, the default) | Browser test comparing with `models.list` and `daemon.status`'s `defaultModel` |
