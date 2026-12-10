@@ -188,13 +188,9 @@ describe("the Status page in chrome", () => {
 
         const status = (await daemon.invoke("daemon.status", {})) as Status;
         const field = (name: string) => page.locator(`${STATUS} [data-field="${name}"]`).textContent();
-        t.assert.equal(await field("phase"), status.phase);
-        t.assert.equal(await field("startedAt"), status.startedAt);
         t.assert.equal(await field("intern"), status.versions.intern);
         t.assert.equal(await field("pi"), status.versions.pi);
         t.assert.equal(await field("configDir"), status.instance.configDir);
-        t.assert.equal(await field("workerThreadCount"), String(status.workerThreads.count));
-        t.assert.equal(await field("workerThreadsInUse"), String(status.workerThreads.inUse));
 
         t.assert.equal(
             (await shownTokens(page)).reduce((sum, each) => sum + each, 0),
@@ -398,6 +394,100 @@ describe("the Status page in chrome", () => {
         // adds, and the status is read elsewhere too. A call per conversation would put the usage calls above them.
         assert.ok(callsTo(proxy, "usage.get") <= callsTo(proxy, "daemon.status"));
         t.assert.equal(await page.locator(`${STATUS} .status-usage-conversation`).count(), 0);
+    });
+});
+
+describe("the Status page's facts and read states in chrome", () => {
+    it("gives the start time, versions, four directories and worker threads the status answers (AC-1, AC-011.1)", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const { daemon, port } = await startServer();
+        const browser = await launchBrowser(t, "chrome");
+        if (browser === undefined) return;
+        const page = await browser.newPage();
+
+        await openStatus(page, port);
+        await page.waitForSelector(`${STATUS} [data-field="intern"]`, { timeout: WAIT_MS });
+
+        const status = (await daemon.invoke("daemon.status", {})) as Status;
+        const field = (name: string) => page.locator(`${STATUS} [data-field="${name}"]`).textContent();
+        t.assert.equal(await field("intern"), status.versions.intern);
+        t.assert.equal(await field("pi"), status.versions.pi);
+        t.assert.equal(await field("configDir"), status.instance.configDir);
+        t.assert.equal(await field("stateDir"), status.instance.stateDir);
+        t.assert.equal(await field("dataDir"), status.instance.dataDir);
+        t.assert.equal(await field("runtimeDir"), status.instance.runtimeDir);
+        t.assert.match(
+            (await page.locator(`${STATUS} [data-field="startedAt"] .status-started-ago`).textContent()) ?? "",
+            /^(now|\d+ (seconds?|minutes?|hours?|days?) ago)$/,
+        );
+        t.assert.equal(
+            await page.locator(`${STATUS} [data-check="Agents working"]`).textContent(),
+            `Agents working Info${status.workerThreads.inUse} of ${status.workerThreads.count} worker threads in use, ` +
+                `${status.workerThreads.waiting.length} conversations waiting`,
+        );
+    });
+
+    it("gives the start time in the browser's time zone (AC-2, AC-005.6)", { timeout: TEST_TIMEOUT_MS }, async (t) => {
+        const { daemon, port } = await startServer();
+        const browser = await launchBrowser(t, "chrome");
+        if (browser === undefined) return;
+        const timeZone = "Pacific/Kiritimati";
+        const page = await (await browser.newContext({ locale: "en-US", timezoneId: timeZone })).newPage();
+
+        await openStatus(page, port);
+        await page.waitForSelector(`${STATUS} .status-started-time`, { timeout: WAIT_MS });
+
+        const { startedAt } = (await daemon.invoke("daemon.status", {})) as Status;
+        const timeIn = (zone: string) =>
+            new Intl.DateTimeFormat("en-US", { timeZone: zone, hour: "numeric", minute: "2-digit" }).format(
+                new Date(startedAt),
+            );
+        const shown = (await page.locator(`${STATUS} .status-started-time`).textContent()) ?? "";
+        t.assert.notEqual(timeIn(timeZone), timeIn("UTC"));
+        t.assert.ok(shown.includes(timeIn(timeZone)), `${shown} should include ${timeIn(timeZone)}`);
+    });
+
+    it("says the daemon's data is being read while the status is held back, then gives it (AC-3, AC-011.4)", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const { port } = await startServer();
+        const browser = await launchBrowser(t, "chrome");
+        if (browser === undefined) return;
+        const page = await browser.newPage();
+        const held = await holdNextRead(page, port, "daemon.status");
+
+        await page.goto(pageUrl(port, "/ui/#/status"));
+        await held.isRead;
+        await page.waitForSelector(`${STATUS} .status-health [role="status"]`, { timeout: WAIT_MS });
+        t.assert.equal(await page.locator(`${STATUS} .status-health [role="status"]`).textContent(), "Reading…");
+        t.assert.equal(await page.locator(`${STATUS} [data-field="intern"]`).count(), 0);
+
+        held.release();
+        await page.waitForSelector(`${STATUS} [data-field="intern"]`, { timeout: WAIT_MS });
+        t.assert.equal(await page.locator(`${STATUS} .status-health [role="status"]`).count(), 0);
+    });
+
+    it("gives the refusal's message in the part whose read is refused, and in no other (AC-4, AC-011.4)", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const { port } = await startServer();
+        const browser = await launchBrowser(t, "chrome");
+        if (browser === undefined) return;
+        const page = await browser.newPage();
+        const held = await holdNextRead(page, port, "usage.get", "The usage is refused.");
+
+        await page.goto(pageUrl(port, "/ui/#/status"));
+        await held.isRead;
+        held.release();
+
+        await page.waitForSelector(`${STATUS} .status-usage-section .refusal`, { timeout: WAIT_MS });
+        t.assert.equal(
+            await page.locator(`${STATUS} .status-usage-section .refusal`).textContent(),
+            "The usage is refused.",
+        );
+        t.assert.equal(await page.locator(`${STATUS} .status-usage-section [role="status"]`).count(), 0);
+        t.assert.equal(await page.locator(`${STATUS} .refusal`).count(), 1);
     });
 });
 
