@@ -9,7 +9,7 @@ import { defineExtension, defineTask, defineTool } from "@earendil-works/pi-dura
 import { createLogger } from "../../src/daemon/logger.ts";
 import { abortConversation, HostNotFoundError, submitInput } from "../../src/host/conversation_control.ts";
 import { type HarnessHost, internalHarness, openHarnessHost } from "../../src/host/harness_host.ts";
-import { conversationUsage, liveTasks, totalUsage } from "../../src/host/host_inspection.ts";
+import { conversationUsage, listUsage, liveTasks, totalUsage } from "../../src/host/host_inspection.ts";
 import { deferCleanup } from "../support/cleanup.ts";
 import { createFakeModel, type FakeReply } from "../support/fake_model.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
@@ -132,6 +132,152 @@ describe("conversationUsage and totalUsage", () => {
         const id = await newConversation();
 
         assert.deepEqual(await conversationUsage(host, id), { models: {}, tools: {} });
+    });
+});
+
+type PricedModel = { cost?: { input: number; output: number; cacheRead: number; cacheWrite: number }; reply: string };
+type UsageFixture = { host: HarnessHost; conversationOn(model: string): Promise<string> };
+
+// Each priced model is a fake model of its own; a conversation names the one it runs on.
+async function openUsageFixture(priced: Record<string, PricedModel>): Promise<UsageFixture> {
+    const env = await createHermeticEnv();
+    const models = createModels();
+    const modelIds: Record<string, string> = {};
+    for (const [name, { cost, reply }] of Object.entries(priced)) {
+        const fake = createFakeModel(() => reply, cost ? { cost } : {});
+        const implementation = getApiProvider(fake.api);
+        assert.ok(implementation, "the fake model's api is registered");
+        models.setProvider(
+            createProvider({
+                id: fake.getModel().provider,
+                auth: { apiKey: { name: "Fake", resolve: async () => ({ auth: {} }) } },
+                models: fake.models,
+                api: { stream: implementation.stream, streamSimple: implementation.streamSimple },
+            }),
+        );
+        modelIds[name] = `${fake.getModel().provider}/${fake.getModel().id}`;
+    }
+    const host = await openHarnessHost({
+        databaseFile: join(env.root, "state.sqlite"),
+        models,
+        harnessSettings: {},
+        extensions: [],
+        defaultCwd: process.cwd(),
+        logger: createLogger({ stream: { write: () => true } }),
+    });
+    deferCleanup(() => host.close());
+    return {
+        host,
+        conversationOn: (model) => host.createConversation({ agent: { model: modelIds[model] as string } }),
+    };
+}
+
+const PER_MILLION_TOKENS = 1_000_000;
+const FREE = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+const CHEAP = { input: PER_MILLION_TOKENS, output: PER_MILLION_TOKENS, cacheRead: 0, cacheWrite: 0 };
+const DEAR = { input: 5 * PER_MILLION_TOKENS, output: 5 * PER_MILLION_TOKENS, cacheRead: 0, cacheWrite: 0 };
+
+describe("listUsage", () => {
+    it("orders conversations by cost highest first, and leaves one with no usage out, ac_1 ac_3", async () => {
+        const { host, conversationOn } = await openUsageFixture({
+            cheap: { cost: CHEAP, reply: "ok" },
+            dear: { cost: DEAR, reply: "ok" },
+        });
+        const cheap = await conversationOn("cheap");
+        const idle = await conversationOn("cheap");
+        const dear = await conversationOn("dear");
+        await answer(host, cheap, "req-1");
+        await answer(host, dear, "req-2");
+
+        const list = await listUsage(host, 10);
+
+        assert.deepEqual(
+            list.conversations.map((entry) => entry.conversationId),
+            [dear, cheap],
+        );
+        assert.notEqual(list.conversations[0]?.conversationId, idle);
+        assert.ok(
+            (list.conversations[0]?.models && Object.values(list.conversations[0].models)[0]?.cost.total) !== 0,
+            "the priced model spends",
+        );
+    });
+
+    it("orders equal costs by total tokens highest first, ac_1", async () => {
+        const { host, conversationOn } = await openUsageFixture({
+            short: { cost: FREE, reply: "ok" },
+            long: { cost: FREE, reply: "a much longer answer ".repeat(40) },
+        });
+        const short = await conversationOn("short");
+        const long = await conversationOn("long");
+        await answer(host, short, "req-1");
+        await answer(host, long, "req-2");
+
+        const list = await listUsage(host, 10);
+
+        assert.deepEqual(
+            list.conversations.map((entry) => entry.conversationId),
+            [long, short],
+        );
+    });
+
+    it("orders equal costs and tokens by conversation id as a number, ac_1", async () => {
+        const { host, conversationOn } = await openUsageFixture({ same: { reply: "ok" } });
+        const ids: string[] = [];
+        while (ids.length < 2 || Number(ids.at(-1)) < 10) ids.push(await conversationOn("same"));
+        // The first id with one digit and the first with two: a text comparison puts "10" before "8".
+        const oneDigit = ids.filter((id) => id.length === 1).at(-1) as string;
+        const twoDigits = ids.find((id) => id.length === 2) as string;
+        await answer(host, twoDigits, "req-1");
+        await answer(host, oneDigit, "req-2");
+        const [oneUsage, twoUsage] = await Promise.all([
+            conversationUsage(host, oneDigit),
+            conversationUsage(host, twoDigits),
+        ]);
+        assert.deepEqual(oneUsage, twoUsage, "the two conversations are equal in cost and tokens");
+
+        const list = await listUsage(host, 10);
+
+        assert.deepEqual(
+            list.conversations.map((entry) => entry.conversationId),
+            [oneDigit, twoDigits],
+        );
+    });
+
+    it("returns at most limit conversations and counts every one with usage, ac_1 ac_2", async () => {
+        const { host, conversationOn } = await openUsageFixture({ dear: { cost: DEAR, reply: "ok" } });
+        const ids = [await conversationOn("dear"), await conversationOn("dear"), await conversationOn("dear")];
+        await conversationOn("dear");
+        for (const [index, id] of ids.entries()) await answer(host, id, `req-${index}`);
+
+        const below = await listUsage(host, 2);
+        const above = await listUsage(host, 50);
+
+        assert.equal(below.conversations.length, 2);
+        assert.equal(below.count, 3);
+        assert.equal(above.conversations.length, 3);
+        assert.equal(above.count, 3);
+        assert.deepEqual(below.conversations, above.conversations.slice(0, 2));
+    });
+
+    it("gives each conversation the models and tools usage.get gives, ac_5", async () => {
+        const { host, conversationOn } = await openUsageFixture({ dear: { cost: DEAR, reply: "ok" } });
+        const id = await conversationOn("dear");
+        await answer(host, id, "req-1");
+
+        const list = await listUsage(host, 10);
+
+        assert.deepEqual(list.conversations, [{ conversationId: id, ...(await conversationUsage(host, id)) }]);
+    });
+
+    it("returns the same answer twice with no run in between, ac_4", async () => {
+        const { host, conversationOn } = await openUsageFixture({
+            cheap: { cost: CHEAP, reply: "ok" },
+            dear: { cost: DEAR, reply: "ok" },
+        });
+        await answer(host, await conversationOn("cheap"), "req-1");
+        await answer(host, await conversationOn("dear"), "req-2");
+
+        assert.deepEqual(await listUsage(host, 10), await listUsage(host, 10));
     });
 });
 
