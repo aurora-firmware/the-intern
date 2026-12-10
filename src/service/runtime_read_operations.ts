@@ -10,14 +10,25 @@ import {
     waitForSubmission,
 } from "../host/conversation_control.ts";
 import type { HarnessHost } from "../host/harness_host.ts";
-import { conversationUsage, type LiveTask, liveTasks, totalUsage, type UsageReport } from "../host/host_inspection.ts";
+import {
+    conversationUsage,
+    type LiveTask,
+    listUsage,
+    liveTasks,
+    totalUsage,
+    type UsageList,
+    type UsageReport,
+} from "../host/host_inspection.ts";
 import type { InternModels } from "../models/model_runtime.ts";
 import { defineOperation, type Operation, ServiceError } from "./operations.ts";
+
+const DEFAULT_USAGE_LIST_LIMIT = 20;
 
 type RuntimeContext = { host: HarnessHost; models: InternModels };
 type SubmissionRef = { submissionId: string };
 type WaitInput = SubmissionRef & { timeoutMs: number };
 type ConversationRef = { conversationId: string };
+type UsageListInput = { limit: number };
 type ModelSummary = { model: string; thinkingLevels: string[] };
 
 function asRecord(raw: unknown): Record<string, unknown> {
@@ -56,6 +67,13 @@ function parseOptionalConversationRef(raw: unknown): { conversationId?: string }
     return parseConversationRef(raw);
 }
 
+function parseUsageListInput(raw: unknown): UsageListInput {
+    const { limit = DEFAULT_USAGE_LIST_LIMIT } = asRecord(raw);
+    if (typeof limit !== "number" || !Number.isInteger(limit) || limit < 1)
+        throw new Error("limit must be a positive integer");
+    return { limit };
+}
+
 async function orNotFound<T>(read: Promise<T>): Promise<T> {
     try {
         return await read;
@@ -87,6 +105,13 @@ const usageGet = defineOperation<RuntimeContext, { conversationId?: string }, Us
         orNotFound(conversationId === undefined ? totalUsage(host) : conversationUsage(host, conversationId)),
 });
 
+const usageList = defineOperation<RuntimeContext, UsageListInput, UsageList>({
+    name: "usage.list",
+    kind: "read",
+    parse: parseUsageListInput,
+    run: ({ host }, { limit }) => listUsage(host, limit),
+});
+
 const tasksLive = defineOperation<RuntimeContext, ConversationRef, LiveTask[]>({
     name: "tasks.live",
     kind: "read",
@@ -106,6 +131,7 @@ export const runtimeReadOperations: readonly Operation<RuntimeContext, any, any>
     submissionsGet,
     submissionsWait,
     usageGet,
+    usageList,
     tasksLive,
     modelsList,
 ];
