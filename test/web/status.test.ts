@@ -830,7 +830,7 @@ describe("the usage in total on the Status page", () => {
             },
         };
         const page = await browser.newPage({ locale: LOCALE });
-        await page.route("**/operations/usage.get", (route) => route.fulfill({ json: served }));
+        await page.route("**/operations/usage.get", (route) => route.fulfill({ json: { result: served } }));
 
         await openStatus(page, port);
         await waitForShownTotal(page, tokensOf(served));

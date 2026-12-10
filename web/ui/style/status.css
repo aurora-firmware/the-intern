@@ -142,3 +142,42 @@
 .usage-more {
     margin-top: 0.75rem;
 }
+
+.status-usage-sum {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 2rem;
+    margin: 0 0 0.75rem;
+}
+
+.status-usage-sum > div {
+    min-width: 8rem;
+}
+
+.status-usage-sum dd {
+    margin: 0;
+    font-weight: 600;
+    color: var(--color-dark-blue);
+}
+
+.status-usage-table {
+    margin-bottom: 0.75rem;
+    border-collapse: collapse;
+}
+
+.status-usage-table caption {
+    text-align: left;
+    font-weight: 600;
+    color: var(--color-dark-blue);
+}
+
+.status-usage-table th,
+.status-usage-table td {
+    padding: 0.25rem 0.75rem 0.25rem 0;
+    border-bottom: 1px solid var(--color-medium-gray);
+    text-align: left;
+}
+
+.status-usage-table th {
+    color: var(--color-dark-blue);
+}
