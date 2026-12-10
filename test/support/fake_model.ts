@@ -53,6 +53,8 @@ export type FakeModelOptions = {
      * pieces let an answer of megabytes stream in few events.
      */
     tokenSize?: { min: number; max: number };
+    /** The model's price per million tokens, so conversations on models of different cost differ in what they spend. */
+    cost?: { input: number; output: number; cacheRead: number; cacheWrite: number };
 };
 
 function textOf(content: unknown): string {
@@ -181,7 +183,10 @@ export function createFakeModel(
     reply: (transcript: FakeTranscript) => FakeReply,
     options: FakeModelOptions = {},
 ): FauxProviderRegistration {
-    const registration = registerFauxProvider(options.tokenSize ? { tokenSize: options.tokenSize } : {});
+    const registration = registerFauxProvider({
+        ...(options.tokenSize ? { tokenSize: options.tokenSize } : {}),
+        ...(options.cost ? { models: [{ id: "faux-1", name: "Faux Model", cost: options.cost }] } : {}),
+    });
     const answerFromTranscript: FauxResponseFactory = async (context, streamOptions) => {
         registration.appendResponses([answerFromTranscript]);
         const transcript = toFakeTranscript(context);
