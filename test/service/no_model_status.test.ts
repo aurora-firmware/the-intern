@@ -1,7 +1,8 @@
 /**
- * `daemon.status` and the default model (S-002 REQ-003, AC-003.3, AC-003.4; ADR-014): the daemon reports `noDefaultModel` while
- * pi agent's settings name no default, and follows `settings.json` in its isolated pi agent folder both ways without a
- * restart. The daemon starts with a short reading period of the folder, and each test waits for the state it expects.
+ * `daemon.status` and the default model (S-002 REQ-003, AC-003.3, AC-003.4; ADR-014): the daemon reports
+ * `noDefaultModel` while pi agent's settings name no default, and follows `settings.json` in its isolated pi agent
+ * folder both ways without a restart. The daemon starts with a short reading period of the folder, and each test waits
+ * for the state it expects.
  */
 import assert from "node:assert/strict";
 import { readdir, writeFile } from "node:fs/promises";
