@@ -1,6 +1,7 @@
 /**
  * The Board's decision logic (S-006 REQ-002): which column a job sits in, how an instance feed delta moves or changes
- * a card, and how older Done jobs join the column. It imports nothing, so Node tests it without a DOM.
+ * a card, how older Done jobs join the column, which jobs a search finds, and how the Done jobs group by day. It imports
+ * nothing, so Node tests it without a DOM.
  */
 
 export type BoardStatus = "to_do" | "in_progress" | "blocked" | "done";
@@ -15,6 +16,8 @@ export type BoardJob = {
     blockedReason?: string;
     /** When `jobs.list` last saw the job change. */
     updatedAt?: string;
+    /** How a Done job ended, when the Board has read it. */
+    resolutionKind?: BoardResolution["kind"];
 };
 
 /** A job as a card shows it: with its last change and the start of its description. */
@@ -122,7 +125,11 @@ export const applyJobDelta = (state: BoardState, delta: BoardDelta, at: string):
             return moveJob(state, delta.number, { status: delta.new, ...reason, lastChange: at });
         }
         case "job_done":
-            return moveJob(state, delta.number, { status: "done", lastChange: at });
+            return moveJob(state, delta.number, {
+                status: "done",
+                resolutionKind: delta.resolution.kind,
+                lastChange: at,
+            });
         case "job_related_changed":
             return delta.numbers.reduce((next, number) => changeJob(next, number, { lastChange: at }), state);
         case "job_worklog_added":
@@ -151,4 +158,63 @@ export const addDoneJobs = (state: BoardState, older: readonly BoardJob[]): Boar
 export const blockedText = (blocked: BoardJob): string => {
     const reason = blocked.blockedReason ?? "";
     return reason.length <= BLOCKED_TEXT_LIMIT ? reason : `${reason.slice(0, BLOCKED_TEXT_LIMIT)}…`;
+};
+
+/**
+ * Whether a job matches what the team member typed to find it: its short number, its title or its lead's role contains
+ * the text, ignoring case and the spaces around it. Empty text matches every job.
+ */
+export const matchesSearch = (job: BoardJob, leadRole: string | undefined, typed: string): boolean => {
+    const wanted = typed.trim().toLowerCase();
+    if (wanted === "") return true;
+    return [job.number, job.title, leadRole ?? ""].some((text) => text.toLowerCase().includes(wanted));
+};
+
+/** Which Done jobs the Done column shows: those changed today, in the last seven days, or all it holds. */
+export type DoneRange = "today" | "week" | "all";
+
+export type DoneGroupLabel = "Today" | "Yesterday" | "Earlier this week" | "Older";
+
+export type DoneGroup = { label: DoneGroupLabel; jobs: BoardCard[] };
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const WEEK_DAYS = 7;
+
+/** The number of local calendar days from `at` to `now`; a time that can't be read counts as long ago. */
+const daysAgo = (at: string, now: Date): number => {
+    const time = Date.parse(at);
+    if (Number.isNaN(time)) return Number.POSITIVE_INFINITY;
+    const then = new Date(time);
+    const dayOf = (date: Date) => Date.UTC(date.getFullYear(), date.getMonth(), date.getDate());
+    return Math.round((dayOf(now) - dayOf(then)) / DAY_MS);
+};
+
+const groupOf = (days: number): DoneGroupLabel => {
+    if (days <= 0) return "Today";
+    if (days === 1) return "Yesterday";
+    if (days < WEEK_DAYS) return "Earlier this week";
+    return "Older";
+};
+
+const GROUP_ORDER: readonly DoneGroupLabel[] = ["Today", "Yesterday", "Earlier this week", "Older"];
+
+/**
+ * The Done jobs the range shows, grouped by the local day of their last change, each group in the order the column
+ * holds them. Groups with no job are left out.
+ */
+export const doneGroups = (jobs: readonly BoardCard[], range: DoneRange, now: Date): DoneGroup[] => {
+    const grouped = new Map<DoneGroupLabel, BoardCard[]>();
+    for (const job of jobs) {
+        const days = daysAgo(job.lastChange, now);
+        if (range === "today" && days > 0) continue;
+        if (range === "week" && days >= WEEK_DAYS) continue;
+        const label = groupOf(days);
+        const held = grouped.get(label);
+        if (held === undefined) grouped.set(label, [job]);
+        else held.push(job);
+    }
+    return GROUP_ORDER.flatMap((label) => {
+        const held = grouped.get(label);
+        return held === undefined ? [] : [{ label, jobs: held }];
+    });
 };

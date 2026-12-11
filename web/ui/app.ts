@@ -46,7 +46,8 @@ const showRoute = (route: Route) => {
                   h("a", { href: "#/status" }, h("span", { "aria-hidden": "true" }, "← "), "Status"),
               )
             : null,
-        h("h2", { class: "page-heading" }, PAGE_HEADINGS[page]),
+        // The Board and the Job page draw their own heading row: the Board's holds the search, the Job page's the job.
+        page === "board" || page === "job" ? null : h("h2", { class: "page-heading" }, PAGE_HEADINGS[page]),
         page === "board" ? h(BoardPage, { feed }) : null,
         route.page === "desk" ? h(DeskPage, { feed }) : null,
         page === "roles" ? h(RolesPage, { feed, role: route.page === "role" ? route.name : undefined }) : null,

@@ -1,10 +1,11 @@
 /**
  * The Job page's email section (S-009 REQ-018, S-006 REQ-003): what `jobs.get` returns of a job that came by email.
- * Each attachment shows its name and size and nothing else: no route or operation sends one to a browser.
+ * Each attachment shows its name and size and nothing else: no route or operation sends one to a browser. The mail
+ * account and the request mark sit in the page's details card.
  */
 import { h } from "preact";
 import { emailDateText } from "../model/email_date.ts";
-import { Field, type JobRecord } from "./job_record.ts";
+import type { JobRecord } from "./job_record.ts";
 
 export type EmailDetails = {
     account: string;
@@ -28,7 +29,6 @@ export type EmailJobRecord = Omit<JobRecord, "request"> & {
 };
 
 const TEXT_STYLE = "margin: 0; overflow-wrap: anywhere; white-space: pre-wrap;";
-const LIST_STYLE = "display: flex; flex-direction: column; gap: 0.5rem; margin: 0; padding: 0; list-style: none;";
 
 type Thread = EmailDetails["thread"][number];
 
@@ -45,43 +45,64 @@ const threadText = (entry: Thread): string =>
 export const JobEmail = ({ record }: { record: EmailJobRecord }) => {
     const { email } = record;
     if (email === undefined) return null;
+    const attachments = email.message?.attachments ?? [];
     return h(
         "section",
-        { class: "card job-email", "data-section": "email" },
-        h("h3", null, "Email"),
-        h(Field, { name: "account", label: "Mail account", value: email.account }),
-        h(Field, { name: "sender", label: "Sender", value: email.sender }),
-        h(Field, { name: "subject", label: "Subject", value: email.subject }),
+        { class: "card job-email", "data-section": "email", "aria-labelledby": "job-email-heading" },
+        h("h3", { id: "job-email-heading" }, "Email"),
         h(
-            "div",
-            { class: "job-field", "data-field": "message" },
-            h("h3", null, "Saved message"),
-            h("p", { class: "job-value", style: TEXT_STYLE, "data-verbatim": "" }, record.request.text ?? ""),
-        ),
-        h(Field, {
-            name: "request-mark",
-            label: "Request mark",
-            value: record.requestMark === "true" ? "Set" : "Not set",
-        }),
-        h(
-            "div",
-            { class: "job-field", "data-field": "attachments" },
-            h("h3", null, "Attachments"),
+            "p",
+            { class: "job-email-head" },
             h(
-                "ul",
-                { style: LIST_STYLE },
-                ...(email.message?.attachments ?? []).map((attachment, index) =>
-                    h("li", { class: "job-attachment", key: index }, `${attachment.name}, ${attachment.size} bytes`),
-                ),
+                "span",
+                { class: "job-field", "data-field": "subject" },
+                h("strong", { class: "job-value", "data-verbatim": "" }, email.subject),
+            ),
+            " ",
+            h(
+                "span",
+                { class: "job-field job-email-sender", "data-field": "sender" },
+                "from ",
+                h("span", { class: "job-value", "data-verbatim": "" }, email.sender),
             ),
         ),
         h(
             "div",
+            { class: "job-field", "data-field": "message" },
+            h("p", { class: "job-value", style: TEXT_STYLE, "data-verbatim": "" }, record.request.text ?? ""),
+        ),
+        h(
+            "div",
+            { class: "job-email-files" },
+            attachments.length === 0
+                ? null
+                : h(
+                      "ul",
+                      { class: "job-field job-attachments", "data-field": "attachments", "aria-label": "Attachments" },
+                      ...attachments.map((attachment, index) =>
+                          h(
+                              "li",
+                              { class: "chip job-attachment", key: index },
+                              `${attachment.name}, ${attachment.size} bytes`,
+                          ),
+                      ),
+                  ),
+            email.message === null
+                ? null
+                : h(
+                      "details",
+                      { class: "job-email-saved" },
+                      h("summary", null, "Saved message"),
+                      h("code", { "data-verbatim": "" }, email.message.path),
+                  ),
+        ),
+        h(
+            "div",
             { class: "job-field", "data-field": "thread" },
-            h("h3", null, "Job thread"),
+            h("h4", null, "Job thread"),
             h(
-                "ul",
-                { style: LIST_STYLE },
+                "ol",
+                { class: "job-thread" },
                 ...email.thread.map((entry, index) =>
                     h("li", { class: "job-thread-entry", key: index }, threadText(entry)),
                 ),

@@ -25,11 +25,13 @@ Use a current Chrome or Firefox on a desktop computer. Edge may also work, but i
 Safari isn't a target, though nothing blocks it.
 The pages are made for desktop screens, so phones and tablets aren't supported.
 
-Every page shows how many jobs are Blocked, such as "2 Blocked", and whether an agent is running: "An agent is
-running" or "No agent is running". Select the Blocked count to go to the Board, where those jobs are. Both stay
-current without a reload.
+A bar at the top of every page but the Front desk shows what needs you and whether an agent is running: "An agent is
+running" or "No agent is running". With no Blocked job it is a slim white bar that reads "Nothing is blocked". While
+jobs are Blocked it turns red and says how many, such as "2 Blocked", with a link to each Blocked job by its short
+number. With one Blocked job, **Open** and its number opens it; with several, **Open the Board** goes to the Board. The
+Front desk shows the same in its side panel. Both stay current without a reload.
 
-The dark sidebar on every page links to the Board, Front desk, Roles, Workspaces, Schedules, Mail and Status. Each page
+The dark sidebar on every page links to the Front desk, Board, Roles, Workspaces, Schedules, Mail and Status. Each page
 has an address of its own, and the browser's back, forward and reload buttons work across them. The Usage report has
 no link in the sidebar; you reach it from the [Status](#status) page:
 
@@ -54,43 +56,68 @@ so and links back to the Board.
 
 ## Board
 
-The Board shows every job in four columns, in this order: To do, In progress, Blocked and Done. Each job shows its
-short number and title, the role of its lead agent, when it last changed and the start of its description. Select a
-job to open its Job page.
+The Board shows every job in four columns, in this order: To do, In progress, Blocked and Done. Under the heading, a
+tile for each status gives how many jobs it has, Done included. Select a tile to move to its column.
 
-- A Blocked job stands out from the others with a badge, and shows its Blocked reason or the start of it, so you can
-  see what waits for you.
+In To do, In progress and Blocked, each job is a card with its short number and title, a chip with the role of its lead
+agent, when it last changed and the first two lines of its description. Select a card to open its Job page. A column
+with no job says so, such as "Nothing needs you" for Blocked.
+
+- A Blocked job stands out from the others with a red border and a **Blocked** badge, and shows its Blocked reason or
+  the start of it, so you can see what waits for you.
 - A job moves between columns on its own when its status changes. You don't reload.
-- The Done column lists the newest jobs first. Select **Load more** to add older ones.
 - With no jobs, the four columns are empty and the Board links to the Front desk.
 
-Above the columns, the overview shows what is going on:
+The Done column lists its jobs as rows, newest first, grouped by the day they last changed: Today, Yesterday, Earlier
+this week and Older. Each row shows the job's short number and title, "Completed" or "Cancelled" with the time, and the
+lead's role. The switch above the rows chooses which jobs show: **Today**, the default, **7 days** or **All**. Under
+**All**, select **Load more** to add older ones.
 
-- **Jobs by status.** How many jobs are To do, In progress, Blocked and Done.
+To find a job, type in **Find a job** at the top right. The Board then shows only the jobs whose short number, title or
+lead's role holds what you typed, in every column, the Done jobs it has loaded included, whatever the Done switch says.
+Clear the box to see every job again.
+
+Beside the columns, the overview shows what is going on:
+
 - **Recent changes.** The latest five times a job was created, blocked, answered, completed or cancelled, newest first,
   each with a link to its job. Select **More changes** to see older ones.
-- **Next fires.** The next three due schedule entries, soonest first, each with a link to the Schedules page. Select
-  **More fires** to see more.
+- **Next schedule fires.** The next three due schedule entries, soonest first, each with a link to the Schedules page.
+  Select **More fires** to see more.
 
-The overview stays current without a reload. Times in the Board and the overview are in the browser's local time.
+The tiles and the overview stay current without a reload. Times in the Board and the overview are in the browser's local
+time.
 
 ## Job page
 
-The Job page shows one job: its short number, title, description, definition of done, status, the Blocked reason while
-it is Blocked, where it came from, its related jobs with links, its worklog and history, and, once it is Done, its
-resolution and justification. A Done job that has an [answer](jobs.md#the-answer) shows it first, before the
-justification, the worklog and the history. A job you created on these pages shows the way in and the network address,
-and one created from the command line shows the way in. A job the front desk created for you shows the way in and
-"through the front desk". A scheduled run shows the schedule entry and its fire time, as in "Schedule nightly-backups,
-fire time 2026-11-07T02:00:00.000+01:00". A run started with run now adds "on demand by" and the way in, with the
-network address for a run from these pages, or "through the front desk". A follow-up job shows the short number of the
-job it came from. The page stays current without a reload.
+The Job page shows one job. Its header gives the short number, the title and the status, with **← Board** above them.
+Below, the page has two columns, which stack on a narrow window.
+
+The main column shows, from the top:
+
+- **Resolution**, once the job is Done: **Completed** or **Cancelled**, the job's [answer](jobs.md#the-answer) when it
+  has one, and the **Justification**, folded. Open it to read it.
+- **Blocked**, while the job is Blocked: its Blocked reason and the box to answer it.
+- The **Description** and the **Definition of done**, with **Edit**.
+- **Email**, for a job that came by email.
+- Three tabs: **Activity**, the agents' live work, **Worklog** and **History**. Use the arrow keys to move between them.
+  The worklog and the history show one row for each entry: its time, who wrote it and the text.
+
+The side column shows **Details**: the status, the lead's role, where the job came from, and for a job that came by
+email the mail account and the request mark. Under it come **Finish the job** while the job isn't Done, **Related
+jobs**, the lead conversation's **Skills** and its **Lead conversation settings**, folded.
+
+A Done job's answer comes first, before the justification, the worklog and the history. A job you created on these pages
+shows the way in and the network address, and one created from the command line shows the way in. A job the front desk
+created for you shows the way in and "through the front desk". A scheduled run shows the schedule entry and its fire
+time, as in "Schedule nightly-backups, fire time 2026-11-07T02:00:00.000+01:00". A run started with run now adds "on
+demand by" and the way in, with the network address for a run from these pages, or "through the front desk". A follow-up
+job shows the short number of the job it came from. The page stays current without a reload.
 
 ### The job's answer
 
-A Done job that has an answer shows an **Answer** section at the top of the page: the answer's text, then each file
-attached to it. A file shows its original path, the path the lead named when it attached the file, and its size in
-bytes, with two actions:
+A Done job that has an answer shows it at the top of the page, in the **Resolution** box under "Answer for the person
+who asked": the answer's text, then each file attached to it. A file shows its original path, the path the lead named
+when it attached the file, and its size in bytes, with two actions:
 
 - **Download** makes your browser download the copy The Intern kept when the job was completed, whatever the workspace
   file holds now. Use it from another computer. It works only while the page is connected. If the service refuses, the
@@ -99,28 +126,31 @@ bytes, with two actions:
   is. If your browser won't copy it, the page shows the path selected in a read-only field with the shortcut to copy
   it, Ctrl+C or Cmd+C on a Mac. The field goes away when you select something else.
 
-The page has no "show in folder" action, because a web page can't open a file manager. A job with no answer shows no
-**Answer** section: a cancelled job, a job you completed without an answer and a job completed before answers existed.
+The page has no "show in folder" action, because a web page can't open a file manager. A job with no answer shows the
+**Resolution** box with how it ended and the justification alone: a cancelled job, a job you completed without an
+answer and a job completed before answers existed.
 See [Download an answer file](jobs.md#download-an-answer-file) for the download in other ways.
 
 ### Answer a Blocked job
 
-While a job is Blocked, the page shows an **Answer** box. Type your answer and select
-**Send**. The lead agent receives the text, the job moves to In progress and the Blocked reason clears. If another
-team member answered or cancelled the job first, the service refuses your answer, the page shows its message and your
-text stays in the box. See [Giving, following and answering jobs](jobs.md#a-blocked-job).
+While a job is Blocked, the page shows a red **Blocked** box with the reason and **Your answer**. Type your answer and
+select **Send answer and resume**. The lead agent receives the text, the job moves to In progress and the Blocked reason
+clears. If another team member answered or cancelled the job first, the service refuses your answer, the page shows its
+message and your text stays in the box. See [Giving, following and answering jobs](jobs.md#a-blocked-job).
 
 ### Change a job
 
-The page lets you edit the title, description and definition of done, complete or cancel the job with a
-justification, and relate it to another job or remove a relation. **Complete** and **Cancel** each ask for one
-confirmation before they send anything, as Stop does. If you decline, the page sends nothing and the job stays as it
-is. If you confirm, the service decides: it refuses what a job's rules don't allow, such as a cancel with no
-justification or completing a job that has no definition of done, and the page shows the message and changes nothing.
+Select **Edit** on the description to edit the title, description and definition of done, then **Save**, or **Discard**
+to leave them as they were. In **Finish the job**, complete or cancel the job with a justification. In **Related jobs**,
+relate it to another job by its short number, or select **Remove** beside a related job. **Complete** and **Cancel job**
+each ask for one confirmation before they send anything, as Stop does. If you decline, the page sends nothing and the
+job stays as it is. If you confirm, the service decides: it refuses what a job's rules don't allow, such as a cancel
+with no justification or completing a job that has no definition of done, and the page shows the message and changes
+nothing.
 
-The **Answer for the person who asked (Complete only)** box beside the justification is optional. When you select
+The **Answer for the person who asked (Complete only)** box above the justification is optional. When you select
 **Complete** with text in it, the job keeps that text as its answer, with no files, and the Job page shows it in the
-**Answer** section. For a job that came by email and has the request mark, the service also mails the text as the job's
+**Resolution** box. For a job that came by email and has the request mark, the service also mails the text as the job's
 result reply, as [What The Intern sends](email.md#what-the-intern-sends) describes. Without text, the job has no answer
 and such a job sends no reply, and the history records that. **Cancel** never sends an answer. The justification stays
 for the team and is never mailed. See [Complete or cancel a job](jobs.md#complete-or-cancel-a-job).
@@ -129,14 +159,15 @@ for the team and is never mailed. See [Complete or cancel a job](jobs.md#complet
 
 A job that came by email shows an **Email** section on its Job page. Any other job has none. The section shows:
 
-- **Mail account**, the account the email reached.
-- **Sender** and **Subject** of the email.
-- **Saved message**, the email's text as The Intern saved it.
-- **Request mark**, `Set` or `Not set`. The lead sets it when the email asks The Intern for something. See
-  [Triage](email.md#triage).
-- **Attachments**, each by name and size in bytes.
+- The **subject** and the **sender** of the email.
+- The email's text as The Intern saved it.
+- The **attachments**, each by name and size in bytes.
+- **Saved message**, folded: the path of the file The Intern saved the email in.
 - **Job thread**, the emails received and sent for the job, each with its direction, sender, recipients, subject and
   date.
+
+The **Details** card adds the **Mail account** the email reached and the **Request mark**, `Set` or `Not set`. The lead
+sets it when the email asks The Intern for something. See [Triage](email.md#triage).
 
 The page offers no download of an attachment, and it sends none to the browser. Only the job's agents read attachments,
 as files. The section stays current without a reload.
@@ -152,7 +183,7 @@ model shows "no model" in the **Seat changed** entry, in place of "on" and the m
 
 ### Follow an agent
 
-Below the record the page shows the live activity of the job's lead conversation and of every conversation its agents
+The **Activity** tab shows the live activity of the job's lead conversation and of every conversation its agents
 invoke, as it happens: messages, tool calls and tool results, each labelled with the agent it belongs to. The entries
 already stored come first. Each conversation reads as a chat: what the agent is told is on the right, what it answers is
 on the left, drawn as Markdown, and seat changes, skill changes, compactions and resets are short lines between them.
@@ -177,8 +208,9 @@ actions:
 
 ### Skills of a conversation
 
-Each conversation has a collapsed **Skills** control. Open it to see the skills of that agent and the instruction files
-that build its prompt. [The Skills panel](#the-skills-panel) describes what the panel shows and does. It is offered for
+The side column shows the **Skills** of the lead's conversation, open. Each conversation the lead invokes has a
+collapsed **Skills** control under its activity. Each shows the skills of that agent and the instruction files that
+build its prompt. [The Skills panel](#the-skills-panel) describes what the panel shows and does. It is offered for
 every conversation of the job, including those of a To do job. A check box you change for a running agent takes effect
 from its next model request.
 
@@ -189,7 +221,8 @@ A change made with `bob skills enable` shows the same way, at once.
 
 ### Conversation controls
 
-Under Stop and Redirect, each conversation has a collapsed **Settings** area with three controls:
+The lead's conversation has a folded **Lead conversation settings** area in the side column. Each conversation the lead
+invokes has a collapsed **Settings** area under Stop and Redirect. Both hold three controls:
 
 - **Compact** shortens what the model sees of the conversation.
 - **Reset** clears what the model sees. It asks for one confirmation. The conversation and its entries stay.
@@ -197,9 +230,10 @@ Under Stop and Redirect, each conversation has a collapsed **Settings** area wit
 
 ## Front desk
 
-The Front desk page shows the recent conversation with the [front desk](front_desk.md) and lets you send it messages.
-Its answers appear as it writes them. A message you send while it is busy waits its turn. In the message box, Enter
-sends the message and Shift+Enter starts a new line; **Send** does the same as Enter.
+The Front desk page shows the recent conversation with the [front desk](front_desk.md) and lets you send it messages, in
+the message box at the foot of the chat. Its answers appear as it writes them. A message you send while it is busy waits
+its turn. In the message box, Enter sends the message and Shift+Enter starts a new line; **Send** does the same as
+Enter.
 
 While pi's settings name no default model, the front desk can't answer, unless you set a `model` for the `desk` role
 in `config.toml`. Then it keeps running. With no model, a message you send is accepted and waits, and the chat shows a
@@ -223,8 +257,18 @@ once the notices of the jobs that were Done or Blocked while it was away, and no
 [The connection banner](#the-connection-banner).
 
 **Stop** ends the front desk's current answer, with no confirmation, because it ends only a chat turn. Messages still
-queued are dropped, and the page lists the ones you sent from this page. Under the chat, **Create a job** gives a job
-directly: type its text and, if you want, a title. The job appears on the Board with a number starting with `W`.
+queued are dropped, and the page lists the ones you sent from this page.
+
+Beside the chat, a side panel shows, from the top:
+
+- **Needs you**: "Nothing is blocked", or how many jobs are Blocked and a link to each by its short number and title.
+- **Agents**: "An agent is running" or "No agent is running".
+- **Next schedule fires**: the next five due schedule entries, soonest first, each with its due time and a link to the
+  Schedules page. Select **More fires** to see more, or **All schedules** to open the Schedules page.
+- **+ Create a job directly**, folded. Open it to give a job directly: type what should be done and, if you want, a
+  title, then select **Create job**. The job appears on the Board with a number starting with `W`.
+
+The side panel stays current without a reload. On a narrow window it moves under the chat.
 
 ## Roles
 
@@ -281,7 +325,7 @@ describes.
 
 The Skills panel is the same on the Job, Roles and Schedules pages. It shows what `bob skills list` and
 `bob instructions list` print for one role or one agent, and lets you change the skills and edit the files. Select
-**Skills** to open it. It stays current without a reload.
+**Skills** to open it, except for a job's lead, whose panel is open on the Job page. It stays current without a reload.
 
 - **Skills.** Each skill has a check box, its description, its source (`internal`, `path <folder>` or
   `workspace <folder>`) and the badges `edited` or `deleted` for a shipped skill. Check the box to enable the skill and

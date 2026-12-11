@@ -43,27 +43,27 @@ async function newPage(world: World): Promise<Page> {
 async function journeyOne(world: World, shoot: Shoot): Promise<void> {
     const page = await newPage(world);
     await open(page, world.port, "");
-    await page.getByRole("link", { name: "1 Blocked", exact: true }).waitFor(visible);
+    await page.getByText("1 Blocked", { exact: true }).waitFor(visible);
     await page.getByRole("region", { name: "Recent changes" }).waitFor(visible);
     await shoot(page, "j1-board-and-overview");
     await page.getByRole("link", { name: "Status", exact: true }).click();
-    await page.getByRole("link", { name: "1 Blocked", exact: true }).waitFor(visible);
+    await page.getByText("1 Blocked", { exact: true }).waitFor(visible);
     await shoot(page, "j1-blocked-count-on-another-page");
-    await page.getByRole("link", { name: "1 Blocked", exact: true }).click();
-    await page.getByText(world.jobs.blocked.number).first().waitFor(visible);
-    await shoot(page, "j1-blocked-link-leads-to-the-board");
+    await page.getByRole("link", { name: `Open ${world.jobs.blocked.number}`, exact: true }).click();
+    await page.getByRole("textbox", { name: "Your answer" }).waitFor(visible);
+    await shoot(page, "j1-blocked-link-leads-to-the-job");
 }
 
 async function journeyTwo(world: World, shoot: Shoot): Promise<void> {
     const page = await newPage(world);
     await open(page, world.port, `jobs/${world.jobs.blocked.number}`);
-    const answer = page.getByRole("textbox", { name: /^$/ });
+    const answer = page.getByRole("textbox", { name: "Your answer" });
     await answer.waitFor(visible);
     await shoot(page, "j2-blocked-job-and-reason");
     await answer.fill("Blue, the one from the second sample.");
     await shoot(page, "j2-answer-typed");
-    await page.getByRole("button", { name: "Send", exact: true }).click();
-    await page.getByRole("link", { name: "0 Blocked", exact: true }).waitFor(visible);
+    await page.getByRole("button", { name: "Send answer and resume", exact: true }).click();
+    await page.getByText("Nothing is blocked", { exact: true }).waitFor(visible);
     await shoot(page, "j2-after-the-answer");
 }
 
@@ -94,10 +94,11 @@ async function journeyFour(world: World, shoot: Shoot): Promise<void> {
     await message.fill("Please find out what the printer needs.");
     await page.getByRole("button", { name: "Send", exact: true }).click();
     await shoot(page, "j4-message-sent");
+    await page.getByText("+ Create a job directly", { exact: true }).click();
     await page.getByLabel("Title (optional)").fill("Order printer toner");
-    await page.getByLabel("Text", { exact: true }).fill("Order black toner for the office printer.");
+    await page.getByLabel("What should be done", { exact: true }).fill("Order black toner for the office printer.");
     await shoot(page, "j4-create-job-form");
-    await page.getByRole("button", { name: "Create", exact: true }).click();
+    await page.getByRole("button", { name: "Create job", exact: true }).click();
     await page.waitForURL(/#\/jobs\/[^/]+$/, { timeout: WAIT_MS });
     await page.getByText("Order printer toner").first().waitFor(visible);
     await shoot(page, "j4-new-job");

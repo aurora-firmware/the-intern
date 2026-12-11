@@ -1,12 +1,15 @@
 /**
- * The Board page (S-006 REQ-002). A tab asks the worker for job deltas first, then reads `jobs.list` per status, and
- * applies the deltas that came in meanwhile, so a read can't hide a change.
+ * The Board page (S-006 REQ-002, REQ-025). A tab asks the worker for job deltas first, then reads `jobs.list` per
+ * status, and applies the deltas that came in meanwhile, so a read can't hide a change. Above the columns, a tile per
+ * status gives its count; beside them, the overview's recent changes and next schedule fires. A search narrows the jobs
+ * shown by short number, title or lead's role, among the jobs the page holds. The Done column groups its jobs by the
+ * day of their last change and shows today's first; its switch reaches the others.
  */
 import { h } from "preact";
 import { useContext, useEffect, useRef, useState } from "preact/hooks";
 import { ClientError, UnreachableError } from "../client/client.ts";
-import { Overview } from "../components/overview.ts";
-import { instanceView } from "../components/shell.ts";
+import { type Counts, NextFires, RecentChanges, useJobChanges } from "../components/overview.ts";
+import { Dot, instanceView } from "../components/shell.ts";
 import { type FeedConnection, pageClient } from "../feed_connection.ts";
 import {
     addDoneJobs,
@@ -17,7 +20,10 @@ import {
     type BoardStatus,
     blockedText,
     boardColumns,
+    type DoneRange,
+    doneGroups,
     type JobDelta,
+    matchesSearch,
 } from "../model/board.ts";
 import { timeText } from "../model/time_text.ts";
 
@@ -27,9 +33,25 @@ const LABELS: Record<BoardStatus, string> = {
     blocked: "Blocked",
     done: "Done",
 };
-const CARDS_STYLE = "display: flex; flex-direction: column; gap: 0.75rem; margin: 0; padding: 0; list-style: none;";
-const LINK_STYLE = "color: var(--color-dark-blue); overflow-wrap: anywhere;";
-const REASON_STYLE = "margin: 0.5rem 0 0; overflow-wrap: anywhere;";
+const DOTS: Record<BoardStatus, "idle" | "running" | "blocked" | "clear"> = {
+    to_do: "idle",
+    in_progress: "running",
+    blocked: "blocked",
+    done: "clear",
+};
+const EMPTY_TEXTS: Record<BoardStatus, string> = {
+    to_do: "Nothing waiting to start",
+    in_progress: "No job is being worked on",
+    blocked: "Nothing needs you",
+    done: "No job is done yet",
+};
+const RANGES: readonly [DoneRange, string][] = [
+    ["today", "Today"],
+    ["week", "7 days"],
+    ["all", "All"],
+];
+const RESOLUTION_WORDS = { completed: "Completed", cancelled: "Cancelled" } as const;
+const FIRST_FIRES = 3;
 const DONE_PAGE_SIZE = 50;
 const OPEN_PAGE_SIZE = 500;
 const JOB_DELTA_TYPES: readonly string[] = [
@@ -47,7 +69,7 @@ type BoardReading = { jobs: BoardJob[]; doneCursor?: string };
 const EMPTY_VIEW: BoardView = { columns: boardColumns([]), isLoaded: false };
 
 /** A job as `jobs.list` and the feed's `job_created` delta send it: the lead's role is looked up by its `id`. */
-type ListedJob = BoardJob & { id?: string };
+type ListedJob = BoardJob & { id?: string; resolution?: { kind: BoardJob["resolutionKind"] } };
 
 const toBoardJob = (job: ListedJob): ListedJob => ({
     ...(job.id !== undefined && { id: job.id }),
@@ -58,6 +80,7 @@ const toBoardJob = (job: ListedJob): ListedJob => ({
     ...(job.definitionOfDone !== undefined && { definitionOfDone: job.definitionOfDone }),
     ...(job.blockedReason !== undefined && { blockedReason: job.blockedReason }),
     ...(job.updatedAt !== undefined && { updatedAt: job.updatedAt }),
+    ...(job.resolution?.kind !== undefined && { resolutionKind: job.resolution.kind }),
 });
 
 const listJobs = async (status: BoardStatus, limit: number, cursor?: string): Promise<JobsPage> => {
@@ -212,36 +235,67 @@ const lastChangeText = (at: string): string => {
     return text;
 };
 
+const columnId = (status: BoardStatus) => `board-column-${status}`;
+
+/** The role of the job's lead, as a chip; a screen reader hears it as the lead. */
+const LeadChip = ({ role }: { role: string }) =>
+    h(
+        "span",
+        { class: "chip board-lead" },
+        h("span", { class: "visually-hidden" }, "Lead: "),
+        h("span", { "data-verbatim": "" }, role),
+    );
+
 const JobCard = ({ job, leadRole }: { job: BoardCard; leadRole: string | undefined }) => {
     const isBlocked = job.status === "blocked";
     return h(
         "li",
         { class: isBlocked ? "card card-blocked board-card" : "card board-card" },
-        h("a", { href: `#/jobs/${job.number}`, style: LINK_STYLE }, h("strong", null, job.number), " ", job.title),
+        h(
+            "a",
+            { class: "board-card-title", href: `#/jobs/${job.number}` },
+            h("strong", { class: "board-card-number" }, job.number),
+            " ",
+            job.title,
+        ),
         h(
             "p",
             { class: "board-card-meta" },
-            leadRole !== undefined ? h("span", null, "Lead: ", h("span", { "data-verbatim": "" }, leadRole)) : null,
-            job.lastChange !== "" ? h("span", null, `Changed ${lastChangeText(job.lastChange)}`) : null,
+            leadRole !== undefined ? h(LeadChip, { role: leadRole }) : null,
+            job.lastChange !== "" ? h("span", null, `changed ${lastChangeText(job.lastChange)}`) : null,
         ),
         job.descriptionStart !== "" ? h("p", { class: "board-card-description" }, job.descriptionStart) : null,
         isBlocked
             ? h(
                   "div",
-                  null,
+                  { class: "board-card-blocked" },
                   h("span", { class: "badge badge-blocked" }, "Blocked"),
-                  h("p", { class: "reason", style: REASON_STYLE }, blockedText(job)),
+                  h("p", { class: "reason" }, blockedText(job)),
               )
             : null,
     );
 };
 
-type ColumnProps = {
-    status: BoardStatus;
-    jobs: BoardCard[];
-    leadRoleByJob: Readonly<Record<string, string>>;
-    hasMore: boolean;
-    onMore: () => void;
+/** A Done job as one row: its number and title, how and when it ended, and its lead. */
+const DoneRow = ({ job, leadRole }: { job: BoardCard; leadRole: string | undefined }) => {
+    const how = job.resolutionKind === undefined ? "Done" : RESOLUTION_WORDS[job.resolutionKind];
+    return h(
+        "li",
+        { class: "board-card board-done-row" },
+        h(
+            "a",
+            { class: "board-card-title", href: `#/jobs/${job.number}` },
+            h("strong", { class: "board-card-number" }, job.number),
+            " ",
+            job.title,
+        ),
+        h(
+            "span",
+            { class: "board-done-how" },
+            job.lastChange !== "" ? `${how} ${lastChangeText(job.lastChange)}` : how,
+            leadRole !== undefined ? [" · ", h("span", { "data-verbatim": "", key: "lead" }, leadRole)] : null,
+        ),
+    );
 };
 
 const leadRoleOf = (job: BoardCard, leadRoleByJob: Readonly<Record<string, string>>): string | undefined => {
@@ -249,28 +303,150 @@ const leadRoleOf = (job: BoardCard, leadRoleByJob: Readonly<Record<string, strin
     return id === undefined ? undefined : leadRoleByJob[id];
 };
 
-const Column = ({ status, jobs, leadRoleByJob, hasMore, onMore }: ColumnProps) =>
+/** A column's heading: its dot, its name and how many jobs it shows. */
+const ColumnHead = ({ status, count }: { status: BoardStatus; count: number | undefined }) =>
     h(
-        "section",
-        { class: "board-column", "data-status": status },
-        h("h3", null, LABELS[status]),
-        h(
-            "ul",
-            { class: "board-cards", style: CARDS_STYLE },
-            ...jobs.map((job) => h(JobCard, { job, leadRole: leadRoleOf(job, leadRoleByJob), key: job.number })),
-        ),
-        hasMore
-            ? h("button", { type: "button", class: "button button-secondary", onClick: onMore }, "Load more")
-            : null,
+        "div",
+        { class: "board-column-head" },
+        h(Dot, { tone: DOTS[status] }),
+        h("h3", { id: `${columnId(status)}-heading`, tabIndex: -1 }, LABELS[status]),
+        count === undefined ? null : h("span", { class: "board-column-count" }, String(count)),
     );
 
-/** The Board: four columns of job cards, kept current by the instance feed. */
+const Placeholder = ({ status }: { status: BoardStatus }) => h("p", { class: "board-empty" }, EMPTY_TEXTS[status]);
+
+type ColumnProps = {
+    status: BoardStatus;
+    jobs: BoardCard[];
+    leadRoleByJob: Readonly<Record<string, string>>;
+};
+
+const Column = ({ status, jobs, leadRoleByJob }: ColumnProps) =>
+    h(
+        "section",
+        {
+            class: "board-column",
+            "data-status": status,
+            id: columnId(status),
+            "aria-labelledby": `${columnId(status)}-heading`,
+        },
+        h(ColumnHead, { status, count: jobs.length }),
+        jobs.length === 0 ? h(Placeholder, { status }) : null,
+        h(
+            "ul",
+            { class: "board-cards" },
+            ...jobs.map((job) => h(JobCard, { job, leadRole: leadRoleOf(job, leadRoleByJob), key: job.number })),
+        ),
+    );
+
+type DoneColumnProps = {
+    jobs: BoardCard[];
+    total: number | undefined;
+    leadRoleByJob: Readonly<Record<string, string>>;
+    range: DoneRange;
+    onRange: (range: DoneRange) => void;
+    isSearching: boolean;
+    hasMore: boolean;
+    onMore: () => void;
+};
+
+/**
+ * The Done column: a switch between today, the last seven days and every Done job, then the jobs grouped by the day of
+ * their last change. A search looks through every Done job the page holds, whatever the switch says.
+ */
+const DoneColumn = ({ jobs, total, leadRoleByJob, range, onRange, isSearching, hasMore, onMore }: DoneColumnProps) => {
+    const groups = doneGroups(jobs, isSearching ? "all" : range, new Date());
+    return h(
+        "section",
+        {
+            class: "board-column board-column-done",
+            "data-status": "done",
+            id: columnId("done"),
+            "aria-labelledby": `${columnId("done")}-heading`,
+        },
+        h(ColumnHead, { status: "done", count: isSearching ? jobs.length : total }),
+        h(
+            "div",
+            { class: "board-range", role: "group", "aria-label": "Done jobs to show" },
+            ...RANGES.map(([value, label]) =>
+                h(
+                    "button",
+                    {
+                        type: "button",
+                        key: value,
+                        "aria-pressed": range === value ? "true" : "false",
+                        onClick: () => onRange(value),
+                    },
+                    label,
+                ),
+            ),
+        ),
+        groups.length === 0 ? h("p", { class: "board-empty" }, doneEmptyText(range, jobs.length, isSearching)) : null,
+        ...groups.map((group) =>
+            h(
+                "div",
+                { class: "board-done-group", key: group.label },
+                h("h4", null, group.label),
+                h(
+                    "ul",
+                    { class: "board-done-list" },
+                    ...group.jobs.map((job) =>
+                        h(DoneRow, { job, leadRole: leadRoleOf(job, leadRoleByJob), key: job.number }),
+                    ),
+                ),
+            ),
+        ),
+        hasMore && range === "all" && !isSearching
+            ? h("button", { type: "button", class: "button button-secondary board-more", onClick: onMore }, "Load more")
+            : null,
+    );
+};
+
+const doneEmptyText = (range: DoneRange, held: number, isSearching: boolean): string => {
+    if (isSearching || held === 0) return EMPTY_TEXTS.done;
+    if (range === "today") return "No job finished today";
+    if (range === "week") return "No job finished in the last 7 days";
+    return EMPTY_TEXTS.done;
+};
+
+/** A tile per status with its count from `jobs.counts`; each tile moves to its column. */
+const StatusTiles = ({ counts }: { counts: Counts }) =>
+    h(
+        "ul",
+        { class: "board-tiles", "aria-label": "Jobs by status" },
+        ...(Object.keys(LABELS) as BoardStatus[]).map((status) =>
+            h(
+                "li",
+                { key: status, "data-status": status },
+                h(
+                    "a",
+                    {
+                        class: "board-tile",
+                        href: "#/",
+                        onClick: (event: Event) => {
+                            event.preventDefault();
+                            document.getElementById(columnId(status))?.scrollIntoView({ block: "start" });
+                            document.getElementById(`${columnId(status)}-heading`)?.focus({ preventScroll: true });
+                        },
+                    },
+                    h(Dot, { tone: DOTS[status] }),
+                    h("span", { class: "board-tile-label" }, LABELS[status]),
+                    h("strong", { class: "board-tile-count" }, String(counts[status] ?? 0)),
+                ),
+            ),
+        ),
+    );
+
+/** The Board: tiles of counts, four columns of jobs kept current by the instance feed, and the overview beside them. */
 export const BoardPage = ({ feed }: { feed: FeedConnection | null | undefined }) => {
     const [view, setView] = useState<BoardView>(EMPTY_VIEW);
+    const [typed, setTyped] = useState("");
+    const [range, setRange] = useState<DoneRange>("today");
     const controller = useRef<BoardController>(undefined);
     controller.current ??= createBoardController(setView);
     const board = controller.current;
     const leadRoleByJob = useContext(instanceView)?.leadRoleByJob ?? {};
+    const [changes, onMoreChanges] = useJobChanges(feed);
 
     useEffect(() => {
         // `undefined` means the tab is still connecting: asking the worker for deltas comes before the read.
@@ -284,26 +460,62 @@ export const BoardPage = ({ feed }: { feed: FeedConnection | null | undefined })
     }, [feed, board]);
 
     const isEmpty = view.isLoaded && view.columns.every((column) => column.jobs.length === 0);
+    const isSearching = typed.trim() !== "";
+    const shown = (column: (typeof view.columns)[number]) =>
+        isSearching
+            ? column.jobs.filter((job) => matchesSearch(job, leadRoleOf(job, leadRoleByJob), typed))
+            : column.jobs;
     return h(
         "div",
         { class: "board" },
+        h(
+            "div",
+            { class: "board-head" },
+            h("h2", { class: "page-heading" }, "Board"),
+            h(
+                "label",
+                { class: "board-find" },
+                "Find a job",
+                h("input", {
+                    type: "search",
+                    placeholder: "Number, title or lead",
+                    value: typed,
+                    onInput: (event: Event) => setTyped((event.target as HTMLInputElement).value),
+                }),
+            ),
+        ),
         view.failure !== undefined ? h("div", { class: "error", role: "alert" }, view.failure) : null,
-        h(Overview, { feed }),
+        changes.isLoaded ? h(StatusTiles, { counts: changes.counts }) : null,
         isEmpty
             ? h("p", null, "No jobs yet. ", h("a", { href: "#/desk" }, "Ask the Front desk"), " to start one.")
             : null,
         h(
             "div",
-            { class: "board-columns" },
-            ...view.columns.map((column) =>
-                h(Column, {
-                    key: column.status,
-                    status: column.status,
-                    jobs: column.jobs,
-                    leadRoleByJob,
-                    hasMore: column.status === "done" && view.doneCursor !== undefined,
-                    onMore: () => void board.loadMoreDone(),
-                }),
+            { class: "board-body" },
+            h(
+                "div",
+                { class: "board-columns" },
+                ...view.columns.map((column) =>
+                    column.status === "done"
+                        ? h(DoneColumn, {
+                              key: column.status,
+                              jobs: shown(column),
+                              total: changes.isLoaded ? (changes.counts.done ?? 0) : undefined,
+                              leadRoleByJob,
+                              range,
+                              onRange: setRange,
+                              isSearching,
+                              hasMore: view.doneCursor !== undefined,
+                              onMore: () => void board.loadMoreDone(),
+                          })
+                        : h(Column, { key: column.status, status: column.status, jobs: shown(column), leadRoleByJob }),
+                ),
+            ),
+            h(
+                "aside",
+                { class: "board-side", "aria-label": "Overview" },
+                h(RecentChanges, { view: changes, onMore: onMoreChanges }),
+                h(NextFires, { feed, first: FIRST_FIRES }),
             ),
         ),
     );

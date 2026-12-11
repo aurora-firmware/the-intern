@@ -45,6 +45,7 @@ describe("attribution of a job created from a browser on a loopback address in c
         const page = await browser.newPage();
         const bodies = recordCreateBodies(page);
         await page.goto(pageUrl(port, "/ui/#/desk"));
+        await page.click("main .desk-create > summary", { timeout: WAIT_MS });
         await page.waitForSelector(TEXT, { timeout: WAIT_MS });
 
         await page.fill(TEXT, "paint the fence");

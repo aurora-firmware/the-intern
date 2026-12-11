@@ -41,9 +41,12 @@ export const AnswerBox = ({ number, isBlocked }: { number: string; isBlocked: bo
     return h(
         "section",
         { class: "answer", onInput: () => typedAgain((count) => count + 1) },
-        h("h3", null, "Answer"),
-        h(DraftTextBox, { page, box: BOX, clearRef, store: answers }),
+        h("label", null, "Your answer", h(DraftTextBox, { page, box: BOX, clearRef, store: answers })),
         failure?.number === number ? h(RefusalMessage, { error: failure.error }) : null,
-        h("button", { type: "button", class: "button", disabled: !connected || sending, onClick: send }, "Send"),
+        h(
+            "button",
+            { type: "button", class: "button", disabled: !connected || sending, onClick: send },
+            "Send answer and resume",
+        ),
     );
 };

@@ -45,7 +45,6 @@ export const CreateJobForm = () => {
     return h(
         "section",
         { class: "create-job" },
-        h("h3", null, "Create a job"),
         h(
             "label",
             null,
@@ -56,8 +55,12 @@ export const CreateJobForm = () => {
                 onInput: (event: Event) => setTitle((event.target as HTMLInputElement).value),
             }),
         ),
-        h("label", null, "Text", h(DraftTextBox, { page: PAGE, box: BOX, clearRef, store: drafts })),
+        h("label", null, "What should be done", h(DraftTextBox, { page: PAGE, box: BOX, clearRef, store: drafts })),
         failure !== undefined ? h(RefusalMessage, { error: failure.error }) : null,
-        h("button", { type: "button", class: "button", disabled: !connected || isCreating, onClick: create }, "Create"),
+        h(
+            "button",
+            { type: "button", class: "button button-outline", disabled: !connected || isCreating, onClick: create },
+            "Create job",
+        ),
     );
 };

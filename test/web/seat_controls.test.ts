@@ -46,7 +46,8 @@ async function startRig(script: FakeScript): Promise<Rig> {
 }
 
 const sectionOf = (page: Page, rig: Rig) => page.locator(`main details.activity[data-conversation="${rig.lead}"]`);
-const settingsOf = (page: Page, rig: Rig) => sectionOf(page, rig).locator(".conversation-settings");
+/** The lead conversation's settings, folded in the Job page's side column. */
+const settingsOf = (page: Page, _rig: Rig) => page.locator("main .job-lead-settings");
 
 /**
  * Opens the settings and waits until the seat form shows. A failed read of the choices leaves the form out until the

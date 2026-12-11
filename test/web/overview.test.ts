@@ -1,4 +1,7 @@
-/** The overview on the Board follows the counts, the recent changes and the next schedule fires (S-006 AC-025.1, AC-025.2). */
+/**
+ * The overview on the Board follows the counts, the recent changes and the next schedule fires (S-006 AC-025.1,
+ * AC-025.2), and the Front desk follows the next schedule fires (AC-008.6).
+ */
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -29,7 +32,7 @@ const statusOf = async (daemon: DaemonProcess, job: Job): Promise<string> =>
     ((await daemon.invoke("jobs.get", { job: job.id })) as { status: string }).status;
 
 const changesRegion = (page: Page) => page.getByRole("region", { name: "Recent changes" });
-const firesRegion = (page: Page) => page.getByRole("region", { name: "Next fires" });
+const firesRegion = (page: Page) => page.getByRole("region", { name: "Next schedule fires" });
 const countsList = (page: Page) => page.getByRole("list", { name: "Jobs by status" });
 
 /** Waits until the overview's counts read as `counts`, the four statuses in the order the Board shows them. */
@@ -43,7 +46,15 @@ const waitForCounts = (page: Page, counts: Counts) => {
     return until(
         `the counts ${wanted.join(", ")}`,
         async () => {
-            const shown = await countsList(page).getByRole("listitem").allTextContents();
+            // Each tile gives its status and its count apart; they read here as "To do: 0".
+            const shown = await countsList(page)
+                .getByRole("listitem")
+                .evaluateAll((tiles) =>
+                    tiles.map(
+                        (tile) =>
+                            `${tile.querySelector(".board-tile-label")?.textContent}: ${tile.querySelector(".board-tile-count")?.textContent}`,
+                    ),
+                );
             return shown.join("|") === wanted.join("|");
         },
         { timeoutMs: WAIT_MS, pollMs: POLL_MS },
@@ -197,5 +208,37 @@ describe("the overview on the Board in chrome", () => {
 
         const extra = reads - before;
         t.assert.equal(extra <= MOST_READS_IN_A_SECOND, true, `${extra} reads in ${FAKE_STEPS * FAKE_STEP_MS} ms`);
+    });
+});
+
+describe("the next schedule fires on the Front desk in chrome", () => {
+    it("shows the next fires soonest first and puts an entry created before them first with no reload, AC-008.6", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const daemon = await startScheduleDaemon();
+        const browser = await launchBrowser(t, "chrome");
+        if (browser === undefined) return;
+        const page = await browser.newPage();
+
+        await page.goto(pageUrl(await daemon.networkPort(), "/ui/#/desk"));
+        await firesRegion(page).getByRole("link", { name: "middle" }).waitFor({ timeout: WAIT_MS });
+        await page.evaluate(() => Object.assign(globalThis, { notReloaded: true }));
+        const fires = () => firesRegion(page).getByRole("listitem").allTextContents();
+        const names = async () => (await fires()).map((text) => text.split(" ")[0]);
+        t.assert.deepEqual(await names(), ["middle", "late"]);
+        for (const fire of await fires()) t.assert.match(fire, TIME);
+
+        await daemon.invoke("schedules.create", { name: "early", cron: "0 2 * * *", request: "Early." });
+
+        await until("the new entry first", async () => (await names())[0] === "early", {
+            timeoutMs: WAIT_MS,
+            pollMs: POLL_MS,
+        });
+        t.assert.deepEqual(await names(), ["early", "middle", "late"]);
+        t.assert.doesNotMatch((await firesRegion(page).textContent()) ?? "", ISO_8601);
+        t.assert.equal(await page.evaluate(() => "notReloaded" in globalThis), true);
+
+        await firesRegion(page).getByRole("link", { name: "All schedules" }).click();
+        await page.waitForFunction(() => location.hash === "#/schedules", undefined, { timeout: WAIT_MS });
     });
 });

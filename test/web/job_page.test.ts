@@ -21,12 +21,12 @@ async function startNetworkDaemon(script: FakeScript): Promise<{ daemon: DaemonP
 }
 
 const fieldText = (page: Page, name: string) => page.locator(`main .job-field[data-field="${name}"] .job-value`);
-const worklogTexts = (page: Page) => page.locator("main [data-section='worklog'] .card p").allTextContents();
+const worklogTexts = (page: Page) => page.locator("main [data-section='worklog'] .job-entry p").allTextContents();
 const historyCaptions = (page: Page) =>
     page
-        .locator("main [data-section='history'] .card .caption, main [data-section='worklog'] .card .caption")
+        .locator("main [data-section='history'] .job-entry .caption, main [data-section='worklog'] .job-entry .caption")
         .allTextContents();
-const historyTexts = (page: Page) => page.locator("main [data-section='history'] .card p").allTextContents();
+const historyTexts = (page: Page) => page.locator("main [data-section='history'] .job-entry p").allTextContents();
 
 async function openJob(page: Page, port: number, number: string): Promise<void> {
     await page.goto(pageUrl(port, `/ui/#/jobs/${number}`));
@@ -115,7 +115,7 @@ describe("the Job page's record in chrome", () => {
         await waitForText(page, "main .job-field[data-field='title'] .job-value", "Tidy the yard");
         await daemon.invoke("jobs.worklog.add", { job: job.id, text: "raked the leaves" });
         await page.waitForFunction(
-            () => document.querySelectorAll("main [data-section='worklog'] .card").length === 1,
+            () => document.querySelectorAll("main [data-section='worklog'] .job-entry").length === 1,
             {
                 timeout: WAIT_MS,
             },
@@ -147,7 +147,8 @@ describe("the Job page's record in chrome", () => {
 
         await openJob(page, port, job.number);
         await waitForText(page, "main .job-field[data-field='justification'] .job-value", "the yard is gone");
-        await page.waitForSelector("main [data-section='history'] .card");
+        // The history sits in a tab not shown at first, so its rows are there but hidden.
+        await page.waitForSelector("main [data-section='history'] .job-entry", { state: "attached" });
 
         const history = await historyTexts(page);
         t.assert.equal(history.includes("Resolution: none → cancelled: the yard is gone"), true, history.join("|"));
@@ -182,7 +183,7 @@ describe("the Job page's record in chrome", () => {
         for (const [index, text] of ["written while listening", "written while listening, too"].entries()) {
             await daemon.invoke("jobs.worklog.add", { job: job.id, text });
             await page.waitForFunction(
-                (wanted) => document.querySelectorAll("main [data-section='worklog'] .card").length === wanted,
+                (wanted) => document.querySelectorAll("main [data-section='worklog'] .job-entry").length === wanted,
                 index + 1,
                 { timeout: WAIT_MS },
             );
@@ -201,7 +202,7 @@ describe("the Job page's record in chrome", () => {
         held.release();
 
         await page.waitForFunction(
-            () => document.querySelectorAll("main [data-section='worklog'] .card").length === 3,
+            () => document.querySelectorAll("main [data-section='worklog'] .job-entry").length === 3,
             {
                 timeout: WAIT_MS,
             },
@@ -213,7 +214,7 @@ describe("the Job page's record in chrome", () => {
         ]);
     });
 
-    it("draws the fields of a Blocked job, with the Blocked reason, in one plain white card", {
+    it("puts a Blocked job's reason in the red Blocked box, its texts in a white card and its facts in the details", {
         timeout: TEST_TIMEOUT_MS,
     }, async (t) => {
         const { daemon, port } = await startNetworkDaemon("block-with-reason");
@@ -224,14 +225,62 @@ describe("the Job page's record in chrome", () => {
         await page.goto(pageUrl(port, `/ui/#/jobs/${job.number}`));
         await page.waitForSelector("main .job-field[data-field='blocked-reason']", { timeout: WAIT_MS });
 
-        const card = page.locator("main .job-record.card");
-        t.assert.equal(await card.count(), 1);
-        t.assert.equal(await card.locator(".job-number").textContent(), job.number);
-        for (const name of ["title", "description", "definition-of-done", "status", "blocked-reason", "origin"]) {
-            t.assert.equal(await card.locator(`.job-field[data-field="${name}"]`).count(), 1, name);
+        t.assert.equal(await page.locator("main .job-heading .job-number").textContent(), job.number);
+        const blocked = page.locator("main .job-blocked");
+        t.assert.match(
+            (await blocked.locator(".job-field[data-field='blocked-reason']").textContent()) ?? "",
+            /which colour/,
+        );
+        t.assert.equal(await blocked.evaluate((el) => getComputedStyle(el).backgroundColor), "rgb(253, 243, 241)");
+        const text = page.locator("main .job-text.card");
+        for (const name of ["description", "definition-of-done"]) {
+            t.assert.equal(await text.locator(`.job-field[data-field="${name}"]`).count(), 1, name);
         }
-        t.assert.equal(await card.evaluate((el) => getComputedStyle(el).backgroundColor), "rgb(255, 255, 255)");
-        t.assert.equal(await card.evaluate((el) => el.classList.contains("card-blocked")), false);
+        t.assert.equal(await text.evaluate((el) => getComputedStyle(el).backgroundColor), "rgb(255, 255, 255)");
+        const details = page.locator("main .job-details");
+        for (const name of ["status", "origin"]) {
+            t.assert.equal(await details.locator(`.job-field[data-field="${name}"]`).count(), 1, name);
+        }
+        t.assert.equal(await details.locator(".job-field[data-field='status'] .job-value").textContent(), "Blocked");
+    });
+
+    it("shows Activity first, and moves to Worklog and History with the arrow keys alone (S-006 REQ-020)", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const { daemon, port } = await startNetworkDaemon("echo");
+        const job = (await daemon.invoke("jobs.create", { text: "tidy up" })) as Job;
+        await daemon.invoke("jobs.worklog.add", { job: job.id, text: "raked the leaves" });
+        const browser = await launchBrowser(t, "chrome");
+        if (browser === undefined) return;
+        const page = await browser.newPage();
+        await openJob(page, port, job.number);
+        const tab = (name: string) => page.getByRole("tab", { name, exact: true });
+        /** Waits until the panel `id` is the one shown and its tab is the one focused and selected. */
+        const waitForPanel = (id: string) =>
+            page.waitForFunction(
+                (wanted) =>
+                    document.querySelector("main [role='tabpanel']:not([hidden])")?.id === `tabpanel-${wanted}` &&
+                    document.activeElement?.id === `tab-${wanted}` &&
+                    document.activeElement?.getAttribute("aria-selected") === "true",
+                id,
+                { timeout: WAIT_MS },
+            );
+        await tab("Activity").waitFor({ timeout: WAIT_MS });
+        t.assert.equal(await tab("Activity").getAttribute("aria-selected"), "true");
+
+        await tab("Activity").focus();
+        await waitForPanel("activity");
+        await page.keyboard.press("ArrowRight");
+        await waitForPanel("worklog");
+        t.assert.equal(await page.getByText("raked the leaves", { exact: true }).isVisible(), true);
+        await page.keyboard.press("ArrowRight");
+        await waitForPanel("history");
+        await page.keyboard.press("ArrowRight");
+        await waitForPanel("activity");
+        await page.keyboard.press("End");
+        await waitForPanel("history");
+        await page.keyboard.press("Home");
+        await waitForPanel("activity");
     });
 
     it("shows the job once the service answers again after the first read was unavailable (B-086, S-006 REQ-014)", {

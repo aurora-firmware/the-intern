@@ -163,8 +163,18 @@ const SeatForm = ({ conversationId, choices }: { conversationId: string; choices
     );
 };
 
-/** Compact, reset and change seat, collapsed. The seat's choices are read when the area is first opened. */
-export const ConversationSettings = ({ conversationId }: { conversationId: string }) => {
+/**
+ * Compact, reset and change seat, collapsed under `title`. The seat's choices are read when the area is first opened.
+ */
+export const ConversationSettings = ({
+    conversationId,
+    title = "Settings",
+    className,
+}: {
+    conversationId: string;
+    title?: string;
+    className?: string;
+}) => {
     const [choices, setChoices] = useState<Choices | undefined>(undefined);
     const [failure, setFailure] = useState<{ error: unknown } | undefined>(undefined);
     const isRead = useRef(false);
@@ -178,8 +188,11 @@ export const ConversationSettings = ({ conversationId }: { conversationId: strin
     };
     return h(
         "details",
-        { class: "conversation-settings", onToggle: readOnFirstOpen },
-        h("summary", null, "Settings"),
+        {
+            class: className === undefined ? "conversation-settings" : `conversation-settings ${className}`,
+            onToggle: readOnFirstOpen,
+        },
+        h("summary", null, title),
         h(Actions, { conversationId }),
         choices !== undefined ? h(SeatForm, { conversationId, choices }) : null,
         failure !== undefined ? h(RefusalMessage, { error: failure.error }) : null,

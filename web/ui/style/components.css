@@ -86,17 +86,171 @@ main {
     color: var(--color-orange);
 }
 
-/* What needs a team member */
+/* Text for screen readers only */
+
+.visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
+}
+
+/* A status dot: the text beside it says what it means */
+
+.dot {
+    flex: none;
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: var(--color-status-gray);
+}
+
+.dot-blocked {
+    background: var(--color-red);
+}
+
+.dot-clear {
+    background: var(--color-success-green);
+}
+
+.dot-running {
+    background: var(--color-info-blue);
+}
+
+/* The page heading, in Bruno Ace */
+
+h2.page-heading {
+    margin: 0 0 1.25rem;
+    font-size: 1.875rem;
+    line-height: 1.2;
+}
+
+/* What needs a team member: a red-tinted bar while a job is Blocked, a slim white one otherwise */
 
 .needs-me {
     display: flex;
-    gap: 1.5rem;
-    align-items: baseline;
-    margin-bottom: 1rem;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 1.5rem;
+    margin-bottom: 1.25rem;
+    padding: 0.5rem 1rem;
+    border: 1px solid var(--color-medium-gray);
+    border-radius: var(--radius-card);
+    background: var(--color-white);
+    font-size: 0.875rem;
+}
+
+.needs-me-blocked {
+    gap: 0.5rem 1.25rem;
+    padding: 0.625rem 1rem;
+    border-color: var(--color-red-tint-border);
+    background: var(--color-red-tint);
+    font-size: 1rem;
+}
+
+.needs-count,
+.agent-marker {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.needs-me-blocked .needs-count {
+    font-weight: 600;
+}
+
+.needs-jobs {
+    flex: 1 1 20rem;
+    min-width: 0;
+}
+
+.needs-open {
+    display: inline-flex;
+    align-items: center;
+    min-height: 2.25rem;
+    padding: 0 0.875rem;
+    border-radius: var(--radius-control);
+    background: var(--color-dark-blue);
+    color: var(--color-white);
+    font-size: 0.875rem;
+    font-weight: 600;
+    text-decoration: none;
+}
+
+.needs-open:hover {
+    background: var(--color-dark-blue-light);
+    color: var(--color-white);
 }
 
 .needs-me .agent-marker {
     margin: 0;
+    color: var(--color-text-secondary);
+    font-size: 0.875rem;
+}
+
+/* The line under a page heading that says what the page is for */
+
+.page-lede {
+    margin: -0.75rem 0 1.25rem;
+    color: var(--color-text-secondary);
+}
+
+/* Side cards: the narrow white cards beside a page's main column */
+
+.side-card {
+    padding: 0.875rem 1rem;
+    border: 1px solid var(--color-medium-gray);
+    border-radius: var(--radius-card);
+    background: var(--color-white);
+    box-shadow: var(--shadow-card);
+}
+
+.side-card > h3 {
+    margin: 0 0 0.5rem;
+    font-size: 1.0625rem;
+    font-weight: 600;
+}
+
+.side-line {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin: 0;
+}
+
+.side-quiet,
+.side-hint {
+    margin: 0;
+    color: var(--color-text-secondary);
+}
+
+.side-hint {
+    margin-top: 0.5rem;
+    font-size: 0.8125rem;
+}
+
+.side-links {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 1rem;
+    margin-top: 0.625rem;
+    font-size: 0.875rem;
+}
+
+.side-more {
+    min-height: 2.25rem;
+    padding: 0 0.75rem;
+}
+
+.side-card > .side-more {
+    margin-top: 0.625rem;
 }
 
 /* Cards */
@@ -143,6 +297,27 @@ dialog {
 
 .button-destructive:hover {
     background: var(--color-red-light);
+}
+
+/* An outlined button: a second action that still matters, such as Create job or Download */
+.button-outline {
+    border-color: var(--color-dark-blue);
+    background: var(--color-white);
+}
+
+.button-outline:hover {
+    background: var(--color-light-gray);
+}
+
+/* An outlined Stop or Cancel: dark red on white, apart from the primary action */
+.button-stop {
+    border-color: var(--color-red-dark);
+    background: var(--color-white);
+    color: var(--color-red-dark);
+}
+
+.button-stop:hover {
+    background: var(--color-red-tint);
 }
 
 .button-secondary {
@@ -351,33 +526,6 @@ textarea {
     overflow-wrap: anywhere;
 }
 
-/* Board: the columns, and cards that are drawn only when they are near the screen */
-
-.board-columns {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 1rem;
-    align-items: start;
-}
-
-.board-card {
-    content-visibility: auto;
-    contain-intrinsic-size: auto 5rem;
-}
-
-.board-card-meta {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.25rem 0.75rem;
-    margin: 0.25rem 0 0;
-    font-size: 0.875rem;
-}
-
-.board-card-description {
-    margin: 0.25rem 0 0;
-    overflow-wrap: anywhere;
-}
-
 /* Mail page: the result line and the sign-in and test answers */
 
 .mail-result,
@@ -392,33 +540,57 @@ textarea {
     margin-bottom: 1rem;
 }
 
-/* Board: the overview of the work above the columns */
+/* The overview's lists: recent changes and next schedule fires, in side cards */
 
-.overview {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 1rem;
-    align-items: start;
-    margin-bottom: 1rem;
-}
-
-.overview h2,
-.overview h3 {
-    margin: 0 0 0.5rem;
-}
-
-.overview-counts,
 .overview-list {
     display: flex;
     flex-direction: column;
-    gap: 0.25rem;
+    gap: 0.5rem;
     margin: 0;
     padding: 0;
     list-style: none;
+    font-size: 0.875rem;
+    line-height: 1.35;
 }
 
 .overview-list li {
     overflow-wrap: anywhere;
+}
+
+.overview-kind {
+    font-weight: 600;
+}
+
+.overview-kind-blocked {
+    color: var(--color-red-dark);
+}
+
+.overview-kind-completed {
+    color: var(--color-green-dark);
+}
+
+.overview-when {
+    color: var(--color-text-secondary);
+}
+
+.overview-change a {
+    display: block;
+}
+
+/* A fire: the entry's name on the left, its due time on the right */
+.overview-fire-list {
+    gap: 0.25rem;
+    font-size: 0.9375rem;
+}
+
+.overview-fire {
+    display: flex;
+    justify-content: space-between;
+    gap: 0.75rem;
+}
+
+.overview-fire .overview-when {
+    flex: none;
 }
 
 /* Markdown: instruction, skill and answer texts drawn as written, with headings below the page's own */
