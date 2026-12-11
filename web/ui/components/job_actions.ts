@@ -126,8 +126,12 @@ const FinishForm = ({ number }: { number: string }) => {
             h("textarea", { name: "answer", value: answer, onInput: (event: Event) => setAnswer(textOf(event)) }),
         ),
         failure !== undefined ? h(RefusalMessage, { error: failure.error }) : null,
-        button("job-complete", "Complete", "jobs.complete"),
-        button("job-cancel button-destructive", "Cancel", "jobs.cancel"),
+        h(
+            "div",
+            { class: "actions" },
+            button("job-complete", "Complete", "jobs.complete"),
+            button("job-cancel button-destructive", "Cancel", "jobs.cancel"),
+        ),
         h(
             "dialog",
             { ref: dialog, class: "finish-dialog" },

@@ -309,7 +309,11 @@ export const NoticeSettings = ({
             NOT_SET,
         ),
         failure !== undefined ? h(RefusalMessage, { error: failure.error }) : null,
-        actionButton("Save", "mail-notice-save", isDisabled, () => send({ to, from })),
-        actionButton("Clear", "button-secondary mail-notice-clear", isDisabled, () => send({})),
+        h(
+            "div",
+            { class: "actions" },
+            actionButton("Save", "mail-notice-save", isDisabled, () => send({ to, from })),
+            actionButton("Clear", "button-secondary mail-notice-clear", isDisabled, () => send({})),
+        ),
     );
 };
