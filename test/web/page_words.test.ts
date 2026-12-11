@@ -6,7 +6,7 @@ import { startDaemon } from "../support/daemon_process.ts";
 import { TEST_CA_FILE } from "../support/fake_mail_server.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { startMailRig } from "../support/mail_rig.ts";
-import { mailFormPages, roleFormPages } from "../support/opened_forms.ts";
+import { mailFormPages, roleFormPages, scheduleFormPages } from "../support/opened_forms.ts";
 import { scaled } from "../support/time_scale.ts";
 import { until, within } from "../support/wait.ts";
 
@@ -104,6 +104,7 @@ const pagesToOpen = (job: Job): PageToOpen[] => [
         open: openJobEditors,
     },
     ...roleFormPages("gp"),
+    ...scheduleFormPages(),
 ];
 
 const MAIL_ACCOUNT = { name: "work", address: "work@example.test", password: "work-secret" };

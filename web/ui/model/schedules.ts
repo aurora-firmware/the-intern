@@ -1,17 +1,17 @@
 /**
  * The Schedules page's decision logic (S-007 REQ-012): which instance feed deltas make the page read the entries again,
- * and how a skipped fire joins an entry's history. It imports only the Board's job delta type, so Node tests it
+ * and how a skipped fire joins an entry's history. It imports only the Board's job types, so Node tests it
  * without a DOM.
  */
 
-import type { JobDelta } from "./board.ts";
+import type { BoardStatus, JobDelta } from "./board.ts";
 
 /** A fire that created no job, as the feed's `schedule_fire_skipped` delta carries it. */
 export type ScheduleSkip = { entry: string; dueTime: string; reason: string; openRun: string | null };
 
-/** One item of an entry's history: a scheduled run, or a skipped fire. */
+/** One item of an entry's history: a scheduled run with its job's status, or a skipped fire. */
 export type ScheduleHistoryItem =
-    | { kind: "run"; firedAt: string; jobNumber: string }
+    | { kind: "run"; firedAt: string; jobNumber: string; status: BoardStatus }
     | { kind: "skip"; skip: ScheduleSkip };
 
 /** What the page holds of an entry: its name and its recent history, newest first. */

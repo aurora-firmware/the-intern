@@ -1,17 +1,20 @@
 /**
  * The Schedules page (S-007 REQ-012): each schedule entry with its next due time, its recent scheduled runs linked to
- * their Job pages, and its skipped fires with the reason and any open run's link. A team member adds, changes, runs and
- * removes entries here; the service owns the rules, and its refusal shows next to the form or entry it concerns. The
+ * their Job pages, and its skipped fires with the reason and any open run's link. A team member adds an entry from New
+ * schedule, and changes, runs and removes entries here; the service owns the rules, and its refusal shows next to the
+ * form or entry it concerns. The
  * entries are read again after a `shouldRereadSchedules` delta, on each new instance snapshot and when the connection
  * returns; a skipped fire joins its entry with `addSkip`. Roles, models and workspaces are native choices from
  * `roles.list`, `models.list` and `workspaces.list`.
  */
 import { h } from "preact";
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import { listen } from "../components/activity.ts";
+import { useEditFocus } from "../components/edit_focus.ts";
 import { RefusalMessage } from "../components/refusal.ts";
-import { type Choices, CreateEntry, type Entry, EntryCard } from "../components/schedule_entries.ts";
+import { type Choices, CreateEntry, type Entry, EntryCard, RunLegend } from "../components/schedule_entries.ts";
 import { type FeedConnection, pageClient } from "../feed_connection.ts";
+import type { BoardStatus } from "../model/board.ts";
 import {
     addSkip,
     addSkips,
@@ -22,13 +25,17 @@ import {
     shouldRereadSchedules,
 } from "../model/schedules.ts";
 
-type RunsItem = { kind: "run"; firedAt: string; job: { number: string } } | { kind: "skip"; skip: ScheduleSkipText };
+type RunsItem =
+    | { kind: "run"; firedAt: string; job: { number: string; status: BoardStatus } }
+    | { kind: "skip"; skip: ScheduleSkipText };
 type ScheduleSkipText = { entry: string; dueTime: string; reason: string; openRun: string | null };
 type Data = { entries: Entry[]; cards: SchedulesState; choices: Choices };
 type Reload = () => Promise<void>;
 type Apply = (delta: ScheduleDelta) => void;
 
 const RECENT_RUNS = 10;
+/** How often the time until each next due time is drawn again; the due times themselves come from the service. */
+const CLOCK_TICK_MS = 60_000;
 
 // A feed connection has no way to remove a listener, so it gets one that speaks to the mounted page.
 let mountedReload: Reload | undefined;
@@ -49,7 +56,7 @@ const attachFeed = (feed: FeedConnection) => {
 
 const historyItemOf = (item: RunsItem): ScheduleHistoryItem =>
     item.kind === "run"
-        ? { kind: "run", firedAt: item.firedAt, jobNumber: item.job.number }
+        ? { kind: "run", firedAt: item.firedAt, jobNumber: item.job.number, status: item.job.status }
         : { kind: "skip", skip: item.skip };
 
 const readData = async (): Promise<Data> => {
@@ -78,6 +85,15 @@ const readData = async (): Promise<Data> => {
 export const SchedulesPage = ({ feed }: { feed: FeedConnection | null | undefined }) => {
     const [data, setData] = useState<Data | undefined>(undefined);
     const [failure, setFailure] = useState<{ error: unknown } | undefined>(undefined);
+    const [isAdding, setAdding] = useState(false);
+    const [now, setNow] = useState(() => new Date());
+    const container = useRef<HTMLDivElement>(null);
+    useEditFocus(isAdding, container, ".schedule-create input", ".schedule-new");
+
+    useEffect(() => {
+        const tick = setInterval(() => setNow(new Date()), CLOCK_TICK_MS);
+        return () => clearInterval(tick);
+    }, []);
 
     useEffect(() => {
         // `undefined` means the tab is still connecting: the first read waits for the feed.
@@ -118,21 +134,35 @@ export const SchedulesPage = ({ feed }: { feed: FeedConnection | null | undefine
     const reload: Reload = async () => void (await mountedReload?.());
     return h(
         "div",
-        { class: "schedules" },
+        { class: "schedules", ref: container },
+        h(
+            "div",
+            { class: "schedules-toolbar" },
+            h("p", { class: "caption schedules-intro" }, "Work that starts on its own, at set times."),
+            data === undefined || isAdding
+                ? null
+                : h(
+                      "button",
+                      { type: "button", class: "button schedule-new", onClick: () => setAdding(true) },
+                      "New schedule",
+                  ),
+        ),
         failure !== undefined ? h(RefusalMessage, { error: failure.error }) : null,
         data === undefined
             ? null
             : [
+                  h(RunLegend, null),
+                  isAdding ? h(CreateEntry, { choices: data.choices, reload, onClose: () => setAdding(false) }) : null,
                   ...data.entries.map((entry) =>
                       h(EntryCard, {
                           entry,
                           card: data.cards.find((card) => card.name === entry.name),
                           choices: data.choices,
                           reload,
+                          now,
                           key: entry.name,
                       }),
                   ),
-                  h(CreateEntry, { choices: data.choices, reload }),
               ],
     );
 };

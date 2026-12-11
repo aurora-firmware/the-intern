@@ -31,6 +31,8 @@ const CREATE_FORM = "main .schedule-create";
 const BANNER = ".connection-banner";
 const cardOf = (name: string) => `main .schedule[data-entry="${name}"]`;
 const SKIPS = `${entryCard} .schedule-skip`;
+const NEW_SCHEDULE = "main .schedule-new";
+const editOf = (card: string) => `${card} .schedule-edit`;
 
 /** A daemon whose schedules run on the test clock, with the entry `nightly` due at 02:00 each day. */
 async function startServer(): Promise<{ daemon: DaemonProcess; port: number }> {
@@ -292,6 +294,7 @@ describe("the Schedules page in chrome", () => {
         await other.waitForSelector(entryCard, { timeout: WAIT_MS });
         const added = cardOf("weekly");
 
+        await page.click(NEW_SCHEDULE);
         await page.fill(`${CREATE_FORM} input[name="name"]`, "weekly");
         await page.fill(`${CREATE_FORM} input[name="cron"]`, "0 3 * * *");
         await page.fill(`${CREATE_FORM} textarea[name="request"]`, "Run weekly.");
@@ -306,6 +309,7 @@ describe("the Schedules page in chrome", () => {
             await each.waitForSelector(`${added} .schedule-run a[href="#/jobs/${number}"]`, { timeout: WAIT_MS });
         }
 
+        await page.click(editOf(added));
         await page.fill(`${added} input[name="cron"]`, "0 5 * * *");
         await page.click(`${added} .schedule-save`);
         await pageUntil(
@@ -314,6 +318,7 @@ describe("the Schedules page in chrome", () => {
         );
 
         await page.click(`${added} .schedule-remove`);
+        await page.click(`${added} .schedule-remove-confirm`);
         for (const each of [page, other]) await pageUntil(each, `document.querySelector('${added}') === null`);
         t.assert.equal(await page.locator(entryCard).count(), 1);
     });
@@ -331,6 +336,7 @@ describe("the Schedules page in chrome", () => {
         const number = await untilRun(daemon);
         await page.waitForSelector(`${RUN_LINKS}[href="#/jobs/${number}"]`, { timeout: WAIT_MS });
         const cron = `${entryCard} input[name="cron"]`;
+        await page.click(editOf(entryCard));
         await page.fill(cron, "0 5 * * *");
 
         await daemon.invoke("jobs.cancel", { job: number, justification: "Ends the run the form is open beside." });
@@ -362,6 +368,7 @@ describe("the Schedules page in chrome", () => {
         await page.goto(pageUrl(port, "/ui/#/schedules"));
         await page.waitForSelector(entryCard, { timeout: WAIT_MS });
 
+        await page.click(NEW_SCHEDULE);
         await page.fill(`${CREATE_FORM} input[name="name"]`, "broken");
         await page.fill(`${CREATE_FORM} input[name="cron"]`, "not a cron");
         await page.fill(`${CREATE_FORM} textarea[name="request"]`, "Never runs.");
@@ -370,6 +377,7 @@ describe("the Schedules page in chrome", () => {
         t.assert.notEqual(((await page.locator(`${CREATE_FORM} .refusal`).textContent()) ?? "").trim(), "");
         t.assert.equal(await page.inputValue(`${CREATE_FORM} input[name="cron"]`), "not a cron");
 
+        await page.click(editOf(entryCard));
         await page.fill(`${entryCard} input[name="cron"]`, "also not a cron");
         await page.click(`${entryCard} .schedule-save`);
         await page.waitForSelector(`${entryCard} .refusal`, { timeout: WAIT_MS });
@@ -388,6 +396,7 @@ describe("the Schedules page in chrome", () => {
         const page = await browser.newPage();
         await page.goto(pageUrl(port, "/ui/#/schedules"));
         const card = cardOf("seated");
+        await page.click(editOf(card));
         await pageUntil(page, `document.querySelector('${card} select[name="role"]')?.value === "gp"`);
 
         await page.selectOption(`${card} select[name="role"]`, "");
@@ -403,6 +412,37 @@ describe("the Schedules page in chrome", () => {
             },
             { timeoutMs: WAIT_MS, pollMs: POLL_MS },
         );
+    });
+});
+
+describe("removing a schedule entry in chrome", () => {
+    it("asks once before it removes an entry, and keeps the entry when the team member keeps it", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const { daemon, port } = await startServer();
+        const browser = await launchBrowser(t, "chrome");
+        if (browser === undefined) return;
+        const page = await browser.newPage();
+        let removeCalls = 0;
+        page.on("request", (request) => {
+            if (request.url().endsWith("/operations/schedules.remove")) removeCalls++;
+        });
+        await page.goto(pageUrl(port, "/ui/#/schedules"));
+        await page.waitForSelector(entryCard, { timeout: WAIT_MS });
+        const question = `${entryCard} dialog.schedule-remove-dialog`;
+
+        await page.click(`${entryCard} .schedule-remove`);
+        await page.waitForSelector(`${question}[open]`, { timeout: WAIT_MS });
+        await page.click(`${question} .schedule-remove-keep`);
+        await pageUntil(page, `document.querySelector('${question}[open]') === null`);
+        await page.click(`${entryCard} .schedule-remove`);
+        await page.click(`${question} .schedule-remove-confirm`);
+        await pageUntil(page, `document.querySelector('${entryCard}') === null`);
+
+        // Only the confirmed Remove reached the service: the first Remove and Keep it called nothing.
+        t.assert.equal(removeCalls, 1);
+        const listed = (await daemon.invoke("schedules.list", {})) as { schedules: unknown[] };
+        t.assert.deepEqual(listed.schedules, []);
     });
 });
 
@@ -531,6 +571,8 @@ describe("the Schedules page when the connection is lost, in chrome", () => {
         const page = await browser.newPage();
         await page.goto(pageUrl(port, "/ui/#/schedules"));
         await page.waitForSelector(entryCard, { timeout: WAIT_MS });
+        await page.click(NEW_SCHEDULE);
+        await page.click(editOf(entryCard));
         await page.fill(`${CREATE_FORM} input[name="name"]`, "typed-name");
         const actions = [
             `${CREATE_FORM} .schedule-create-submit`,
