@@ -18,6 +18,24 @@ To check a bundle by hand, download it with its `.sha256` file and run `sha256su
 macOS on Apple silicon is released like Linux, but it isn't yet verified on a real Mac. Its behaviour is covered by
 unit tests only.
 
+## In 0.21.0
+
+The Front desk, the Board and the Job page have a new layout. Every other page opens with a banner that says whether
+any job is Blocked, with a link to each, and whether an agent is running. **Front desk** is first in the sidebar.
+
+The Front desk shows its conversation in a card, with a side panel beside it: the Blocked jobs, whether an agent is
+running, the next schedule fires, and the form that creates a job directly.
+
+The Board can find a job: type part of its short number, title or lead's role in **Find a job**. The counts are tiles
+at the top, the cards are smaller, and an empty column says so. The Done column groups its jobs by day, and shows
+today's first, with **7 days** and **All** for older ones. Recent changes and the next schedule fires sit beside the
+columns.
+
+The Job page has two columns. On the left: the **Resolution** of a Done job, with the answer for the person who asked
+and its files first; the question of a Blocked job, with the box to answer it; the description, with **Edit**; the
+email; and the activity, worklog and history as tabs. On the right: the details, the actions that finish the job, the
+related jobs, the lead's skills and its conversation settings.
+
 ## In 0.20.1
 
 The Status page, the Usage report and the Schedules page have a new layout. The Status page puts its health in a card:
