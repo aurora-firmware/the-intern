@@ -8,7 +8,7 @@ import { until } from "../support/wait.ts";
 import { startWebProxy } from "../support/web_proxy.ts";
 
 const WAIT_MS = scaled(30_000);
-const ATTEMPT_MS = 5_000;
+const ATTEMPT_MS = scaled(5_000);
 const POLL_MS = 100;
 const TEST_TIMEOUT_MS = scaled(120_000);
 const NEW_ROLE = "gp";
