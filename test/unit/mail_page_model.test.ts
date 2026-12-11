@@ -122,6 +122,16 @@ describe("createInput", () => {
         assert.equal(input.check_interval_seconds, "60s");
     });
 
+    it("sends non-finite number text as typed, so it never reaches the wire as null (B-098)", () => {
+        for (const text of ["Infinity", "-Infinity", "1e999"]) {
+            const input = createInput(filled({ imapPort: text, checkIntervalSeconds: text }));
+            assert.equal(input.imap_port, text);
+            assert.equal(input.check_interval_seconds, text);
+            const changed = changeInput(account("work"), { ...formFor(account("work")), smtpPort: text });
+            assert.equal(changed.smtp_port, text);
+        }
+    });
+
     it("sends the password command as a list of words", () => {
         const input = createInput(filled({ auth: "password_command", passwordCommand: "pass\nshow\nwork" }));
         assert.deepEqual(input.password_command, ["pass", "show", "work"]);
