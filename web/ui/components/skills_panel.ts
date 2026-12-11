@@ -219,3 +219,26 @@ export const ConversationSkills = ({
         isOpen ? h(SkillsPanel, { target: { conversation: conversationId }, feed }) : null,
     );
 };
+
+/** The Skills panel of a job's lead conversation, open in a side card of the Job page. */
+export const LeadSkills = ({
+    conversationId,
+    role,
+    feed,
+}: {
+    conversationId: string;
+    role: string | undefined;
+    feed: FeedConnection | null | undefined;
+}) =>
+    h(
+        "section",
+        { class: "side-card job-skills", "aria-labelledby": "job-skills-heading" },
+        h("h3", { id: "job-skills-heading" }, "Skills"),
+        h(
+            "p",
+            { class: "side-hint job-skills-of" },
+            "Of the lead's conversation",
+            role === undefined ? null : [" (", h("span", { "data-verbatim": "", key: "role" }, role), ")"],
+        ),
+        h(SkillsPanel, { target: { conversation: conversationId }, feed }),
+    );

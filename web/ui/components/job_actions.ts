@@ -35,8 +35,11 @@ const useCall = () => {
 
 const textOf = (event: Event) => (event.target as HTMLInputElement | HTMLTextAreaElement).value;
 
-/** The title, description and definition of done as inputs; Save sends the ones the team member changed. */
-const EditForm = ({ record }: { record: JobRecord }) => {
+/**
+ * The title, description and definition of done as inputs; Save sends the ones the team member changed, and `onDone`
+ * runs once the service accepts them or the team member discards the changes.
+ */
+export const EditForm = ({ record, onDone }: { record: JobRecord; onDone: () => void }) => {
     const connected = useContext(isConnected);
     const [typed, setTyped] = useState<Partial<Record<EditableField, string>>>({});
     const { sending, failure, run } = useCall();
@@ -44,7 +47,10 @@ const EditForm = ({ record }: { record: JobRecord }) => {
 
     const save = async () => {
         const fields = Object.fromEntries(changed.map(({ name }) => [name, typed[name]]));
-        if (await run(() => pageClient().invoke("jobs.update", { job: record.number, ...fields }))) setTyped({});
+        if (await run(() => pageClient().invoke("jobs.update", { job: record.number, ...fields }))) {
+            setTyped({});
+            onDone();
+        }
     };
 
     return h(
@@ -64,9 +70,23 @@ const EditForm = ({ record }: { record: JobRecord }) => {
         ),
         failure !== undefined ? h(RefusalMessage, { error: failure.error }) : null,
         h(
-            "button",
-            { type: "button", class: "button", disabled: !connected || sending || changed.length === 0, onClick: save },
-            "Save",
+            "div",
+            { class: "actions" },
+            h(
+                "button",
+                {
+                    type: "button",
+                    class: "button job-save",
+                    disabled: !connected || sending || changed.length === 0,
+                    onClick: save,
+                },
+                "Save",
+            ),
+            h(
+                "button",
+                { type: "button", class: "button button-secondary job-edit-discard", onClick: onDone },
+                "Discard",
+            ),
         ),
     );
 };
@@ -83,7 +103,7 @@ const FINISH_WORDS: Record<FinishOperation, { question: string; confirm: string 
  * sending: an empty justification is sent as it is and the service refuses it (S-006 REQ-013, REQ-004).
  * Complete alone sends the answer, and only when it is filled.
  */
-const FinishForm = ({ number }: { number: string }) => {
+export const FinishForm = ({ number }: { number: string }) => {
     const connected = useContext(isConnected);
     const dialog = useRef<HTMLDialogElement>(null);
     const [justification, setJustification] = useState("");
@@ -116,21 +136,25 @@ const FinishForm = ({ number }: { number: string }) => {
         h(
             "label",
             null,
-            "Justification",
-            h("textarea", { value: justification, onInput: (event: Event) => setJustification(textOf(event)) }),
+            "Answer for the person who asked (Complete only)",
+            h("textarea", { name: "answer", value: answer, onInput: (event: Event) => setAnswer(textOf(event)) }),
         ),
         h(
             "label",
             null,
-            "Answer for the person who asked (Complete only)",
-            h("textarea", { name: "answer", value: answer, onInput: (event: Event) => setAnswer(textOf(event)) }),
+            "Justification",
+            h("textarea", {
+                name: "justification",
+                value: justification,
+                onInput: (event: Event) => setJustification(textOf(event)),
+            }),
         ),
         failure !== undefined ? h(RefusalMessage, { error: failure.error }) : null,
         h(
             "div",
             { class: "actions" },
             button("job-complete", "Complete", "jobs.complete"),
-            button("job-cancel button-destructive", "Cancel", "jobs.cancel"),
+            button("job-cancel button-stop", "Cancel job", "jobs.cancel"),
         ),
         h(
             "dialog",
@@ -155,7 +179,7 @@ const FinishForm = ({ number }: { number: string }) => {
 };
 
 /** Relates this job to another, given by its number. */
-const RelateForm = ({ number }: { number: string }) => {
+export const RelateForm = ({ number }: { number: string }) => {
     const connected = useContext(isConnected);
     const [other, setOther] = useState("");
     const { sending, failure, run } = useCall();
@@ -169,10 +193,14 @@ const RelateForm = ({ number }: { number: string }) => {
             "label",
             null,
             "Relate to job",
-            h("input", { value: other, onInput: (event: Event) => setOther(textOf(event)) }),
+            h("input", { value: other, placeholder: "W-12", onInput: (event: Event) => setOther(textOf(event)) }),
+        ),
+        h(
+            "button",
+            { type: "button", class: "button button-outline", disabled: !connected || sending, onClick: relate },
+            "Relate",
         ),
         failure !== undefined ? h(RefusalMessage, { error: failure.error }) : null,
-        h("button", { type: "button", class: "button", disabled: !connected || sending, onClick: relate }, "Relate"),
     );
 };
 
@@ -196,14 +224,3 @@ export const UnrelateButton = ({ number, other }: { number: string; other: strin
         failure !== undefined ? h(RefusalMessage, { error: failure.error }) : null,
     );
 };
-
-/** What a team member does to a job from its page (S-006 REQ-004): edit, complete, cancel and relate. */
-export const JobActions = ({ record }: { record: JobRecord }) =>
-    h(
-        "section",
-        { class: "job-actions", key: record.number },
-        h("h3", null, "Actions"),
-        h(EditForm, { record }),
-        h(FinishForm, { number: record.number }),
-        h(RelateForm, { number: record.number }),
-    );

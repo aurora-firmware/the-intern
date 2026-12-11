@@ -7,8 +7,8 @@ import { createHermeticEnv } from "../support/hermetic_env.ts";
 
 const BROWSERS: BrowserName[] = ["chrome", "msedge", "firefox"];
 const LINKS = [
-    { name: "Board", hash: "#/" },
     { name: "Front desk", hash: "#/desk" },
+    { name: "Board", hash: "#/" },
     { name: "Roles", hash: "#/roles" },
     { name: "Workspaces", hash: "#/workspaces" },
     { name: "Schedules", hash: "#/schedules" },

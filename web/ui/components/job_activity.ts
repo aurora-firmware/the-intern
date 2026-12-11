@@ -70,10 +70,10 @@ export const JobActivity = ({ feed, jobId, leadConversation, controls }: JobActi
         };
     }, [feed, jobId, leadConversation]);
 
+    // The page's tab names this section, so it has no heading of its own.
     return h(
         "section",
         { class: "job-activity", "data-section": "activity" },
-        h("h3", null, "Activity"),
         failure !== undefined ? h("div", { class: "error", role: "alert" }, failure) : null,
         ...members.map((member) =>
             h(ConversationActivity, {

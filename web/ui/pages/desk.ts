@@ -2,8 +2,9 @@
  * The Front desk page (S-006 REQ-008): the front desk's recent conversation, kept current by the shared stream, and a
  * box to send it messages. A message waits its turn when the front desk is busy (busy mode `followUp`). Stop ends only
  * the chat turn, so it asks for no confirmation; the messages still queued are dropped, and the page names those it
- * sent. The activity is `ConversationActivity` with no `controls`: this page draws its own Stop. Below it sits the
- * form that creates a job directly (REQ-008).
+ * sent. The activity is `ConversationActivity` with no `controls`: this page draws its own Stop. Beside the chat, a side
+ * panel shows what needs a team member and whether an agent is running (REQ-024), the next schedule fires (REQ-008,
+ * REQ-025), and the form that creates a job directly, folded (REQ-008).
  */
 import { Fragment, h } from "preact";
 import { useContext, useEffect, useRef, useState } from "preact/hooks";
@@ -17,7 +18,9 @@ import {
 import { ConversationActivity, failureText, listen } from "../components/activity.ts";
 import { isConnected } from "../components/connection_banner.ts";
 import { CreateJobForm } from "../components/create_job.ts";
+import { NextFires } from "../components/overview.ts";
 import { RefusalMessage } from "../components/refusal.ts";
+import { AgentMarker, Dot, instanceView } from "../components/shell.ts";
 import { DraftTextBox } from "../components/text_box.ts";
 import { type FeedConnection, pageClient } from "../feed_connection.ts";
 import type { ActivityEntry, EntriesPage } from "../model/activity.ts";
@@ -29,6 +32,7 @@ const PAGE = "desk";
 const BOX = "message";
 const SEND_HINT_ID = "desk-send-hint";
 const FRONT_DESK_ROLE = "front desk";
+const FIRST_FIRES = 5;
 const drafts = createDraftStore(window.sessionStorage);
 
 type Desk = { conversationId: string };
@@ -152,6 +156,96 @@ const useDeskNotices = (
     return notices;
 };
 
+/**
+ * The titles of the Blocked jobs, read with `jobs.get` for each short number the instance view gives. A number whose
+ * read fails shows without a title.
+ */
+const useTitles = (numbers: readonly string[]): ReadonlyMap<string, string> => {
+    const [titles, setTitles] = useState<ReadonlyMap<string, string>>(new Map());
+    const key = numbers.join(" ");
+    useEffect(() => {
+        let isCurrent = true;
+        const wanted = key === "" ? [] : key.split(" ");
+        Promise.all(
+            wanted.map((number) =>
+                pageClient()
+                    .invoke("jobs.get", { job: number })
+                    .then(
+                        (job) => [number, (job as { title: string }).title] as const,
+                        () => undefined,
+                    ),
+            ),
+        ).then((read) => {
+            if (isCurrent) setTitles(new Map(read.flatMap((entry) => (entry === undefined ? [] : [entry]))));
+        });
+        return () => {
+            isCurrent = false;
+        };
+    }, [key]);
+    return titles;
+};
+
+/** What needs a team member: each Blocked job, linking to its page, or that nothing is blocked (S-006 REQ-024). */
+const NeedsYou = () => {
+    const blocked = useContext(instanceView)?.blockedJobs ?? [];
+    const titles = useTitles(blocked);
+    return h(
+        "section",
+        { class: "side-card desk-needs", "aria-labelledby": "desk-needs-heading" },
+        h("h3", { id: "desk-needs-heading" }, "Needs you"),
+        blocked.length === 0
+            ? h("p", { class: "side-line" }, h(Dot, { tone: "clear" }), "Nothing is blocked")
+            : [
+                  h("p", { class: "side-line desk-needs-count", key: "count" }, `${blocked.length} Blocked`),
+                  h(
+                      "ul",
+                      { class: "desk-needs-jobs", key: "jobs" },
+                      ...blocked.map((number) =>
+                          h(
+                              "li",
+                              { key: number },
+                              h(
+                                  "a",
+                                  { href: `#/jobs/${number}`, class: "desk-needs-job" },
+                                  h(Dot, { tone: "blocked" }),
+                                  h("strong", null, number),
+                                  titles.has(number) ? ` ${titles.get(number)}` : "",
+                              ),
+                          ),
+                      ),
+                  ),
+                  h("p", { class: "side-hint", key: "hint" }, "Answer here in the chat, or on the job's page."),
+              ],
+    );
+};
+
+/** Whether an agent of the instance is running (S-006 REQ-024). */
+const Agents = () => {
+    const view = useContext(instanceView);
+    return h(
+        "section",
+        { class: "side-card desk-agents", "aria-labelledby": "desk-agents-heading" },
+        h("h3", { id: "desk-agents-heading" }, "Agents"),
+        view === undefined ? null : h("p", { class: "side-line" }, h(AgentMarker, { isRunning: view.agentRunning })),
+    );
+};
+
+/** The side panel: what needs a team member, the agents, the next schedule fires, and creating a job directly. */
+const DeskSide = ({ feed }: { feed: FeedConnection | null | undefined }) =>
+    h(
+        "aside",
+        { class: "desk-side", "aria-label": "What is happening" },
+        h(NeedsYou, null),
+        h(Agents, null),
+        h(NextFires, { feed, first: FIRST_FIRES, hasScheduleLink: true }),
+        h(
+            "details",
+            { class: "side-card desk-create" },
+            h("summary", null, "+ Create a job directly"),
+            h(CreateJobForm, null),
+        ),
+    );
+
 /** The front desk's conversation, the box that sends it a message, and Stop. */
 export const DeskPage = ({ feed }: { feed: FeedConnection | null | undefined }) => {
     const connected = useContext(isConnected);
@@ -231,67 +325,84 @@ export const DeskPage = ({ feed }: { feed: FeedConnection | null | undefined }) 
         });
 
     const conversation = h(
-        "div",
-        { class: "desk" },
-        conversationId !== undefined
-            ? // The chat sits right under the page's h2, so a message's `#` draws as h3.
-              h(ConversationActivity, {
-                  feed,
-                  conversationId,
-                  role: FRONT_DESK_ROLE,
-                  notices,
-                  headingLevel: 2,
-                  key: conversationId,
-              })
-            : null,
-        dropped.length > 0
-            ? h(
-                  "div",
-                  { class: "desk-dropped", role: "status" },
-                  h("p", null, "Stopped. These messages were dropped, not answered:"),
-                  h("ul", null, ...dropped.map((message) => h("li", { key: message.submissionId }, message.text))),
-              )
-            : null,
-        failure !== undefined ? h(RefusalMessage, { error: failure.error }) : null,
+        "section",
+        { class: "card desk", "aria-label": "Conversation" },
         h(
-            "label",
-            null,
-            "Message",
-            h(DraftTextBox, {
-                page: PAGE,
-                box: BOX,
-                clearRef,
-                store: drafts,
-                describedBy: SEND_HINT_ID,
-                // Enter sends as the Send button does, when the button could be pressed and there is something to send.
-                onEnter: () => {
-                    if (canSend && (loadDraft(drafts, PAGE, BOX) ?? "").trim() !== "") void send();
-                },
-            }),
+            "div",
+            { class: "desk-conversation" },
+            conversationId !== undefined
+                ? // The chat sits right under the page's h2, so a message's `#` draws as h3.
+                  h(ConversationActivity, {
+                      feed,
+                      conversationId,
+                      role: FRONT_DESK_ROLE,
+                      notices,
+                      headingLevel: 2,
+                      key: conversationId,
+                  })
+                : null,
+            dropped.length > 0
+                ? h(
+                      "div",
+                      { class: "desk-dropped", role: "status" },
+                      h("p", null, "Stopped. These messages were dropped, not answered:"),
+                      h("ul", null, ...dropped.map((message) => h("li", { key: message.submissionId }, message.text))),
+                  )
+                : null,
+            failure !== undefined ? h(RefusalMessage, { error: failure.error }) : null,
         ),
-        h("p", { id: SEND_HINT_ID, class: "desk-hint caption" }, "Enter sends; Shift+Enter starts a new line."),
         h(
-            "button",
-            {
-                type: "button",
-                class: "button desk-send",
-                disabled: !canSend,
-                onClick: send,
-            },
-            "Send",
+            "div",
+            { class: "desk-compose" },
+            h(
+                "label",
+                null,
+                "Message",
+                h(DraftTextBox, {
+                    page: PAGE,
+                    box: BOX,
+                    clearRef,
+                    store: drafts,
+                    describedBy: SEND_HINT_ID,
+                    // Enter sends as the Send button does, when the button could be pressed and there is something to send.
+                    onEnter: () => {
+                        if (canSend && (loadDraft(drafts, PAGE, BOX) ?? "").trim() !== "") void send();
+                    },
+                }),
+            ),
+            h(
+                "div",
+                { class: "desk-compose-row" },
+                h("p", { id: SEND_HINT_ID, class: "desk-hint caption" }, "Enter sends; Shift+Enter starts a new line."),
+                isBusy
+                    ? h(
+                          "button",
+                          {
+                              type: "button",
+                              class: "button button-stop desk-stop",
+                              disabled: !connected || isCalling,
+                              onClick: stop,
+                          },
+                          "Stop",
+                      )
+                    : null,
+                h(
+                    "button",
+                    {
+                        type: "button",
+                        class: "button desk-send",
+                        disabled: !canSend,
+                        onClick: send,
+                    },
+                    "Send",
+                ),
+            ),
         ),
-        isBusy
-            ? h(
-                  "button",
-                  {
-                      type: "button",
-                      class: "button button-destructive desk-stop",
-                      disabled: !connected || isCalling,
-                      onClick: stop,
-                  },
-                  "Stop",
-              )
-            : null,
     );
-    return h(Fragment, null, conversation, h(CreateJobForm, null));
+    return h(
+        Fragment,
+        null,
+        h("p", { class: "page-lede" }, "Ask for anything; the front desk answers here and starts jobs on the Board."),
+        h("div", { class: "desk-layout" }, conversation, h(DeskSide, { feed })),
+    );
 };

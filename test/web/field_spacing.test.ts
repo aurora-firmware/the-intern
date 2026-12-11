@@ -98,10 +98,12 @@ async function openPage(
 
 describe("space between labels, fields and buttons in chrome (B-089, S-006 REQ-016)", () => {
     it("keeps the Job page's fields, labels and buttons apart", { timeout: TEST_TIMEOUT_MS }, async (t) => {
-        const page = await openPage(t, (job) => `/ui/#/jobs/${job.number}`, "main .job-edit");
+        const page = await openPage(t, (job) => `/ui/#/jobs/${job.number}`, "main .job-text .job-edit-open");
         if (page === undefined) return;
+        await page.click("main .job-text .job-edit-open");
+        await pageUntil(page, () => document.querySelector("main .job-edit .job-save") !== null);
         await pageUntil(page, () => document.querySelector("main .job-relate button") !== null);
-        await page.getByText("Settings", { exact: true }).click();
+        await page.getByText("Lead conversation settings", { exact: true }).click();
         await pageUntil(page, () => document.querySelector("main .settings-actions .button") !== null);
 
         t.assert.deepEqual(await crowdingOn(page), []);
@@ -121,7 +123,12 @@ describe("space between labels, fields and buttons in chrome (B-089, S-006 REQ-0
 
     // A page whose form opens on request names the button that opens it and the form's button to wait for.
     for (const [name, path, ready, opening] of [
-        ["Front desk", "/ui/#/desk", "main .create-job button"],
+        [
+            "Front desk",
+            "/ui/#/desk",
+            "main .desk-create > summary",
+            ["main .desk-create > summary", "main .create-job button"],
+        ],
         ["Roles page", "/ui/#/roles", "main .search-paths-form button"],
         [
             "Schedules page",

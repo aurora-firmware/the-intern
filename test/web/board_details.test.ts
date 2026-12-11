@@ -17,7 +17,7 @@ const ISO_8601 = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
 type Job = { id: string; number: string };
 
 const card = (page: Page) => page.locator("main .board-column:has(h3:text-is('In progress')) .card");
-const lastChange = (page: Page) => card(page).getByText(/^Changed /);
+const lastChange = (page: Page) => card(page).getByText(/^changed /);
 
 describe("the Board's job details in chrome", () => {
     it("shows the lead's role, the last change and the description start, and follows a changed description", {

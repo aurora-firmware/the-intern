@@ -4,29 +4,35 @@
  * history again: `job_done` carries no justification and history has no delta. The live activity is `JobActivity`.
  */
 import { Fragment, h } from "preact";
-import { useEffect, useState } from "preact/hooks";
+import { useContext, useEffect, useState } from "preact/hooks";
 import { ClientError } from "../client/client.ts";
 import { AnswerBox } from "../components/answer_box.ts";
 import { ConversationControls } from "../components/conversation_controls.ts";
 import { ConversationSettings } from "../components/conversation_settings.ts";
-import { JobActions, UnrelateButton } from "../components/job_actions.ts";
+import { EditForm, FinishForm, RelateForm, UnrelateButton } from "../components/job_actions.ts";
 import { JobActivity } from "../components/job_activity.ts";
 import { JobAnswer } from "../components/job_answer.ts";
 import { type EmailJobRecord, JobEmail } from "../components/job_email.ts";
 import {
+    BlockedBox,
     Entries,
     EntryItem,
+    Field,
     type HistoryEntry,
-    JobFields,
+    JobDetails,
+    JobHeader,
     type JobRecord,
     Missing,
     RelatedJobs,
+    ResolutionBox,
     type WorklogEntry,
 } from "../components/job_record.ts";
 import { refusalText } from "../components/refusal.ts";
-import { ConversationSkills } from "../components/skills_panel.ts";
+import { instanceView } from "../components/shell.ts";
+import { ConversationSkills, LeadSkills } from "../components/skills_panel.ts";
+import { Tabs } from "../components/tabs.ts";
 import { type FeedConnection, pageClient } from "../feed_connection.ts";
-import { historyText } from "../model/job_history.ts";
+import { FIELD_LABELS, historyText } from "../model/job_history.ts";
 
 type JobDeltaLike = { type: string; number?: string; numbers?: string[]; entry?: WorklogEntry };
 
@@ -153,6 +159,180 @@ const attachFeed = (feed: FeedConnection) => {
     feed.onInstanceSnapshot(() => void mountedJob?.reload());
 };
 
+/** The description and the definition of done, with Edit, which turns the card into the edit form until saved. */
+const JobText = ({ record }: { record: JobRecord }) => {
+    const [isEditing, setEditing] = useState(false);
+    return h(
+        "section",
+        { class: "card job-text", "aria-label": "Description and definition of done" },
+        isEditing
+            ? h(EditForm, { record, onDone: () => setEditing(false) })
+            : [
+                  h(
+                      "button",
+                      {
+                          type: "button",
+                          class: "button button-secondary job-edit-open",
+                          key: "edit",
+                          onClick: () => setEditing(true),
+                      },
+                      "Edit",
+                  ),
+                  h(Field, {
+                      name: "description",
+                      label: FIELD_LABELS.description,
+                      value: record.description,
+                      key: "description",
+                  }),
+                  h(Field, {
+                      name: "definition-of-done",
+                      label: FIELD_LABELS.definitionOfDone,
+                      value: record.definitionOfDone,
+                      key: "done",
+                  }),
+              ],
+    );
+};
+
+/** The related jobs, each with Remove, and the form that relates another. */
+const Related = ({ record }: { record: JobRecord }) =>
+    h(
+        "section",
+        { class: "side-card job-related-card", "aria-labelledby": "job-related-heading" },
+        h("h3", { id: "job-related-heading" }, "Related jobs"),
+        (record.related ?? []).length === 0 ? h("p", { class: "side-quiet" }, "No related jobs.") : null,
+        h(RelatedJobs, {
+            numbers: record.related ?? [],
+            action: (other) => h(UnrelateButton, { number: record.number, other }),
+        }),
+        h(RelateForm, { number: record.number }),
+    );
+
+/** The way to finish a job that isn't Done: the answer and the justification, Complete and Cancel job. */
+const Finish = ({ record }: { record: JobRecord }) =>
+    h(
+        "section",
+        { class: "side-card job-finish-card", "aria-labelledby": "job-finish-heading", key: record.number },
+        h("h3", { id: "job-finish-heading" }, "Finish the job"),
+        h(FinishForm, { number: record.number }),
+    );
+
+type FoundProps = { feed: FeedConnection | null | undefined; number: string; view: JobView; record: JobRecord };
+
+const FoundJob = ({ feed, number, view, record }: FoundProps) => {
+    const leadRole = useContext(instanceView)?.leadRoleByJob[record.id];
+    const now = new Date();
+    const email = (record as EmailJobRecord).email;
+    const lead = record.leadConversation;
+    const activity = h(JobActivity, {
+        feed,
+        jobId: record.id,
+        leadConversation: lead,
+        controls: (conversationId, state, entries) =>
+            h(
+                Fragment,
+                { key: conversationId },
+                h(ConversationControls, {
+                    number,
+                    conversationId,
+                    state,
+                    steerCount: entries.filter((entry) => entry.kind === "intern.steer").length,
+                    isBlockedLead: record.status === "blocked" && conversationId === lead,
+                    isToDoLead: record.status === "to_do" && conversationId === lead,
+                }),
+                // The lead's settings and skills sit in the side column; an invoked agent's stay with its activity.
+                conversationId === lead
+                    ? null
+                    : [
+                          h(ConversationSettings, { conversationId, key: "settings" }),
+                          h(ConversationSkills, { conversationId, feed, key: "skills" }),
+                      ],
+            ),
+    });
+    return h(
+        "div",
+        { class: "job-layout" },
+        h(
+            "div",
+            { class: "job-main" },
+            record.status === "done" && record.resolution !== undefined
+                ? h(
+                      ResolutionBox,
+                      { resolution: record.resolution },
+                      record.answer === undefined
+                          ? null
+                          : h(
+                                "div",
+                                { class: "job-resolution-answer" },
+                                h(JobAnswer, {
+                                    number,
+                                    answer: record.answer,
+                                    label: "Answer for the person who asked",
+                                }),
+                            ),
+                  )
+                : null,
+            record.status === "blocked"
+                ? h(BlockedBox, { record }, h(AnswerBox, { number, isBlocked: true }))
+                : h(AnswerBox, { number, isBlocked: false }),
+            h(JobText, { record, key: record.number }),
+            h(JobEmail, { record: record as EmailJobRecord }),
+            h(Tabs, {
+                label: "Job record",
+                className: "card job-tabs",
+                tabs: [
+                    { id: "activity", title: "Activity", panel: activity },
+                    {
+                        id: "worklog",
+                        title: "Worklog",
+                        panel: h(Entries, {
+                            name: "worklog",
+                            empty: "No worklog entries yet.",
+                            items: view.worklog.map((entry, index) =>
+                                h(EntryItem, { entry, text: entry.text, now, key: index }),
+                            ),
+                        }),
+                    },
+                    {
+                        id: "history",
+                        title: "History",
+                        panel: h(Entries, {
+                            name: "history",
+                            empty: "No history yet.",
+                            items: view.history.map((entry, index) =>
+                                h(EntryItem, { entry, text: historyText(entry), now, key: index }),
+                            ),
+                        }),
+                    },
+                ],
+            }),
+        ),
+        h(
+            "aside",
+            { class: "job-side job-actions", "aria-label": "Job details" },
+            h(JobDetails, {
+                record,
+                leadRole,
+                now,
+                ...(email !== undefined && {
+                    email: { account: email.account, requestMark: (record as EmailJobRecord).requestMark },
+                }),
+            }),
+            record.status === "done" ? null : h(Finish, { record }),
+            h(Related, { record }),
+            lead === undefined ? null : h(LeadSkills, { conversationId: lead, role: leadRole, feed, key: lead }),
+            lead === undefined
+                ? null
+                : h(ConversationSettings, {
+                      conversationId: lead,
+                      title: "Lead conversation settings",
+                      className: "side-card job-lead-settings",
+                      key: `settings-${lead}`,
+                  }),
+        ),
+    );
+};
+
 /** The Job page's record: the job's fields, worklog and history, kept current by the instance feed. */
 export const JobPage = ({ feed, number }: { feed: FeedConnection | null | undefined; number: string }) => {
     const [view, setView] = useState<JobView>(EMPTY_VIEW);
@@ -169,64 +349,13 @@ export const JobPage = ({ feed, number }: { feed: FeedConnection | null | undefi
         };
     }, [feed, number]);
 
-    const now = new Date();
+    const record = view.phase === "found" ? view.record : undefined;
     return h(
         "div",
         { class: "job" },
+        view.phase === "missing" ? h("h2", { class: "page-heading" }, "Job") : h(JobHeader, { number, record }),
         view.failure !== undefined ? h("div", { class: "error", role: "alert" }, view.failure) : null,
         view.phase === "missing" ? h(Missing, { number }) : null,
-        view.phase === "found" && view.record !== undefined
-            ? [
-                  view.record.status === "done" && view.record.answer !== undefined
-                      ? h(JobAnswer, { number, answer: view.record.answer })
-                      : null,
-                  h(JobFields, { record: view.record, now }),
-                  h(AnswerBox, { number, isBlocked: view.record.status === "blocked" }),
-                  h(RelatedJobs, {
-                      numbers: view.record.related ?? [],
-                      action: (other) => h(UnrelateButton, { number, other }),
-                  }),
-                  h(JobEmail, { record: view.record as EmailJobRecord }),
-                  h(JobActions, { record: view.record }),
-                  h(JobActivity, {
-                      feed,
-                      jobId: view.record.id,
-                      leadConversation: view.record.leadConversation,
-                      controls: (conversationId, state, entries) =>
-                          h(
-                              Fragment,
-                              { key: conversationId },
-                              h(ConversationControls, {
-                                  number,
-                                  conversationId,
-                                  state,
-                                  steerCount: entries.filter((entry) => entry.kind === "intern.steer").length,
-                                  isBlockedLead:
-                                      view.record?.status === "blocked" &&
-                                      conversationId === view.record.leadConversation,
-                                  isToDoLead:
-                                      view.record?.status === "to_do" &&
-                                      conversationId === view.record.leadConversation,
-                              }),
-                              h(ConversationSettings, { conversationId }),
-                              h(ConversationSkills, { conversationId, feed }),
-                          ),
-                  }),
-                  h(Entries, {
-                      name: "worklog",
-                      title: "Worklog",
-                      items: view.worklog.map((entry, index) =>
-                          h(EntryItem, { entry, text: entry.text, now, key: index }),
-                      ),
-                  }),
-                  h(Entries, {
-                      name: "history",
-                      title: "History",
-                      items: view.history.map((entry, index) =>
-                          h(EntryItem, { entry, text: historyText(entry), now, key: index }),
-                      ),
-                  }),
-              ]
-            : null,
+        record !== undefined ? h(FoundJob, { feed, number, view, record }) : null,
     );
 };

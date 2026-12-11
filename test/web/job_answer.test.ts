@@ -169,7 +169,8 @@ describe("the job's answer on the Job page in chrome", () => {
         await openJob(page, world.port, job.number);
 
         await page.getByText(ANSWER_TEXT).waitFor({ timeout: WAIT_MS });
-        await page.getByText(WORKLOG_TEXT).waitFor({ timeout: WAIT_MS });
+        // The worklog sits in a tab not shown at first, so its text is there but hidden.
+        await page.getByText(WORKLOG_TEXT).waitFor({ state: "attached", timeout: WAIT_MS });
         const text = (await page.locator("main").textContent()) ?? "";
         const positions = [
             text.indexOf(ANSWER_TEXT),
@@ -328,7 +329,10 @@ describe("the job's answer on the Job page in chrome", () => {
         ];
         for (const [job, resolution, justification] of expected) {
             await openJob(page, world.port, job.number);
-            await page.locator('main .job-field[data-field="justification"] .job-value').waitFor({ timeout: WAIT_MS });
+            // The justification is folded, so it is there but hidden until opened.
+            await page
+                .locator('main .job-field[data-field="justification"] .job-value')
+                .waitFor({ state: "attached", timeout: WAIT_MS });
             t.assert.equal(
                 await page.locator('main .job-field[data-field="resolution"] .job-value').textContent(),
                 resolution,

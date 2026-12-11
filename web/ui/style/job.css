@@ -1,0 +1,625 @@
+/* The Job page (S-006 REQ-003, REQ-004, REQ-005): a header with the job's number, title and status, then two columns,
+   about 70/30, that stack on a narrow screen. Tinted boxes write in Dark Blue and the darker secondary grey, which
+   reach 4.5:1 on their tints (REQ-020). */
+
+.job-header {
+    margin-bottom: 1.25rem;
+}
+
+.job-header .page-back {
+    margin: 0 0 0.375rem;
+    font-size: 0.875rem;
+}
+
+.job-title-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 0.875rem;
+}
+
+.job-heading {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 0.875rem;
+    margin: 0;
+    font-size: 1.625rem;
+}
+
+.job-heading .job-number {
+    color: var(--color-text-secondary);
+    font-family: var(--font-body);
+    font-size: 1.125rem;
+    font-weight: 700;
+}
+
+.job-heading .job-title {
+    overflow-wrap: anywhere;
+}
+
+/* The status pill: a dot and the status, Dark Blue on a light tint of the status colour */
+
+.status-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    padding: 0.125rem 0.75rem;
+    border-radius: 999px;
+    background: var(--color-light-gray);
+    color: var(--color-dark-blue);
+    font-size: 0.875rem;
+    font-weight: 600;
+}
+
+.status-pill-done {
+    background: #dcf5e5;
+}
+
+.status-pill-done .dot {
+    background: var(--color-success-green);
+}
+
+.status-pill-in_progress {
+    background: #dde9fd;
+}
+
+.status-pill-in_progress .dot {
+    background: var(--color-info-blue);
+}
+
+.status-pill-blocked {
+    background: #fde2de;
+}
+
+.status-pill-blocked .dot {
+    background: var(--color-red);
+}
+
+/* The two columns */
+
+.job-layout {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 1.5rem;
+}
+
+.job-main {
+    flex: 7 1 35rem;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+}
+
+.job-side {
+    flex: 3 1 16.25rem;
+    min-width: 0;
+    gap: 1rem;
+}
+
+.job-main h3 {
+    margin: 0;
+    font-size: 1.0625rem;
+}
+
+/* The Resolution box of a Done job: green, with the answer in a white inset */
+
+.job-resolution {
+    padding: 1rem 1.25rem;
+    border: 1px solid var(--color-green-tint-border);
+    border-radius: var(--radius-card);
+    background: var(--color-green-tint);
+}
+
+.job-resolution-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 0.75rem;
+}
+
+.job-main .job-resolution h3 {
+    font-size: 1.125rem;
+    font-weight: 700;
+}
+
+.job-resolution-kind .job-value {
+    display: inline-block;
+    padding: 0.0625rem 0.5rem;
+    border-radius: 4px;
+    background: var(--color-green-dark);
+    color: var(--color-white);
+    font-size: 0.8125rem;
+    font-weight: 600;
+    text-transform: capitalize;
+}
+
+.job-resolution-cancelled .job-value {
+    background: var(--color-text-secondary);
+}
+
+.job-resolution-answer {
+    margin-top: 0.625rem;
+    padding: 0.75rem 0.875rem;
+    border: 1px solid #cdebd8;
+    border-radius: var(--radius-control);
+    background: var(--color-white);
+}
+
+.job-answer-label {
+    margin: 0;
+    color: var(--color-text-secondary);
+    font-size: 0.8125rem;
+}
+
+.job-answer-text {
+    margin-top: 0.25rem;
+    font-size: 1.0625rem;
+}
+
+.job-answer-files {
+    display: flex;
+    flex-direction: column;
+    margin: 0.625rem 0 0;
+    padding: 0;
+    list-style: none;
+}
+
+.job-answer-file {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 0.75rem;
+    padding: 0.625rem 0;
+    border-top: 1px solid #eef0f3;
+    font-size: 0.875rem;
+}
+
+.job-answer-path-text {
+    flex: 1 1 15rem;
+    font-family: ui-monospace, monospace;
+    font-size: 0.8125rem;
+}
+
+.job-answer-size {
+    color: var(--color-text-secondary);
+}
+
+.job-answer-file .button {
+    min-height: 2.25rem;
+    padding: 0 0.75rem;
+}
+
+.job-justification {
+    margin-top: 0.5rem;
+}
+
+.job-justification > summary {
+    display: flex;
+    align-items: center;
+    min-height: 2.5rem;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+/* A folded section on this page shows ▸ while closed and ▾ while open */
+
+.job-justification > summary::before,
+.job-email-saved > summary::before,
+details.job-lead-settings > summary::before {
+    content: "▸";
+    margin-right: 0.375rem;
+}
+
+.job-justification[open] > summary::before,
+.job-email-saved[open] > summary::before,
+details.job-lead-settings[open] > summary::before {
+    content: "▾";
+}
+
+.job-justification .job-value {
+    margin-bottom: 0.25rem;
+}
+
+/* The Blocked box: red tint, the reason, and the answer box under it */
+
+.job-blocked {
+    padding: 1rem 1.25rem;
+    border: 1px solid var(--color-red-tint-border);
+    border-radius: var(--radius-card);
+    background: var(--color-red-tint);
+}
+
+.job-main .job-blocked h3 {
+    font-size: 1.125rem;
+    font-weight: 700;
+}
+
+.job-blocked-reason {
+    margin: 0.375rem 0 1rem;
+    font-size: 1.0625rem;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+}
+
+.job-blocked .answer {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+}
+
+.job-blocked .answer label {
+    font-size: 0.875rem;
+    font-weight: 600;
+}
+
+.job-blocked .answer textarea {
+    width: 100%;
+    min-height: 4rem;
+    border-color: var(--color-red-tint-border);
+}
+
+.job-blocked .answer .button {
+    align-self: flex-start;
+    min-height: 2.75rem;
+    padding: 0 1.25rem;
+}
+
+/* The description and definition of done, with Edit at the top right */
+
+.job-text {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+    padding: 1rem 1.25rem;
+}
+
+.job-text .job-field h3 {
+    margin: 0 0 0.375rem;
+}
+
+.job-edit-open {
+    position: absolute;
+    top: 0.75rem;
+    right: 1rem;
+    min-height: 2.25rem;
+    padding: 0 0.75rem;
+    font-size: 0.875rem;
+    font-weight: 400;
+}
+
+.job-text .job-edit textarea,
+.job-text .job-edit input {
+    width: 100%;
+}
+
+/* The email of a job that came by email */
+
+.job-email {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    padding: 1rem 1.25rem;
+}
+
+.job-email-head {
+    margin: 0;
+}
+
+.job-email-sender {
+    color: var(--color-text-secondary);
+}
+
+.job-email .job-email-sender .job-value {
+    color: var(--color-dark-blue);
+}
+
+.job-email-files {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.375rem 0.75rem;
+    font-size: 0.875rem;
+}
+
+.job-attachments {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.375rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.job-attachment {
+    border-radius: 999px;
+}
+
+.job-email-saved > summary {
+    display: flex;
+    align-items: center;
+    min-height: 2.25rem;
+    text-decoration: underline;
+    cursor: pointer;
+}
+
+.job-email-saved code {
+    font-size: 0.8125rem;
+    overflow-wrap: anywhere;
+}
+
+.job-email h4 {
+    margin: 0.5rem 0 0.375rem;
+    font-size: 0.9375rem;
+}
+
+.job-thread {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    font-size: 0.875rem;
+    overflow-wrap: anywhere;
+}
+
+/* The tabs: Activity, Worklog and History, with an orange line under the one shown */
+
+.job-tabs {
+    padding: 0;
+}
+
+.tab-list {
+    display: flex;
+    gap: 0.5rem;
+    padding: 0 0.75rem;
+    border-bottom: 1px solid var(--color-medium-gray);
+}
+
+.tab-list [role="tab"] {
+    min-height: 2.75rem;
+    padding: 0.75rem 0.875rem;
+    border: 0;
+    border-bottom: 3px solid transparent;
+    background: none;
+    color: var(--color-text-secondary);
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.tab-list [role="tab"][aria-selected="true"] {
+    border-bottom-color: var(--color-orange);
+    color: var(--color-dark-blue);
+}
+
+.tab-list [role="tab"]:focus-visible {
+    outline-offset: -2px;
+}
+
+.tab-panel {
+    padding: 0.75rem 1.25rem 1.125rem;
+}
+
+.tab-panel:focus-visible {
+    outline-offset: -2px;
+}
+
+.job-activity {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+}
+
+/* The worklog and the history: one row each, with the time, who and the text */
+
+.job-entries {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.job-entry {
+    display: grid;
+    grid-template-columns: 4.5rem minmax(6rem, 9rem) minmax(0, 1fr);
+    gap: 0.75rem;
+    padding: 0.5rem 0;
+    border-bottom: 1px solid #f0f1f5;
+    font-size: 0.875rem;
+}
+
+.job-entry .caption {
+    display: contents;
+}
+
+.job-entry-time {
+    color: var(--color-text-secondary);
+}
+
+.job-entry-who {
+    color: var(--color-dark-blue);
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.job-entry-text {
+    margin: 0;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+}
+
+.job-entries-empty {
+    margin: 0.5rem 0;
+    color: var(--color-text-secondary);
+}
+
+/* The side column */
+
+.job-detail-list {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: 0.5rem 1rem;
+    margin: 0;
+    font-size: 0.9375rem;
+}
+
+.job-detail {
+    display: contents;
+}
+
+.job-detail dt {
+    color: var(--color-text-secondary);
+}
+
+.job-detail dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+
+.job-detail[data-field="status"] dd {
+    font-weight: 600;
+}
+
+.job-detail .chip {
+    border-radius: 999px;
+}
+
+.job-side .job-finish label,
+.job-side .job-relate label {
+    font-size: 0.875rem;
+}
+
+.job-side .job-finish textarea {
+    min-height: 4rem;
+}
+
+.job-side .job-finish .button {
+    min-height: 2.75rem;
+    padding: 0 1.125rem;
+}
+
+.job-related-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.375rem;
+    margin: 0 0 0.75rem;
+    padding: 0;
+    list-style: none;
+}
+
+.job-related-list li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.job-side .job-relate {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: end;
+    gap: 0.5rem;
+    margin-top: 0.75rem;
+}
+
+.job-side .job-relate label,
+.job-side .job-relate .refusal {
+    grid-column: 1;
+}
+
+.job-side .job-relate .refusal {
+    grid-column: 1 / -1;
+}
+
+.job-side .job-relate .button {
+    min-height: 2.5rem;
+}
+
+.job-skills .skills-panel {
+    gap: 0.75rem;
+}
+
+.job-skills .skill-rows,
+.job-skills .instruction-rows {
+    gap: 0.375rem;
+}
+
+/* Each skill and instruction file stays a white card with a border, drawn compact for the narrow column */
+.job-skills .skill-row,
+.job-skills .instruction-row {
+    padding: 0.5rem 0.625rem;
+    border-radius: var(--radius-control);
+    box-shadow: none;
+    gap: 0.25rem 0.5rem;
+    font-size: 0.875rem;
+}
+
+.job-skills .skill-row label {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.job-skills .skill-source {
+    margin-right: 0.5rem;
+}
+
+.job-skills .skill-row input[type="checkbox"] {
+    width: 18px;
+    height: 18px;
+    accent-color: var(--color-orange);
+}
+
+.job-skills .skill-description,
+.job-skills .instruction-path {
+    flex-basis: 100%;
+    color: var(--color-text-secondary);
+    font-size: 0.8125rem;
+}
+
+.job-skills .skill-description {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+}
+
+.job-skills .instruction-path {
+    flex: 1 1 10rem;
+    min-width: 0;
+    font-family: ui-monospace, monospace;
+}
+
+.job-skills .file-open {
+    min-height: 2rem;
+    padding: 0 0.625rem;
+    font-size: 0.8125rem;
+}
+
+.job-lead-settings {
+    padding: 0.25rem 1rem;
+}
+
+details.job-lead-settings > summary {
+    display: flex;
+    align-items: center;
+    min-height: 2.75rem;
+    margin: 0;
+    font-weight: 600;
+}
+
+.job-lead-settings[open] {
+    padding-bottom: 0.875rem;
+}
+
+details.job-lead-settings[open] > summary {
+    margin-bottom: 0.75rem;
+}
+
+.job-skills .job-skills-of {
+    margin: -0.25rem 0 0.75rem;
+}

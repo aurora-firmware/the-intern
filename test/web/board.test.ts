@@ -5,6 +5,7 @@ import { type DaemonProcess, type FakeScript, startDaemon } from "../support/dae
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { holdNextRead } from "../support/hold_read.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 import { startWebProxy } from "../support/web_proxy.ts";
 
 const WAIT_MS = scaled(20_000);
@@ -13,8 +14,10 @@ const TEST_TIMEOUT_MS = scaled(180_000);
 const FIRST_DONE_COUNT = 50;
 const OLDER_DONE_COUNT = 2;
 const COLUMN_TITLES = ["To do", "In progress", "Blocked", "Done"];
+/** A shipped role no other lead is seated in. */
+const SEARCH_ROLE = "gp";
 
-type Job = { number: string; title: string };
+type Job = { id: string; number: string; title: string };
 
 async function startNetworkDaemon(script: FakeScript): Promise<{ daemon: DaemonProcess; port: number }> {
     const env = await createHermeticEnv();
@@ -24,13 +27,13 @@ async function startNetworkDaemon(script: FakeScript): Promise<{ daemon: DaemonP
 }
 
 const column = (page: Page, title: string) => page.locator(`main .board-column:has(h3:text-is("${title}"))`);
-const cardsIn = (page: Page, title: string) => column(page, title).locator(".card");
+const cardsIn = (page: Page, title: string) => column(page, title).locator(".board-card");
 const waitForCount = (page: Page, title: string, count: number) =>
     page.waitForFunction(
         ([heading, wanted]) =>
             [...document.querySelectorAll("main .board-column")]
                 .find((section) => section.querySelector("h3")?.textContent === heading)
-                ?.querySelectorAll(".card").length === wanted,
+                ?.querySelectorAll(".board-card").length === wanted,
         [title, count] as [string, number],
         { timeout: WAIT_MS },
     );
@@ -41,11 +44,24 @@ const waitForLeadRoles = (page: Page, titles: string[]) =>
         (headings) =>
             [...document.querySelectorAll("main .board-column")]
                 .filter((section) => headings.includes(section.querySelector("h3")?.textContent ?? ""))
-                .flatMap((section) => [...section.querySelectorAll(".card")])
+                .flatMap((section) => [...section.querySelectorAll(".board-card")])
                 .every((card) => card.textContent?.includes("Lead: ")),
         titles,
         { timeout: WAIT_MS },
     );
+
+/** Switches the Done column from today's jobs to all of them, where Load more is. */
+async function showAllDone(page: Page): Promise<void> {
+    const all = column(page, "Done").getByRole("button", { name: "All", exact: true });
+    await all.click();
+    await page.waitForFunction(
+        () =>
+            document.querySelector("main .board-column[data-status='done'] .board-range button[aria-pressed='true']")
+                ?.textContent === "All",
+        undefined,
+        { timeout: WAIT_MS },
+    );
+}
 
 async function openBoard(page: Page, port: number): Promise<void> {
     await page.goto(pageUrl(port, "/ui/#/"));
@@ -57,9 +73,13 @@ const isInstanceSnapshot = (event: string): boolean =>
     event.includes("event: snapshot") && !event.includes('"conversationId"');
 
 const waitForCardCount = (page: Page, count: number) =>
-    page.waitForFunction((wanted) => document.querySelectorAll("main .board-column .card").length === wanted, count, {
-        timeout: WAIT_MS,
-    });
+    page.waitForFunction(
+        (wanted) => document.querySelectorAll("main .board-column .board-card").length === wanted,
+        count,
+        {
+            timeout: WAIT_MS,
+        },
+    );
 
 async function createFinishedJobs(daemon: DaemonProcess, count: number): Promise<Job[]> {
     const jobs: Job[] = [];
@@ -69,6 +89,37 @@ async function createFinishedJobs(daemon: DaemonProcess, count: number): Promise
         jobs.push(job);
     }
     return jobs;
+}
+
+/** The short numbers of the jobs the Board shows, in every column. */
+const shownNumbers = (page: Page) =>
+    page
+        .locator("main .board-column .board-card a[href^='#/jobs/']")
+        .evaluateAll((links) => links.map((link) => link.getAttribute("href")?.slice("#/jobs/".length) ?? ""));
+
+/** Waits until the Board shows exactly the jobs `numbers` names, in any column and order. */
+const waitForShown = (page: Page, numbers: string[]) =>
+    until(
+        `the Board to show ${numbers.join(", ")}`,
+        async () => JSON.stringify((await shownNumbers(page)).sort()) === JSON.stringify([...numbers].sort()),
+        { timeoutMs: WAIT_MS, pollMs: 100 },
+    );
+
+/** Waits until the lead of `job` is idle, its first answer given, so it can be seated in another role. */
+async function idleLead(daemon: DaemonProcess, job: Job): Promise<string> {
+    let lead: string | undefined;
+    await until(
+        `the lead of ${job.number} to be idle`,
+        async () => {
+            lead = ((await daemon.invoke("jobs.get", { job: job.id })) as { leadConversation?: string })
+                .leadConversation;
+            if (lead === undefined) return false;
+            const answer = (await daemon.invoke("conversations.get", { conversationId: lead })) as { status: string };
+            return answer.status === "idle";
+        },
+        { timeoutMs: WAIT_MS, pollMs: 100 },
+    );
+    return lead as string;
 }
 
 describe("the Board in chrome", () => {
@@ -100,7 +151,7 @@ describe("the Board in chrome", () => {
         await openBoard(page, port);
 
         t.assert.deepEqual(await page.locator("main .board-column h3").allInnerTexts(), COLUMN_TITLES);
-        t.assert.equal(await page.locator("main .board-column .card").count(), 0);
+        t.assert.equal(await page.locator("main .board-column .board-card").count(), 0);
         t.assert.equal(await page.locator("main a[href='#/desk']").count(), 1);
     });
 
@@ -120,6 +171,7 @@ describe("the Board in chrome", () => {
             ["To do", "In progress", "Blocked"].map((title) => cardsIn(page, title).allTextContents()),
         );
 
+        await showAllDone(page);
         await column(page, "Done").getByRole("button", { name: "Load more" }).click();
 
         await waitForCount(page, "Done", FIRST_DONE_COUNT + OLDER_DONE_COUNT);
@@ -214,6 +266,7 @@ describe("the Board in chrome", () => {
                 : route.fulfill({ status: 400, json: { error: { code: "invalid_input", message: REFUSAL } } }),
         );
 
+        await showAllDone(page);
         const more = column(page, "Done").getByRole("button", { name: "Load more" });
         await more.click();
 
@@ -237,5 +290,43 @@ describe("the Board in chrome", () => {
         await page.goto(pageUrl(port, "/ui/#/"));
 
         await page.waitForSelector("main .board-cards li", { timeout: WAIT_MS });
+    });
+    it("narrows the jobs to those whose short number, title or lead's role holds the typed text, and shows every job again when it is cleared, AC-002.5", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const { daemon, port } = await startNetworkDaemon("echo");
+        const create = async (title: string) => {
+            const job = (await daemon.invoke("jobs.create", { text: title.toLowerCase() })) as Job;
+            await daemon.invoke("jobs.update", { job: job.id, title });
+            return job;
+        };
+        const shed = await create("Paint the shed");
+        const plants = await create("Water the plants");
+        const toner = await create("Order the toner");
+        await daemon.invoke("jobs.cancel", { job: toner.id, justification: "not needed" });
+        const lead = await idleLead(daemon, plants);
+        await daemon.invoke("conversations.seat", { conversationId: lead, role: SEARCH_ROLE });
+        const browser = await launchBrowser(t, "chrome");
+        if (browser === undefined) return;
+        const page = await browser.newPage();
+        await openBoard(page, port);
+        const everyJob = [shed.number, plants.number, toner.number];
+        await waitForShown(page, everyJob);
+        await column(page, "In progress")
+            .or(column(page, "To do"))
+            .getByText(SEARCH_ROLE, { exact: true })
+            .first()
+            .waitFor({ timeout: WAIT_MS });
+        const find = page.getByRole("searchbox", { name: "Find a job" });
+
+        await find.fill("shed");
+        await waitForShown(page, [shed.number]);
+        await find.fill(SEARCH_ROLE);
+        await waitForShown(page, [plants.number]);
+        await find.fill(toner.number);
+        await waitForShown(page, [toner.number]);
+        await find.fill("");
+        await waitForShown(page, everyJob);
+        t.assert.deepEqual((await shownNumbers(page)).sort(), [...everyJob].sort());
     });
 });
