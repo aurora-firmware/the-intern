@@ -8,6 +8,7 @@ import { TEST_CA_FILE } from "../support/fake_mail_server.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { startMailRig } from "../support/mail_rig.ts";
 import { mailFormPages, roleFormPages } from "../support/opened_forms.ts";
+import { pageUntil } from "../support/page_wait.ts";
 import { scaled } from "../support/time_scale.ts";
 import { until, within } from "../support/wait.ts";
 
@@ -18,6 +19,7 @@ const BANNER = ".connection-banner";
 const REFUSAL = "main .job-actions .refusal";
 const RED = "rgb(230, 59, 38)";
 const DARK_BLUE = "rgb(8, 10, 36)";
+const TEXT_GRAY = "rgb(107, 112, 128)";
 const AXE_FILE = createRequire(import.meta.url).resolve("axe-core/axe.min.js");
 
 type Job = { id: string; number: string };
@@ -202,6 +204,40 @@ describe("contrast and keyboard use in chrome", () => {
         const page = await browser.newPage();
 
         t.assert.deepEqual(await contrastFound(page, port, pagesToOpen(job)), []);
+    });
+
+    it("draws every link of a page in a brand colour, underlined unless it is a card", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const { port, job } = await startBlockedJob();
+        const browser = await launchBrowser(t, "chrome");
+        if (browser === undefined) return;
+        const page = await browser.newPage();
+        const strays: string[] = [];
+
+        for (const target of pagesToOpen(job).filter((one) => one.open === undefined)) {
+            await page.goto(pageUrl(port, target.path));
+            await page.waitForSelector(target.ready, { timeout: WAIT_MS });
+            await pageUntil(page, () => document.querySelector("main .needs-me a") !== null);
+            const links = await page.evaluate(() =>
+                [...document.querySelectorAll("a")]
+                    .filter((a) => a.closest(".sidebar") === null)
+                    .map((a) => ({
+                        text: (a.textContent ?? "").slice(0, 30),
+                        isCard: a.classList.contains("role-card"),
+                        color: getComputedStyle(a).color,
+                        decoration: getComputedStyle(a).textDecorationLine,
+                    })),
+            );
+            for (const link of links) {
+                const isBrandColour = link.color === DARK_BLUE || link.color === TEXT_GRAY;
+                if (!isBrandColour || (!link.isCard && link.decoration !== "underline")) {
+                    strays.push(`${target.name}: "${link.text}" is ${link.color}, ${link.decoration}`);
+                }
+            }
+        }
+
+        t.assert.deepEqual(strays, []);
     });
 
     it("reaches 4.5:1 on the Mail page and a job that came by email", { timeout: TEST_TIMEOUT_MS }, async (t) => {
