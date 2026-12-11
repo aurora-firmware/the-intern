@@ -7,18 +7,23 @@ import { launchBrowser, pageUrl } from "../support/browser.ts";
 import { type DaemonProcess, freeLoopbackPort, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { holdNextRead, refuseOperations, trackOperations } from "../support/hold_read.ts";
+import { pastTimeText } from "../support/local_time_text.ts";
 import { pageUntil } from "../support/page_wait.ts";
 import { scaled } from "../support/time_scale.ts";
 import { until } from "../support/wait.ts";
+import { startWebProxy } from "../support/web_proxy.ts";
 
 const WAIT_MS = scaled(30_000);
 const POLL_MS = 100;
 const TEST_TIMEOUT_MS = scaled(120_000);
 const ENTRY = "nightly";
+const TIME_ZONE = "Asia/Kolkata";
 const REQUEST_TEXT = "Run nightly.";
 const at = (day: number, hour: number, minute = 0): string => new Date(2026, 10, day, hour, minute, 0).toISOString();
 
-type RunItem = { kind: "run"; job: { number: string } } | { kind: "skip"; skip: { reason: string; openRun: string } };
+type RunItem =
+    | { kind: "run"; firedAt: string; job: { number: string } }
+    | { kind: "skip"; skip: { reason: string; openRun: string; dueTime: string } };
 
 const entryCard = `main .schedule[data-entry="${ENTRY}"]`;
 const RUN_LINKS = `${entryCard} .schedule-run a`;
@@ -105,6 +110,49 @@ describe("the Schedules page in chrome", () => {
         await pageUntil(
             page,
             `document.querySelector('${entryCard} .schedule-next')?.textContent !== ${JSON.stringify(nextBefore)}`,
+        );
+    });
+
+    it("shows the next due time, a run and a skipped fire in the browser's time zone (S-006 AC-005.6)", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const { daemon, port } = await startServer();
+        const browser = await launchBrowser(t, "chrome");
+        if (browser === undefined) return;
+        const page = await (await browser.newContext({ timezoneId: TIME_ZONE, locale: "en-US" })).newPage();
+        await setClock(daemon, at(8, 2));
+        const number = await untilRun(daemon);
+        await setClock(daemon, at(9, 2));
+        await until(
+            "the entry to hold a skipped fire",
+            async () => (await itemsOf(daemon)).some((item) => item.kind === "skip"),
+            { timeoutMs: WAIT_MS, pollMs: POLL_MS },
+        );
+        const items = await itemsOf(daemon);
+        const run = items.find((item) => item.kind === "run");
+        const skip = items.find((item) => item.kind === "skip");
+        assert.ok(run?.kind === "run" && skip?.kind === "skip" && number === run.job.number);
+        const listed = (await daemon.invoke("schedules.list", {})) as {
+            schedules: { name: string; nextDueTime: string }[];
+        };
+        const nextDueTime = listed.schedules.find((entry) => entry.name === ENTRY)?.nextDueTime;
+        assert.ok(nextDueTime !== undefined);
+
+        await page.goto(pageUrl(port, "/ui/#/schedules"));
+        await page.waitForSelector(SKIPS, { timeout: WAIT_MS });
+
+        const shown = (iso: string) => pastTimeText(iso, TIME_ZONE);
+        t.assert.equal(
+            ((await page.locator(`${entryCard} .schedule-next`).textContent()) ?? "").trim(),
+            shown(nextDueTime),
+        );
+        assert.ok(
+            ((await page.locator(`${entryCard} .schedule-run`).first().textContent()) ?? "").startsWith(
+                `${shown(run.firedAt)} `,
+            ),
+        );
+        assert.ok(
+            ((await page.locator(SKIPS).first().textContent()) ?? "").startsWith(`${shown(skip.skip.dueTime)} skipped`),
         );
     });
 
@@ -270,6 +318,40 @@ describe("the Schedules page in chrome", () => {
         t.assert.equal(await page.locator(entryCard).count(), 1);
     });
 
+    it("keeps what a team member typed in an entry's form when a reread changes only its latest run", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const { daemon, port } = await startServer();
+        const browser = await launchBrowser(t, "chrome");
+        if (browser === undefined) return;
+        const page = await browser.newPage();
+        await page.goto(pageUrl(port, "/ui/#/schedules"));
+        await page.waitForSelector(entryCard, { timeout: WAIT_MS });
+        await page.click(`${entryCard} .schedule-run-now`);
+        const number = await untilRun(daemon);
+        await page.waitForSelector(`${RUN_LINKS}[href="#/jobs/${number}"]`, { timeout: WAIT_MS });
+        const cron = `${entryCard} input[name="cron"]`;
+        await page.fill(cron, "0 5 * * *");
+
+        await daemon.invoke("jobs.cancel", { job: number, justification: "Ends the run the form is open beside." });
+        // This entry's read starts after the cancellation, so the card appearing shows that a read saw the changed run.
+        await daemon.invoke("schedules.create", { name: "after", cron: "0 3 * * *", request: "Follows the cancel." });
+        await page.waitForSelector(cardOf("after"), { timeout: WAIT_MS });
+
+        t.assert.equal(await page.inputValue(cron), "0 5 * * *");
+        await page.click(`${entryCard} .schedule-save`);
+        await until(
+            "the service to hold the typed cron",
+            async () => {
+                const listed = (await daemon.invoke("schedules.list", {})) as {
+                    schedules: { name: string; cron: string }[];
+                };
+                return listed.schedules.find((entry) => entry.name === ENTRY)?.cron === "0 5 * * *" ? true : undefined;
+            },
+            { timeoutMs: WAIT_MS, pollMs: POLL_MS },
+        );
+    });
+
     it("shows the service's reason when it refuses a new entry or a change, and keeps the entry as it was", {
         timeout: TEST_TIMEOUT_MS,
     }, async (t) => {
@@ -386,7 +468,7 @@ describe("a scheduled run's Job page in chrome", () => {
         const { daemon, port } = await startServer();
         const browser = await launchBrowser(t, "chrome");
         if (browser === undefined) return;
-        const page = await browser.newPage();
+        const page = await (await browser.newContext({ timezoneId: TIME_ZONE, locale: "en-US" })).newPage();
         await setClock(daemon, at(8, 2));
         const number = await untilRun(daemon);
 
@@ -395,8 +477,8 @@ describe("a scheduled run's Job page in chrome", () => {
 
         const text = (await page.locator(ORIGIN).textContent()) ?? "";
         t.assert.match(text, new RegExp(`${ENTRY}`));
-        const fireTime = /fire time (\S+)/.exec(text)?.[1];
-        t.assert.equal(new Date(fireTime ?? "").toISOString(), at(8, 2));
+        t.assert.match(text, new RegExp(`fire time ${pastTimeText(at(8, 2), TIME_ZONE)}`));
+        t.assert.doesNotMatch(text, /\d{4}-\d{2}-\d{2}T/);
         t.assert.doesNotMatch(text, /on demand/);
     });
 
@@ -470,5 +552,20 @@ describe("the Schedules page when the connection is lost, in chrome", () => {
         await page.waitForSelector(cardOf("while-away"), { timeout: WAIT_MS });
         for (const selector of actions) t.assert.equal(await page.locator(selector).isDisabled(), false, selector);
         t.assert.equal(await page.inputValue(`${CREATE_FORM} input[name="name"]`), "typed-name");
+    });
+
+    it("shows the entries once the service answers again after the first read was unavailable (B-085, S-006 REQ-014)", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const { port } = await startServer();
+        const proxy = await startWebProxy();
+        const browser = await launchBrowser(t, "chrome", { proxyPort: proxy.port });
+        if (browser === undefined) return;
+        const page = await browser.newPage();
+
+        proxy.forceUnavailable("schedules.list");
+        await page.goto(pageUrl(port, "/ui/#/schedules"));
+
+        await page.waitForSelector(entryCard, { timeout: WAIT_MS });
     });
 });

@@ -121,8 +121,10 @@ export async function startScheduleRig(options: ScheduleRigOptions): Promise<Sch
     const launch = async (): Promise<void> => {
         const agents = await createAgentsComponent({ logger });
         const jobs = await createJobsComponent({ agents, logger, turnEndRule: false });
-        const schedules = await createSchedulesComponent({ agents, jobs, logger, clock });
+        const schedules = await createSchedulesComponent({ logger, clock });
         const daemon = runTestDaemon({
+            agents,
+            jobs,
             flags: {
                 configDir: env.configDir,
                 stateDir: env.stateDir,
@@ -132,9 +134,9 @@ export async function startScheduleRig(options: ScheduleRigOptions): Promise<Sch
             env: env.env,
             homeDir: env.root,
             logger,
-            sections: [...agents.sections, ...schedules.sections],
+            sections: agents.sections,
             components: [agents.component, jobs.component, schedules.component],
-            operations: [...agents.operations, ...jobs.operations, ...schedules.operations],
+            operations: [...agents.operations, ...jobs.operations],
             ...(options.timings && { timings: options.timings }),
             prepareModels: (runtime) => {
                 const implementation = getApiProvider(fake.api);

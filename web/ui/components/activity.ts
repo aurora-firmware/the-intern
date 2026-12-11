@@ -32,7 +32,7 @@ import { Markdown } from "./markdown.ts";
 /** What a conversation's feed state says: whether a run is going on, and the answer being written. */
 export type FeedState = { busy: boolean; live: unknown };
 /** What to draw in a conversation's section besides its entries; the Job page passes it, the Front desk doesn't. */
-export type Controls = (conversationId: string, state: FeedState) => ComponentChild;
+export type Controls = (conversationId: string, state: FeedState, entries: readonly ActivityEntry[]) => ComponentChild;
 
 type Part = { type?: string; text?: string; id?: string; name?: string; arguments?: unknown };
 type Message = { content?: unknown; toolName?: string; toolCallId?: string; isError?: boolean };
@@ -530,7 +530,7 @@ export const ConversationActivity = ({
                       h(Markdown, { text: answer, className: "prose", breaks: true, headingLevel }),
                   )
                 : null,
-            controls?.(conversationId, state) ?? null,
+            controls?.(conversationId, state, entries) ?? null,
         ),
     );
 };

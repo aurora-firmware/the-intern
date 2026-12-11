@@ -15,6 +15,7 @@ import type { NewJob } from "../../src/jobs/job_store.ts";
 import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
 import { localSocketPath } from "../../src/listeners/socket_path.ts";
 import { RoleRefusedError } from "../../src/roles/role_catalog.ts";
+import { latestScheduledRun, listScheduleRuns } from "../../src/schedules/schedule_history.ts";
 import { localTimeText } from "../../src/schedules/schedule_time.ts";
 import { createSchedulesComponent } from "../../src/schedules/schedules_component.ts";
 import { leadStartFor } from "../../src/service/job_operations.ts";
@@ -59,15 +60,17 @@ async function fireRig(t: TestContext, extra = "", model: FakeModelOptions & { r
     const agents = await createAgentsComponent({ logger });
     const jobs = await createJobsComponent({ agents, logger, turnEndRule: false });
     const clock = createTestClock(at(1));
-    const schedules = await createSchedulesComponent({ agents, jobs, logger, clock });
+    const schedules = await createSchedulesComponent({ logger, clock });
     let captured: ServiceContext | undefined;
     const daemon = runTestDaemon({
+        agents,
+        jobs,
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,
         logger,
         workerThreadCount: 1,
-        sections: [...agents.sections, ...schedules.sections],
+        sections: agents.sections,
         components: [
             agents.component,
             jobs.component,
@@ -79,7 +82,7 @@ async function fireRig(t: TestContext, extra = "", model: FakeModelOptions & { r
                 },
             },
         ],
-        operations: [...agents.operations, ...jobs.operations, ...schedules.operations],
+        operations: [...agents.operations, ...jobs.operations],
         prepareModels: (runtime) => {
             const implementation = getApiProvider(fake.api);
             assert.ok(implementation);
@@ -114,7 +117,7 @@ async function fireRig(t: TestContext, extra = "", model: FakeModelOptions & { r
             }),
         invokeAs: (name: string, input: unknown, actor: import("../../src/service/operations.ts").Actor) =>
             daemon.catalogue.invoke(name, input, { actor }),
-        history: () => ctx.jobStore.listScheduleRuns("nightly", {}),
+        history: () => listScheduleRuns(ctx.jobs, "nightly", {}),
         firesSettled: () => schedules.firesSettled(),
     };
 }
@@ -148,7 +151,7 @@ describe("a skipped schedule fire", { timeout: TEST_TIMEOUT_MS }, () => {
             await until("the first scheduled run", async () => (await rig.history()).items.length === 1, {
                 timeoutMs: WAIT_TIMEOUT_MS,
             });
-            const first = await rig.ctx.jobStore.latestScheduledRun("nightly");
+            const first = await latestScheduledRun(rig.ctx.jobs, "nightly");
             assert.ok(first);
             await until(status, async () => (await rig.ctx.jobStore.getJob(first.id)).status === status, {
                 timeoutMs: WAIT_TIMEOUT_MS,
@@ -198,7 +201,7 @@ describe("a skipped schedule fire", { timeout: TEST_TIMEOUT_MS }, () => {
         await until("the first scheduled run", async () => (await rig.history()).items.length === 1, {
             timeoutMs: WAIT_TIMEOUT_MS,
         });
-        const first = await rig.ctx.jobStore.latestScheduledRun("nightly");
+        const first = await latestScheduledRun(rig.ctx.jobs, "nightly");
         assert.ok(first);
         await until(
             "the lead to start",
@@ -212,7 +215,7 @@ describe("a skipped schedule fire", { timeout: TEST_TIMEOUT_MS }, () => {
         await until("the second scheduled run", async () => (await rig.history()).items.length === 2, {
             timeoutMs: WAIT_TIMEOUT_MS,
         });
-        const newest = await rig.ctx.jobStore.latestScheduledRun("nightly");
+        const newest = await latestScheduledRun(rig.ctx.jobs, "nightly");
         assert.equal(first.number, "S-1");
         assert.equal(newest?.number, "S-2");
         assert.equal((await rig.ctx.jobStore.getJob(first.id)).status, "blocked");
@@ -249,7 +252,7 @@ describe("a skipped schedule fire", { timeout: TEST_TIMEOUT_MS }, () => {
                 async () => (await rig.ctx.jobStore.listJobs({})).jobs.length === Number(hasOpenRun) + 1,
                 { timeoutMs: WAIT_TIMEOUT_MS },
             );
-            assert.equal((await rig.ctx.jobStore.latestScheduledRun("nightly"))?.number, hasOpenRun ? "S-2" : "S-1");
+            assert.equal((await latestScheduledRun(rig.ctx.jobs, "nightly"))?.number, hasOpenRun ? "S-2" : "S-1");
         });
     }
 
@@ -269,7 +272,7 @@ describe("a skipped schedule fire", { timeout: TEST_TIMEOUT_MS }, () => {
         await until("the next run", async () => (await rig.history()).items.length === 2, {
             timeoutMs: WAIT_TIMEOUT_MS,
         });
-        assert.equal((await rig.ctx.jobStore.latestScheduledRun("nightly"))?.number, "S-1");
+        assert.equal((await latestScheduledRun(rig.ctx.jobs, "nightly"))?.number, "S-1");
     });
 
     it("records a team role's missing instruction file without using a job number (S-007 AC-006.5)", async (t) => {
@@ -291,7 +294,7 @@ describe("a skipped schedule fire", { timeout: TEST_TIMEOUT_MS }, () => {
         await until("the next run", async () => (await rig.history()).items.length === 2, {
             timeoutMs: WAIT_TIMEOUT_MS,
         });
-        assert.equal((await rig.ctx.jobStore.latestScheduledRun("nightly"))?.number, "S-1");
+        assert.equal((await latestScheduledRun(rig.ctx.jobs, "nightly"))?.number, "S-1");
     });
 
     it("keeps a refusal after the job write as a cancelled run, without a skipped fire", async (t) => {
@@ -308,7 +311,7 @@ describe("a skipped schedule fire", { timeout: TEST_TIMEOUT_MS }, () => {
         rig.clock.set(at(1, 1));
         await until(
             "the cancelled run",
-            async () => (await rig.ctx.jobStore.latestScheduledRun("nightly"))?.status === "done",
+            async () => (await latestScheduledRun(rig.ctx.jobs, "nightly"))?.status === "done",
             { timeoutMs: WAIT_TIMEOUT_MS },
         );
         const { items } = await rig.history();
@@ -859,7 +862,7 @@ describe("what a scheduled run's lead is told", { timeout: TEST_TIMEOUT_MS }, ()
         assert.match(results[1] ?? "", /Nothing to back up\./);
         assert.match(results[1] ?? "", /cancelled/);
         assert.match(results[1] ?? "", /Checked the disk\./);
-        const second = await rig.ctx.jobStore.latestScheduledRun("nightly");
+        const second = await latestScheduledRun(rig.ctx.jobs, "nightly");
         assert.equal(second?.request.text, "Run nightly.");
     });
 
@@ -885,7 +888,7 @@ describe("what a scheduled run's lead is told", { timeout: TEST_TIMEOUT_MS }, ()
         await until("the scheduled run", async () => (await rig.history()).items.length === 1, {
             timeoutMs: WAIT_TIMEOUT_MS,
         });
-        const run = await rig.ctx.jobStore.latestScheduledRun("nightly");
+        const run = await latestScheduledRun(rig.ctx.jobs, "nightly");
         assert.ok(run);
 
         const once = await leadStartFor(rig.ctx, run);

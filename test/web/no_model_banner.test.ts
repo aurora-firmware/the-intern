@@ -21,9 +21,10 @@ const TEST_TIMEOUT_MS = scaled(180_000);
 const POLL_MS = 100;
 const BANNER = ".no-model-banner";
 const NOTICE = "main .status-no-model";
+const VERDICT = "main .status-verdict";
 const NO_DEFAULT = "{}";
 const LOOPBACK_DEFAULT = JSON.stringify({ defaultProvider: "loopback", defaultModel: MODEL_ID });
-const PAGES = ["#/", "#/desk", "#/roles", "#/workspaces", "#/schedules", "#/mail", "#/status"];
+const PAGES = ["#/", "#/desk", "#/roles", "#/workspaces", "#/schedules", "#/mail", "#/status", "#/usage"];
 
 type Rig = { env: HermeticEnv; daemon: DaemonProcess; port: number };
 
@@ -84,7 +85,7 @@ const openPage = async (page: Page, port: number, hash: string) => {
 };
 
 describe("the no-model banner in chrome", () => {
-    it("shows the banner on each sidebar page and on a Job page while the folder names no default model", {
+    it("shows the banner on each sidebar page, on the Usage report and on a Job page while the folder names no default model", {
         timeout: TEST_TIMEOUT_MS,
     }, async (t) => {
         const rig = await startNoModelDaemon();
@@ -123,7 +124,28 @@ describe("the no-model banner in chrome", () => {
         t.assert.equal(await page.evaluate(() => (globalThis as { notReloaded?: boolean }).notReloaded), true);
     });
 
-    it("shows the daemon's notice on the Status page and stops showing it with no reload", {
+    it("removes the banner from the Usage report and shows it again with no reload as the folder names a default model and stops", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const rig = await startNoModelDaemon();
+        const browser = await launchBrowser(t, "chrome");
+        if (browser === undefined) return;
+        const page = await browser.newPage();
+        await openPage(page, rig.port, "#/usage");
+        await waitForCount(page, BANNER, 1);
+        await page.evaluate(() => {
+            Object.assign(globalThis, { notReloaded: true });
+        });
+
+        await setDefault(rig, LOOPBACK_DEFAULT, true);
+        await waitForCount(page, BANNER, 0);
+        await setDefault(rig, NO_DEFAULT, false);
+        await waitForCount(page, BANNER, 1);
+
+        t.assert.equal(await page.evaluate(() => (globalThis as { notReloaded?: boolean }).notReloaded), true);
+    });
+
+    it("says on the Status page that a blocking condition applies, then that nothing needs a team member, with no reload (AC-011.2, AC-023.1)", {
         timeout: TEST_TIMEOUT_MS,
     }, async (t) => {
         const rig = await startNoModelDaemon();
@@ -134,10 +156,45 @@ describe("the no-model banner in chrome", () => {
         const page = await browser.newPage();
         await openPage(page, rig.port, "#/status");
         await waitForCount(page, NOTICE, 1);
-        assert.ok(((await page.locator(NOTICE).textContent()) ?? "").includes(message));
+        const verdictText = async () => (await page.locator(VERDICT).textContent()) ?? "";
+        assert.match(await verdictText(), /Needs a team member/);
+        const noticeText = (await page.locator(NOTICE).textContent()) ?? "";
+        assert.ok(noticeText.includes(message.replaceAll("`", "")), noticeText);
+        assert.equal(noticeText.includes("`"), false);
+        assert.deepEqual(await page.locator(`${NOTICE} code`).allTextContents(), [
+            rig.env.piAgentDir,
+            "pi",
+            "/login",
+            "/model",
+        ]);
+        await page.evaluate(() => {
+            Object.assign(globalThis, { notReloaded: true });
+        });
 
         await setDefault(rig, LOOPBACK_DEFAULT, true);
         await waitForCount(page, NOTICE, 0);
+        await page.waitForFunction(
+            (selector) => /Everything is up/.test(document.querySelector(selector)?.textContent ?? ""),
+            VERDICT,
+            { timeout: WAIT_MS, polling: POLL_MS },
+        );
+        t.assert.equal(await page.evaluate(() => (globalThis as { notReloaded?: boolean }).notReloaded), true);
+    });
+
+    it("gives the four checks of the Status page, the agents working with the threads in use and those waiting (AC-3)", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const rig = await startNoModelDaemon();
+        const browser = await launchBrowser(t, "chrome");
+        if (browser === undefined) return;
+        const page = await browser.newPage();
+        await openPage(page, rig.port, "#/status");
+        await waitForCount(page, "main .status-check", 4);
+
+        const names = await page.locator("main .status-check > strong").allTextContents();
+        t.assert.deepEqual(names, ["Service", "Default model", "Mail accounts", "Agents working"]);
+        const agents = (await page.locator('main [data-check="Agents working"]').textContent()) ?? "";
+        t.assert.match(agents, /\d+ of \d+ worker threads in use, 0 conversations waiting/);
     });
 
     it("keeps the actions of the Front desk and a Job page enabled while the banner shows", {

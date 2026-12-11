@@ -1,7 +1,7 @@
 ---
 id: S-006
 title: Web interface
-version: '0.14'
+version: '0.16'
 status: approved  # draft | review | approved | superseded
 created: '2026-11-06'
 author: planner
@@ -31,7 +31,7 @@ and the shared vocabulary of `docs/system_overview.html`. It adds these terms:
 
 | Term | Meaning in this spec |
 |---|---|
-| Page | One screen of the web interface, reached from the sidebar or from a link: Board, Job page, Front desk, Roles, Workspaces, Status. |
+| Page | One screen of the web interface, reached from the sidebar or from a link: Board, Job page, Front desk, Roles, Workspaces, Status, Usage report. |
 | Sidebar | The dark panel on every page holding the logo and the links to the pages. |
 | Board | The home page: every job in one column per status. |
 | Job page | The page of one job, with an address of its own, such as `/ui/#/jobs/W-3`. |
@@ -71,8 +71,8 @@ Journeys, in priority order:
 5. **Point a colleague at a job.** They send a job's address, and it opens the same job in another browser. Delivered
    by REQ-001.
 6. **Shape roles and workspaces.** Delivered by REQ-009, REQ-010.
-7. **Check health and take a backup.** They read status and usage, and download the whole saved state. Delivered by
-   REQ-011, REQ-012.
+7. **Check health and take a backup.** They read whether anything needs a team member, then take the export. They
+   also read the usage, and the usage per conversation on the Usage report. Delivered by REQ-011, REQ-012, REQ-027.
 8. **Carry on through a restart.** The service restarts while a page is open, and the page recovers with nothing typed
    lost. Delivered by REQ-014.
 9. **Reach the service before signing in to pi.** With no pi login, the pages load, every page says that there is no
@@ -166,6 +166,7 @@ What this specification explicitly does NOT cover:
 | `/ui/#/jobs/<short number>`, such as `/ui/#/jobs/W-3` | Job page |
 | `/ui/#/desk`, `/ui/#/roles`, `/ui/#/workspaces`, `/ui/#/status` | Front desk, Roles, Workspaces, Status |
 | `/ui/#/roles/<role name>`, such as `/ui/#/roles/developer` | A role's own page, within the Roles page (REQ-009) |
+| `/ui/#/usage` | Usage report, reached from the Status page (REQ-001, REQ-027) |
 
 Every page is served from `/ui/`, and the part after `#` names it, so S-003 REQ-008 isn't amended. REQ-001 fixes what
 these addresses must do.
@@ -186,7 +187,8 @@ and this table names.
 | Front desk | `desk.get`, `conversations.entries`, `submissions.get`, conversation feed, which reaches the page on the shared stream (`GET /feed?scope=conversations`, S-003 REQ-006; ADR-007); for the front desk notices, the instance feed (S-004 REQ-015), `jobs.list` with `frontDesk` `true` and `jobs.get` (S-004 REQ-014, REQ-025) | `conversations.submit`, `conversations.abort`, `jobs.create`; Download of a file of a job's answer through the answer file route (S-003 REQ-017) |
 | Roles | `roles.list`, `models.list`, `workspaces.list`, instance feed; for the Skills panel and the Skills and instructions section, `skills.list`, `skills.paths.list`, `instructions.list` and `files.read` (S-008 REQ-013) | `roles.create`, `roles.change`, `roles.remove`, `roles.restore`; for the Skills panel and the Skills and instructions section, `skills.enable`, `skills.disable`, `skills.paths.add`, `skills.paths.remove`, `skills.restore`, `instructions.restore` and `files.write` (S-008 REQ-013) |
 | Workspaces | `workspaces.list`, instance feed | `workspaces.register`, `workspaces.unregister` |
-| Status | `daemon.status`, `usage.get`, `models.list`, `conversations.list`, instance feed | Export download |
+| Status | `daemon.status`, `usage.get`, `models.list`, `mail.accounts.list` (S-009 REQ-005), instance feed | Export download |
+| Usage report | `usage.list` (S-002 REQ-012), `conversations.get`, `jobs.get`, instance feed | — |
 | The page that holds the overview (REQ-025) | `jobs.counts` and `jobs.changes.list` (S-004 REQ-024), `schedules.list` (S-007 REQ-009), instance feed | — |
 
 On the Job page, the instance feed is the only source of job deltas (S-004 REQ-015), and its `conversation_created`
@@ -286,6 +288,19 @@ No default model (no pi login)
   a default model appears → banner and Status notice gone, no reload                REQ-023, REQ-011
   the default model disappears → banner and Status notice back, no reload           REQ-023, REQ-011
 
+Status and usage
+  Status → whether anything needs a team member: nothing, only warnings, blocking   REQ-011
+  → blocking: phase not ready; no default model, with how to sign in to pi;         REQ-011
+    an owned mail account failing or needing sign-in, with a way to the Mail page
+  → warning: a monitored mail account failing or needing sign-in                    REQ-011
+  → a condition ends → it goes, no reload                                           REQ-011
+  → service facts, usage in total, by model and by tool, models by provider         REQ-011
+  → a part not read yet → it says it is being read                                  REQ-011, REQ-027
+  Usage report (/ui/#/usage, from Status) → each conversation with usage, named     REQ-027
+    as the front desk or by its job and role, with a way to the job
+  → the conversations that cost most found without reading every row                REQ-027
+  → a run finishes → its conversation's figures change, no reload                   REQ-027
+
 Backup
   Status → Export → one confirmation stating what the copy holds                    REQ-012
   → file saved by the browser, work goes on                                         REQ-012
@@ -296,8 +311,9 @@ Backup
 
 ### REQ-001 — Pages and addresses
 
-The network listener's `/ui/` SHALL offer the Board, Job page, Front desk, Roles, Workspaces and Status pages. Every
-page SHALL show the sidebar with links to all of them but the Job page, which the Board and other pages link to. Each
+The network listener's `/ui/` SHALL offer the Board, Job page, Front desk, Roles, Workspaces and Status pages, and the
+Usage report, which is reached from the Status page (product owner, 2026-12-10, CR-006). Every page SHALL show the
+sidebar with links to all of them but the Job page, which the Board and other pages link to, and the Usage report. Each
 page and each job SHALL have an address that opens it directly in any browser that reaches the service, and the
 browser's back, forward and reload SHALL work across pages.
 
@@ -488,6 +504,9 @@ and in a form a person reads at a glance, never as an ISO 8601 string. For each 
 result has arrived, whether it succeeded or failed SHALL be readable without reading its arguments or its result,
 which stay available on request (product owner, 2026-11-27, CR-003).
 
+Every other time the web interface gives SHALL also be in the browser's local time, even where the service keeps UTC
+(product owner, 2026-12-10, CR-006).
+
 #### AC-005.1 — Activity appears
 
 - **Given:** a Job page open and a lead agent on the fake model that calls a tool and invokes another agent
@@ -531,6 +550,17 @@ which stay available on request (product owner, 2026-11-27, CR-003).
   collapsed; expanding them shows the full arguments and result
 
 **Verification:** test — a browser test reading the entries' text, not where it sits.
+
+#### AC-005.6 — Local times on the other pages
+
+- **Given:** a browser whose time zone is not UTC, a mail account on a test mail server that has been checked, a
+  schedule entry with a run and a skipped fire, and a job that came by email
+- **When:** a team member opens the Status page, the Mail page, the Schedules page and the job's Job page
+- **Then:** the Status page's start time, the account's last check, the entry's next due time and the times of its run
+  and of its skipped fire, and the email's date are each given in the browser's time zone
+
+**Verification:** test — a browser test with the browser set to a time zone other than UTC, reading the pages' text,
+not where it sits.
 
 ### REQ-006 — Stop and redirect
 
@@ -724,16 +754,40 @@ The Workspaces page SHALL list the registered workspaces, and SHALL let a team m
 
 ### REQ-011 — Status and usage
 
-The Status page SHALL show the daemon's state as `daemon.status` reports it, usage per conversation and in total, and
-the available models and thinking levels, kept current without a manual reload. While `daemon.status` reports that
-there is no default model (S-002 REQ-003), the Status page SHALL show that notice and how to sign in to pi, and SHALL
-stop showing it, without a manual reload, once the status stops reporting it (product owner, 2026-11-24, CR-002).
+The Status page SHALL say whether anything needs a team member, as one of three outcomes: nothing needs a team member;
+only warnings apply; a blocking condition applies. It SHALL list each condition that needs a team member, classed as
+blocking or as a warning (product owner, 2026-12-10, CR-006). A blocking condition is one where a part of The Intern
+can't work until a team member acts; a warning is one where something is degraded and work goes on:
+
+- **Blocking:** the service's phase, as `daemon.status` reports it, isn't `ready`; there is no default model (S-002
+  REQ-003), so conversations whose role names no model wait, given with how to sign in to pi; an owned mail account is
+  `failing` or `needs_sign_in` (S-009 REQ-005), so The Intern can't take or answer email at that address.
+- **Warning:** a monitored mail account is `failing` or `needs_sign_in`.
+- **Neither:** a mail account that is `connecting`, and no mail account at all, since mail is optional (S-000, Email).
+
+Each mail condition SHALL name the account, with its kind and status, and offer a way to that account on the Mail page.
+
+The Status page SHALL also give:
+
+- the service's facts: when it started, the versions of The Intern and pi, the four instance directories, and how many
+  worker threads are in use, of how many, and how many conversations wait for one;
+- the usage over the life of the instance, in cost in US dollars, tokens in and tokens out: in total, for each model and
+  for each tool. It SHALL NOT give usage per conversation, and SHALL offer a way to the Usage report (REQ-027);
+- the models available, by provider (the part of a model's `provider/id` before the slash), with the number of models
+  of each provider, which model is the default (S-002 REQ-003), and each model's thinking levels.
+
+The page SHALL keep all of it current without a manual reload. While `daemon.status` reports that there is no default
+model, the no-default-model condition SHALL be given with how to sign in to pi, and SHALL go, without a manual reload,
+once the status stops reporting it (product owner, 2026-11-24, CR-002). Until a part of the page has read its data,
+that part SHALL say it is being read; no part SHALL be missing or empty without saying why (product owner, 2026-12-10,
+CR-006).
 
 #### AC-011.1 — Status shown
 
 - **Given:** a daemon with some usage on the fake model
 - **When:** a team member opens the Status page
-- **Then:** the state, the usage totals and the models match what `daemon.status`, `usage.get` and `models.list` return
+- **Then:** the service's facts, the usage in total, by model and by tool, and the models match what `daemon.status`,
+  `usage.get` and `models.list` return, and no usage per conversation is given
 
 **Verification:** test — a browser test comparing the page with the operations' answers.
 
@@ -741,10 +795,42 @@ stop showing it, without a manual reload, once the status stops reporting it (pr
 
 - **Given:** a test daemon whose isolated pi agent folder names no default model
 - **When:** a team member opens the Status page, and later the folder comes to name the fake model as the default
-- **Then:** the page shows that there is no default model and how to sign in to pi; after the change, with no reload and
-  no daemon restart, the notice is gone
+- **Then:** the page says a blocking condition applies and gives the no-default-model condition with how to sign in to
+  pi; after the change, with no reload and no daemon restart, it says nothing needs a team member
 
 **Verification:** test — a browser test changing the isolated pi agent folder while the daemon runs.
+
+#### AC-011.3 — Models by provider
+
+- **Given:** a daemon whose isolated pi agent folder names the fake model as the default
+- **When:** a team member opens the Status page
+- **Then:** the number of models given for each provider matches `models.list`, and the default model given matches
+  `daemon.status`'s `defaultModel`
+
+**Verification:** test — a browser test comparing the page with the operations' answers.
+
+#### AC-011.4 — Data not read yet
+
+- **Given:** a daemon whose answers to `daemon.status` the test holds back
+- **When:** a team member opens the Status page, and the test then lets the answers through
+- **Then:** while they are held, the part of the page that gives the daemon's data says it is being read; once they are
+  let through, it gives the data
+
+**Verification:** test — a browser test holding the read back between the page and the daemon.
+
+#### AC-011.5 — Mail accounts that need a team member
+
+- **Given:** a daemon on the fake model with an owned and a monitored mail account on a test mail server, both `ready`,
+  and a second daemon with no mail account
+- **When:** a team member opens the Status page of the first; the owned account turns `failing` and then `ready` again;
+  the monitored account then turns `failing` and then `ready` again; and the team member opens the Status page of the
+  second
+- **Then:** with the owned account `failing`, the page says a blocking condition applies and names the account; with
+  only the monitored account `failing`, it says only warnings apply and names the account; with no reload, each
+  condition goes once its account is `ready`; and the second daemon's page gives no mail condition
+
+**Verification:** test — a browser test against a test mail server, and unit tests of the classification of every
+condition.
 
 ### REQ-012 — The export download
 
@@ -886,8 +972,8 @@ transcript holds it, and keep showing it there after a model is available, becau
 #### AC-023.1 — The banner on every page
 
 - **Given:** a test daemon whose isolated pi agent folder names no default model
-- **When:** a team member opens each page of the sidebar and a Job page, then the folder comes to name the fake model
-  as the default, and later stops naming it
+- **When:** a team member opens each page of the sidebar, a Job page and the Usage report, then the folder comes to name
+  the fake model as the default, and later stops naming it
 - **Then:** each page shows the no-model banner; after the first change, with no reload and no daemon restart, the
   banner is gone from the open page; after the second, with no reload, it is back
 
@@ -916,8 +1002,8 @@ conversation waiting for a worker thread does not. Both SHALL stay current witho
 #### AC-024.1 — The Blocked count follows the jobs
 
 - **Given:** a daemon on the fake model with a job In progress, and a page other than the Board open
-- **When:** the job's lead blocks it; the team member opens each page of the sidebar and a Job page; the count's step
-  is followed; and the job is then answered from a second browser
+- **When:** the job's lead blocks it; the team member opens each page of the sidebar, a Job page and the Usage report;
+  the count's step is followed; and the job is then answered from a second browser
 - **Then:** with no reload the open page shows one Blocked job, and so does every other page; following the count
   shows the Blocked job in one step; after the answer, with no reload, the count shows no Blocked job
 
@@ -971,6 +1057,52 @@ page holds the overview is recorded in the architecture documents.
 
 **Verification:** test — a browser test reading the overview's text, not where it sits.
 
+### REQ-027 — Usage report
+
+The Usage report SHALL give, for each conversation that has any usage, its usage (model, tokens and cost) and its usage
+by tool. It SHALL identify each conversation by what it belongs to, never only by its id: the front desk; a job's lead,
+with the job and the lead's role; or a conversation a job's agent invoked, with the job and its role. It SHALL offer a
+way to the Job page of each job it names. A conversation with no usage SHALL NOT be listed. The Usage report SHALL let a
+team member find the conversations that cost most without reading every row, and SHALL be kept current without a
+manual reload (product owner, 2026-12-10, CR-006). Until a part of it has read its data, that part SHALL say it is
+being read; no part SHALL be missing or empty without saying why.
+
+#### AC-027.1 — Each conversation named
+
+- **Given:** a daemon on the fake model with usage from the front desk, from a job's lead and from an agent that lead
+  invoked
+- **When:** a team member opens the Usage report and follows the way to the job
+- **Then:** the front desk's conversation is identified as the front desk, the lead's as the job's lead with the job and
+  its role, and the invoked agent's as a conversation the job's agent invoked, with the job and its role; the way to
+  the job opens its Job page
+
+**Verification:** test — a browser test reading the page's text, not where it sits.
+
+#### AC-027.2 — Figures per conversation
+
+- **Given:** a daemon on the fake model with several conversations that have usage, and one that has none
+- **When:** a team member opens the Usage report
+- **Then:** each conversation's figures and its usage by tool match `usage.get` for that conversation, and the
+  conversation with no usage isn't given
+
+**Verification:** test — a browser test comparing the page with the operation's answers.
+
+#### AC-027.3 — The costliest first
+
+- **Given:** a daemon on the fake model with 45 conversations of differing cost
+- **When:** a team member opens the Usage report
+- **Then:** the three conversations that cost most can be reached without reading the others
+
+**Verification:** test — a browser test.
+
+#### AC-027.4 — Kept current
+
+- **Given:** the Usage report open, and a conversation with usage on the fake model
+- **When:** a run of that conversation finishes
+- **Then:** the conversation's figures change with no reload
+
+**Verification:** test — a browser test.
+
 ## Quality Requirements
 
 ### REQ-016 — Aurora Firmware style
@@ -984,7 +1116,7 @@ The pages SHALL follow the Aurora Firmware brand.
 | Dark Blue | `#080A24` | Sidebar, primary text, text on orange |
 | Dark Blue Light | `#0F1340` | Sidebar hover, raised dark surfaces |
 | Dark Blue Muted | `#1A1E4A` | Cards on dark surfaces |
-| Orange | `#F7941D` | Primary buttons, active items, highlights, accent borders |
+| Orange | `#F7941D` | Primary buttons, active items, highlights, accent borders, warnings |
 | Orange Light | `#FABA6A` | Hover on orange |
 | Orange Subtle | `#FEF3E2` | Light tint for highlights on light surfaces |
 | Red | `#E63B26` | Alerts, destructive actions, errors |
@@ -993,7 +1125,7 @@ The pages SHALL follow the Aurora Firmware brand.
 | Light Gray | `#F5F5F8` | Content area background |
 | Medium Gray | `#E2E4EA` | Borders, dividers |
 | Text Gray | `#6B7080` | Secondary text, captions |
-| Success Green | `#22C55E` | Done |
+| Success Green | `#22C55E` | Done, nothing needs a team member |
 | Info Blue | `#3B82F6` | In progress |
 | Status Gray | `#9CA3AF` | To do, neutral status |
 
@@ -1290,6 +1422,9 @@ None. The web interface adds no setting. The existing `[network]` section of `co
 8. **The job's answer (CR-004).** The job's answer and its files on the Job page, read first, with Download and Copy
    path; the complete action's answer; the front desk notices, rebuilt after a reload and a reconnect. Delivers REQ-003,
    REQ-004 and REQ-008's changes and REQ-014's notices. Depends on phase 7, S-004 phase 9 and S-003 phase 8.
+9. **Status page health and the Usage report (CR-006).** The Status page and the Usage report, then the local times of
+   the Mail page, the Schedules page and the Job page's email dates. Delivers REQ-001's Usage report, REQ-005's times,
+   REQ-011, REQ-016's warning colour and REQ-027. Depends on phase 8, S-002 phase 7 and S-009.
 
 ## Open Questions
 
@@ -1330,3 +1465,5 @@ Both were for the Architect, and Feature Architecture resolved them. Neither cha
 | 2026-12-03 | v0.13. REQ-018: a change appears from the feed event alone, which AC-018.1 tests; the 2 seconds are a speed budget that the new AC-018.2 shows by demonstration. REQ-019: the 3 seconds and the 500 milliseconds are speed budgets that the new AC-019.4 shows by demonstration; AC-019.1 and AC-019.2 test the bounds that keep a page within them (all 500 jobs shown, at most 500 entries read before the page shows them, long output collapsed until expanded). No behaviour changes. | Product owner, 2026-12-03, after the test review of 2026-12-02: a requirement that names a duration says whether it is a period the product keeps, an order of events or a speed budget, so that no test measures or waits out wall-clock time. | The test rewrite on `chore/testable-timing-requirements` |
 | 2026-12-04 | spec-truth reconciliation — PASS | S-006 v0.13 checked after CR-004's reconciliation against ed00f06d (REQ-018 from the feed event alone, AC-018.1; REQ-019 bounds, AC-019.1 and AC-019.2; speed budgets AC-018.2 and AC-019.4 by demonstration with `npm run test:perf`), B-072 (live notices on the Front desk page, REQ-008) and B-073 (test only); no drift. The 0.18.0 demonstration result is in the release form | none |
 | 2026-12-05 | v0.14. Interfaces, Addresses: adds `/ui/#/roles/<role name>`, a role's own page within the Roles page. No requirement or acceptance criterion changed; no identifier added, changed or retired. The pages' layout changed with it (role cards, chat view of the activity, Mail page list), which the requirements leave open by CR-003's rule. | PR #158 review finding F6; product owner approved, 2026-12-05. | None |
+| 2026-12-10 | v0.15. Status page health, usage report and readable values (CR-006). The change-request's approved statement: "the Status page tells at once whether anything needs a team member, keeps the usage that matters for that and makes the rest available on request, and every page gives times in the team member's local time"; "a requirement states what information and which actions the web interface makes available, never how it presents them". REQ-011 changed: the Status page says whether anything needs a team member, as one of three outcomes, and lists each condition, blocking (phase not ready; no default model, with how to sign in to pi; an owned mail account `failing` or `needs_sign_in`) or a warning (a monitored mail account `failing` or `needs_sign_in`), each mail condition naming its account with a way to the Mail page; it gives the service's facts, the usage in total, by model and by tool with no usage per conversation and a way to the Usage report, and the models by provider with their counts, the default and thinking levels; a part not read yet says so. AC-011.1 and AC-011.2 changed; new AC-011.3, AC-011.4 and AC-011.5. New REQ-027, the Usage report, with AC-027.1 to AC-027.4. REQ-001 changed: `/ui/` also offers the Usage report, reached from the Status page, with no sidebar link. REQ-005 changed: every time the web interface gives is in the browser's local time; new AC-005.6. REQ-016: Orange's use adds warnings. AC-023.1 and AC-024.1 changed: they open the Usage report too. Definitions (Page), journey 7, Interfaces (Addresses: `/ui/#/usage`; Service calls consumed: the Status row reads `mail.accounts.list` and no longer `conversations.list`, and a Usage report row), Workflow and Implementation Order (phase 9) follow. REQ-012 doesn't change. No identifier retired. Revised 2026-12-10, before any of it was built, with CR-006's Feature Architecture (Spec finding SF-1, accepted by the product-owner delegate): the Usage report row adds `jobs.get`, for each job's short number; no requirement or AC changed. | CR-006, approved by the product owner on 2026-12-10, with the Architect's pass of the same day. The presentation decisions are in `docs/development/architecture.md`, "The Status page and the Usage report (CR-006)". | CR-006's tasks |
+| 2026-12-11 | v0.16. REQ-016, Contract, colours: Success Green's use adds "nothing needs a team member", as Orange's added warnings in v0.15. The Status page draws the "Everything is up" lamp and each OK check in Success Green. No requirement or acceptance criterion changed; no identifier added, changed or retired. | Spec-truth reconciliation of S-006 v0.15 after CR-006 (2026-12-11, FAIL): the spec was stale, the work right. CR-006's presentation decisions (product owner, 2026-12-10, `docs/development/architecture.md`, "The Status page and the Usage report (CR-006)") give the lamp Success Green when nothing needs a team member; v0.15 added only warnings to Orange. | None |

@@ -124,18 +124,23 @@ const StopButton = ({ conversationId, state, isOffered, onEngaged }: StopProps) 
     );
 };
 
-type RedirectProps = { number: string; conversationId: string };
+type RedirectProps = { number: string; conversationId: string; steerCount: number };
+
+const SENT_TEXT = "Sent. The agent reads your words after its current step.";
 
 /** Words for the agent to take after its current tool round; a conversation parked for reports holds them. */
-const RedirectBox = ({ number, conversationId }: RedirectProps) => {
+const RedirectBox = ({ number, conversationId, steerCount }: RedirectProps) => {
     const connected = useContext(isConnected);
     const clearRef = useRef<(() => void) | null>(null);
     const { sending, failure, run } = useCall();
+    // The steer records the activity held when the words went; the activity showing one more means they arrived.
+    const [sentAmong, setSentAmong] = useState<number | undefined>(undefined);
     const page = `job/${number}`;
     const box = `${BOX_PREFIX}/${conversationId}`;
 
     const send = async () => {
         const content = loadDraft(redirects, page, box) ?? "";
+        const knownSteers = steerCount;
         const isSent = await run(() =>
             pageClient().invoke("conversations.submit", {
                 conversationId,
@@ -144,7 +149,9 @@ const RedirectBox = ({ number, conversationId }: RedirectProps) => {
                 busyMode: "steer",
             }),
         );
-        if (isSent) clearRef.current?.();
+        if (!isSent) return;
+        clearRef.current?.();
+        setSentAmong(knownSteers);
     };
 
     return h(
@@ -152,6 +159,7 @@ const RedirectBox = ({ number, conversationId }: RedirectProps) => {
         { class: "redirect" },
         h("label", null, "Redirect", h(DraftTextBox, { page, box, clearRef, store: redirects, disabled: !connected })),
         failure !== undefined ? h(RefusalMessage, { error: failure.error }) : null,
+        sentAmong === steerCount ? h("p", { class: "control-message", role: "status" }, SENT_TEXT) : null,
         h(
             "button",
             { type: "button", class: "button redirect-send", disabled: !connected || sending, onClick: send },
@@ -189,6 +197,7 @@ type ControlsProps = {
     state: FeedState;
     isBlockedLead: boolean;
     isToDoLead: boolean;
+    steerCount: number;
 };
 
 /**
@@ -196,7 +205,14 @@ type ControlsProps = {
  * job is parked for an answer, not for reports, so it is offered neither. The lead of a To do job waits for a worker
  * thread with nothing to stop, so it is offered no Stop; the feed's change of the job to In progress offers it.
  */
-export const ConversationControls = ({ number, conversationId, state, isBlockedLead, isToDoLead }: ControlsProps) => {
+export const ConversationControls = ({
+    number,
+    conversationId,
+    state,
+    isBlockedLead,
+    isToDoLead,
+    steerCount,
+}: ControlsProps) => {
     const [isEngaged, setEngaged] = useState(false);
     const isRunOrReportsPark = useIsOffered(conversationId, state.busy);
     const isOffered = isRunOrReportsPark && !isBlockedLead;
@@ -205,6 +221,6 @@ export const ConversationControls = ({ number, conversationId, state, isBlockedL
         "div",
         { class: "conversation-controls", "data-busy": String(state.busy) },
         h(StopButton, { conversationId, state, isOffered: isOffered && !isToDoLead, onEngaged: setEngaged }),
-        isOffered ? h(RedirectBox, { number, conversationId }) : null,
+        isOffered ? h(RedirectBox, { number, conversationId, steerCount }) : null,
     );
 };

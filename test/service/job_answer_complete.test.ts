@@ -18,7 +18,7 @@ import { submitInput, waitForSubmission } from "../../src/host/conversation_cont
 import { createSeatedConversation } from "../../src/host/seating.ts";
 import { JOB_TOOL_NAMES, type Letter } from "../../src/jobs/job_model.ts";
 import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
-import { type MailDecision, type MailPolicy, setMailPolicy } from "../../src/jobs/mail_policy.ts";
+import { type MailDecision, type MailPolicy, registerMailPolicy } from "../../src/mail/mail_policy.ts";
 import { deferCleanup } from "../support/cleanup.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
@@ -371,7 +371,7 @@ describe("complete_job on a job with the request mark", () => {
             emailDetails: async () => undefined,
             committed: () => {},
         };
-        setMailPolicy(started.ctx.host, policy);
+        registerMailPolicy(started.ctx.jobStore, policy);
         const { lead } = await started.leadOf("E");
 
         await started.run(lead, complete({ answer: LEAD_ANSWER }));

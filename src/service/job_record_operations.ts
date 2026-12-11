@@ -19,7 +19,6 @@ import {
     type WorklogEntry,
 } from "../jobs/job_store.ts";
 import type { JobsComponentOptions } from "../jobs/jobs_component.ts";
-import { type JobEmail, mailPolicyOf } from "../jobs/mail_policy.ts";
 import { leadConversationOf } from "./job_operations.ts";
 import { type Caller, defineOperation, type Operation, ServiceError } from "./operations.ts";
 
@@ -30,7 +29,6 @@ export const STORE_PAGE_SIZE = 500;
 
 type JobDetail = Job & {
     leadConversation?: string;
-    email?: JobEmail;
     worklog: WorklogEntry[];
     history: HistoryEntry[];
 };
@@ -202,16 +200,16 @@ const pageOf = ({ limit, cursor }: PageInput) => ({
 });
 
 export function jobRecordOperations(_options: JobsComponentOptions) {
-    const get = defineOperation<ServiceContext, { job: string }, JobDetail>({
+    const get = defineOperation<ServiceContext, { job: string }, JobDetail & Record<string, unknown>>({
         name: "jobs.get",
         kind: "read",
         parse: (raw) => ({ job: requireString(asRecord(raw), "job") }),
         async run(ctx, input) {
             await refuseFrontDesk(ctx.host, input.job);
             const detail = await refusing(readJob(ctx, input.job));
-            if (detail.mailAccount === undefined) return detail;
-            const email = await mailPolicyOf(ctx.host)?.emailDetails(detail);
-            return email === undefined ? detail : { ...detail, email };
+            // The fields the components' read hooks add, such as Email's `email` (S-004 Interfaces).
+            const added = await ctx.jobStore.readAdditions(detail);
+            return Object.keys(added).length === 0 ? detail : { ...detail, ...added };
         },
     });
     const answerRead = defineOperation<ServiceContext, AnswerReadInput, AnswerFileRead>({

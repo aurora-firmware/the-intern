@@ -3,6 +3,7 @@
  * Each attachment shows its name and size and nothing else: no route or operation sends one to a browser.
  */
 import { h } from "preact";
+import { emailDateText } from "../model/email_date.ts";
 import { Field, type JobRecord } from "./job_record.ts";
 
 export type EmailDetails = {
@@ -37,7 +38,7 @@ const threadText = (entry: Thread): string =>
         `from ${entry.sender}`,
         `to ${entry.recipients.join(", ")}`,
         entry.subject,
-        entry.date ?? "no date",
+        emailDateText(entry.date, new Date()),
     ].join(", ");
 
 /** The email details of a job that came by email, or nothing for any other job. */

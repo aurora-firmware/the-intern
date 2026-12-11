@@ -4,6 +4,7 @@
  * table's `serve` loads this module, so the other commands never load the daemon's code.
  */
 import { homedir } from "node:os";
+import { createAccounts } from "../accounts/accounts.ts";
 import { createAgentsComponent } from "../agents/agents_component.ts";
 import { runDaemon } from "../daemon/daemon.ts";
 import { createLogger, type Logger } from "../daemon/logger.ts";
@@ -11,7 +12,6 @@ import { createDeskComponent } from "../desk/desk_component.ts";
 import { createJobsComponent } from "../jobs/jobs_component.ts";
 import { createLocalSocketComponent } from "../listeners/local_socket.ts";
 import { createNetworkListenerComponent } from "../listeners/network_listener.ts";
-import { networkSection } from "../listeners/network_section.ts";
 import { createMailComponent } from "../mail/mail_component.ts";
 import { createSchedulesComponent } from "../schedules/schedules_component.ts";
 
@@ -46,8 +46,10 @@ export async function runServe(flags: ServeFlags): Promise<number> {
     const agents = await createAgentsComponent({ logger });
     const jobs = await createJobsComponent({ agents, logger });
     const desk = await createDeskComponent({ agents, jobs, logger });
-    const mail = await createMailComponent({ agents, jobs, logger });
-    const schedules = await createSchedulesComponent({ agents, jobs, logger });
+    // The accounts layer is the core's (ADR-017 decision 6): the daemon opens its store, and mail keeps accounts in it.
+    const accounts = createAccounts();
+    const mail = await createMailComponent({ logger, accounts });
+    const schedules = await createSchedulesComponent({ logger });
     const daemon = runDaemon({
         flags: {
             ...(flags["config-dir"] !== undefined && { configDir: flags["config-dir"] }),
@@ -59,7 +61,8 @@ export async function runServe(flags: ServeFlags): Promise<number> {
         env: process.env,
         homeDir: homedir(),
         logger,
-        sections: [...agents.sections, ...mail.sections, ...schedules.sections, networkSection],
+        // The core components' sections and operations come apart; the others' come with their component.
+        sections: agents.sections,
         // The listeners follow the agents component, so they open once the agents are ready (S-003 REQ-001).
         components: [
             agents.component,
@@ -70,14 +73,10 @@ export async function runServe(flags: ServeFlags): Promise<number> {
             createLocalSocketComponent(),
             createNetworkListenerComponent(),
         ],
-        operations: [
-            ...agents.operations,
-            ...jobs.operations,
-            ...desk.operations,
-            ...mail.operations,
-            ...schedules.operations,
-        ],
-        accountStatus: mail.accountStatus,
+        operations: [...agents.operations, ...jobs.operations, ...desk.operations],
+        accounts,
+        agents,
+        jobs,
     });
 
     // stop() of a running shutdown waits for it, so a repeated signal needs no handling of its own.

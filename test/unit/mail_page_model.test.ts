@@ -115,6 +115,23 @@ describe("createInput", () => {
         assert.equal("check_interval_seconds" in input, false);
     });
 
+    it("sends text that is not a number as typed, so the service refuses it, not as NaN (B-098)", () => {
+        const input = createInput(filled({ imapPort: "abc", smtpPort: "25x", checkIntervalSeconds: "60s" }));
+        assert.equal(input.imap_port, "abc");
+        assert.equal(input.smtp_port, "25x");
+        assert.equal(input.check_interval_seconds, "60s");
+    });
+
+    it("sends non-finite number text as typed, so it never reaches the wire as null (B-098)", () => {
+        for (const text of ["Infinity", "-Infinity", "1e999"]) {
+            const input = createInput(filled({ imapPort: text, checkIntervalSeconds: text }));
+            assert.equal(input.imap_port, text);
+            assert.equal(input.check_interval_seconds, text);
+            const changed = changeInput(account("work"), { ...formFor(account("work")), smtpPort: text });
+            assert.equal(changed.smtp_port, text);
+        }
+    });
+
     it("sends the password command as a list of words", () => {
         const input = createInput(filled({ auth: "password_command", passwordCommand: "pass\nshow\nwork" }));
         assert.deepEqual(input.password_command, ["pass", "show", "work"]);
@@ -144,6 +161,14 @@ describe("changeInput", () => {
         const input = changeInput(account("work"), form);
         assert.equal(input.smtp_port, null);
         assert.equal(input.check_interval_seconds, null);
+    });
+
+    it("sends a number field's text as typed when it is not a number, never NaN or null (B-098)", () => {
+        const form = { ...formFor(account("work")), checkIntervalSeconds: "60s", imapPort: "abc" };
+        const input = changeInput(account("work"), form);
+        assert.equal(input.check_interval_seconds, "60s");
+        assert.equal(input.imap_port, "abc");
+        assert.equal(JSON.stringify(input).includes("null"), false);
     });
 
     it("sends a secret only when the field is filled", () => {

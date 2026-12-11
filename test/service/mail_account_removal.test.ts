@@ -5,13 +5,15 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { describe, it } from "node:test";
+import { COMPONENT_SCHEMAS } from "../../src/cli/component_schemas.ts";
 import type { ServiceContext } from "../../src/daemon/daemon.ts";
 import { openHostDatabase } from "../../src/host/harness_host.ts";
 import { createJobStore, type JobStore, migrateJobStore } from "../../src/jobs/job_store.ts";
 import type { MailAccount } from "../../src/mail/mail_model.ts";
+import { type MailOperationsDeps, mailOperations } from "../../src/mail/mail_operations.ts";
 import { mailAccountSection } from "../../src/mail/mail_section.ts";
+import { readMail, writeMail } from "../../src/mail/mail_store.ts";
 import { createToolConnections, MailToolRefusal } from "../../src/mail/tool_connection.ts";
-import { type MailOperationsDeps, mailOperations } from "../../src/service/mail_operations.ts";
 import { deferCleanup } from "../support/cleanup.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 
@@ -45,12 +47,12 @@ async function start() {
     const env = await createHermeticEnv();
     const db = await openHostDatabase(join(env.dataDir, "bob.sqlite"));
     deferCleanup(() => db.close());
-    await migrateJobStore(db);
+    await migrateJobStore(db, COMPONENT_SCHEMAS);
     const store: JobStore = createJobStore(db);
     let accounts = [account("work"), account("other")];
     const stopped: string[] = [];
     const ctx = {
-        jobStore: store,
+        jobs: store,
         config: {
             current: (section: unknown) => (section === mailAccountSection ? accounts : undefined),
             update: async (_section: unknown, change: (current: MailAccount[]) => MailAccount[]) => {
@@ -59,7 +61,6 @@ async function start() {
         },
     } as unknown as ServiceContext;
     const deps: MailOperationsDeps = {
-        agents: {} as never,
         accounts: { removeAccount: async () => {} } as never,
         secrets: {} as never,
         accountStatus: {} as never,
@@ -81,7 +82,7 @@ describe("removing a mail account with owed mail", () => {
             origin: { kind: "request", wayIn: "email" },
             leadStart: { role: "lead" },
         });
-        await store.writeMail(async (tx) => {
+        await writeMail(store, async (tx) => {
             await tx.insertOutbox(owedRow(job.id, "question:1"));
             await tx.insertOutbox(owedRow(job.id, "question:2"));
             await tx.insertOutbox(owedRow(job.id, "question:3", "other"));
@@ -89,13 +90,13 @@ describe("removing a mail account with owed mail", () => {
 
         await remove("work");
 
-        const states = await store.readMail(async (tx) => [
+        const states = await readMail(store, async (tx) => [
             (await tx.outboxByKey("question:1"))?.state,
             (await tx.outboxByKey("question:2"))?.state,
             (await tx.outboxByKey("question:3"))?.state,
         ]);
         assert.deepEqual(states, ["account_removed", "account_removed", "owed"]);
-        const owed = await store.readMail((tx) => tx.rowsInState("owed", "work"));
+        const owed = await readMail(store, (tx) => tx.rowsInState("owed", "work"));
         assert.deepEqual(owed, []);
         const { entries } = await store.listHistory(job.number, {});
         const mail = entries.filter((entry) => entry.field === "mail");

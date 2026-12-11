@@ -5,6 +5,7 @@ import { type FauxProviderRegistration, fauxAssistantMessage } from "@earendil-w
 import { getApiProvider, registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
+import { COMPONENT_SCHEMAS } from "../../src/cli/component_schemas.ts";
 import type { RunningDaemon, ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
@@ -66,6 +67,8 @@ export async function startExportDaemon(): Promise<ExportDaemon> {
             jobs.component,
             createLocalSocketComponent(),
             listener,
+            // The tables of the release's components, so an export holds them as the release's export does.
+            ...COMPONENT_SCHEMAS,
             {
                 name: "probe",
                 start: async (ctx) => {

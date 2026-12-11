@@ -1,0 +1,230 @@
+/* The Status page: the verdict and the four checks and the Usage report (S-006 REQ-016). */
+.status-health {
+    margin-bottom: 1.5rem;
+}
+
+.status-verdict,
+.status-state,
+.status-check strong {
+    color: var(--color-dark-blue);
+}
+
+.status-verdict {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.status-checks {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 0.5rem;
+}
+
+.status-check {
+    padding: 0.75rem;
+    border: 1px solid var(--color-medium-gray);
+    border-radius: var(--radius-card);
+    background: var(--color-white);
+    box-shadow: var(--shadow-card);
+    color: var(--color-dark-blue);
+}
+
+.status-check-detail a {
+    color: var(--color-dark-blue);
+}
+
+.status-lamp {
+    display: inline-block;
+    width: 0.75rem;
+    height: 0.75rem;
+    margin-right: 0.5rem;
+    border-radius: 50%;
+    background: var(--color-status-gray);
+}
+
+.status-verdict .status-lamp {
+    margin-right: 0;
+}
+
+.status-mark-ok > .status-lamp,
+.status-mark-ok .status-lamp {
+    background: var(--color-success-green);
+}
+
+.status-mark-warning > .status-lamp,
+.status-mark-warning .status-lamp {
+    background: var(--color-orange);
+}
+
+.status-mark-blocking > .status-lamp,
+.status-mark-blocking .status-lamp {
+    background: var(--color-red);
+}
+
+.status-mark-info > .status-lamp,
+.status-mark-info .status-lamp {
+    background: var(--color-status-gray);
+}
+
+.status-lead {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1.5rem;
+    align-items: flex-start;
+}
+
+.status-lead > .status-health {
+    flex: 1 1 24rem;
+}
+
+.status-facts dl {
+    margin: 0.5rem 0;
+}
+
+.status-details summary {
+    cursor: pointer;
+    color: var(--color-dark-blue);
+}
+
+.usage-row {
+    margin: 0.25rem 0;
+    padding: 0.5rem 0.75rem;
+    border: 1px solid var(--color-medium-gray);
+    border-radius: 0.25rem;
+    background: var(--color-white);
+}
+
+.usage-row > summary {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 1rem;
+    align-items: baseline;
+    cursor: pointer;
+    color: var(--color-dark-blue);
+}
+
+.usage-name {
+    font-weight: 600;
+}
+
+.usage-models,
+.usage-note {
+    color: var(--color-text-gray);
+}
+
+.usage-cost {
+    margin-left: auto;
+    font-weight: 600;
+}
+
+.usage-figures {
+    width: 100%;
+    margin-top: 0.5rem;
+    border-collapse: collapse;
+}
+
+.usage-figures th,
+.usage-figures td {
+    padding: 0.25rem 0.5rem;
+    border-bottom: 1px solid var(--color-medium-gray);
+    text-align: left;
+}
+
+.usage-figures th {
+    background: var(--color-light-gray);
+    color: var(--color-dark-blue);
+}
+
+.usage-more {
+    margin-top: 0.75rem;
+}
+
+.status-usage-sum {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 2rem;
+    margin: 0 0 0.75rem;
+}
+
+.status-usage-sum > div {
+    min-width: 8rem;
+}
+
+.status-usage-sum dd {
+    margin: 0;
+    font-weight: 600;
+    color: var(--color-dark-blue);
+}
+
+.status-usage-table {
+    margin-bottom: 0.75rem;
+    border-collapse: collapse;
+}
+
+.status-usage-table caption {
+    text-align: left;
+    font-weight: 600;
+    color: var(--color-dark-blue);
+}
+
+.status-usage-table th,
+.status-usage-table td {
+    padding: 0.25rem 0.75rem 0.25rem 0;
+    border-bottom: 1px solid var(--color-medium-gray);
+    text-align: left;
+}
+
+.status-usage-table th {
+    color: var(--color-dark-blue);
+}
+
+.status-provider {
+    border-bottom: 1px solid var(--color-medium-gray);
+}
+
+.status-provider > summary {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.375rem 0;
+    cursor: pointer;
+    color: var(--color-dark-blue);
+}
+
+.status-provider-logo {
+    flex: none;
+    width: 1.5rem;
+    height: 1.5rem;
+}
+
+.status-provider-initial {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 50%;
+    background: var(--color-light-gray);
+    font-weight: 600;
+}
+
+.status-provider-name {
+    font-weight: 600;
+}
+
+.status-provider-count {
+    color: var(--color-text-gray);
+}
+
+.status-default-mark {
+    margin-left: 0.5rem;
+    font-weight: 600;
+    color: var(--color-dark-blue);
+}
+
+.status-provider ul {
+    margin: 0 0 0.5rem 2rem;
+    padding: 0;
+    list-style: none;
+}

@@ -275,4 +275,19 @@ describe("the Front desk page in chrome", () => {
         t.assert.equal(submitted.length, 1);
         t.assert.match(submitted[0] ?? "", /line one\\nline two/);
     });
+
+    it("enables sending once the service answers again after the first desk read was unavailable (B-086, S-006 REQ-014)", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const { port } = await startDesk("echo");
+        const proxy = await startWebProxy();
+        const browser = await launchBrowser(t, "chrome", { proxyPort: proxy.port });
+        if (browser === undefined) return;
+        const page = await browser.newPage();
+
+        proxy.forceUnavailable("desk.get");
+        await page.goto(pageUrl(port, "/ui/#/desk"));
+
+        await page.waitForSelector("main .desk-send:not([disabled])", { timeout: WAIT_MS });
+    });
 });

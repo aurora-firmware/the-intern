@@ -8,6 +8,7 @@ import { TEST_CA_FILE } from "../support/fake_mail_server.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { startMailRig } from "../support/mail_rig.ts";
 import { mailFormPages, roleFormPages } from "../support/opened_forms.ts";
+import { pageUntil } from "../support/page_wait.ts";
 import { scaled } from "../support/time_scale.ts";
 import { until, within } from "../support/wait.ts";
 
@@ -18,6 +19,7 @@ const BANNER = ".connection-banner";
 const REFUSAL = "main .job-actions .refusal";
 const RED = "rgb(230, 59, 38)";
 const DARK_BLUE = "rgb(8, 10, 36)";
+const TEXT_GRAY = "rgb(107, 112, 128)";
 const AXE_FILE = createRequire(import.meta.url).resolve("axe-core/axe.min.js");
 
 type Job = { id: string; number: string };
@@ -69,6 +71,7 @@ const pagesToOpen = (job: Job): PageToOpen[] => [
     { name: "Role", path: "/ui/#/roles/gp", ready: "main .role" },
     { name: "Workspaces", path: "/ui/#/workspaces", ready: "main .workspace-register" },
     { name: "Status", path: "/ui/#/status", ready: "main .status" },
+    { name: "Usage report", path: "/ui/#/usage", ready: "main .usage-row" },
     { name: "Schedules", path: "/ui/#/schedules", ready: "main .schedule" },
     {
         name: "Role with the Skills panel and a file open",
@@ -203,6 +206,40 @@ describe("contrast and keyboard use in chrome", () => {
         t.assert.deepEqual(await contrastFound(page, port, pagesToOpen(job)), []);
     });
 
+    it("draws every link of a page in a brand colour, underlined unless it is a card", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const { port, job } = await startBlockedJob();
+        const browser = await launchBrowser(t, "chrome");
+        if (browser === undefined) return;
+        const page = await browser.newPage();
+        const strays: string[] = [];
+
+        for (const target of pagesToOpen(job).filter((one) => one.open === undefined)) {
+            await page.goto(pageUrl(port, target.path));
+            await page.waitForSelector(target.ready, { timeout: WAIT_MS });
+            await pageUntil(page, () => document.querySelector("main .needs-me a") !== null);
+            const links = await page.evaluate(() =>
+                [...document.querySelectorAll("a")]
+                    .filter((a) => a.closest(".sidebar") === null)
+                    .map((a) => ({
+                        text: (a.textContent ?? "").slice(0, 30),
+                        isCard: a.classList.contains("role-card"),
+                        color: getComputedStyle(a).color,
+                        decoration: getComputedStyle(a).textDecorationLine,
+                    })),
+            );
+            for (const link of links) {
+                const isBrandColour = link.color === DARK_BLUE || link.color === TEXT_GRAY;
+                if (!isBrandColour || (!link.isCard && link.decoration !== "underline")) {
+                    strays.push(`${target.name}: "${link.text}" is ${link.color}, ${link.decoration}`);
+                }
+            }
+        }
+
+        t.assert.deepEqual(strays, []);
+    });
+
     it("reaches 4.5:1 on the Mail page and a job that came by email", { timeout: TEST_TIMEOUT_MS }, async (t) => {
         const { port, job } = await startMailJob();
         const browser = await launchBrowser(t, "chrome");
@@ -291,6 +328,58 @@ describe("contrast and keyboard use in chrome", () => {
         t.assert.notEqual(families.length, 0);
         t.assert.deepEqual(
             families.filter((family) => !family.startsWith('"Bruno Ace"')),
+            [],
+        );
+    });
+
+    it("draws the Status page's verdict in Josefin Sans 600, like its section headings (S-006 REQ-016)", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const { port } = await startBlockedJob();
+        const browser = await launchBrowser(t, "chrome");
+        if (browser === undefined) return;
+        const page = await browser.newPage();
+        await page.goto(pageUrl(port, "/ui/#/status"));
+        await page.waitForSelector("main .status-verdict", { timeout: WAIT_MS });
+        await pageUntil(page, () => document.fonts.status === "loaded");
+
+        const fonts = await page.locator("main h3").evaluateAll((headings) =>
+            headings.map((heading) => ({
+                text: heading.textContent?.trim(),
+                family: getComputedStyle(heading).fontFamily,
+                weight: getComputedStyle(heading).fontWeight,
+            })),
+        );
+
+        t.assert.notEqual(fonts.length, 0);
+        t.assert.deepEqual(
+            fonts.filter((font) => !font.family.startsWith('"Josefin Sans"') || font.weight !== "600"),
+            [],
+        );
+    });
+
+    it("draws the Mail account headings in Josefin Sans 600, like the page's other section headings (S-006 REQ-016)", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const { port } = await startMailJob();
+        const browser = await launchBrowser(t, "chrome");
+        if (browser === undefined) return;
+        const page = await browser.newPage();
+        await page.goto(pageUrl(port, "/ui/#/mail"));
+        await page.waitForSelector("main .mail-account-heading h3", { timeout: WAIT_MS });
+        await pageUntil(page, () => document.fonts.status === "loaded");
+
+        const fonts = await page.locator("main h3").evaluateAll((headings) =>
+            headings.map((heading) => ({
+                text: heading.textContent?.trim(),
+                family: getComputedStyle(heading).fontFamily,
+                weight: getComputedStyle(heading).fontWeight,
+            })),
+        );
+
+        t.assert.notEqual(fonts.length, 0);
+        t.assert.deepEqual(
+            fonts.filter((font) => !font.family.startsWith('"Josefin Sans"') || font.weight !== "600"),
             [],
         );
     });

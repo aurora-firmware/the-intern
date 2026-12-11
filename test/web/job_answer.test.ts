@@ -177,7 +177,7 @@ describe("the job's answer on the Job page in chrome", () => {
             text.indexOf(`${world.second}`),
             text.indexOf(JUSTIFICATION),
             text.indexOf(WORKLOG_TEXT),
-            text.indexOf("resolution: null"),
+            text.indexOf("Resolution: none → "),
         ];
         t.assert.equal(Math.min(...positions) >= 0, true, `a text is missing from the page: ${positions}`);
         t.assert.deepEqual(

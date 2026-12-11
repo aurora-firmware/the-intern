@@ -138,9 +138,14 @@ export const importCommand: CommandSpec = {
     callsService: false,
     async run(input) {
         const { io } = input;
-        const [{ importDatabase, ImportRefusedError }, { InstanceDirError, resolveInstanceDirs }] = await Promise.all([
+        const [
+            { importDatabase, ImportRefusedError },
+            { InstanceDirError, resolveInstanceDirs },
+            { COMPONENT_SCHEMAS },
+        ] = await Promise.all([
             import("../host/database_import.ts"),
             import("../daemon/state_layout.ts"),
+            import("./component_schemas.ts"),
         ]);
         try {
             const { stateDir } = resolveInstanceDirs({
@@ -153,6 +158,7 @@ export const importCommand: CommandSpec = {
                 stateDir,
                 file: resolve(io.cwd, file),
                 ownerLockToken: io.env.BOB_OWNER_LOCK_TOKEN,
+                components: COMPONENT_SCHEMAS,
             });
             writeLine(io, `Imported ${resolve(io.cwd, file)} into ${stateDir}`);
             return EXIT_CODES.ok;

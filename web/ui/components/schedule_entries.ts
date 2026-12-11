@@ -9,6 +9,7 @@ import { useContext, useEffect, useRef, useState } from "preact/hooks";
 import { pageClient } from "../feed_connection.ts";
 import { requestId } from "../model/request_id.ts";
 import type { ScheduleCard, ScheduleHistoryItem } from "../model/schedules.ts";
+import { timeText } from "../model/time_text.ts";
 import { isConnected } from "./connection_banner.ts";
 import { RefusalMessage } from "./refusal.ts";
 import { SkillsPanel } from "./skills_panel.ts";
@@ -145,13 +146,18 @@ const actionButton = (label: string, className: string, isDisabled: boolean, onC
 
 const jobLink = (number: string) => h("a", { href: `#/jobs/${number}`, "data-verbatim": "" }, number);
 
-const historyRow = (item: ScheduleHistoryItem) =>
+const historyRow = (item: ScheduleHistoryItem, now: Date) =>
     item.kind === "run"
-        ? h("li", { class: "schedule-run", key: `run-${item.jobNumber}` }, `${item.firedAt} `, jobLink(item.jobNumber))
+        ? h(
+              "li",
+              { class: "schedule-run", key: `run-${item.jobNumber}` },
+              `${timeText(item.firedAt, now)} `,
+              jobLink(item.jobNumber),
+          )
         : h(
               "li",
               { class: "schedule-skip", key: `skip-${item.skip.dueTime}` },
-              `${item.skip.dueTime} skipped: `,
+              `${timeText(item.skip.dueTime, now)} skipped: `,
               h("span", { class: "schedule-skip-reason" }, item.skip.reason),
               item.skip.openRun === null ? null : [" ", jobLink(item.skip.openRun)],
           );
@@ -186,10 +192,12 @@ export const EntryCard = ({
     const { fields, setFields, set } = useFields(fieldsOf(entry));
     const { isCalling, failure, call } = useCall();
     const stored = useRef(entry);
+    const now = new Date();
 
-    // A reread that brought different values replaces the form; the team member's own edits stay otherwise.
+    // A reread that brought different form values replaces the form; the team member's own edits stay otherwise,
+    // also when only the entry's next due time or latest run changed.
     useEffect(() => {
-        if (JSON.stringify(stored.current) === JSON.stringify(entry)) return;
+        if (JSON.stringify(fieldsOf(stored.current)) === JSON.stringify(fieldsOf(entry))) return;
         stored.current = entry;
         setFields(fieldsOf(entry));
     }, [entry, setFields]);
@@ -204,7 +212,7 @@ export const EntryCard = ({
         "section",
         { class: "schedule", "data-entry": entry.name },
         h("h3", null, h("span", { "data-verbatim": "" }, entry.name)),
-        h("p", null, "Next due ", h("span", { class: "schedule-next" }, entry.nextDueTime)),
+        h("p", null, "Next due ", h("span", { class: "schedule-next" }, timeText(entry.nextDueTime, now))),
         ...entryFields(choices, fields, set),
         failure !== undefined ? h(RefusalMessage, { error: failure.error }) : null,
         actionButton("Save", "schedule-save", isDisabled, invoke("schedules.change", inputOf(fields, null))),
@@ -216,7 +224,7 @@ export const EntryCard = ({
         ),
         actionButton("Remove", "button-destructive schedule-remove", isDisabled, invoke("schedules.remove", {})),
         h(EntrySkills, { role: entry.role ?? "bob" }),
-        h("ul", { class: "schedule-history" }, ...(card?.history ?? []).map(historyRow)),
+        h("ul", { class: "schedule-history" }, ...(card?.history ?? []).map((item) => historyRow(item, now))),
     );
 };
 

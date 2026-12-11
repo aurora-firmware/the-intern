@@ -1,9 +1,30 @@
-// The saved history of schedule entries (S-007 REQ-006, REQ-009, REQ-016): the skipped fires and the run history
-// queries. It works on the job store's executor and imports no pi package. The job store passes in what it owns: the
-// checked limit and the reader that turns a job's id into a `Job`.
+// The saved history of schedule entries (S-007 REQ-006, REQ-009, REQ-016): the skipped fires in Schedules' own table
+// `intern_schedules_skips`, and the run history read from it and from the core's schedule columns of `intern_jobs`.
+// It reaches the database only through the job transactions of the component API (ADR-017 decision 3).
 
-import type { HostSqlExecutor, HostSqlValue } from "../host/harness_host.ts";
-import type { Job } from "./job_store.ts";
+import type { CoreApi, CoreJobs } from "../core/api/component.ts";
+import { FIRED_INSTANT_SQL, type Job, type JobTransaction } from "../core/api/jobs.ts";
+
+type SqlExecutor = Pick<JobTransaction, "run" | "get" | "all">;
+type SqlValue = string | number;
+
+/** The instance feed's delta for a skipped fire (S-007 REQ-016; S-002 Interfaces), which Schedules publishes. */
+export type ScheduleFireSkippedDelta = {
+    type: "schedule_fire_skipped";
+    entry: string;
+    dueTime: string;
+    reason: string;
+    openRun?: string;
+};
+
+declare module "../core/api/component.ts" {
+    interface ComponentDeltas {
+        schedule_fire_skipped: ScheduleFireSkippedDelta;
+    }
+}
+
+const DEFAULT_LIST_LIMIT = 50;
+const MAX_LIST_LIMIT = 500;
 
 /** A fire that created no job. `dueAt` is UTC, `dueTime` the local text, `openRun` the open scheduled run's number. */
 export type ScheduleSkip = {
@@ -17,12 +38,6 @@ export type ScheduleSkip = {
 export type ScheduleRunItem = { kind: "run"; firedAt: string; job: Job } | { kind: "skip"; skip: ScheduleSkip };
 
 type ItemKind = ScheduleRunItem["kind"];
-
-/**
- * A run's fire time as epoch milliseconds. Fire times are stored as local-offset text, so the text is not in instant
- * order; migration 5 indexes this expression.
- */
-export const FIRED_INSTANT_SQL = "CAST(round(unixepoch(schedule_fired_at, 'subsec') * 1000) AS INTEGER)";
 
 // A run sorts before a skip at the same time, so the run's rank is the lower one.
 const RANK: Record<ItemKind, number> = { run: 0, skip: 1 };
@@ -46,6 +61,7 @@ function decodeCursor(text: string): HistoryCursor {
     } catch {
         // Falls through to the error below.
     }
+    // The wording of the job store that held this code before ADR-017, kept so the refusal reads as it did.
     throw new RangeError("cursor is not one this job store returned");
 }
 
@@ -53,9 +69,9 @@ function decodeCursor(text: string): HistoryCursor {
 function afterCursor(
     kind: ItemKind,
     timeExpression: string,
-    cursorTime: HostSqlValue,
+    cursorTime: SqlValue,
     cursor: HistoryCursor,
-): { sql: string; params: HostSqlValue[] } {
+): { sql: string; params: SqlValue[] } {
     if (RANK[kind] > RANK[cursor.kind]) return { sql: `${timeExpression} <= ?`, params: [cursorTime] };
     if (RANK[kind] < RANK[cursor.kind]) return { sql: `${timeExpression} < ?`, params: [cursorTime] };
     return {
@@ -75,16 +91,24 @@ type SkipRow = {
 
 type Candidate = { at: number; kind: ItemKind; rowid: number; item: () => Promise<ScheduleRunItem> };
 
+function checkLimit(limit: number | undefined): number {
+    if (limit === undefined) return DEFAULT_LIST_LIMIT;
+    if (!Number.isInteger(limit) || limit < 1 || limit > MAX_LIST_LIMIT) {
+        throw new RangeError(`limit must be a whole number from 1 to ${MAX_LIST_LIMIT}`);
+    }
+    return limit;
+}
+
 /** Writes the skip and reports whether it did. A row for the same entry and due time is left as it is. */
-export async function insertSkip(tx: HostSqlExecutor, skip: ScheduleSkip): Promise<boolean> {
+async function insertSkip(tx: SqlExecutor, skip: ScheduleSkip): Promise<boolean> {
     const existing = await tx.get<{ entry: string }>(
-        "SELECT entry FROM intern_schedule_skips WHERE entry = ? AND due_at = ?",
+        "SELECT entry FROM intern_schedules_skips WHERE entry = ? AND due_at = ?",
         skip.entry,
         skip.dueAt,
     );
     if (existing) return false;
     await tx.run(
-        "INSERT INTO intern_schedule_skips (entry, due_at, due_time, reason, open_run) VALUES (?, ?, ?, ?, ?)",
+        "INSERT INTO intern_schedules_skips (entry, due_at, due_time, reason, open_run) VALUES (?, ?, ?, ?, ?)",
         skip.entry,
         skip.dueAt,
         skip.dueTime,
@@ -96,12 +120,11 @@ export async function insertSkip(tx: HostSqlExecutor, skip: ScheduleSkip): Promi
 
 /**
  * The newest `limit + 1` of the entry's jobs and of its skips, each read from its index and merged newest first.
- * `limit` is already checked by the caller.
  */
-export async function readScheduleRuns(
-    executor: HostSqlExecutor,
+async function readScheduleRuns(
+    executor: SqlExecutor,
     entry: string,
-    page: { limit: number; cursor?: string },
+    page: { limit: number; cursor?: string | undefined },
     readJob: (id: string) => Promise<Job>,
 ): Promise<{ items: ScheduleRunItem[]; cursor?: string }> {
     const cursor = page.cursor === undefined ? undefined : decodeCursor(page.cursor);
@@ -116,7 +139,7 @@ export async function readScheduleRuns(
         page.limit + 1,
     );
     const skips = await executor.all<SkipRow>(
-        `SELECT rowid, entry, due_at, due_time, reason, open_run FROM intern_schedule_skips WHERE entry = ?
+        `SELECT rowid, entry, due_at, due_time, reason, open_run FROM intern_schedules_skips WHERE entry = ?
          ${skipCondition ? `AND ${skipCondition.sql}` : ""}
          ORDER BY due_at DESC, rowid DESC LIMIT ?`,
         entry,
@@ -162,10 +185,52 @@ export async function readScheduleRuns(
 }
 
 /** The id of the entry's newest job, or undefined when it has none. */
-export async function newestJobId(executor: HostSqlExecutor, entry: string): Promise<string | undefined> {
+async function newestJobId(executor: SqlExecutor, entry: string): Promise<string | undefined> {
     const row = await executor.get<{ id: string }>(
         `SELECT id FROM intern_jobs WHERE schedule_entry = ? ORDER BY ${FIRED_INSTANT_SQL} DESC, rowid DESC LIMIT 1`,
         entry,
     );
     return row?.id;
+}
+
+/**
+ * Writes a skipped fire in a job transaction and publishes it to the instance feed after the commit, unless the entry
+ * already has one for that due time (S-007 REQ-016).
+ */
+export async function recordSkip(
+    core: { jobs: Pick<CoreJobs, "transaction">; instanceFeed: CoreApi["instanceFeed"] },
+    skip: ScheduleSkip,
+): Promise<void> {
+    const wrote = await core.jobs.transaction((tx) => insertSkip(tx, skip));
+    if (!wrote) return;
+    const { entry, dueTime, reason, openRun } = skip;
+    core.instanceFeed.publish({
+        type: "schedule_fire_skipped",
+        entry,
+        dueTime,
+        reason,
+        ...(openRun !== null && { openRun }),
+    });
+}
+
+/**
+ * The entry's jobs and skipped fires, newest first, a run before a skip at the same minute (S-007 REQ-009). A limit
+ * out of range or a cursor this history didn't return throws a `RangeError`.
+ */
+export async function listScheduleRuns(
+    jobs: Pick<CoreJobs, "read" | "getJob">,
+    entry: string,
+    page: { limit?: number | undefined; cursor?: string | undefined },
+): Promise<{ items: ScheduleRunItem[]; cursor?: string }> {
+    const limit = checkLimit(page.limit);
+    return jobs.read((tx) => readScheduleRuns(tx, entry, { limit, cursor: page.cursor }, (id) => jobs.getJob(id)));
+}
+
+/** The entry's newest job, or undefined when it has none. */
+export async function latestScheduledRun(
+    jobs: Pick<CoreJobs, "read" | "getJob">,
+    entry: string,
+): Promise<Job | undefined> {
+    const id = await jobs.read((tx) => newestJobId(tx, entry));
+    return id === undefined ? undefined : jobs.getJob(id);
 }

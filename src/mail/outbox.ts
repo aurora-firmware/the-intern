@@ -1,16 +1,14 @@
 /**
- * The outbox (S-009 REQ-012 to REQ-015, REQ-022; ADR-001 decision 4). The mail policy the mail component registers
- * with the jobs component decides the mail a block or a completion owes, and the email details `jobs.get` returns: it
- * reads through the job store's mail transaction and never writes; the job write inserts the owed row it returns. The
- * senders, one for each account, send the `owed` rows once, oldest first.
+ * The outbox (S-009 REQ-012 to REQ-015, REQ-022; ADR-001 decision 4). The mail policy decides the mail a block or a
+ * completion owes, and the email details `jobs.get` returns: it reads through a job store read and never writes; the
+ * job write inserts the owed row it returns, through the hook `registerMailPolicy` makes of it. The senders, one for
+ * each account, send the `owed` rows once, oldest first.
  */
 import { basename } from "node:path";
-import type { Credential } from "../accounts/providers.ts";
-import { STOP_BOUND_MS } from "../daemon/constants.ts";
-import type { Logger } from "../daemon/logger.ts";
-import type { JobAuthor } from "../jobs/job_model.ts";
-import type { Job, JobStore, MailTx } from "../jobs/job_store.ts";
-import type { JobEmail, MailAsk, MailDecision, MailPolicy, OwedMail } from "../jobs/mail_policy.ts";
+import type { Credential } from "../core/api/accounts.ts";
+import type { CoreJobs } from "../core/api/component.ts";
+import { type Logger, STOP_BOUND_MS } from "../core/api/daemon.ts";
+import type { Job, JobAuthor } from "../core/api/jobs.ts";
 import { openImap } from "./imap_client.ts";
 import {
     heldBackNotice,
@@ -22,13 +20,25 @@ import {
     questionSubject,
     refusedNotice,
 } from "./mail_model.ts";
-import type { MailMessageRow, NewOutboxRow, OutboxRow, OutboxState } from "./mail_store.ts";
+import type { JobEmail, MailAsk, MailDecision, MailPolicy, OwedMail } from "./mail_policy.ts";
+import {
+    type MailMessageRow,
+    type MailTx,
+    type NewOutboxRow,
+    type OutboxRow,
+    type OutboxState,
+    readMail,
+    writeMail,
+} from "./mail_store.ts";
 import { type ComposeAttachment, composeMessage, parseMessage } from "./mime.ts";
 import { savedCopyPaths } from "./saved_copy.ts";
 import { type SmtpOutcome, sendRaw } from "./smtp_client.ts";
 
+/** The job record reads and writes the policy and the senders make; a `JobStore` has them too. */
+export type MailJobs = Pick<CoreJobs, "getJob" | "listHistory" | "readAnswerFile" | "transaction" | "read">;
+
 export type MailPolicyDeps = {
-    jobStore: JobStore;
+    jobStore: MailJobs;
     /** The configured accounts, read at each ask so a change to the file is seen. */
     accounts: () => readonly MailAccount[];
     notice: () => MailNotice | undefined;
@@ -52,7 +62,7 @@ const canSend = (account: MailAccount | undefined): account is MailAccount =>
 // The number in a key `question:<jobId>:<n>`.
 const questionNumber = (row: OutboxRow): number => Number(row.key.slice(row.key.lastIndexOf(":") + 1));
 
-async function blockCount(jobStore: JobStore, job: Job): Promise<number> {
+async function blockCount(jobStore: MailJobs, job: Job): Promise<number> {
     let count = 0;
     let cursor: string | undefined;
     do {
@@ -63,8 +73,8 @@ async function blockCount(jobStore: JobStore, job: Job): Promise<number> {
     return count;
 }
 
-const outboxRowsOf = (jobStore: JobStore, jobId: string, states: readonly OutboxState[]): Promise<OutboxRow[]> =>
-    jobStore.readMail((tx) => tx.outboxRowsOfJob(jobId, states));
+const outboxRowsOf = (jobStore: MailJobs, jobId: string, states: readonly OutboxState[]): Promise<OutboxRow[]> =>
+    readMail(jobStore, (tx) => tx.outboxRowsOfJob(jobId, states));
 
 const headersOf = (received: MailMessageRow[]): { inReplyTo: string | null; references: string | null } => {
     const ids = received.flatMap((row) => (row.messageId === null ? [] : [row.messageId]));
@@ -80,7 +90,7 @@ const byDate = (a: { date: string | null }, b: { date: string | null }): number 
 export function createMailPolicy(deps: MailPolicyDeps): MailPolicy {
     const { jobStore } = deps;
     const accountNamed = (name: string | undefined) => deps.accounts().find((account) => account.name === name);
-    const emailsOf = (jobId: string) => jobStore.readMail((tx) => tx.emailRowsOf(jobId));
+    const emailsOf = (jobId: string) => readMail(jobStore, (tx) => tx.emailRowsOf(jobId));
 
     // The job's account that can send, when the job came by email, and the sender of its first email.
     async function emailSender(job: Job): Promise<{ account: MailAccount; sender: string } | undefined> {
@@ -120,7 +130,7 @@ export function createMailPolicy(deps: MailPolicyDeps): MailPolicy {
         const destination = await blockDestination(job);
         if (destination === undefined) return { kind: "none" };
         if (isBlank(mailText)) return { kind: "mail_text_required" };
-        const newest = await jobStore.readMail((tx) => tx.newestQuestion(job.id));
+        const newest = await readMail(jobStore, (tx) => tx.newestQuestion(job.id));
         if (newest?.mailText === mailText) return { kind: "none" };
         const subject = questionSubject({ mailText, ...(await subjectOf(job)) });
         const headers =
@@ -227,7 +237,7 @@ export const MAX_STORED_MAIL_BYTES = 1_000_000_000;
 const TOO_LARGE_REASON = "too large to store";
 
 export type OutboxDeps = {
-    jobStore: JobStore;
+    jobStore: MailJobs;
     /** The configured accounts, read at each send so a change to the file is seen. */
     accounts: () => readonly MailAccount[];
     notice: () => MailNotice | undefined;
@@ -367,7 +377,7 @@ export function createOutbox(deps: OutboxDeps): Outbox {
     }
 
     const holdBack = (row: OutboxRow, account: MailAccount, notAllowed: string[]): Promise<void> =>
-        jobStore.writeMail((tx) => writeHeldBack(tx, row, account, notAllowed));
+        writeMail(jobStore, (tx) => writeHeldBack(tx, row, account, notAllowed));
 
     // The result reply carries the kept copy of each file of its job's answer, under its name only (S-009 REQ-015).
     async function answerAttachments(row: OutboxRow): Promise<ComposeAttachment[]> {
@@ -391,7 +401,7 @@ export function createOutbox(deps: OutboxDeps): Outbox {
     async function markSending(row: OutboxRow, account: MailAccount): Promise<{ raw: Uint8Array } | undefined> {
         // A row that was sent once before goes out again as the same bytes, under its Message-ID and its thread row.
         if (row.raw !== null) {
-            await jobStore.writeMail((tx) => tx.setOutboxState(row.id, "sending"));
+            await writeMail(jobStore, (tx) => tx.setOutboxState(row.id, "sending"));
             await deps.afterWrite?.("mail-sending");
             return { raw: row.raw };
         }
@@ -409,7 +419,7 @@ export function createOutbox(deps: OutboxDeps): Outbox {
             row.key.startsWith("result:") &&
             composed.raw.byteLength > (deps.maxStoredMailBytes ?? MAX_STORED_MAIL_BYTES)
         ) {
-            await jobStore.writeMail(async (tx) => {
+            await writeMail(jobStore, async (tx) => {
                 await tx.setOutboxState(row.id, "refused");
                 await writeRefusal(tx, row, account, {
                     addresses: row.recipients,
@@ -418,7 +428,7 @@ export function createOutbox(deps: OutboxDeps): Outbox {
             });
             return undefined;
         }
-        await jobStore.writeMail(async (tx) => {
+        await writeMail(jobStore, async (tx) => {
             await tx.setOutboxState(row.id, "sending", { messageId: composed.messageId, raw: composed.raw });
             await tx.addThread({ messageId: composed.messageId, job: row.job, direction: "out" });
         });
@@ -455,7 +465,7 @@ export function createOutbox(deps: OutboxDeps): Outbox {
     async function record(row: OutboxRow, account: MailAccount, outcome: SmtpOutcome): Promise<void> {
         const subject = row.subject ?? "";
         if (outcome.kind === "sent") {
-            await jobStore.writeMail(async (tx) => {
+            await writeMail(jobStore, async (tx) => {
                 await tx.setOutboxState(row.id, "sent");
                 const entry = { mail: "sent" as const, from: account.address, to: outcome.accepted, subject };
                 await tx.addMailHistory(row.job, entry, authorOf(row));
@@ -466,7 +476,7 @@ export function createOutbox(deps: OutboxDeps): Outbox {
             });
             await deps.afterWrite?.("mail-sent");
         } else if (outcome.kind === "unknown") {
-            await jobStore.writeMail(async (tx) => {
+            await writeMail(jobStore, async (tx) => {
                 await tx.setOutboxState(row.id, "may_not_have_gone_out");
                 const entry = {
                     mail: "may_not_have_gone_out" as const,
@@ -477,7 +487,7 @@ export function createOutbox(deps: OutboxDeps): Outbox {
                 await tx.addMailHistory(row.job, entry, DAEMON_AUTHOR);
             });
         } else if (outcome.kind === "refused") {
-            await jobStore.writeMail(async (tx) => {
+            await writeMail(jobStore, async (tx) => {
                 await tx.setOutboxState(row.id, "refused", { serverAnswer: outcome.answer });
                 await writeRefusal(tx, row, account, {
                     addresses: row.recipients,
@@ -499,7 +509,7 @@ export function createOutbox(deps: OutboxDeps): Outbox {
             ...(deps.connectionTimeoutMs !== undefined && { timeoutMs: deps.connectionTimeoutMs }),
         });
         if (outcome.kind === "not_taken") {
-            await jobStore.writeMail((tx) => tx.setOutboxState(row.id, "owed"));
+            await writeMail(jobStore, (tx) => tx.setOutboxState(row.id, "owed"));
             deps.fail(account.name, outcome.message);
         } else {
             await record(row, account, outcome);
@@ -542,13 +552,13 @@ export function createOutbox(deps: OutboxDeps): Outbox {
     // off: the next pass of a ready account tries again, and the send itself stands.
     const copying = new Set<string>();
     async function copyToSent(key: string, account: MailAccount): Promise<void> {
-        const row = await jobStore.readMail((tx) => tx.outboxByKey(key));
+        const row = await readMail(jobStore, (tx) => tx.outboxByKey(key));
         if (row?.copied !== false || row.messageId === null || row.raw === null || copying.has(row.id)) return;
         copying.add(row.id);
         try {
             if (!skipsSentCopy(account.imapHost))
                 await appendToSent(account, { messageId: row.messageId, raw: row.raw });
-            await jobStore.writeMail((tx) => tx.setOutboxState(row.id, "sent", { copied: true }));
+            await writeMail(jobStore, (tx) => tx.setOutboxState(row.id, "sent", { copied: true }));
         } catch (error) {
             const cause = error instanceof Error ? error.message : "the copy failed";
             logger.error("mail copy to Sent failed", { account: account.name, cause });
@@ -558,7 +568,7 @@ export function createOutbox(deps: OutboxDeps): Outbox {
     }
 
     async function copyPending(account: MailAccount): Promise<void> {
-        const sent = await jobStore.readMail((tx) => tx.rowsInState("sent", account.name));
+        const sent = await readMail(jobStore, (tx) => tx.rowsInState("sent", account.name));
         for (const row of sent) if (row.copied === false) await copyToSent(row.key, account);
     }
 
@@ -566,7 +576,7 @@ export function createOutbox(deps: OutboxDeps): Outbox {
         while (!sender.isStopped && deps.isReady(sender.name)) {
             const account = accountNamed(sender.name);
             if (account?.smtpHost === undefined) return;
-            const [row] = await jobStore.readMail((tx) => tx.owedRows(sender.name));
+            const [row] = await readMail(jobStore, (tx) => tx.owedRows(sender.name));
             if (row === undefined) return;
             if (!(await send(row, account))) return;
             // The notice a row owed may belong to another account's sender.
@@ -642,7 +652,7 @@ export function createOutbox(deps: OutboxDeps): Outbox {
 
     async function sendFromTool(mail: ToolMail): Promise<ToolSendResult> {
         const key = `${TOOL_PREFIX}${mail.conversationId}:${mail.callId}`;
-        const existing = await jobStore.readMail((tx) => tx.outboxByKey(key));
+        const existing = await readMail(jobStore, (tx) => tx.outboxByKey(key));
         if (existing !== undefined) return resultOfRow(existing);
         if (!deps.isReady(mail.account)) return { kind: "not_ready", account: mail.account };
         const account = accountNamed(mail.account) as MailAccount;
@@ -659,7 +669,9 @@ export function createOutbox(deps: OutboxDeps): Outbox {
         };
         const notAllowed = notAllowedRecipients(account, mail.to, deps.notice()?.to);
         if (notAllowed.length > 0) {
-            await jobStore.writeMail(async (tx) => writeHeldBack(tx, await tx.insertOutbox(owed), account, notAllowed));
+            await writeMail(jobStore, async (tx) =>
+                writeHeldBack(tx, await tx.insertOutbox(owed), account, notAllowed),
+            );
             wake();
             return { kind: "held_back", notAllowed };
         }
@@ -672,7 +684,7 @@ export function createOutbox(deps: OutboxDeps): Outbox {
             ...(mail.inReplyTo !== undefined && { inReplyTo: mail.inReplyTo }),
             ...(mail.references !== undefined && { references: mail.references }),
         });
-        const row = await jobStore.writeMail(async (tx) => {
+        const row = await writeMail(jobStore, async (tx) => {
             const inserted = await tx.insertOutbox(owed);
             const written = { messageId: composed.messageId, raw: composed.raw, copied: false };
             await tx.setOutboxState(inserted.id, "sending", written);

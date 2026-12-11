@@ -1,6 +1,6 @@
 import { ImapFlow, type ImapFlowError, type SearchObject } from "imapflow";
-import type { Credential } from "../accounts/providers.ts";
-import { MAIL_CONNECTION_TIMEOUT_MS } from "../daemon/constants.ts";
+import type { Credential } from "../core/api/accounts.ts";
+import { MAIL_CONNECTION_TIMEOUT_MS } from "../core/api/daemon.ts";
 import type { MailSecurity } from "./mail_model.ts";
 
 export type ImapFailureKind = "certificate" | "auth_refused" | "unreachable" | "protocol";

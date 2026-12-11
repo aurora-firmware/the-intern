@@ -140,6 +140,10 @@ async function expectCallCollapsedThenExpanded(
     t.assert.equal(await visibleText(page, call.result, true).count(), resultShownBefore + 1, "the result expands");
 }
 
+/** A visible activity time with the text; the Job page's worklog and history entries show local times too. */
+const activityTime = (page: Page, text: string): Locator =>
+    page.locator(".activity .activity-time").filter({ hasText: text, visible: true });
+
 /** Each drawn entry's time shows in the browser's zone, and none of the page's times is an ISO string. */
 async function expectTimes(
     t: { assert: { equal: (actual: unknown, expected: unknown, message?: string) => void } },
@@ -147,8 +151,8 @@ async function expectTimes(
     times: Map<string, number>,
 ): Promise<void> {
     for (const [text, count] of times) {
-        await visibleText(page, text).first().waitFor({ timeout: WAIT_MS });
-        t.assert.equal(await visibleText(page, text).count(), count, `${count} entries show ${text}`);
+        await activityTime(page, text).first().waitFor({ timeout: WAIT_MS });
+        t.assert.equal(await activityTime(page, text).count(), count, `${count} entries show ${text}`);
     }
     t.assert.equal(await visibleText(page, ISO_TIME).count(), 0, "no ISO time is shown");
 }

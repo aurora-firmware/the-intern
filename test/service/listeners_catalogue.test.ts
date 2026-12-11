@@ -19,7 +19,6 @@ import type { JobAuthor } from "../../src/jobs/job_model.ts";
 import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
 import { createLocalSocketComponent } from "../../src/listeners/local_socket.ts";
 import { createNetworkListenerComponent } from "../../src/listeners/network_listener.ts";
-import { networkSection } from "../../src/listeners/network_section.ts";
 import { localSocketPath } from "../../src/listeners/socket_path.ts";
 import { createSchedulesComponent } from "../../src/schedules/schedules_component.ts";
 import { type Caller, ServiceError, type ServiceErrorCode } from "../../src/service/operations.ts";
@@ -175,7 +174,7 @@ async function startFixture(options: FixtureOptions = {}): Promise<Fixture> {
     );
     const agents = await createAgentsComponent({ logger: quietLogger });
     const jobs = await createJobsComponent({ agents, logger: quietLogger, turnEndRule: false });
-    const schedules = await createSchedulesComponent({ agents, jobs, logger: quietLogger });
+    const schedules = await createSchedulesComponent({ logger: quietLogger });
     const storageSwitch: StorageSwitch = { isFailing: false };
     let captured: ServiceContext | undefined;
     const probe: DaemonComponent = {
@@ -186,11 +185,13 @@ async function startFixture(options: FixtureOptions = {}): Promise<Fixture> {
     };
     const network = createNetworkListenerComponent({ freePort: true });
     const daemon = runTestDaemon({
+        agents,
+        jobs,
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,
         logger: quietLogger,
-        sections: [...agents.sections, ...schedules.sections, networkSection],
+        sections: agents.sections,
         components: [
             agents.component,
             jobs.component,
@@ -203,7 +204,6 @@ async function startFixture(options: FixtureOptions = {}): Promise<Fixture> {
         operations: [
             ...agents.operations,
             ...jobs.operations,
-            ...schedules.operations,
             ...createTestOperations({ storageSwitch, modelFor: () => modelId }),
         ],
         prepareModels: (runtime) => {
@@ -353,6 +353,7 @@ const INPUT_BUILDERS: Record<string, InputBuilder> = {
     "submissions.get": async (_f, seed) => ({ input: { submissionId: seed.submissionId } }),
     "submissions.wait": async (_f, seed) => ({ input: { submissionId: seed.submissionId, timeoutMs: 0 } }),
     "usage.get": async (_f, seed) => ({ input: { conversationId: seed.conversationId } }),
+    "usage.list": async () => ({ input: { limit: 5 } }),
     "tasks.live": async (_f, seed) => ({ input: { conversationId: seed.conversationId } }),
     "models.list": async () => ({ input: {} }),
     "roles.list": async () => ({ input: {} }),

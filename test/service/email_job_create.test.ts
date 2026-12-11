@@ -10,6 +10,7 @@ import { describe, it } from "node:test";
 import { getApiProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
+import { COMPONENT_SCHEMAS } from "../../src/cli/component_schemas.ts";
 import type { DaemonComponent, ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { openHostDatabase } from "../../src/host/harness_host.ts";
@@ -19,6 +20,7 @@ import { createLocalSocketComponent } from "../../src/listeners/local_socket.ts"
 import { createNetworkListenerComponent } from "../../src/listeners/network_listener.ts";
 import { networkSection } from "../../src/listeners/network_section.ts";
 import { localSocketPath } from "../../src/listeners/socket_path.ts";
+import { emailJobFields, readMail } from "../../src/mail/mail_store.ts";
 import { type CreateJobRequest, createJob, type JobView } from "../../src/service/job_operations.ts";
 import type { Caller } from "../../src/service/operations.ts";
 import { deferCleanup } from "../support/cleanup.ts";
@@ -88,7 +90,14 @@ async function start(): Promise<Started> {
         homeDir: env.root,
         logger: quietLogger,
         sections: [...agents.sections, networkSection],
-        components: [agents.component, jobs.component, createLocalSocketComponent(), network, probe],
+        components: [
+            agents.component,
+            jobs.component,
+            createLocalSocketComponent(),
+            network,
+            ...COMPONENT_SCHEMAS,
+            probe,
+        ],
         operations: [...agents.operations, ...jobs.operations],
         prepareModels: (runtime) => {
             const implementation = getApiProvider(fake.api);
@@ -118,7 +127,7 @@ function emailRequest(savedId: string, extra: Partial<CreateJobRequest> = {}): C
     return {
         text: "Please look at this",
         idempotencyKey: `mail:${savedId}`,
-        email: { account: "work", savedId, messageId: OBSERVED.messageId },
+        ...emailJobFields({ account: "work", savedId, messageId: OBSERVED.messageId }),
         ...extra,
     };
 }
@@ -166,12 +175,12 @@ describe("createJob for an email", { timeout: TEST_TIMEOUT_MS }, () => {
         const later: JobView = await createJob(
             ctx,
             options,
-            emailRequest("saved-5", { email: reply, relatedTo: earlier.id }),
+            emailRequest("saved-5", { ...emailJobFields(reply), relatedTo: earlier.id }),
             caller,
         );
 
         assert.deepEqual(later.related, [earlier.number]);
-        const jobs = await ctx.jobStore.readMail((tx) => tx.jobsOfMessageIds([reply.messageId]));
+        const jobs = await readMail(ctx.jobStore, (tx) => tx.jobsOfMessageIds([reply.messageId]));
         assert.equal(jobs.get(reply.messageId), later.id);
     });
 
@@ -183,7 +192,11 @@ describe("createJob for an email", { timeout: TEST_TIMEOUT_MS }, () => {
         const job = await createJob(
             ctx,
             options,
-            emailRequest("saved-6", { email: { account: "work", savedId: "saved-6" } }),
+            {
+                text: "Please look at this",
+                idempotencyKey: "mail:saved-6",
+                ...emailJobFields({ account: "work", savedId: "saved-6" }),
+            },
             caller,
         );
 
@@ -195,7 +208,7 @@ async function openMigrated(): Promise<{ db: Db; store: ReturnType<typeof create
     const env = await createHermeticEnv();
     const db = await openHostDatabase(join(env.dataDir, "bob.sqlite"));
     deferCleanup(() => db.close());
-    await migrateJobStore(db);
+    await migrateJobStore(db, COMPONENT_SCHEMAS);
     return { db, store: createJobStore(db) };
 }
 
@@ -215,7 +228,7 @@ describe("the job store's insert of an email job", () => {
             storeJob({
                 idempotencyKey: "mail:saved-7",
                 idempotencyScope: "mail.intake",
-                email: { account: "work", savedId: "saved-7", messageId: "<m7@example.test>" },
+                ...emailJobFields({ account: "work", savedId: "saved-7", messageId: "<m7@example.test>" }),
             }),
         );
 
@@ -246,7 +259,7 @@ describe("the job store's insert of an email job", () => {
                     idempotencyKey: "mail:saved-8",
                     idempotencyScope: "mail.intake",
                     relatedTo: "E-99",
-                    email: { account: "work", savedId: "saved-8", messageId: "<m8@example.test>" },
+                    ...emailJobFields({ account: "work", savedId: "saved-8", messageId: "<m8@example.test>" }),
                 }),
             ),
         );

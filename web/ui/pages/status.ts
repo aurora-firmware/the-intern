@@ -1,32 +1,55 @@
 /**
- * The Status page (S-006 REQ-011): the daemon's state as `daemon.status` reports it, the usage in total and per
- * conversation (`usage.get`, `conversations.list`), and the available models and thinking levels (`models.list`).
- * Status and usage are read again after each instance delta, at most once a second, and the models after a
- * `settings_changed` delta. Each new instance snapshot reads all of them again.
+ * The Status page (S-006 REQ-011): the daemon's state as `daemon.status` reports it, the usage in total (`usage.get`),
+ * the available models and thinking levels (`models.list`), and the mail accounts (`mail.accounts.list`) it keeps for
+ * the health conditions. Status and the usage total are read on opening, after each instance delta at most once a
+ * second, and every 10 seconds while the page is open; the models after a `settings_changed` delta, and the accounts
+ * after a `settings_changed` delta of a mail section. A `mail_account_status` delta sets that account's status with no
+ * read. Each new instance snapshot reads all of them again.
  */
-import { type ComponentChild, h } from "preact";
-import { useContext, useEffect, useState } from "preact/hooks";
+import { type ComponentChild, Fragment, h } from "preact";
+import { useEffect, useState } from "preact/hooks";
 import { listen } from "../components/activity.ts";
 import { ExportDownload } from "../components/export_download.ts";
-import { noDefaultModel } from "../components/no_model_banner.ts";
-import { RefusalMessage } from "../components/refusal.ts";
+import { RefusalMessage, refusalText } from "../components/refusal.ts";
 import { type FeedConnection, pageClient } from "../feed_connection.ts";
+import { type HealthCondition, healthOf, type SignInPart, signInSteps } from "../model/health.ts";
+import {
+    applyStatusDelta,
+    type MailAccountView,
+    type MailDelta,
+    type MailStatusDelta,
+    needsReload,
+} from "../model/mail.ts";
+import { costText, tokenText } from "../model/number_text.ts";
+import { providerLogo, providerOf } from "../model/provider_logos.ts";
 import { throttled } from "../model/throttle.ts";
+import { timeText } from "../model/time_text.ts";
+import { rowTotals } from "../model/usage.ts";
 
 const REFRESH_INTERVAL_MS = 1000;
+const PERIODIC_READ_MS = 10_000;
 
 type Totals = { input: number; output: number; totalTokens: number; cost: { total: number } };
 type UsageReport = { models: Record<string, Totals>; tools: Record<string, Totals> };
 type Status = {
     phase: string;
+    defaultModel: { model: string; thinkingLevel?: string } | null;
+    noDefaultModel: { piAgentDir: string } | null;
     startedAt: string;
     versions: { intern: string; pi: string };
     instance: { configDir: string; stateDir: string; dataDir: string; runtimeDir: string };
     workerThreads: { count: number; inUse: number; waiting: unknown[] };
 };
 type ModelSummary = { model: string; thinkingLevels: string[] };
-type Usage = { total: UsageReport; conversations: { id: string; report: UsageReport }[] };
-type Refresh = { readState: () => void; readModels: () => void; readAll: () => void };
+/** What a part of the page holds: nothing yet (being read), its data, a refusal of its latest read, or data and refusal. */
+type Read<T> = { value?: T; failure?: { error: unknown } };
+type Refresh = {
+    readState: () => void;
+    readModels: () => void;
+    readMail: () => void;
+    applyMailStatus: (delta: MailStatusDelta) => void;
+    readAll: () => void;
+};
 
 // A feed connection has no way to remove a listener, so it gets one that speaks to the mounted page.
 let mountedRefresh: Refresh | undefined;
@@ -39,122 +62,337 @@ const attachFeed = (feed: FeedConnection) => {
     listen(feed, (event) => {
         if (event.type !== "instance-delta") return;
         mountedRefresh?.readState();
-        if ((event.delta as { type?: string }).type === "settings_changed") mountedRefresh?.readModels();
+        const delta = event.delta as MailDelta;
+        if (delta.type === "settings_changed") mountedRefresh?.readModels();
+        if (needsReload(delta)) mountedRefresh?.readMail();
+        if (delta.type === "mail_account_status") mountedRefresh?.applyMailStatus(delta as MailStatusDelta);
     });
 };
 
 const readStatus = async (): Promise<Status> => (await pageClient().invoke("daemon.status")) as Status;
 
-const readUsage = async (): Promise<Usage> => {
-    const client = pageClient();
-    const total = (await client.invoke("usage.get", {})) as UsageReport;
-    const listed = (await client.invoke("conversations.list", {})) as { id: string }[];
-    const conversations = await Promise.all(
-        listed.map(async ({ id }) => ({
-            id,
-            report: (await client.invoke("usage.get", { conversationId: id })) as UsageReport,
-        })),
-    );
-    return { total, conversations };
-};
+const readUsage = async (): Promise<UsageReport> => (await pageClient().invoke("usage.get", {})) as UsageReport;
+
+const readMail = async (): Promise<MailAccountView[]> =>
+    ((await pageClient().invoke("mail.accounts.list", {})) as { accounts: MailAccountView[] }).accounts;
 
 const readModels = async (): Promise<ModelSummary[]> =>
     (await pageClient().invoke("models.list", {})) as ModelSummary[];
 
-const field = (label: string, name: string, value: string | number, isVerbatim = false) =>
+const field = (label: string, name: string, value: ComponentChild, isVerbatim = false) =>
     h(
         "div",
         null,
         h("dt", null, label),
-        h("dd", { "data-field": name, ...(isVerbatim ? { "data-verbatim": "" } : {}) }, String(value)),
+        h("dd", { "data-field": name, ...(isVerbatim ? { "data-verbatim": "" } : {}) }, value),
     );
 
-const StatusSection = ({ status }: { status: Status }) =>
-    h(
-        "section",
-        { class: "status-daemon" },
-        h("h3", null, "Daemon"),
+const AGO_UNITS: [Intl.RelativeTimeFormatUnit, number][] = [
+    ["day", 86_400],
+    ["hour", 3600],
+    ["minute", 60],
+    ["second", 1],
+];
+
+/** How long before `now` the time `at` was, in the browser's language ("3 days ago"). */
+const howLongAgo = (at: string, now: Date): string => {
+    const seconds = Math.round((Date.parse(at) - now.getTime()) / 1000);
+    const [unit, size] = AGO_UNITS.find(([, each]) => Math.abs(seconds) >= each) ?? ["second", 1];
+    return new Intl.RelativeTimeFormat(undefined, { numeric: "auto" }).format(Math.trunc(seconds / size), unit);
+};
+
+/** The start time and how long ago, then the versions and the four folders folded away. */
+const FactsSection = ({ status }: { status: Status }) => {
+    const now = new Date();
+    return h(
+        "div",
+        { class: "status-facts" },
         h(
             "dl",
             null,
-            field("Phase", "phase", status.phase),
-            field("Started", "startedAt", status.startedAt),
-            field("The Intern", "intern", status.versions.intern),
-            field("pi", "pi", status.versions.pi),
-            field("Config directory", "configDir", status.instance.configDir, true),
-            field("State directory", "stateDir", status.instance.stateDir, true),
-            field("Data directory", "dataDir", status.instance.dataDir, true),
-            field("Runtime directory", "runtimeDir", status.instance.runtimeDir, true),
-            field("Worker threads", "workerThreadCount", status.workerThreads.count),
-            field("Worker threads in use", "workerThreadsInUse", status.workerThreads.inUse),
-            field("Worker threads waiting", "workerThreadsWaiting", status.workerThreads.waiting.length),
+            field(
+                "Started",
+                "startedAt",
+                h(
+                    Fragment,
+                    null,
+                    h("span", { class: "status-started-time" }, timeText(status.startedAt, now)),
+                    " ",
+                    h("span", { class: "status-started-ago" }, howLongAgo(status.startedAt, now)),
+                ),
+            ),
         ),
-    );
-
-const NoModelSection = ({ message }: { message: string }) =>
-    h("section", { class: "status-no-model" }, h("h3", null, "No default model"), h("p", null, message));
-
-const usageRows = (kind: "model" | "tool", bucket: Record<string, Totals>) =>
-    Object.entries(bucket).map(([name, totals]) =>
         h(
-            "li",
-            { class: "usage-row", "data-kind": kind, "data-name": name, "data-total-tokens": totals.totalTokens },
-            `${kind} ${name}: ${totals.input} in, ${totals.output} out, ${totals.totalTokens} tokens, cost ${totals.cost.total}`,
+            "details",
+            { class: "status-details" },
+            h("summary", null, "Versions and folders"),
+            h(
+                "dl",
+                null,
+                field("The Intern", "intern", status.versions.intern),
+                field("pi", "pi", status.versions.pi),
+                field("Config directory", "configDir", status.instance.configDir, true),
+                field("State directory", "stateDir", status.instance.stateDir, true),
+                field("Data directory", "dataDir", status.instance.dataDir, true),
+                field("Runtime directory", "runtimeDir", status.instance.runtimeDir, true),
+            ),
         ),
-    );
-
-const UsageBlock = ({
-    heading,
-    report,
-    className,
-    conversationId,
-}: {
-    heading: string;
-    report: UsageReport;
-    className: string;
-    conversationId?: string;
-}) => {
-    const rows = [...usageRows("model", report.models), ...usageRows("tool", report.tools)];
-    return h(
-        "section",
-        { class: `status-usage ${className}`, "data-conversation": conversationId },
-        h("h4", null, heading),
-        rows.length === 0 ? h("p", null, "No usage yet") : h("ul", null, rows),
     );
 };
 
-const UsageSection = ({ usage }: { usage: Usage }) =>
+/** Shows the data of a read part, or says it is being read, and gives the refusal of its read in the part. */
+const readPart = <T>(read: Read<T>, show: (value: T) => ComponentChild) =>
     h(
-        "section",
-        { class: "status-usage-section" },
-        h("h3", null, "Usage"),
-        h(UsageBlock, { heading: "Total", report: usage.total, className: "status-usage-total" }),
-        usage.conversations.map(({ id, report }) =>
-            h(UsageBlock, {
-                heading: `Conversation ${id}`,
-                report,
-                className: "status-usage-conversation",
-                conversationId: id,
-                key: id,
-            }),
+        Fragment,
+        null,
+        read.failure === undefined ? null : h(RefusalMessage, { error: read.failure.error }),
+        read.value !== undefined
+            ? show(read.value)
+            : read.failure !== undefined && refusalText(read.failure.error) !== undefined
+              ? null
+              : h("p", { role: "status" }, "Reading…"),
+    );
+
+type Mark = "ok" | "warning" | "blocking" | "info";
+
+const MARK_WORDS: Record<Mark, string> = {
+    ok: "OK",
+    warning: "Warning",
+    blocking: "Needs a team member",
+    info: "Info",
+};
+
+const markOf = (conditions: HealthCondition[]): Mark =>
+    conditions.some((condition) => condition.severity === "blocking")
+        ? "blocking"
+        : conditions.length > 0
+          ? "warning"
+          : "ok";
+
+const Check = ({
+    name,
+    mark,
+    className,
+    children,
+}: {
+    name: string;
+    mark: Mark;
+    className?: string;
+    children?: ComponentChild;
+}) =>
+    h(
+        "li",
+        {
+            class: `status-check status-mark-${mark}${className === undefined ? "" : ` ${className}`}`,
+            "data-check": name,
+        },
+        h("span", { class: "status-lamp", "aria-hidden": "true" }),
+        h("strong", null, name),
+        " ",
+        h("span", { class: "status-state" }, MARK_WORDS[mark]),
+        h("div", { class: "status-check-detail" }, children),
+    );
+
+const signInText = (parts: SignInPart[]) =>
+    parts.map((part) => ("code" in part ? h("code", null, part.code) : part.text));
+
+const HealthSection = ({ status, mail: mailRead }: { status: Status; mail: Read<MailAccountView[]> }) => {
+    const health = healthOf(status, mailRead.value ?? []);
+    const phase = health.conditions.filter((condition) => condition.kind === "phase");
+    const model = health.conditions.filter((condition) => condition.kind === "no_default_model");
+    const mail = health.conditions.filter((condition) => condition.kind === "mail_account");
+    const verdict = {
+        nothing: { mark: "ok", text: "Everything is up" },
+        warnings: { mark: "warning", text: "Up, with a warning" },
+        blocking: { mark: "blocking", text: "Needs a team member" },
+    }[health.outcome] as { mark: Mark; text: string };
+    const { piAgentDir } = status.noDefaultModel ?? { piAgentDir: null };
+    return h(
+        Fragment,
+        null,
+        h(
+            "h3",
+            { class: `status-verdict status-mark-${verdict.mark}` },
+            h("span", { class: "status-lamp", "aria-hidden": "true" }),
+            verdict.text,
+        ),
+        h(
+            "ul",
+            { class: "status-checks" },
+            h(Check, { name: "Service", mark: markOf(phase) }, status.phase),
+            h(
+                Check,
+                {
+                    name: "Default model",
+                    mark: markOf(model),
+                    className: status.defaultModel === null ? "status-no-model" : undefined,
+                },
+                status.defaultModel === null
+                    ? [
+                          "None. ",
+                          piAgentDir === null
+                              ? "Sign in to pi and choose a default model."
+                              : signInText(signInSteps(piAgentDir)),
+                      ]
+                    : status.defaultModel.model,
+            ),
+            h(
+                Check,
+                { name: "Mail accounts", mark: markOf(mail) },
+                readPart(mailRead, () =>
+                    mail.length === 0
+                        ? "Every account is ready"
+                        : h(
+                              "ul",
+                              null,
+                              mail.map((condition) =>
+                                  condition.kind === "mail_account"
+                                      ? h(
+                                            "li",
+                                            { key: condition.name },
+                                            h("a", { href: condition.href }, condition.name),
+                                            ` (${condition.accountKind}): ${condition.status.replaceAll("_", " ")}`,
+                                        )
+                                      : null,
+                              ),
+                          ),
+                ),
+            ),
+            h(
+                Check,
+                { name: "Agents working", mark: "info" },
+                `${status.workerThreads.inUse} of ${status.workerThreads.count} worker threads in use, ` +
+                    `${status.workerThreads.waiting.length} conversations waiting`,
+            ),
+        ),
+        h(FactsSection, { status }),
+    );
+};
+
+const usageLines = (kind: "model" | "tool", bucket: Record<string, Totals>) =>
+    Object.entries(bucket).map(([name, totals]) =>
+        h(
+            "tr",
+            {
+                class: "status-usage-line",
+                key: `${kind} ${name}`,
+                "data-kind": kind,
+                "data-name": name,
+                "data-total-tokens": totals.totalTokens,
+            },
+            h("td", null, name),
+            h("td", null, tokenText(totals.input)),
+            h("td", null, tokenText(totals.output)),
+            h("td", null, costText(totals.cost.total)),
         ),
     );
 
-const ModelsSection = ({ models }: { models: ModelSummary[] }) =>
+const UsageTable = ({
+    title,
+    kind,
+    bucket,
+}: {
+    title: string;
+    kind: "model" | "tool";
+    bucket: Record<string, Totals>;
+}) =>
     h(
-        "section",
-        { class: "status-models" },
-        h("h3", null, "Models"),
+        "table",
+        { class: "status-usage-table", "data-usage-by": kind },
+        h("caption", null, title),
         h(
-            "ul",
+            "thead",
             null,
-            models.map(({ model, thinkingLevels }) =>
+            h(
+                "tr",
+                null,
+                h("th", null, kind === "model" ? "Model" : "Tool"),
+                h("th", null, "Tokens in"),
+                h("th", null, "Tokens out"),
+                h("th", null, "Cost"),
+            ),
+        ),
+        h("tbody", null, usageLines(kind, bucket)),
+    );
+
+const UsageSection = ({ usage }: { usage: UsageReport }) => {
+    const total = rowTotals(usage);
+    return h(
+        "section",
+        { class: "status-usage status-usage-total" },
+        h(
+            "dl",
+            { class: "status-usage-sum" },
+            field("Cost", "usage-cost", costText(total.cost)),
+            field("Tokens in", "usage-input", tokenText(total.input)),
+            field("Tokens out", "usage-output", tokenText(total.output)),
+        ),
+        Object.keys(usage.models).length === 0
+            ? null
+            : h(UsageTable, { title: "By model", kind: "model", bucket: usage.models }),
+        Object.keys(usage.tools).length === 0
+            ? null
+            : h(UsageTable, { title: "By tool", kind: "tool", bucket: usage.tools }),
+        h("p", null, h("a", { href: "#/usage" }, "Usage per conversation")),
+    );
+};
+
+/** The models grouped by provider, in the order each provider first appears in `models.list`. */
+const byProvider = (models: ModelSummary[]): Map<string, ModelSummary[]> => {
+    const groups = new Map<string, ModelSummary[]>();
+    for (const summary of models) {
+        const provider = providerOf(summary.model);
+        groups.set(provider, [...(groups.get(provider) ?? []), summary]);
+    }
+    return groups;
+};
+
+const DefaultMark = ({ of }: { of: string }) =>
+    h("span", { class: "status-default-mark", "data-default": of }, "default");
+
+/** A provider's logo, or, with none in the map, its initial in a circle of the same size; no file is requested then. */
+const ProviderLogo = ({ provider }: { provider: string }) => {
+    const logo = providerLogo(provider);
+    return logo === undefined
+        ? h(
+              "span",
+              { class: "status-provider-logo status-provider-initial", "aria-hidden": "true" },
+              provider.charAt(0).toUpperCase(),
+          )
+        : h("img", { class: "status-provider-logo", src: logo, alt: "" });
+};
+
+const ModelsList = ({ models, defaultModel }: { models: ModelSummary[]; defaultModel: string | null }) =>
+    h(
+        "div",
+        { class: "status-providers" },
+        [...byProvider(models)].map(([provider, own]) =>
+            h(
+                "details",
+                { class: "status-provider", "data-provider": provider, key: provider },
                 h(
-                    "li",
-                    { class: "status-model", "data-model": model, key: model },
-                    h("code", null, model),
-                    " ",
-                    h("span", { class: "status-model-levels" }, thinkingLevels.join(", ")),
+                    "summary",
+                    null,
+                    h(ProviderLogo, { provider }),
+                    h("span", { class: "status-provider-name" }, provider),
+                    h("span", { class: "status-provider-count" }, String(own.length)),
+                    defaultModel !== null && providerOf(defaultModel) === provider
+                        ? h(DefaultMark, { of: provider })
+                        : null,
+                ),
+                h(
+                    "ul",
+                    null,
+                    own.map(({ model, thinkingLevels }) =>
+                        h(
+                            "li",
+                            { class: "status-model", "data-model": model, key: model },
+                            h("code", null, model),
+                            " ",
+                            h("span", { class: "status-model-levels" }, thinkingLevels.join(", ")),
+                            model === defaultModel ? h(DefaultMark, { of: model }) : null,
+                        ),
+                    ),
                 ),
             ),
         ),
@@ -162,29 +400,28 @@ const ModelsSection = ({ models }: { models: ModelSummary[] }) =>
 
 /** The daemon's state, the usage and the models, kept current. */
 export const StatusPage = ({ feed }: { feed: FeedConnection | null | undefined }) => {
-    const [status, setStatus] = useState<Status | undefined>(undefined);
-    const [usage, setUsage] = useState<Usage | undefined>(undefined);
-    const [models, setModels] = useState<ModelSummary[] | undefined>(undefined);
-    const notice = useContext(noDefaultModel);
-    const [failure, setFailure] = useState<{ error: unknown } | undefined>(undefined);
+    const [status, setStatus] = useState<Read<Status>>({});
+    const [usage, setUsage] = useState<Read<UsageReport>>({});
+    // The root also carries each account's status and last check, so a test can see that a status delta reached it.
+    const [mailAccounts, setMailAccounts] = useState<Read<MailAccountView[]>>({});
+    const [models, setModels] = useState<Read<ModelSummary[]>>({});
 
     useEffect(() => {
         // `undefined` means the tab is still connecting: the first read waits for the feed.
         if (feed === undefined) return;
         let isClosed = false;
         // Reads of one kind overlap and finish in any order: only the one that started last may show what it read.
-        // The kinds are independent, so each has its own counter.
-        const load = <T>(read: () => Promise<T>, show: (value: T) => void) => {
+        // The kinds are independent, so each has its own counter, and each part keeps its own refusal.
+        const load = <T>(read: () => Promise<T>, show: (update: (previous: Read<T>) => Read<T>) => void) => {
             let latestRead = 0;
             return async () => {
                 const thisRead = ++latestRead;
                 try {
                     const value = await read();
                     if (isClosed || thisRead !== latestRead) return;
-                    show(value);
-                    setFailure(undefined);
+                    show(() => ({ value }));
                 } catch (error) {
-                    if (!isClosed && thisRead === latestRead) setFailure({ error });
+                    if (!isClosed && thisRead === latestRead) show((previous) => ({ ...previous, failure: { error } }));
                 }
             };
         };
@@ -192,27 +429,70 @@ export const StatusPage = ({ feed }: { feed: FeedConnection | null | undefined }
         const loadUsage = load(readUsage, setUsage);
         const loadModels = load(readModels, setModels);
         const readState = throttled(() => void Promise.all([loadStatus(), loadUsage()]), REFRESH_INTERVAL_MS);
+        const loadMail = load(readMail, setMailAccounts);
+        // A read of the accounts is a picture from before a status delta that arrives while it is under way, and it
+        // would put the older status back. So a delta that comes during a read makes the page read again.
+        let statusDeltas = 0;
+        const loadMailCurrent = async (): Promise<void> => {
+            const seen = statusDeltas;
+            await loadMail();
+            if (statusDeltas !== seen && !isClosed) await loadMailCurrent();
+        };
         const refresh: Refresh = {
             readState,
             readModels: () => void loadModels(),
-            readAll: () => void Promise.all([loadStatus(), loadUsage(), loadModels()]),
+            readMail: () => void loadMailCurrent(),
+            applyMailStatus: (delta) => {
+                statusDeltas += 1;
+                setMailAccounts((previous) =>
+                    previous.value === undefined
+                        ? previous
+                        : {
+                              ...previous,
+                              value: applyStatusDelta({ accounts: previous.value, notice: {} }, delta).accounts,
+                          },
+                );
+            },
+            readAll: () => void Promise.all([loadStatus(), loadUsage(), loadModels(), loadMailCurrent()]),
         };
         mountedRefresh = refresh;
         if (feed !== null) attachFeed(feed);
         refresh.readAll();
+        const periodicRead = setInterval(readState, PERIODIC_READ_MS);
         return () => {
             isClosed = true;
+            clearInterval(periodicRead);
             if (mountedRefresh === refresh) mountedRefresh = undefined;
         };
     }, [feed]);
 
-    const parts: ComponentChild[] = [
-        failure !== undefined ? h(RefusalMessage, { error: failure.error }) : null,
-        notice === null ? null : h(NoModelSection, { message: notice.message }),
-        status === undefined ? null : h(StatusSection, { status }),
-        usage === undefined ? null : h(UsageSection, { usage }),
-        models === undefined ? null : h(ModelsSection, { models }),
-        h(ExportDownload, null),
-    ];
-    return h("div", { class: "status" }, ...parts);
+    const mailMarks = mailAccounts.value?.map(({ name, status, lastCheck }) => ({ name, status, lastCheck }));
+    return h(
+        "div",
+        { class: "status", "data-mail-accounts": JSON.stringify(mailMarks ?? []) },
+        h(
+            "div",
+            { class: "status-lead" },
+            h(
+                "section",
+                { class: "status-health" },
+                readPart(status, (value) => h(HealthSection, { status: value, mail: mailAccounts })),
+            ),
+            h(ExportDownload, null),
+        ),
+        h(
+            "section",
+            { class: "status-usage-section" },
+            h("h3", null, "Usage"),
+            readPart(usage, (value) => h(UsageSection, { usage: value })),
+        ),
+        h(
+            "section",
+            { class: "status-models" },
+            h("h3", null, "Models"),
+            readPart(models, (value) =>
+                h(ModelsList, { models: value, defaultModel: status.value?.defaultModel?.model ?? null }),
+            ),
+        ),
+    );
 };

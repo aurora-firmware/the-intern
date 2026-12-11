@@ -10,11 +10,13 @@ import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { getApiProvider, registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
+import { COMPONENT_SCHEMAS } from "../../src/cli/component_schemas.ts";
 import type { DaemonComponent, ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { startJob } from "../../src/jobs/job_actions.ts";
 import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
-import { type MailDecision, type MailPolicy, setMailPolicy } from "../../src/jobs/mail_policy.ts";
+import { type MailDecision, type MailPolicy, registerMailPolicy } from "../../src/mail/mail_policy.ts";
+import { emailJobFields, readMail } from "../../src/mail/mail_store.ts";
 import { createJob, type JobView } from "../../src/service/job_operations.ts";
 import type { Caller } from "../../src/service/operations.ts";
 import { deferCleanup } from "../support/cleanup.ts";
@@ -82,7 +84,7 @@ async function start() {
         homeDir: env.root,
         logger: quietLogger,
         sections: agents.sections,
-        components: [agents.component, jobs.component, probe],
+        components: [agents.component, jobs.component, ...COMPONENT_SCHEMAS, probe],
         operations: [...agents.operations, ...jobs.operations],
         prepareModels: (runtime) => {
             const implementation = getApiProvider(fake.api);
@@ -102,8 +104,8 @@ async function start() {
     const ctx = captured as ServiceContext;
     const asked: Asked[] = [];
     let key = "";
-    setMailPolicy(
-        ctx.host,
+    registerMailPolicy(
+        ctx.jobStore,
         stubPolicy(asked, () => key),
     );
     return {
@@ -115,7 +117,7 @@ async function start() {
             const request = {
                 text: "Please look at this",
                 idempotencyKey: `mail:${id}`,
-                email: { account: "work", savedId: id, messageId: OBSERVED.messageId },
+                ...emailJobFields({ account: "work", savedId: id, messageId: OBSERVED.messageId }),
             };
             const job = await createJob(ctx, jobs.options, request, emailCaller);
             await ctx.jobStore.updateFields(job.id, { definitionOfDone: "answered" }, { kind: "daemon" });
@@ -139,7 +141,7 @@ describe("jobs.complete with an answer", () => {
 
         assert.deepEqual(started.asked, [{ action: "complete", mailText: "It is done." }]);
         assert.equal((await started.ctx.jobStore.getJob(job.id)).status, "done");
-        const row = await started.ctx.jobStore.readMail((tx) => tx.outboxByKey(`result:${job.id}`));
+        const row = await readMail(started.ctx.jobStore, (tx) => tx.outboxByKey(`result:${job.id}`));
         assert.equal(row?.mailText, "It is done.");
         assert.equal(row?.state, "owed");
     });
@@ -193,7 +195,7 @@ describe("jobs.cancel on a marked email job", () => {
 
         assert.equal((await started.ctx.jobStore.getJob(job.id)).status, "done");
         assert.deepEqual(started.asked, []);
-        assert.equal(await started.ctx.jobStore.readMail((tx) => tx.outboxByKey(`result:${job.id}`)), undefined);
+        assert.equal(await readMail(started.ctx.jobStore, (tx) => tx.outboxByKey(`result:${job.id}`)), undefined);
         assert.deepEqual(await mailEntries(started.ctx, job.id), []);
     });
 });

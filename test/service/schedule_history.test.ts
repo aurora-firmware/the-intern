@@ -1,23 +1,36 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { describe, it } from "node:test";
+import { COMPONENT_SCHEMAS } from "../../src/cli/component_schemas.ts";
+import type { ComponentDelta } from "../../src/core/api/component.ts";
 import { openHostDatabase } from "../../src/host/harness_host.ts";
+import { createJobStore, migrateJobStore, type NewJob } from "../../src/jobs/job_store.ts";
 import {
-    createJobStore,
-    type JobChange,
-    migrateJobStore,
-    type NewJob,
+    latestScheduledRun,
+    listScheduleRuns,
+    recordSkip,
     type ScheduleSkip,
-} from "../../src/jobs/job_store.ts";
+} from "../../src/schedules/schedule_history.ts";
 import { deferCleanup } from "../support/cleanup.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 
+/** A job store with Schedules' history over it, and the deltas the history published to the instance feed. */
 async function openStore() {
     const env = await createHermeticEnv();
     const db = await openHostDatabase(join(env.dataDir, "bob.sqlite"));
     deferCleanup(() => db.close());
-    await migrateJobStore(db);
-    return createJobStore(db);
+    await migrateJobStore(db, COMPONENT_SCHEMAS);
+    const jobs = createJobStore(db);
+    const published: ComponentDelta[] = [];
+    const core = { jobs, instanceFeed: { publish: (delta: ComponentDelta) => published.push(delta) } };
+    return {
+        ...jobs,
+        published,
+        recordSkip: (skip: ScheduleSkip) => recordSkip(core, skip),
+        listScheduleRuns: (entry: string, page: { limit?: number; cursor?: string | undefined }) =>
+            listScheduleRuns(jobs, entry, page),
+        latestScheduledRun: (entry: string) => latestScheduledRun(jobs, entry),
+    };
 }
 
 const at = (minute: string): string => `2026-11-08T${minute}:00.000Z`;
@@ -127,13 +140,14 @@ describe("schedule history across UTC offsets", () => {
 describe("schedule history", () => {
     it("writes a new skip and reports it after the commit", async () => {
         const store = await openStore();
-        const changes: JobChange[] = [];
-        store.onCommit((change) => changes.push(change));
         await store.recordSkip(skip("daily", "08:00", { reason: "S-1 is still open", openRun: "S-1" }));
-        assert.deepEqual(changes, [
+        assert.deepEqual(store.published, [
             {
                 type: "schedule_fire_skipped",
-                skip: skip("daily", "08:00", { reason: "S-1 is still open", openRun: "S-1" }),
+                entry: "daily",
+                dueTime: "local 08:00",
+                reason: "S-1 is still open",
+                openRun: "S-1",
             },
         ]);
         const page = await store.listScheduleRuns("daily", {});
@@ -144,11 +158,9 @@ describe("schedule history", () => {
 
     it("writes and reports nothing when the same entry and due time are recorded again", async () => {
         const store = await openStore();
-        const changes: JobChange[] = [];
-        store.onCommit((change) => changes.push(change));
         await store.recordSkip(skip("daily", "08:00"));
         await store.recordSkip(skip("daily", "08:00", { reason: "a different reason" }));
-        assert.equal(changes.length, 1);
+        assert.equal(store.published.length, 1);
         const { items } = await store.listScheduleRuns("daily", {});
         assert.equal(items.length, 1);
         assert.equal(items[0]?.kind === "skip" && items[0].skip.reason, "the folder is gone");

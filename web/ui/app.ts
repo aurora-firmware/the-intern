@@ -13,6 +13,7 @@ import { MailPage } from "./pages/mail.ts";
 import { RolesPage } from "./pages/roles.ts";
 import { SchedulesPage } from "./pages/schedules.ts";
 import { StatusPage } from "./pages/status.ts";
+import { UsagePage } from "./pages/usage.ts";
 import { WorkspacesPage } from "./pages/workspaces.ts";
 
 type PageName = Exclude<Route["page"], "unknown" | "role">;
@@ -27,14 +28,16 @@ const PAGE_HEADINGS: Record<PageName, string> = {
     schedules: "Schedules",
     mail: "Mail",
     status: "Status",
+    usage: "Usage report",
 };
 
 const showRoute = (route: Route) => {
     // A role's own page is part of the Roles page: same heading, same sidebar link.
     const page: PageName = route.page === "unknown" ? "board" : route.page === "role" ? "roles" : route.page;
+    // The Usage report has no sidebar link: it is reached from the Status page, whose link stays marked.
     return h(
         shell,
-        { active: page },
+        { active: page === "usage" ? "status" : page },
         h(ConnectionBanner, null),
         h("h2", { class: "page-heading" }, PAGE_HEADINGS[page]),
         page === "board" ? h(BoardPage, { feed }) : null,
@@ -44,6 +47,7 @@ const showRoute = (route: Route) => {
         route.page === "schedules" ? h(SchedulesPage, { feed }) : null,
         route.page === "mail" ? h(MailPage, { feed }) : null,
         route.page === "status" ? h(StatusPage, { feed }) : null,
+        route.page === "usage" ? h(UsagePage, { feed }) : null,
         route.page === "job" ? h(JobPage, { feed, number: route.number, key: route.number }) : null,
     );
 };

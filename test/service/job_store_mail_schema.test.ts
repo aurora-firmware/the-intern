@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { describe, it } from "node:test";
+import { COMPONENT_SCHEMAS } from "../../src/cli/component_schemas.ts";
 import type { ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { openHostDatabase } from "../../src/host/harness_host.ts";
 import {
     checkJobSchemaVersion,
     createJobStore,
-    JOB_MIGRATIONS,
     JOB_SCHEMA_VERSION,
     JobSchemaTooNewError,
     migrateJobStore,
@@ -15,6 +15,7 @@ import {
 } from "../../src/jobs/job_store.ts";
 import { jobRecordOperations } from "../../src/service/job_record_operations.ts";
 import { createCatalogue, ServiceError } from "../../src/service/operations.ts";
+import { buildBaselineJobStore } from "../support/baseline_job_schema.ts";
 import { deferCleanup } from "../support/cleanup.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 
@@ -29,7 +30,7 @@ async function openDb(): Promise<Db> {
 
 async function openMigrated() {
     const db = await openDb();
-    await migrateJobStore(db);
+    await migrateJobStore(db, COMPONENT_SCHEMAS);
     return { db, store: createJobStore(db) };
 }
 
@@ -46,11 +47,8 @@ const names = (rows: { name: string }[]) => rows.map((row) => row.name).sort();
 describe("job schema version 6", () => {
     it("migrates a version 5 database to the four mail tables, their keys and the job columns", async () => {
         const db = await openDb();
-        await db.transaction(async (tx) => {
-            for (let step = 0; step < 5; step++) await tx.exec(JOB_MIGRATIONS[step] as string);
-            await tx.run("INSERT INTO intern_schema (id, version) VALUES (1, 5)");
-        });
-        await migrateJobStore(db);
+        await buildBaselineJobStore(db, 5);
+        await migrateJobStore(db, COMPONENT_SCHEMAS);
 
         const tables = await db.all<{ name: string }>(
             "SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'intern_mail_%'",
@@ -141,9 +139,9 @@ describe("job schema version 6", () => {
 
     it("refuses a database holding the job schema version after the current one as newer", async () => {
         const db = await openDb();
-        await migrateJobStore(db);
+        await migrateJobStore(db, COMPONENT_SCHEMAS);
         await db.run("UPDATE intern_schema SET version = ?", JOB_SCHEMA_VERSION + 1);
         await assert.rejects(checkJobSchemaVersion(db), JobSchemaTooNewError);
-        await assert.rejects(migrateJobStore(db), JobSchemaTooNewError);
+        await assert.rejects(migrateJobStore(db, COMPONENT_SCHEMAS), JobSchemaTooNewError);
     });
 });

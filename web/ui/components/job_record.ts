@@ -4,6 +4,8 @@
 import { type ComponentChildren, h } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import { pageClient } from "../feed_connection.ts";
+import { FIELD_LABELS, STATUS_LABELS } from "../model/job_history.ts";
+import { timeText } from "../model/time_text.ts";
 import type { JobAnswerData } from "./job_answer.ts";
 
 export type Observed = { remoteAddress?: string; remotePort?: number };
@@ -33,12 +35,6 @@ export type JobRecord = {
 export type WorklogEntry = { at: string; author: Author; text: string };
 export type HistoryEntry = { at: string; author: Author; field: string; old: unknown; new: unknown };
 
-const STATUS_LABELS: Record<string, string> = {
-    to_do: "To do",
-    in_progress: "In progress",
-    blocked: "Blocked",
-    done: "Done",
-};
 const TEXT_STYLE = "margin: 0; overflow-wrap: anywhere; white-space: pre-wrap;";
 const LIST_STYLE = "display: flex; flex-direction: column; gap: 0.5rem; margin: 0; padding: 0; list-style: none;";
 
@@ -71,14 +67,14 @@ const onDemandText = ({ wayIn, observed, frontDesk }: OnDemand): string =>
         ? `, on demand by ${wayIn}${addressOf(observed)}`
         : `, on demand by ${wayIn} through the front desk`;
 
-const originText = (origin: Origin, sourceNumber: string | undefined): string => {
+const originText = (origin: Origin, sourceNumber: string | undefined, now: Date): string => {
     switch (origin.kind) {
         case "request":
             return origin.frontDesk === undefined
                 ? `Request by ${origin.wayIn}${addressOf(origin.observed)}`
                 : `Request by ${origin.wayIn} through the front desk`;
         case "schedule":
-            return `Schedule ${origin.entry}, fire time ${origin.fireTime}${origin.onDemand === undefined ? "" : onDemandText(origin.onDemand)}`;
+            return `Schedule ${origin.entry}, fire time ${timeText(origin.fireTime, now)}${origin.onDemand === undefined ? "" : onDemandText(origin.onDemand)}`;
         case "follow_up":
             return sourceNumber === undefined ? "Follow-up of another job" : `Follow-up of job ${sourceNumber}`;
     }
@@ -95,10 +91,6 @@ const authorText = (author: Author): ComponentChildren => {
     }
 };
 
-export const valueText = (value: unknown): string => (typeof value === "string" ? value : JSON.stringify(value));
-export const historyText = (entry: HistoryEntry): string =>
-    `${entry.field}: ${valueText(entry.old)} → ${valueText(entry.new)}`;
-
 export const Field = ({ name, label, value }: { name: string; label: string; value: string }) =>
     h(
         "div",
@@ -107,7 +99,7 @@ export const Field = ({ name, label, value }: { name: string; label: string; val
         h("p", { class: "job-value", style: TEXT_STYLE }, value),
     );
 
-export const JobFields = ({ record }: { record: JobRecord }) => {
+export const JobFields = ({ record, now }: { record: JobRecord; now: Date }) => {
     const { resolution } = record;
     const { origin } = record.request;
     const sourceNumber = useJobNumber(origin.kind === "follow_up" ? origin.jobId : undefined);
@@ -115,14 +107,14 @@ export const JobFields = ({ record }: { record: JobRecord }) => {
         "section",
         { class: "card job-record" },
         h("h3", { class: "job-number" }, record.number),
-        h(Field, { name: "title", label: "Title", value: record.title }),
-        h(Field, { name: "description", label: "Description", value: record.description }),
-        h(Field, { name: "definition-of-done", label: "Definition of done", value: record.definitionOfDone }),
-        h(Field, { name: "status", label: "Status", value: STATUS_LABELS[record.status] ?? record.status }),
+        h(Field, { name: "title", label: FIELD_LABELS.title, value: record.title }),
+        h(Field, { name: "description", label: FIELD_LABELS.description, value: record.description }),
+        h(Field, { name: "definition-of-done", label: FIELD_LABELS.definitionOfDone, value: record.definitionOfDone }),
+        h(Field, { name: "status", label: FIELD_LABELS.status, value: STATUS_LABELS[record.status] ?? record.status }),
         record.status === "blocked"
-            ? h(Field, { name: "blocked-reason", label: "Blocked reason", value: record.blockedReason ?? "" })
+            ? h(Field, { name: "blocked-reason", label: FIELD_LABELS.blockedReason, value: record.blockedReason ?? "" })
             : null,
-        h(Field, { name: "origin", label: "Origin", value: originText(origin, sourceNumber) }),
+        h(Field, { name: "origin", label: "Origin", value: originText(origin, sourceNumber, now) }),
         record.status === "done" && resolution !== undefined
             ? [
                   h(Field, { name: "resolution", label: "Resolution", value: resolution.kind }),
@@ -163,11 +155,11 @@ export const Entries = ({ name, title, items }: { name: string; title: string; i
         h("ul", { style: LIST_STYLE }, ...items),
     );
 
-export const EntryItem = ({ entry, text }: { entry: WorklogEntry | HistoryEntry; text: string }) =>
+export const EntryItem = ({ entry, text, now }: { entry: WorklogEntry | HistoryEntry; text: string; now: Date }) =>
     h(
         "li",
         { class: "card job-entry" },
-        h("span", { class: "caption" }, `${entry.at} `, authorText(entry.author)),
+        h("span", { class: "caption" }, `${timeText(entry.at, now)} `, authorText(entry.author)),
         h("p", { style: TEXT_STYLE, "data-verbatim": "" }, text),
     );
 

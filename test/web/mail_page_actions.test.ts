@@ -91,10 +91,33 @@ async function openCreateForm(page: Page): Promise<void> {
     await page.waitForSelector("main .mail-create", { timeout: WAIT_MS });
 }
 
-/** Presses Edit on an account's card, which shows its change form. */
+/**
+ * Presses Edit on an account's card, which shows its change form, and waits until the page has moved focus into it.
+ * The page does that in a late effect: a fill that begins before it can have its text typed into the first field.
+ */
 async function editAccount(page: Page, name: string): Promise<void> {
     await page.click(`${card(name)} .mail-edit`);
     await page.waitForSelector(`${card(name)} .mail-account-form`, { timeout: WAIT_MS });
+    await pageUntil(page, () => document.activeElement?.closest(".mail-account-form") != null, undefined, {
+        timeoutMs: WAIT_MS,
+        pollMs: POLL_MS,
+    });
+}
+
+/**
+ * Holds back the focus the page gives a form's first field after Edit, as a late effect would on a loaded machine;
+ * `releaseFocus()` in the page lets it through.
+ */
+async function holdFormFocus(page: Page): Promise<void> {
+    await page.evaluate(() => {
+        const page = globalThis as { heldFocus?: () => void; releaseFocus?: () => void };
+        const focus = HTMLElement.prototype.focus;
+        HTMLElement.prototype.focus = function (this: HTMLElement, options?: FocusOptions) {
+            if (this.closest(".mail-account-form") === null) return focus.call(this, options);
+            page.heldFocus = () => focus.call(this, options);
+        };
+        page.releaseFocus = () => page.heldFocus?.();
+    });
 }
 
 async function fillCreateForm(page: Page, rig: MailRig): Promise<void> {
@@ -187,6 +210,28 @@ describe("the Mail page actions in chrome", () => {
         t.assert.equal(await isMarked(page), true);
     });
 
+    it("returns from Edit only once the form has taken focus, so a fill is not moved to another field", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const { port } = await startServer([GOOD]);
+        const page = await openMail(t, port);
+        if (page === undefined) return;
+        await holdFormFocus(page);
+
+        let isReady = false;
+        const editing = editAccount(page, GOOD.name).then(() => {
+            isReady = true;
+        });
+        await pageUntil(page, () => (globalThis as { heldFocus?: unknown }).heldFocus !== undefined);
+        await page.evaluate(() => new Promise((done) => requestAnimationFrame(done)));
+        const wasReadyBeforeFocus = isReady;
+        await page.evaluate(() => (globalThis as { releaseFocus?: () => void }).releaseFocus?.());
+        await editing;
+
+        t.assert.equal(wasReadyBeforeFocus, false);
+        t.assert.equal(await page.evaluate(() => document.activeElement?.closest(".mail-account-form") !== null), true);
+    });
+
     it("shows the result of changing the allowlist, setting the notice and removing an account", {
         timeout: TEST_TIMEOUT_MS,
     }, async (t) => {
@@ -276,6 +321,46 @@ describe("the Mail page actions in chrome", () => {
 
         await waitForText(page, `${card(GOOD.name)} .refusal`, refusal);
         t.assert.equal(await page.locator(`${card(GOOD.name)} .refusal`).getAttribute("role"), "alert");
+    });
+
+    it("refuses a check interval that is not a number and keeps the setting and the typed text (B-098)", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const { daemon, port } = await startServer([GOOD]);
+        await daemon.invoke("mail.accounts.change", { name: GOOD.name, check_interval_seconds: 30 });
+        const page = await openMail(t, port);
+        if (page === undefined) return;
+
+        await editAccount(page, GOOD.name);
+        await page.fill(edit(GOOD.name, "checkIntervalSeconds"), "60s");
+        await page.click(`${card(GOOD.name)} .mail-save`);
+        await page.waitForSelector(`${card(GOOD.name)} .refusal`, { timeout: WAIT_MS });
+
+        t.assert.match(await textOf(page, `${card(GOOD.name)} .refusal`), /check_interval_seconds/);
+        t.assert.equal(await page.inputValue(edit(GOOD.name, "checkIntervalSeconds")), "60s");
+        t.assert.equal(await page.locator(RESULT).count(), 0);
+        const held = (await listAccounts(daemon)).find((account) => account.name === GOOD.name);
+        t.assert.equal((held as { checkIntervalSeconds?: number }).checkIntervalSeconds, 30);
+    });
+
+    it("refuses a port that is not a number on the add form and adds no account (B-098)", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const { rig, daemon, port } = await startServer([GOOD]);
+        const page = await openMail(t, port);
+        if (page === undefined) return;
+
+        await fillCreateForm(page, rig);
+        await page.fill(create("imapPort"), "abc");
+        await page.click("main .mail-create-submit");
+        await page.waitForSelector("main .mail-create .refusal", { timeout: WAIT_MS });
+
+        t.assert.match(await textOf(page, "main .mail-create .refusal"), /imap_port/);
+        t.assert.equal(await page.inputValue(create("imapPort")), "abc");
+        t.assert.deepEqual(
+            (await listAccounts(daemon)).map((account) => account.name),
+            [GOOD.name],
+        );
     });
 
     it("drops a refused save's message when Cancel drops the change", { timeout: TEST_TIMEOUT_MS }, async (t) => {

@@ -8,7 +8,7 @@ import { until } from "../support/wait.ts";
 import { startWebProxy } from "../support/web_proxy.ts";
 
 const WAIT_MS = scaled(30_000);
-const ATTEMPT_MS = 5_000;
+const ATTEMPT_MS = scaled(5_000);
 const POLL_MS = 100;
 const TEST_TIMEOUT_MS = scaled(120_000);
 const NEW_ROLE = "gp";
@@ -49,26 +49,31 @@ const sectionOf = (page: Page, rig: Rig) => page.locator(`main details.activity[
 const settingsOf = (page: Page, rig: Rig) => sectionOf(page, rig).locator(".conversation-settings");
 
 /**
- * Opens the settings and waits for the seat form. A failed read of the choices leaves the form out until the area is
- * reopened (S-006), so an attempt that sees no form closes and reopens the area.
+ * Opens the settings and waits until the seat form shows. A failed read of the choices leaves the form out until the
+ * area is reopened (S-006), so an attempt that sees no form closes the area and opens it again. Each step reads the
+ * area's state first, so the wait never toggles it the wrong way.
  */
 async function openSettings(page: Page, rig: Rig): Promise<void> {
     await page.goto(pageUrl(rig.port, `/ui/#/jobs/${rig.job.number}`));
+    await showSeatForm(page, rig);
+}
+
+async function showSeatForm(page: Page, rig: Rig): Promise<void> {
     const settings = settingsOf(page, rig);
     const summary = settings.locator("> summary");
-    const option = settings.locator(".seat-role option", { hasText: NEW_ROLE });
+    const form = settings.locator(".seat-role", { has: page.locator("option", { hasText: NEW_ROLE }) });
+    const isOpen = () => settings.evaluate((area) => (area as HTMLDetailsElement).open);
     const deadline = Date.now() + WAIT_MS;
-    await summary.click({ timeout: WAIT_MS });
     for (;;) {
+        if (!(await isOpen())) await summary.click({ timeout: WAIT_MS });
         const remaining = deadline - Date.now();
         try {
-            await option.waitFor({ state: "attached", timeout: Math.max(1, Math.min(ATTEMPT_MS, remaining)) });
+            await form.waitFor({ state: "visible", timeout: Math.max(1, Math.min(ATTEMPT_MS, remaining)) });
             return;
         } catch (error) {
             if (remaining <= ATTEMPT_MS) throw error;
         }
-        await summary.click({ timeout: WAIT_MS });
-        await summary.click({ timeout: WAIT_MS });
+        if (await isOpen()) await summary.click({ timeout: WAIT_MS });
     }
 }
 
@@ -96,6 +101,19 @@ describe("compact, reset and change seat on the Job page in chrome", () => {
         const { rig, page } = opened;
 
         t.assert.equal(await settingsOf(page, rig).locator(".seat-role option", { hasText: NEW_ROLE }).count(), 1);
+    });
+
+    it("shows the seat form when the area is already open as the wait starts", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const opened = await openPage(t);
+        if (opened === undefined) return;
+        const { rig, page } = opened;
+        const settings = settingsOf(page, rig);
+
+        await showSeatForm(page, rig);
+
+        await settings.locator(".seat-role").waitFor({ state: "visible", timeout: ATTEMPT_MS });
     });
 
     it("shows a new seat in the section's label and as an entry, with no reload", {

@@ -19,6 +19,7 @@ import {
     type MailAccountView,
     type MailNoticeView,
 } from "../model/mail.ts";
+import { timeText } from "../model/time_text.ts";
 import {
     actionButton,
     authFields,
@@ -182,7 +183,11 @@ export const AccountCard = ({
                 ),
             ),
             field("mail-error", "Last error", account.lastError?.message ?? ""),
-            field("mail-checked", "Last check", account.lastCheck ?? ""),
+            field(
+                "mail-checked",
+                "Last check",
+                account.lastCheck === undefined ? "" : timeText(account.lastCheck, new Date()),
+            ),
             field("mail-imap", "IMAP", server(account.imapHost, account.imapPort, account.imapSecurity)),
             account.kind === "owned"
                 ? field("mail-smtp", "SMTP", server(account.smtpHost, account.smtpPort, account.smtpSecurity))
@@ -304,7 +309,11 @@ export const NoticeSettings = ({
             NOT_SET,
         ),
         failure !== undefined ? h(RefusalMessage, { error: failure.error }) : null,
-        actionButton("Save", "mail-notice-save", isDisabled, () => send({ to, from })),
-        actionButton("Clear", "button-secondary mail-notice-clear", isDisabled, () => send({})),
+        h(
+            "div",
+            { class: "actions" },
+            actionButton("Save", "mail-notice-save", isDisabled, () => send({ to, from })),
+            actionButton("Clear", "button-secondary mail-notice-clear", isDisabled, () => send({})),
+        ),
     );
 };

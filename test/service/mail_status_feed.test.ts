@@ -1,14 +1,18 @@
 /**
  * The mail account status on the instance feed and in `daemon.status` (S-002 REQ-012, REQ-014; S-009 REQ-005): the
- * accounts layer's hub comes into the daemon from outside, each change of a mail account is one `mail_account_status`
- * delta in the feed's sequence, and the status operation lists the accounts.
+ * mail component publishes each change of a mail account in its accounts layer as one `mail_account_status` delta in
+ * the feed's sequence, and adds the accounts to the status operation, through the component API.
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { type AccountClock, type AccountStatusHub, createAccountStatusHub } from "../../src/accounts/account_status.ts";
+import { type AccountClock, createAccountStatusHub } from "../../src/accounts/account_status.ts";
+import { type Accounts, createAccounts } from "../../src/accounts/accounts.ts";
+import { createAgentsComponent } from "../../src/agents/agents_component.ts";
 import type { RunningDaemon, ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import type { InstanceDelta } from "../../src/feed/instance_feed.ts";
+import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
+import { createMailComponent } from "../../src/mail/mail_component.ts";
 import type { Caller } from "../../src/service/operations.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
@@ -28,15 +32,27 @@ type Fixture = {
     status(): Promise<{ mailAccounts: unknown }>;
 };
 
-async function startDaemon(accountStatus: AccountStatusHub | undefined): Promise<Fixture> {
+/** A daemon with the mail component, which keeps its accounts in the daemon's accounts layer. */
+async function startDaemon(accounts: Accounts = createAccounts({ clock: fixedClock })): Promise<Fixture> {
     const env = await createHermeticEnv();
     let captured: ServiceContext | undefined;
+    const logger = createLogger({ verbose: false, stream: { write: () => true } });
+    const agents = await createAgentsComponent({ logger });
+    const jobs = await createJobsComponent({ agents, logger, turnEndRule: false });
+    const mail = await createMailComponent({ logger, accounts });
     const daemon = runTestDaemon({
+        agents,
+        jobs,
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,
-        logger: createLogger({ verbose: false, stream: { write: () => true } }),
+        logger,
+        sections: agents.sections,
+        operations: [...agents.operations, ...jobs.operations],
         components: [
+            agents.component,
+            jobs.component,
+            mail.component,
             {
                 name: "capture",
                 start: async (ctx) => {
@@ -44,7 +60,7 @@ async function startDaemon(accountStatus: AccountStatusHub | undefined): Promise
                 },
             },
         ],
-        ...(accountStatus && { accountStatus }),
+        accounts,
     });
     await until("the daemon to be ready", () => daemon.phase() === "ready" && captured !== undefined, {
         timeoutMs: WAIT_TIMEOUT_MS,
@@ -68,8 +84,9 @@ async function nextDelta(
 
 describe("mail account status on the instance feed", () => {
     it("publishes one mail_account_status delta per change, with the error and last check, in the feed's sequence", async () => {
-        const hub = createAccountStatusHub({ clock: fixedClock });
-        const { context } = await startDaemon(hub);
+        const accounts = createAccounts({ clock: fixedClock });
+        const hub = accounts.status;
+        const { context } = await startDaemon(accounts);
         const subscription = context.instanceFeed.subscribe();
         hub.start("mail", "work", START);
         hub.report("mail", "work", { kind: "needs_sign_in", message: "token expired" });
@@ -88,8 +105,9 @@ describe("mail account status on the instance feed", () => {
     });
 
     it("publishes nothing for an account of another owner", async () => {
-        const hub = createAccountStatusHub({ clock: fixedClock });
-        const { context } = await startDaemon(hub);
+        const accounts = createAccounts({ clock: fixedClock });
+        const hub = accounts.status;
+        const { context } = await startDaemon(accounts);
         const subscription = context.instanceFeed.subscribe();
         hub.start("other", "x", START);
         hub.start("mail", "work", START);
@@ -99,8 +117,9 @@ describe("mail account status on the instance feed", () => {
     });
 
     it("tells a new subscriber each mail account's current status as deltas right after the snapshot (S-009 AC-005.2)", async () => {
-        const hub = createAccountStatusHub({ clock: fixedClock });
-        const { context } = await startDaemon(hub);
+        const accounts = createAccounts({ clock: fixedClock });
+        const hub = accounts.status;
+        const { context } = await startDaemon(accounts);
         hub.start("mail", "work", START);
         hub.start("mail", "home", START);
         hub.report("mail", "home", { kind: "ready" });
@@ -128,8 +147,8 @@ describe("mail account status on the instance feed", () => {
         subscription.close();
     });
 
-    it("publishes no mail_account_status delta when the daemon runs without a hub", async () => {
-        const { context } = await startDaemon(undefined);
+    it("publishes no mail_account_status delta for a hub that is not the mail component's accounts layer", async () => {
+        const { context } = await startDaemon();
         const subscription = context.instanceFeed.subscribe();
         createAccountStatusHub({ clock: fixedClock }).start("mail", "work", START);
         context.fileChanges.publish({ path: "/x", kind: "role" });
@@ -141,12 +160,13 @@ describe("mail account status on the instance feed", () => {
 
 describe("daemon.status mailAccounts", () => {
     it("lists each mail account with its status, last error with its time, and last check", async () => {
-        const hub = createAccountStatusHub({ clock: fixedClock });
+        const accounts = createAccounts({ clock: fixedClock });
+        const hub = accounts.status;
         hub.start("mail", "work", START);
         hub.report("mail", "work", { kind: "needs_sign_in", message: "token expired" });
         hub.start("mail", "home", START);
         hub.start("other", "x", START);
-        const { status } = await startDaemon(hub);
+        const { status } = await startDaemon(accounts);
         const { mailAccounts } = await status();
         assert.deepEqual(mailAccounts, [
             {
@@ -159,8 +179,8 @@ describe("daemon.status mailAccounts", () => {
         ]);
     });
 
-    it("reports an empty list without a hub", async () => {
-        const { status } = await startDaemon(undefined);
+    it("reports an empty list when the mail component's accounts layer holds no mail account", async () => {
+        const { status } = await startDaemon();
         assert.deepEqual((await status()).mailAccounts, []);
     });
 });

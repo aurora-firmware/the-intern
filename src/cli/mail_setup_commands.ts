@@ -5,7 +5,7 @@
  */
 import { createClient } from "../client/client.ts";
 import { nodeTransport } from "../client/node_transport.ts";
-import type { MailAccountView } from "../service/mail_operations.ts";
+import type { MailAccountView } from "../mail/mail_operations.ts";
 import type { CommandInput, OptionSpec } from "./command_line.ts";
 import { EXIT_CODES } from "./command_line.ts";
 import { socketPathFor, withClient } from "./connection.ts";

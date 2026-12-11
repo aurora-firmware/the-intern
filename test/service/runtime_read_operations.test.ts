@@ -237,6 +237,51 @@ describe("usage.get", () => {
     });
 });
 
+describe("usage.list", () => {
+    type UsageListResult = { conversations: { conversationId: string }[]; count: number };
+
+    async function openUsedConversations(total: number): Promise<{ fixture: Fixture; ids: string[] }> {
+        const fixture = await openFixture();
+        const ids: string[] = [];
+        for (let index = 0; index < total; index++) ids.push(await fixture.newConversation());
+        const submissions = await Promise.all(ids.map((id) => fixture.send(id, "hello")));
+        for (const submissionId of submissions) await waitForSubmission(fixture.host, submissionId, SETTLE_TIMEOUT_MS);
+        return { fixture, ids };
+    }
+
+    it("returns the host's list with at most limit conversations, ac_1", async () => {
+        const { fixture, ids } = await openUsedConversations(3);
+        await fixture.newConversation();
+
+        const all = (await fixture.call("usage.list", { limit: 10 })) as UsageListResult;
+        const limited = (await fixture.call("usage.list", { limit: 2 })) as UsageListResult;
+
+        assert.equal(all.count, 3);
+        assert.deepEqual([...all.conversations.map((entry) => entry.conversationId)].sort(), [...ids].sort());
+        assert.equal(limited.conversations.length, 2);
+        assert.deepEqual(
+            limited.conversations.map((entry) => entry.conversationId),
+            all.conversations.slice(0, 2).map((entry) => entry.conversationId),
+        );
+    });
+
+    it("returns at most 20 conversations without a limit, ac_2", async () => {
+        const { fixture } = await openUsedConversations(21);
+
+        const list = (await fixture.call("usage.list")) as UsageListResult;
+
+        assert.equal(list.conversations.length, 20);
+    });
+
+    it("refuses a limit that is not a positive integer with invalid_input, ac_3", async () => {
+        const fixture = await openFixture();
+        for (const limit of [0, -1, 1.5, "5", null, Number.NaN]) {
+            const error = await rejection(fixture.call("usage.list", { limit }));
+            assert.equal(error.code, "invalid_input", `limit ${String(limit)}`);
+        }
+    });
+});
+
 describe("tasks.live", () => {
     it("lists the tool task while a tool call runs and none once the conversation is idle", async () => {
         const fixture = await openFixture({ reply: { toolCall: { name: "wait", arguments: {} } } });
@@ -266,13 +311,14 @@ describe("models.list", () => {
 });
 
 describe("read operations leave state unchanged", () => {
-    it("is read kind for all five operations", () => {
+    it("is read kind for all six operations", () => {
         assert.deepEqual(runtimeReadOperations.map((operation) => [operation.name, operation.kind]).sort(), [
             ["models.list", "read"],
             ["submissions.get", "read"],
             ["submissions.wait", "read"],
             ["tasks.live", "read"],
             ["usage.get", "read"],
+            ["usage.list", "read"],
         ]);
     });
 
@@ -292,6 +338,7 @@ describe("read operations leave state unchanged", () => {
         await fixture.call("submissions.wait", { submissionId, timeoutMs: 0 });
         await fixture.call("usage.get", { conversationId: id });
         await fixture.call("usage.get");
+        await fixture.call("usage.list");
         await fixture.call("tasks.live", { conversationId: id });
         await fixture.call("models.list");
 

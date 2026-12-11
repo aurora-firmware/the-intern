@@ -12,6 +12,7 @@ import {
 } from "@earendil-works/pi-ai";
 import { getApiProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
+import { createAccounts } from "../../src/accounts/accounts.ts";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
 import type { RunningDaemon } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
@@ -82,17 +83,20 @@ export async function startDaemon(parts: {
     const logger = createLogger({ verbose: true, stream: { write: (line) => log.push(String(line)) > 0 } });
     const agents = await createAgentsComponent({ logger });
     const jobs = await createJobsComponent({ agents, logger, turnEndRule: false });
-    const mail = await createMailComponent({ agents, jobs, logger, clock, oauthEndpoints: oauth.endpoints });
+    const accounts = createAccounts({ clock, endpoints: oauth.endpoints });
+    const mail = await createMailComponent({ logger, accounts });
     const provider = fake.getModel().provider;
     const daemon = runTestDaemon({
+        agents,
+        jobs,
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,
         logger,
-        sections: [...agents.sections, ...mail.sections],
+        sections: agents.sections,
         components: [agents.component, jobs.component, mail.component, createLocalSocketComponent()],
-        operations: [...agents.operations, ...jobs.operations, ...mail.operations],
-        accountStatus: mail.accountStatus,
+        operations: [...agents.operations, ...jobs.operations],
+        accounts,
         prepareModels: (runtime) => {
             const implementation = getApiProvider(fake.api);
             if (!implementation) throw new Error("the fake model's api is not registered");

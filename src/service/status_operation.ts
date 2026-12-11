@@ -1,11 +1,12 @@
 /**
  * The `daemon.status` operation (S-002 Status, REQ-003, REQ-011, REQ-020): the daemon's phase, versions, instance
- * directories and worker-thread capacity. It is allowed in every phase so it can report `starting` until ready.
+ * directories and worker-thread capacity, and the fields the components add, such as Email's `mailAccounts`. It is
+ * allowed in every phase so it can report `starting` until ready.
  */
-import type { AccountStatusKind, AccountStatusView } from "../accounts/account_status.ts";
 import type { AdmissionSnapshot } from "../admission/admission.ts";
 import type { InstanceDirs } from "../daemon/state_layout.ts";
 import type { Versions } from "../host/versions.ts";
+import type { ModelChoice } from "../models/model_runtime.ts";
 import { type DaemonPhase, defineOperation } from "./operations.ts";
 
 export type StatusSources = {
@@ -14,20 +15,15 @@ export type StatusSources = {
     versions: Versions;
     dirs: InstanceDirs;
     admission(): AdmissionSnapshot;
-    /** The mail accounts' status views; a daemon without an account status hub has none. */
-    mailAccounts?(): AccountStatusView[];
+    /** The fields the components add (ADR-017 decision 1); the daemon's own fields win over one of the same name. */
+    components?(): Record<string, unknown>;
     /** `null` until the model runtime opens and while pi agent's settings name a default model. */
     noDefaultModel?(): { piAgentDir: string } | null;
+    /** The model pi agent's settings name as the default, with its thinking level; `null` while they name none. */
+    defaultModel?(): ModelChoice | null;
 };
 
 export type NoDefaultModelStatus = { piAgentDir: string; message: string };
-
-export type MailAccountStatus = {
-    name: string;
-    status: AccountStatusKind;
-    lastError?: { message: string; at: string };
-    lastCheck?: string;
-};
 
 export type DaemonStatus = {
     phase: DaemonPhase;
@@ -35,9 +31,9 @@ export type DaemonStatus = {
     versions: Versions;
     instance: { configDir: string; stateDir: string; dataDir: string; runtimeDir: string };
     workerThreads: { count: number; inUse: number; waiting: { conversationId: string; position: number }[] };
-    mailAccounts: MailAccountStatus[];
     noDefaultModel: NoDefaultModelStatus | null;
-};
+    defaultModel: ModelChoice | null;
+} & { readonly [componentField: string]: unknown };
 
 export const statusOperation = defineOperation<{ status: StatusSources }, Record<string, never>, DaemonStatus>({
     name: "daemon.status",
@@ -57,19 +53,25 @@ export const statusOperation = defineOperation<{ status: StatusSources }, Record
                 inUse: admission.active.length,
                 waiting: admission.waiting,
             },
-            mailAccounts: (status.mailAccounts?.() ?? []).map(mailAccountStatusOf),
+            ...componentFields(status.components?.() ?? {}),
             noDefaultModel: noDefaultModelStatusOf(status.noDefaultModel?.() ?? null),
+            defaultModel: status.defaultModel?.() ?? null,
         };
     },
 });
 
-function mailAccountStatusOf({ name, status, lastError, lastCheck }: AccountStatusView): MailAccountStatus {
-    return {
-        name,
-        status,
-        ...(lastError && { lastError: { message: lastError.message, at: lastError.at.toISOString() } }),
-        ...(lastCheck && { lastCheck: lastCheck.toISOString() }),
-    };
+const DAEMON_FIELDS = new Set([
+    "phase",
+    "startedAt",
+    "versions",
+    "instance",
+    "workerThreads",
+    "noDefaultModel",
+    "defaultModel",
+]);
+
+function componentFields(fields: Record<string, unknown>): Record<string, unknown> {
+    return Object.fromEntries(Object.entries(fields).filter(([name]) => !DAEMON_FIELDS.has(name)));
 }
 
 function noDefaultModelStatusOf(missing: { piAgentDir: string } | null): NoDefaultModelStatus | null {

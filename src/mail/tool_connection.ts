@@ -4,8 +4,7 @@
  * keeps it until it is done.
  */
 
-import type { AccountStatusKind } from "../accounts/account_status.ts";
-import type { Credential } from "../accounts/providers.ts";
+import type { AccountStatusKind, Credential } from "../core/api/accounts.ts";
 import { type ImapConnection, ImapFailure, type ImapOptions, openImap } from "./imap_client.ts";
 import type { MailAccount } from "./mail_model.ts";
 

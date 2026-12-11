@@ -14,6 +14,7 @@ import { getApiProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { defineExtension, defineTool, type StorageWrite } from "@earendil-works/pi-durable";
 import { SqliteStorage } from "@earendil-works/pi-durable/storage/sqlite";
+import { createAccounts } from "../../src/accounts/accounts.ts";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
 import { type DaemonComponent, runDaemon, type ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
@@ -50,6 +51,14 @@ const INVOKE_MANY_COUNT = 8;
 type Switches = Omit<StartDaemonOptions, "hermetic">;
 
 type Request = { id: number; op: string; input: unknown };
+
+/**
+ * A price per million tokens, so conversations differ in cost by their tokens (the Usage report orders by cost). A
+ * priced fake model has a provider name of its own, not `faux`, which many tests name in settings they write, so only
+ * a test that sets `PRICED_MODEL_ENV` in the daemon's environment gets it.
+ */
+const FAKE_MODEL_PRICE = { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 };
+const PRICED_MODEL_ENV = "BOB_TEST_PRICED_MODEL";
 
 function lastUserText(transcript: FakeTranscript): string {
     return transcript.findLast((turn) => turn.role === "user")?.text ?? "";
@@ -669,6 +678,7 @@ async function main(): Promise<void> {
     const fake = switches.realModels
         ? undefined
         : createFakeModel((transcript) => replyFor(switches.script ?? "echo", transcript), {
+              ...(process.env[PRICED_MODEL_ENV] === "1" && { cost: FAKE_MODEL_PRICE }),
               delayMs: (transcript) => delayFor(switches, transcript),
               onRequest: (transcript) =>
                   modelRequests.push({
@@ -707,26 +717,28 @@ async function main(): Promise<void> {
     const testClock =
         switches.scheduleClock === undefined ? undefined : createTestClock(new Date(switches.scheduleClock));
     const mailClock = switches.mailClock === undefined ? undefined : createTestClock(new Date(switches.mailClock));
-    const mail = await createMailComponent({
-        agents,
-        jobs,
-        logger,
+    const accounts = createAccounts({
         ...(mailClock && { clock: mailClock }),
+        ...(switches.oauthEndpoints && { endpoints: switches.oauthEndpoints }),
+    });
+    const mail = await createMailComponent({
+        logger,
+        accounts,
         ...(switches.mailCrashAt !== undefined && { afterWrite: killingMailAt(switches.mailCrashAt) }),
-        ...(switches.oauthEndpoints && { oauthEndpoints: switches.oauthEndpoints }),
     });
     const schedules = await createSchedulesComponent({
-        agents,
-        jobs,
         logger,
         ...(testClock && { clock: testClock }),
     });
     const daemon = runDaemon({
+        agents,
+        jobs,
         flags,
         env: process.env,
         homeDir: process.env.HOME ?? "",
         logger,
-        sections: [...agents.sections, ...mail.sections, ...schedules.sections, networkSection],
+        // The network listener brings its section; without it the settings operations still read the section.
+        sections: [...agents.sections, ...(network ? [] : [networkSection])],
         // The jobs and desk components and the local socket follow the agents component, as in `src/cli/bob.ts`.
         components: [
             operationsReceivedComponent(operationsReceived),
@@ -750,8 +762,6 @@ async function main(): Promise<void> {
             ...agents.operations,
             ...jobs.operations,
             ...desk.operations,
-            ...mail.operations,
-            ...schedules.operations,
             ...(testClock ? [setClockOperation("test.setClock", testClock)] : []),
             ...(mailClock ? [setClockOperation("test.mail.clock.set", mailClock)] : []),
             blockJobOperation(jobs),
@@ -767,7 +777,7 @@ async function main(): Promise<void> {
                 modelFor: (ctx) => modelFor(ctx, fakeModelId, switches.model),
             }),
         ],
-        accountStatus: mail.accountStatus,
+        accounts,
         ...(switches.workerThreads !== undefined && { workerThreadCount: switches.workerThreads }),
         ...(switches.timings && { timings: switches.timings }),
         ...(fake && { prepareModels: (runtime: InternModels) => modelsWithFake(runtime, fake) }),

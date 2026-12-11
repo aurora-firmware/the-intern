@@ -11,7 +11,7 @@ import {
     formatSignInStart,
     formatTestResult,
 } from "../../src/cli/mail_text.ts";
-import type { MailAccountView } from "../../src/service/mail_operations.ts";
+import type { MailAccountView } from "../../src/mail/mail_operations.ts";
 
 const ESC = String.fromCharCode(27);
 const CHECKED_AT = "2026-11-04T10:00:00.000Z";

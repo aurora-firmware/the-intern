@@ -17,7 +17,6 @@ import {
     Entries,
     EntryItem,
     type HistoryEntry,
-    historyText,
     JobFields,
     type JobRecord,
     Missing,
@@ -27,6 +26,7 @@ import {
 import { refusalText } from "../components/refusal.ts";
 import { ConversationSkills } from "../components/skills_panel.ts";
 import { type FeedConnection, pageClient } from "../feed_connection.ts";
+import { historyText } from "../model/job_history.ts";
 
 type JobDeltaLike = { type: string; number?: string; numbers?: string[]; entry?: WorklogEntry };
 
@@ -169,6 +169,7 @@ export const JobPage = ({ feed, number }: { feed: FeedConnection | null | undefi
         };
     }, [feed, number]);
 
+    const now = new Date();
     return h(
         "div",
         { class: "job" },
@@ -179,19 +180,19 @@ export const JobPage = ({ feed, number }: { feed: FeedConnection | null | undefi
                   view.record.status === "done" && view.record.answer !== undefined
                       ? h(JobAnswer, { number, answer: view.record.answer })
                       : null,
-                  h(JobFields, { record: view.record }),
+                  h(JobFields, { record: view.record, now }),
+                  h(AnswerBox, { number, isBlocked: view.record.status === "blocked" }),
                   h(RelatedJobs, {
                       numbers: view.record.related ?? [],
                       action: (other) => h(UnrelateButton, { number, other }),
                   }),
                   h(JobEmail, { record: view.record as EmailJobRecord }),
                   h(JobActions, { record: view.record }),
-                  h(AnswerBox, { number, isBlocked: view.record.status === "blocked" }),
                   h(JobActivity, {
                       feed,
                       jobId: view.record.id,
                       leadConversation: view.record.leadConversation,
-                      controls: (conversationId, state) =>
+                      controls: (conversationId, state, entries) =>
                           h(
                               Fragment,
                               { key: conversationId },
@@ -199,6 +200,7 @@ export const JobPage = ({ feed, number }: { feed: FeedConnection | null | undefi
                                   number,
                                   conversationId,
                                   state,
+                                  steerCount: entries.filter((entry) => entry.kind === "intern.steer").length,
                                   isBlockedLead:
                                       view.record?.status === "blocked" &&
                                       conversationId === view.record.leadConversation,
@@ -213,13 +215,15 @@ export const JobPage = ({ feed, number }: { feed: FeedConnection | null | undefi
                   h(Entries, {
                       name: "worklog",
                       title: "Worklog",
-                      items: view.worklog.map((entry, index) => h(EntryItem, { entry, text: entry.text, key: index })),
+                      items: view.worklog.map((entry, index) =>
+                          h(EntryItem, { entry, text: entry.text, now, key: index }),
+                      ),
                   }),
                   h(Entries, {
                       name: "history",
                       title: "History",
                       items: view.history.map((entry, index) =>
-                          h(EntryItem, { entry, text: historyText(entry), key: index }),
+                          h(EntryItem, { entry, text: historyText(entry), now, key: index }),
                       ),
                   }),
               ]

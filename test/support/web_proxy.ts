@@ -111,6 +111,9 @@ export async function startWebProxy(): Promise<WebProxy> {
                 path: target.pathname + target.search,
                 method: req.method,
                 headers: req.headers,
+                // A reused idle socket can be closed by the daemon just as the request is written; the proxy then
+                // answers 502 and the page's read fails (B-085). A new connection for each request cannot race.
+                agent: false,
             },
             (upstreamRes) => {
                 res.writeHead(upstreamRes.statusCode ?? BAD_GATEWAY_STATUS, upstreamRes.headers);

@@ -5,56 +5,33 @@
  * then a login check in the background that never holds readiness back.
  */
 
-import {
-    type AccountClock,
-    type AccountStatusHub,
-    type CheckOutcome,
-    createAccountStatusHub,
-} from "../accounts/account_status.ts";
-import { type AccountAuth, type ProviderEndpoints, REAL_PROVIDER_ENDPOINTS } from "../accounts/providers.ts";
-import { createSecretsStore, type SecretsStore } from "../accounts/secrets_store.ts";
-import { type AccountsLayer, CredentialFailure, createAccountsLayer } from "../accounts/sign_in.ts";
-import type { AgentsComponent } from "../agents/agents_component.ts";
-import { ConfigError, type ConfigSection } from "../config/config_file.ts";
-import { MAIL_CONNECTION_TIMEOUT_MS } from "../daemon/constants.ts";
-import type { DaemonComponent, ServiceContext } from "../daemon/daemon.ts";
-import type { Logger } from "../daemon/logger.ts";
-import type { JobsComponent } from "../jobs/jobs_component.ts";
-import { setMailPolicy } from "../jobs/mail_policy.ts";
-import { mailOperations } from "../service/mail_operations.ts";
-import type { Operation } from "../service/operations.ts";
+import { type Accounts, type CheckOutcome, CredentialFailure } from "../core/api/accounts.ts";
+import type { ComponentDefinition, CoreApi } from "../core/api/component.ts";
+import { ConfigError } from "../core/api/config.ts";
+import { type Logger, MAIL_CONNECTION_TIMEOUT_MS } from "../core/api/daemon.ts";
 import { openImap } from "./imap_client.ts";
 import { createIntake } from "./intake.ts";
+import { authOf, MAIL_OWNER, scopesOf } from "./mail_auth.ts";
 import { accountKey, checkNotice, type MailAccount, MailRuleError } from "./mail_model.ts";
+import { mailOperations } from "./mail_operations.ts";
+import { registerMailPolicy } from "./mail_policy.ts";
+import { MAIL_SCHEMA } from "./mail_schema.ts";
 import { mailAccountSection, mailSection } from "./mail_section.ts";
-import { createMailToolsExtension } from "./mail_tools_extension.ts";
+import { mailAccountStatusDelta, mailAccountStatusOf } from "./mail_status.ts";
+import { readMail, writeMail } from "./mail_store.ts";
+import { createMailTools } from "./mail_tools.ts";
 import { createMailPolicy, createOutbox, type Outbox } from "./outbox.ts";
 import { hasSavedCopy, writeSavedCopy } from "./saved_copy.ts";
 import { checkSmtpLogin } from "./smtp_client.ts";
 import { createToolConnections } from "./tool_connection.ts";
 
-const MAIL_OWNER = "mail";
-
-const SCOPES: Record<string, readonly string[]> = {
-    google: ["https://mail.google.com/"],
-    microsoft: [
-        "offline_access",
-        "https://outlook.office.com/IMAP.AccessAsUser.All",
-        "https://outlook.office.com/SMTP.Send",
-    ],
-    microsoft_app: ["https://outlook.office365.com/.default"],
-};
-
 /** The points of a mail write at which a test may stop the daemon. */
 export type MailWritePoint = "mail-saved" | "mail-routed" | "mail-sending" | "mail-sent";
 
 export type MailComponentOptions = {
-    agents: AgentsComponent;
-    jobs: JobsComponent;
     logger: Logger;
-    clock?: AccountClock;
-    /** The providers' OAuth endpoints; a test passes the fake provider's. */
-    oauthEndpoints?: ProviderEndpoints;
+    /** The core's accounts layer, which keeps the accounts' secrets and status under the owner `mail`. */
+    accounts: Accounts;
     /** Test only: called after each write point. */
     afterWrite?: (point: MailWritePoint) => Promise<void>;
     /** Test only: replaces the bound of one stored email. */
@@ -69,56 +46,9 @@ export type MailControl = {
 };
 
 export type MailComponent = {
-    component: DaemonComponent;
-    sections: readonly ConfigSection<unknown>[];
-    // biome-ignore lint/suspicious/noExplicitAny: the operations have differing input and output types
-    operations: Operation<ServiceContext, any, any>[];
-    accountStatus: AccountStatusHub;
-    accounts: AccountsLayer;
+    component: ComponentDefinition;
     control: MailControl;
 };
-
-const realClock: AccountClock = {
-    now: () => new Date(),
-    wait: (until, signal) =>
-        new Promise<void>((resolve) => {
-            const done = () => {
-                clearTimeout(timer);
-                signal.removeEventListener("abort", done);
-                resolve();
-            };
-            const timer = setTimeout(done, Math.max(0, until.getTime() - Date.now()));
-            signal.addEventListener("abort", done, { once: true });
-            if (signal.aborted) done();
-        }),
-};
-
-function authOf(account: MailAccount): AccountAuth {
-    return {
-        key: accountKey(account.name),
-        kind: account.auth,
-        login: account.login,
-        ...(account.clientId !== undefined && { clientId: account.clientId }),
-        ...(account.tenant !== undefined && { tenant: account.tenant }),
-        ...(account.passwordCommand !== undefined && { passwordCommand: account.passwordCommand }),
-    };
-}
-
-/** The secrets store lives under the state directory, which the daemon knows only once it has taken ownership. */
-function lateSecretsStore(open: () => SecretsStore | undefined): SecretsStore {
-    const store = (): SecretsStore => {
-        const opened = open();
-        if (opened === undefined) throw new Error("the secrets store is used before the daemon prepared its files");
-        return opened;
-    };
-    return {
-        read: (key) => store().read(key),
-        write: (key, secret) => store().write(key, secret),
-        remove: (key) => store().remove(key),
-        keys: () => store().keys(),
-        removeAllExcept: (keys) => store().removeAllExcept(keys),
-    };
-}
 
 /** The address of a removed account, from the identity its intake record kept; the name when it kept none. */
 function addressOfIdentity(identity: string | undefined, fallback: string): string {
@@ -133,9 +63,9 @@ function addressOfIdentity(identity: string | undefined, fallback: string): stri
 }
 
 /** Settles the outbox rows and the intake records the last run left (step 7). */
-async function settleMailRows(ctx: ServiceContext, configured: readonly MailAccount[]): Promise<void> {
+async function settleMailRows(ctx: CoreApi, configured: readonly MailAccount[]): Promise<void> {
     const configuredNames = configured.map((account) => account.name);
-    await ctx.jobStore.writeMail(async (tx) => {
+    await writeMail(ctx.jobs, async (tx) => {
         for (const row of await tx.rowsInState("sending")) {
             await tx.setOutboxState(row.id, "may_not_have_gone_out");
             const from = configured.find((account) => account.name === row.account)?.address ?? row.account ?? "";
@@ -158,12 +88,12 @@ async function settleMailRows(ctx: ServiceContext, configured: readonly MailAcco
 }
 
 /** Writes out again each saved email whose copy folder is missing, as after an import (ADR-011 decision 4). */
-async function restoreSavedCopies(ctx: ServiceContext): Promise<void> {
+async function restoreSavedCopies(ctx: CoreApi): Promise<void> {
     let cursor: string | undefined;
     do {
-        const page = await ctx.jobStore.listJobs({ limit: 200, ...(cursor !== undefined && { cursor }) });
+        const page = await ctx.jobs.listJobs({ limit: 200, ...(cursor !== undefined && { cursor }) });
         for (const job of page.jobs) {
-            for (const email of await ctx.jobStore.readMail((tx) => tx.emailRowsOf(job.id))) {
+            for (const email of await readMail(ctx.jobs, (tx) => tx.emailRowsOf(job.id))) {
                 if (email.raw === null || (await hasSavedCopy(ctx.dirs.mailDir, email.id))) continue;
                 await writeSavedCopy(ctx.dirs.mailDir, email.id, email.raw);
             }
@@ -178,20 +108,11 @@ function outcomeOfFailure(error: unknown): CheckOutcome {
 }
 
 export async function createMailComponent(options: MailComponentOptions): Promise<MailComponent> {
-    const { agents, logger } = options;
-    const clock = options.clock ?? realClock;
-    let secrets: SecretsStore | undefined;
-    const lateStore = lateSecretsStore(() => secrets);
-    const accountStatus = createAccountStatusHub({ clock });
-    const accounts = createAccountsLayer({
-        secrets: lateStore,
-        status: accountStatus,
-        endpoints: options.oauthEndpoints ?? REAL_PROVIDER_ENDPOINTS,
-        clock,
-    });
+    const { logger, accounts } = options;
+    const { clock, status: accountStatus } = accounts;
     const checks = new Map<string, AbortController>();
-    let context: ServiceContext | undefined;
-    let removeMailPolicy: (() => void) | undefined;
+    let context: CoreApi | undefined;
+    let stopPublishing: (() => void) | undefined;
     // The senders run only while the component is started: they write through the job store of the context.
     let outbox: Outbox | undefined;
     // The daemon is started with the timeout, so it is known once the component has started.
@@ -200,7 +121,7 @@ export async function createMailComponent(options: MailComponentOptions): Promis
     const toolConnections = createToolConnections({
         account: (name) => context?.config.current(mailAccountSection).find((entry) => entry.name === name),
         status: (name) => accountStatus.get(MAIL_OWNER, name)?.status,
-        credential: (account) => accounts.credentialFor(authOf(account), SCOPES[account.auth] ?? []),
+        credential: (account) => accounts.credentialFor(authOf(account), scopesOf(account)),
         connectionTimeoutMs,
     });
 
@@ -209,8 +130,7 @@ export async function createMailComponent(options: MailComponentOptions): Promis
             if (context === undefined) throw new Error("intake runs only while the mail component is started");
             return context;
         },
-        jobs: options.jobs.options,
-        credential: (account) => accounts.credentialFor(authOf(account), SCOPES[account.auth] ?? []),
+        credential: (account) => accounts.credentialFor(authOf(account), scopesOf(account)),
         clock,
         logger,
         fail: (name, message) => accountStatus.report(MAIL_OWNER, name, { kind: "failing", message }),
@@ -226,7 +146,7 @@ export async function createMailComponent(options: MailComponentOptions): Promis
     async function login(account: MailAccount, signal: AbortSignal): Promise<CheckOutcome> {
         try {
             const auth = authOf(account);
-            const credential = await accounts.credentialFor(auth, SCOPES[account.auth] ?? []);
+            const credential = await accounts.credentialFor(auth, scopesOf(account));
             const imap = await openImap({
                 host: account.imapHost,
                 port: account.imapPort,
@@ -297,31 +217,35 @@ export async function createMailComponent(options: MailComponentOptions): Promis
         stopAccount,
     };
 
-    const component: DaemonComponent = {
+    const sections = [mailSection, mailAccountSection];
+    const operations = mailOperations({ accounts, secrets: accounts.secrets, accountStatus, control });
+    const component: ComponentDefinition = {
         name: "mail",
-        extensions: [
-            createMailToolsExtension({
-                connections: () => toolConnections,
-                host: () => context?.host,
-                outbox: () => outbox,
-            }),
-        ],
-        async prepareFiles({ dirs }) {
-            secrets = createSecretsStore({ secretsDir: dirs.secretsDir });
-            return undefined;
-        },
+        sections,
+        schema: MAIL_SCHEMA,
+        tools: createMailTools({
+            connections: () => toolConnections,
+            core: () => context,
+            outbox: () => outbox,
+        }),
+        operations,
+        status: () => ({ mailAccounts: accountStatus.list(MAIL_OWNER).map(mailAccountStatusOf) }),
+        // The component starts before any client can connect, so a subscriber learns each account's status here.
+        currentDeltas: () => accountStatus.list(MAIL_OWNER).map(mailAccountStatusDelta),
         async checkModels(ctx) {
-            removeMailPolicy = setMailPolicy(
-                ctx.host,
+            // The hooks stay after Email stops: agent runs can still change a job until the host closes, and each
+            // change must commit with the mail it owes. They go with the job store that holds them.
+            registerMailPolicy(
+                ctx.jobs,
                 createMailPolicy({
-                    jobStore: ctx.jobStore,
+                    jobStore: ctx.jobs,
                     accounts: () => ctx.config.current(mailAccountSection),
                     notice: () => ctx.config.current(mailSection),
                     mailDir: ctx.dirs.mailDir,
                     committed: () => outbox?.wake(),
                 }),
             );
-            agents.runtime().catalog.addReferenceSource({
+            ctx.roles.addReferenceSource({
                 name: "mail",
                 referrersOf: (role) =>
                     ctx.config
@@ -331,11 +255,10 @@ export async function createMailComponent(options: MailComponentOptions): Promis
             });
         },
         async ensureWorkspaces(ctx) {
-            const { catalog } = agents.runtime();
             const configured = ctx.config.current(mailAccountSection);
             for (const account of configured) {
                 const { triageRole } = account;
-                if (account.kind !== "owned" || triageRole === undefined || catalog.get(triageRole) !== undefined) {
+                if (account.kind !== "owned" || triageRole === undefined || ctx.roles.exists(triageRole)) {
                     continue;
                 }
                 throw new ConfigError(
@@ -359,11 +282,14 @@ export async function createMailComponent(options: MailComponentOptions): Promis
         },
         async start(ctx) {
             context = ctx;
+            stopPublishing = accountStatus.onChange((view) => {
+                if (view.owner === MAIL_OWNER) ctx.instanceFeed.publish(mailAccountStatusDelta(view));
+            });
             outbox = createOutbox({
-                jobStore: ctx.jobStore,
+                jobStore: ctx.jobs,
                 accounts: () => ctx.config.current(mailAccountSection),
                 notice: () => ctx.config.current(mailSection),
-                credential: (account) => accounts.credentialFor(authOf(account), SCOPES[account.auth] ?? []),
+                credential: (account) => accounts.credentialFor(authOf(account), scopesOf(account)),
                 isReady: (name) => accountStatus.get(MAIL_OWNER, name)?.status === "ready",
                 fail: (name, message) => accountStatus.report(MAIL_OWNER, name, { kind: "failing", message }),
                 logger,
@@ -383,18 +309,11 @@ export async function createMailComponent(options: MailComponentOptions): Promis
             outbox = undefined;
             await toolConnections.closeAll();
             for (const account of accountStatus.list(MAIL_OWNER)) accountStatus.stop(MAIL_OWNER, account.name);
-            removeMailPolicy?.();
-            removeMailPolicy = undefined;
+            stopPublishing?.();
+            stopPublishing = undefined;
             context = undefined;
         },
     };
 
-    return {
-        component,
-        sections: [mailSection, mailAccountSection],
-        operations: mailOperations({ agents, accounts, secrets: lateStore, accountStatus, control }),
-        accountStatus,
-        accounts,
-        control,
-    };
+    return { component, control };
 }

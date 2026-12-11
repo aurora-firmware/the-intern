@@ -40,6 +40,7 @@ export function createNetworkListenerComponent(options: NetworkListenerOptions =
     let answerRoute: AnswerRoute | undefined;
     return {
         name: "network listener",
+        sections: [networkSection],
         async start(ctx) {
             await removeExportLeftovers(ctx.dirs.stateDir, ctx.logger);
             const settings = ctx.config.current(networkSection);

@@ -2,9 +2,9 @@
  * The Schedules page (S-007 REQ-012): each schedule entry with its next due time, its recent scheduled runs linked to
  * their Job pages, and its skipped fires with the reason and any open run's link. A team member adds, changes, runs and
  * removes entries here; the service owns the rules, and its refusal shows next to the form or entry it concerns. The
- * entries are read again after a `shouldRereadSchedules` delta and on each new instance snapshot; a skipped fire joins
- * its entry with `addSkip`. Roles, models and workspaces are native choices from `roles.list`, `models.list` and
- * `workspaces.list`.
+ * entries are read again after a `shouldRereadSchedules` delta, on each new instance snapshot and when the connection
+ * returns; a skipped fire joins its entry with `addSkip`. Roles, models and workspaces are native choices from
+ * `roles.list`, `models.list` and `workspaces.list`.
  */
 import { h } from "preact";
 import { useEffect, useState } from "preact/hooks";

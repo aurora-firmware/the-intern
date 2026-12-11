@@ -30,7 +30,8 @@ running" or "No agent is running". Select the Blocked count to go to the Board, 
 current without a reload.
 
 The dark sidebar on every page links to the Board, Front desk, Roles, Workspaces, Schedules, Mail and Status. Each page
-has an address of its own, and the browser's back, forward and reload buttons work across them:
+has an address of its own, and the browser's back, forward and reload buttons work across them. The Usage report has
+no link in the sidebar; you reach it from the [Status](#status) page:
 
 | Address                                | Page          |
 | -------------------------------------- | ------------- |
@@ -42,6 +43,7 @@ has an address of its own, and the browser's back, forward and reload buttons wo
 | `/ui/#/schedules`                      | Schedules     |
 | `/ui/#/mail`                           | Mail          |
 | `/ui/#/status`                         | Status        |
+| `/ui/#/usage`                          | Usage report  |
 
 ## Share a job's address
 
@@ -393,21 +395,56 @@ message and changes nothing.
 
 ## Status
 
-The Status page shows the daemon's state (its phase, versions, directories and worker threads), the usage in total and
-for each conversation, and the available models and thinking levels. It stays current without a reload.
+The Status page tells you first whether anything needs a team member, then the service's facts, the usage in total, the
+export and the available models. It stays current without a reload. Every time on the pages is in the browser's local
+time: the Status page's start time, the Mail page's last check, the Schedules page's times and the emails' dates
+included.
 
-While pi's settings name no default model, a **No default model** notice at the top of the page gives the daemon's
-full message: where pi agent's folder is, and that you run `pi`, sign in with `/login` and choose a default model with
-`/model` when pi asks. A role that has its own model still runs. The notice goes away once a model is named, without a
-reload. See [Models and the pi login](running_the_intern.md#models-and-the-pi-login).
+### Does anything need you
 
-### Download a copy of the database
+The heading at the top says one of three things:
 
-Select **Download a copy** to download the export. A dialog states what the file holds: every conversation and the whole
-job record. It doesn't hold the configuration file. It also says that anyone who can reach the page can take it. Select
-**Download** to confirm. Your browser saves a file named `the-intern-<instance>-<date>.sqlite`, and work goes on while
-it is made. If the copy fails, the page shows an error. Only a finished download is a good backup; if your browser
-reports it as failed or incomplete, download again.
+- **Everything is up**: nothing needs a team member.
+- **Up, with a warning**: something is wrong, but The Intern can still do its work.
+- **Needs a team member**: something stops work, and you have to act.
+
+Under it, four lines each show a mark and a state. **Service** shows the service's phase; any phase but `ready` needs a
+team member. **Default model** shows the model, or "None" with the steps to take. **Mail accounts** says "Every account
+is ready" or lists each account that needs you. **Agents working** is for information only: how many worker threads are
+in use of all of them, and how many conversations wait for one.
+
+A condition is either blocking or a warning, and each says how to act on it:
+
+- **No default model** blocks. The line gives where pi agent's folder is and says to run `pi`, sign in with `/login` and
+  choose a default model with `/model` when pi asks. A role that has its own model still runs. The line goes away once
+  a model is named, without a reload. See [Models and the pi login](running_the_intern.md#models-and-the-pi-login).
+- **An owned mail account** that is `failing` or `needs_sign_in` blocks. The line names the account, its kind and its
+  status. Select the name to go to the Mail page, where you sign in again or fix the account.
+- **A monitored mail account** that is `failing` or `needs_sign_in` is a warning, with the same name to select.
+
+### The service's facts
+
+The page shows when the service started and how long ago. **Versions and folders** is folded: select it to see the
+versions of The Intern and of pi, and the config, state, data and runtime directories.
+
+### Usage
+
+The usage in total shows the cost, the tokens in and the tokens out of every conversation. Under it, **By model** and
+**By tool** list the same figures for each model and each tool. Select **Usage per conversation** to open the
+[Usage report](#the-usage-report).
+
+### Models
+
+The models are grouped by provider, each with its logo and the number of its models. Select a provider to open its
+models, each with the thinking levels it offers. The default model is marked "default", and so is its provider.
+
+### Export the-intern data
+
+Select **Download** under the title "Export the-intern data". A dialog states what the file holds: every conversation
+and the whole job record. It doesn't hold the configuration file. It also says that anyone who can reach the page can
+take it. Select **Download** in the dialog to confirm, or **Cancel**. Your browser saves a file named
+`the-intern-<instance>-<date>.sqlite`, and work goes on while it is made. If the copy fails, the page shows an error.
+Only a finished download is a good backup; if your browser reports it as failed or incomplete, download again.
 
 The page cannot import a file. To use the download on another computer or to restore it:
 
@@ -418,6 +455,21 @@ The page cannot import a file. To use the download on another computer or to res
 
 [Restore a copy as the database](running_the_intern.md#restore-a-copy-as-the-database) lists the checks the step makes.
 Back up `config.toml` on its own.
+
+## The Usage report
+
+The Usage report, at `/ui/#/usage`, lists each conversation that holds usage. Open it with **Usage per conversation** on
+the [Status](#status) page; the sidebar has no link to it.
+
+Each row shows the conversation's name, the models it used, its tokens in, its tokens out and its cost. A conversation
+is named by what it belongs to: **Front desk** for the front desk; the job's short number and "lead" or "invoked" for a
+conversation of a job, such as `W-3 lead`, with the number linking to the Job page; "Conversation" and its identifier
+for any other. When the conversation has a role, its name follows after a dot. While the page still reads a name, the
+row says so. Select a row to open its figures for each model and each tool.
+
+The costliest conversation comes first. The page shows 20 rows; select **Show more** to add 20 more while there are
+more. With no usage yet, the page says "No usage yet". The report stays current without a reload: a finished run
+updates it.
 
 ## The connection banner
 

@@ -3,9 +3,9 @@
  * spend and unfinished pi-durable tasks through these functions.
  */
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import type { ConversationId } from "@earendil-works/pi-durable";
+import { type ConversationId, UsageDoc } from "@earendil-works/pi-durable";
 import { HostNotFoundError } from "./conversation_control.ts";
-import { parseConversationId } from "./conversation_id.ts";
+import { parseConversationId, toConversationId } from "./conversation_id.ts";
 import { type HarnessHost, internalHarness } from "./harness_host.ts";
 
 const context = BACKGROUND_CONTEXT;
@@ -23,6 +23,8 @@ export type UsageTotals = {
     cost: { input: number; output: number; cacheRead: number; cacheWrite: number; total: number };
 };
 export type UsageReport = { models: Record<string, UsageTotals>; tools: Record<string, UsageTotals> };
+export type ConversationUsage = { conversationId: string } & UsageReport;
+export type UsageList = { conversations: ConversationUsage[]; count: number };
 export type LiveTask = { taskId: string; kind: string; state: string; blockedReason?: string };
 
 function toUsageTotals(usage: UsageTotals): UsageTotals {
@@ -56,6 +58,37 @@ export async function conversationUsage(host: HarnessHost, id: string): Promise<
 
 export async function totalUsage(host: HarnessHost): Promise<UsageReport> {
     return toUsageReport((await internalHarness(host).usage(context)) as Parameters<typeof toUsageReport>[0]);
+}
+
+function sumOf(report: UsageReport, pick: (totals: UsageTotals) => number): number {
+    return [...Object.values(report.models), ...Object.values(report.tools)].reduce(
+        (sum, totals) => sum + pick(totals),
+        0,
+    );
+}
+
+/**
+ * The `limit` conversations whose ledger holds usage that cost most, and how many hold any. Equal costs go by total
+ * tokens, then by conversation id as a number, all highest first except the id. Each read is one `pi.usage` document, so
+ * no conversation view is built.
+ */
+export async function listUsage(host: HarnessHost, limit: number): Promise<UsageList> {
+    const harness = internalHarness(host);
+    const used: { id: number; cost: number; tokens: number; entry: ConversationUsage }[] = [];
+    for (const { id } of await host.listConversations()) {
+        const conversationId = toConversationId(id);
+        const state = await harness.snapshot(UsageDoc, conversationId, context);
+        const report = toUsageReport((state ?? {}) as Parameters<typeof toUsageReport>[0]);
+        if (Object.keys(report.models).length + Object.keys(report.tools).length === 0) continue;
+        used.push({
+            id: conversationId,
+            cost: sumOf(report, (totals) => totals.cost.total),
+            tokens: sumOf(report, (totals) => totals.totalTokens),
+            entry: { conversationId: id, ...report },
+        });
+    }
+    used.sort((a, b) => b.cost - a.cost || b.tokens - a.tokens || a.id - b.id);
+    return { conversations: used.slice(0, limit).map((item) => item.entry), count: used.length };
 }
 
 /** The conversation's unfinished tasks. A task parked by the restart limit or a missing definition names why. */

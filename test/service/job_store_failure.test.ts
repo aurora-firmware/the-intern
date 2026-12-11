@@ -6,6 +6,7 @@ import { type FauxResponseFactory, fauxAssistantMessage, fauxToolCall } from "@e
 import { getApiProvider, registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
+import { COMPONENT_SCHEMAS } from "../../src/cli/component_schemas.ts";
 import { STOP_BOUND_MS } from "../../src/daemon/constants.ts";
 import type { DaemonComponent, RunningDaemon, ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
@@ -70,7 +71,7 @@ describe("the job store reports a failed write", () => {
         const env = await createHermeticEnv();
         const db = await openHostDatabase(join(env.dataDir, "bob.sqlite"));
         deferCleanup(() => db.close());
-        await migrateJobStore(db);
+        await migrateJobStore(db, COMPONENT_SCHEMAS);
         const store = createJobStore(failingDatabase(db, failure), { onWriteFailure });
         const { job } = await store.insertJob(newJob("renew the certificate"));
         return { store, job };
@@ -117,6 +118,40 @@ describe("the job store reports a failed write", () => {
         await assert.rejects(store.addWorklog("A-999", "note", { kind: "daemon" }), JobNotFoundError);
 
         assert.deepEqual(reported, []);
+    });
+
+    it("reports a failed read of the job before the status hooks are asked, but not an unknown job", async () => {
+        const env = await createHermeticEnv();
+        const db = await openHostDatabase(join(env.dataDir, "bob.sqlite"));
+        deferCleanup(() => db.close());
+        await migrateJobStore(db, COMPONENT_SCHEMAS);
+        let failReads = false;
+        const readFailing: HostDatabase = {
+            ...failingDatabase(db, { shouldFail: isNoWrite }),
+            get: (sql, ...params) =>
+                failReads && sql.includes("FROM intern_jobs")
+                    ? Promise.reject(new Error(WRITE_REFUSED))
+                    : db.get(sql, ...params),
+        };
+        const reported: unknown[] = [];
+        const store = createJobStore(readFailing, { onWriteFailure: (error) => reported.push(error) });
+        const { job } = await store.insertJob(newJob("renew the certificate"));
+        let asked = 0;
+        store.onStatusChange(async () => {
+            asked += 1;
+            return undefined;
+        });
+
+        await assert.rejects(store.applyAction("A-999", "start", {}, { kind: "daemon" }), JobNotFoundError);
+        assert.deepEqual(reported, []);
+
+        failReads = true;
+        await assert.rejects(
+            store.applyAction(job.id, "start", {}, { kind: "daemon" }),
+            (error: unknown) => error instanceof Error && error.message === WRITE_REFUSED,
+        );
+        assert.equal(reported.length, 1);
+        assert.equal(asked, 0);
     });
 });
 

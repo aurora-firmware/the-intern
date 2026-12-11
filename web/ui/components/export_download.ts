@@ -27,7 +27,7 @@ export const ExportDownload = () => {
     return h(
         "section",
         { class: "export-download" },
-        h("h3", null, "Export"),
+        h("h3", null, "Export the-intern data"),
         h(
             "button",
             {
@@ -36,7 +36,7 @@ export const ExportDownload = () => {
                 disabled: !connected,
                 onClick: () => dialog.current?.showModal(),
             },
-            "Download a copy",
+            "Download",
         ),
         h(
             "dialog",
