@@ -66,9 +66,9 @@ const figuresRows = (kind: "model" | "tool", bucket: Record<string, UsageFigures
             { key: `${kind} ${name}` },
             h("td", null, kind),
             h("td", null, name),
-            h("td", null, tokenText(figures.input)),
-            h("td", null, tokenText(figures.output)),
-            h("td", null, costText(figures.cost.total)),
+            h("td", { class: "status-number" }, tokenText(figures.input)),
+            h("td", { class: "status-number" }, tokenText(figures.output)),
+            h("td", { class: "status-number" }, costText(figures.cost.total)),
         ),
     );
 
@@ -84,9 +84,9 @@ const FiguresTable = ({ usage }: { usage: Usage }) =>
                 null,
                 h("th", null, "Kind"),
                 h("th", null, "Name"),
-                h("th", null, "In"),
-                h("th", null, "Out"),
-                h("th", null, "Cost"),
+                h("th", { class: "status-number" }, "In"),
+                h("th", { class: "status-number" }, "Out"),
+                h("th", { class: "status-number" }, "Cost"),
             ),
         ),
         h("tbody", null, ...figuresRows("model", usage.models), ...figuresRows("tool", usage.tools)),
@@ -208,14 +208,23 @@ export const UsagePage = ({ feed }: { feed: FeedConnection | null | undefined })
     return h(
         "div",
         { class: "usage-report" },
-        failure === undefined ? null : h(RefusalMessage, { error: failure.error }),
-        rows === undefined && failure === undefined ? h("p", { role: "status" }, "Reading…") : null,
-        rows?.length === 0 ? h("p", null, "No usage yet") : null,
-        ...(rows ?? []).map((row) => {
-            const rowFacts = facts[row.conversationId];
-            const jobNumber = rowFacts?.jobId == null ? null : (jobNumbers[rowFacts.jobId] ?? null);
-            return h(Row, { row, facts: rowFacts, jobNumber, key: row.conversationId });
-        }),
+        h(
+            "p",
+            { class: "page-intro" },
+            "What each conversation has spent over the life of this instance, the costliest first.",
+        ),
+        h(
+            "div",
+            { class: "card usage-rows" },
+            failure === undefined ? null : h(RefusalMessage, { error: failure.error }),
+            rows === undefined && failure === undefined ? h("p", { role: "status" }, "Reading…") : null,
+            rows?.length === 0 ? h("p", null, "No usage yet") : null,
+            ...(rows ?? []).map((row) => {
+                const rowFacts = facts[row.conversationId];
+                const jobNumber = rowFacts?.jobId == null ? null : (jobNumbers[rowFacts.jobId] ?? null);
+                return h(Row, { row, facts: rowFacts, jobNumber, key: row.conversationId });
+            }),
+        ),
         rows !== undefined && count > rows.length
             ? h(
                   "button",
