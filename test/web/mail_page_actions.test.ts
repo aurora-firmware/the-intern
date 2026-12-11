@@ -91,10 +91,18 @@ async function openCreateForm(page: Page): Promise<void> {
     await page.waitForSelector("main .mail-create", { timeout: WAIT_MS });
 }
 
-/** Presses Edit on an account's card, which shows its change form. */
+/**
+ * Presses Edit on an account's card, which shows its change form, and waits until the page has moved focus into it.
+ * The page does that in a late effect: a fill that begins before it can have its text typed into the first field.
+ */
 async function editAccount(page: Page, name: string): Promise<void> {
     await page.click(`${card(name)} .mail-edit`);
     await page.waitForSelector(`${card(name)} .mail-account-form`, { timeout: WAIT_MS });
+    await page.waitForFunction(
+        (form) => document.querySelector(form)?.contains(document.activeElement) === true,
+        `${card(name)} .mail-account-form`,
+        { timeout: WAIT_MS, polling: POLL_MS },
+    );
 }
 
 /**
