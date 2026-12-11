@@ -22,6 +22,10 @@ async function startNetworkDaemon(script: FakeScript): Promise<{ daemon: DaemonP
 
 const fieldText = (page: Page, name: string) => page.locator(`main .job-field[data-field="${name}"] .job-value`);
 const worklogTexts = (page: Page) => page.locator("main [data-section='worklog'] .card p").allTextContents();
+const historyCaptions = (page: Page) =>
+    page
+        .locator("main [data-section='history'] .card .caption, main [data-section='worklog'] .card .caption")
+        .allTextContents();
 const historyTexts = (page: Page) => page.locator("main [data-section='history'] .card p").allTextContents();
 
 async function openJob(page: Page, port: number, number: string): Promise<void> {
@@ -77,7 +81,7 @@ describe("the Job page's record in chrome", () => {
         t.assert.equal(await page.locator("main .job-field[data-field='blocked-reason']").count(), 0);
         t.assert.deepEqual(await worklogTexts(page), ["bought the paint", "first coat done"]);
         t.assert.equal(
-            (await historyTexts(page)).some((text) => text.startsWith("title: ")),
+            (await historyTexts(page)).some((text) => text.startsWith("Title: ")),
             true,
         );
     });
@@ -123,10 +127,43 @@ describe("the Job page's record in chrome", () => {
         t.assert.equal(await fieldText(page, "resolution").textContent(), "cancelled");
         t.assert.deepEqual(await worklogTexts(page), ["raked the leaves"]);
         t.assert.equal(
-            (await historyTexts(page)).some((text) => text.startsWith("title: ")),
+            (await historyTexts(page)).some((text) => text.startsWith("Title: ")),
             true,
         );
         t.assert.equal(await page.evaluate(() => "notReloaded" in globalThis), true);
+    });
+
+    it("shows the history in the page's own words and every entry's time in local time, not ISO 8601 (B-088)", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const { daemon, port } = await startNetworkDaemon("echo");
+        const job = (await daemon.invoke("jobs.create", { text: "tidy up" })) as Job;
+        await daemon.invoke("jobs.update", { job: job.id, title: "Tidy the yard" });
+        await daemon.invoke("jobs.worklog.add", { job: job.id, text: "raked the leaves" });
+        await daemon.invoke("jobs.cancel", { job: job.id, justification: "the yard is gone" });
+        const browser = await launchBrowser(t, "chrome");
+        if (browser === undefined) return;
+        const page = await (await browser.newContext({ timezoneId: "Asia/Kolkata", locale: "en-US" })).newPage();
+
+        await openJob(page, port, job.number);
+        await waitForText(page, "main .job-field[data-field='justification'] .job-value", "the yard is gone");
+        await page.waitForSelector("main [data-section='history'] .card");
+
+        const history = await historyTexts(page);
+        t.assert.equal(history.includes("Resolution: none → cancelled: the yard is gone"), true, history.join("|"));
+        t.assert.equal(
+            history.some((text) => text.startsWith("Status: ") && text.endsWith("→ Done")),
+            true,
+            history.join("|"),
+        );
+        t.assert.equal(
+            history.some((text) => /\b(to_do|in_progress|null)\b|\{/.test(text)),
+            false,
+            history.join("|"),
+        );
+        const captions = await historyCaptions(page);
+        t.assert.equal(captions.length > 2, true);
+        for (const caption of captions) t.assert.match(caption, /^\d{1,2}:\d{2}\s[AP]M /, caption);
     });
 
     it("shows a worklog entry it missed when the feed ends lagging", async (t) => {
