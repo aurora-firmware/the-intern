@@ -61,6 +61,18 @@
     --color-info-blue: #3b82f6;
     --color-status-gray: #9ca3af;
 
+    /* Derived tints for the restyled pages: secondary text that reaches 4.5:1 on white and on the light tints, a
+       red tint for what is Blocked, a green tint for a Done job's resolution, and the columns' grey. */
+    --color-text-secondary: #5d6272;
+    --color-red-tint: #fdf3f1;
+    --color-red-tint-border: #f4b4aa;
+    --color-green-tint: #effaf3;
+    --color-green-tint-border: #9fdcb6;
+    --color-green-dark: #15803d;
+    --color-red-dark: #b42818;
+    --color-column: #ecedf2;
+    --color-dashed: #c4c7d2;
+
     --font-display: "Bruno Ace", sans-serif;
     --font-body: "Josefin Sans", sans-serif;
 
