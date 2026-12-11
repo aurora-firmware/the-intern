@@ -54,6 +54,10 @@ const settingsOf = (page: Page, rig: Rig) => sectionOf(page, rig).locator(".conv
  */
 async function openSettings(page: Page, rig: Rig): Promise<void> {
     await page.goto(pageUrl(rig.port, `/ui/#/jobs/${rig.job.number}`));
+    await showSeatForm(page, rig);
+}
+
+async function showSeatForm(page: Page, rig: Rig): Promise<void> {
     const settings = settingsOf(page, rig);
     const summary = settings.locator("> summary");
     const option = settings.locator(".seat-role option", { hasText: NEW_ROLE });
@@ -96,6 +100,17 @@ describe("compact, reset and change seat on the Job page in chrome", () => {
         const { rig, page } = opened;
 
         t.assert.equal(await settingsOf(page, rig).locator(".seat-role option", { hasText: NEW_ROLE }).count(), 1);
+    });
+
+    it("shows the seat form when the area is already open as the wait starts", { timeout: TEST_TIMEOUT_MS }, async (t) => {
+        const opened = await openPage(t);
+        if (opened === undefined) return;
+        const { rig, page } = opened;
+        const settings = settingsOf(page, rig);
+
+        await showSeatForm(page, rig);
+
+        await settings.locator(".seat-role").waitFor({ state: "visible", timeout: ATTEMPT_MS });
     });
 
     it("shows a new seat in the section's label and as an entry, with no reload", {
