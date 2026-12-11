@@ -169,6 +169,7 @@ export const JobPage = ({ feed, number }: { feed: FeedConnection | null | undefi
         };
     }, [feed, number]);
 
+    const now = new Date();
     return h(
         "div",
         { class: "job" },
@@ -179,7 +180,7 @@ export const JobPage = ({ feed, number }: { feed: FeedConnection | null | undefi
                   view.record.status === "done" && view.record.answer !== undefined
                       ? h(JobAnswer, { number, answer: view.record.answer })
                       : null,
-                  h(JobFields, { record: view.record }),
+                  h(JobFields, { record: view.record, now }),
                   h(AnswerBox, { number, isBlocked: view.record.status === "blocked" }),
                   h(RelatedJobs, {
                       numbers: view.record.related ?? [],
@@ -214,13 +215,15 @@ export const JobPage = ({ feed, number }: { feed: FeedConnection | null | undefi
                   h(Entries, {
                       name: "worklog",
                       title: "Worklog",
-                      items: view.worklog.map((entry, index) => h(EntryItem, { entry, text: entry.text, key: index })),
+                      items: view.worklog.map((entry, index) =>
+                          h(EntryItem, { entry, text: entry.text, now, key: index }),
+                      ),
                   }),
                   h(Entries, {
                       name: "history",
                       title: "History",
                       items: view.history.map((entry, index) =>
-                          h(EntryItem, { entry, text: historyText(entry), key: index }),
+                          h(EntryItem, { entry, text: historyText(entry), now, key: index }),
                       ),
                   }),
               ]

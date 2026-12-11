@@ -9,7 +9,7 @@ export const STATUS_LABELS: Record<string, string> = {
     done: "Done",
 };
 
-const FIELD_LABELS: Record<string, string> = {
+export const FIELD_LABELS: Record<string, string> = {
     title: "Title",
     description: "Description",
     definitionOfDone: "Definition of done",
