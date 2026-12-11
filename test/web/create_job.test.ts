@@ -25,6 +25,8 @@ async function startServer(): Promise<{ daemon: DaemonProcess; port: number }> {
 
 async function openDesk(page: Page, port: number): Promise<void> {
     await page.goto(pageUrl(port, "/ui/#/desk"));
+    // The form that creates a job is folded in the side panel.
+    await page.click("main .desk-create > summary", { timeout: WAIT_MS });
     await page.waitForSelector(TEXT, { timeout: WAIT_MS });
 }
 
