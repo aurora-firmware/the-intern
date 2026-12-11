@@ -854,18 +854,15 @@ describe("the usage in total on the Status page", () => {
         const page = await browser.newPage({ locale: LOCALE });
         await openStatus(page, port);
         await waitForShownTotal(page, before);
-        const costBefore = await shownField(page, "usage-cost");
 
         await say(daemon, desk, "second");
         await waitForUsage(daemon, before);
         const report = (await totalUsage(daemon)) as Usage;
         const expected = summed(report);
 
-        await pageUntil(
-            page,
-            `document.querySelector(${JSON.stringify(`${USAGE_TOTAL} [data-field="usage-cost"]`)})?.textContent === ${JSON.stringify(costText(expected.cost, LOCALE))}`,
-        );
-        t.assert.notEqual(costBefore, costText(expected.cost, LOCALE));
+        // The tokens always grow with a run; the cost, shown to the cent, need not (a run's cache reads cost little).
+        await waitForShownTotal(page, tokensOf(report));
+        t.assert.equal(await shownField(page, "usage-cost"), costText(expected.cost, LOCALE));
         t.assert.equal(await shownField(page, "usage-input"), tokenText(expected.input, LOCALE));
         t.assert.equal(await shownField(page, "usage-output"), tokenText(expected.output, LOCALE));
     });
