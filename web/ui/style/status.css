@@ -2,6 +2,10 @@
    a large lamp for the verdict and a tile for each check. Colours come from tokens.css only: Text Gray is a text colour
    on White alone, so a tinted tile writes its labels in Dark Blue (REQ-020). */
 
+.page-back {
+    margin: 0 0 -0.5rem;
+}
+
 .page-intro {
     margin: -0.5rem 0 1.5rem;
     color: var(--color-text-gray);
