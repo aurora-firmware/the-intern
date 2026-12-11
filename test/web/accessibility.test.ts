@@ -26,6 +26,7 @@ const REFUSAL = "main .job-actions .refusal";
 const RED = "rgb(230, 59, 38)";
 const DARK_BLUE = "rgb(8, 10, 36)";
 const TEXT_GRAY = "rgb(107, 112, 128)";
+const WHITE = "rgb(255, 255, 255)";
 const AXE_FILE = createRequire(import.meta.url).resolve("axe-core/axe.min.js");
 
 type Job = { id: string; number: string };
@@ -220,7 +221,7 @@ describe("contrast and keyboard use in chrome", () => {
         t.assert.deepEqual(await contrastFound(page, port, pagesToOpen(job)), []);
     });
 
-    it("draws every link of a page in a brand colour, underlined unless it is a card", {
+    it("draws every link of a page in a brand colour, underlined unless it is a card or a button", {
         timeout: TEST_TIMEOUT_MS,
     }, async (t) => {
         const { port, job } = await startBlockedJob();
@@ -232,20 +233,26 @@ describe("contrast and keyboard use in chrome", () => {
         for (const target of pagesToOpen(job).filter((one) => one.open === undefined)) {
             await page.goto(pageUrl(port, target.path));
             await page.waitForSelector(target.ready, { timeout: WAIT_MS });
-            await pageUntil(page, () => document.querySelector("main .needs-me a") !== null);
+            // The Front desk shows the Blocked jobs in its side panel instead of the banner.
+            await pageUntil(page, () => document.querySelector("main :is(.needs-me, .desk-needs) a") !== null);
             const links = await page.evaluate(() =>
                 [...document.querySelectorAll("a")]
                     .filter((a) => a.closest(".sidebar") === null)
                     .map((a) => ({
                         text: (a.textContent ?? "").slice(0, 30),
-                        isCard: a.classList.contains("role-card"),
+                        isCard: a.matches(".role-card, .board-card-title, .board-tile, .desk-needs-job"),
+                        isButton: a.classList.contains("needs-open"),
                         color: getComputedStyle(a).color,
                         decoration: getComputedStyle(a).textDecorationLine,
                     })),
             );
             for (const link of links) {
-                const isBrandColour = link.color === DARK_BLUE || link.color === TEXT_GRAY;
-                if (!isBrandColour || (!link.isCard && link.decoration !== "underline")) {
+                // A link drawn as a dark button has white text, as a button has.
+                const isBrandColour = link.isButton
+                    ? link.color === WHITE
+                    : link.color === DARK_BLUE || link.color === TEXT_GRAY;
+                const isPlain = !link.isCard && !link.isButton;
+                if (!isBrandColour || (isPlain && link.decoration !== "underline")) {
                     strays.push(`${target.name}: "${link.text}" is ${link.color}, ${link.decoration}`);
                 }
             }
