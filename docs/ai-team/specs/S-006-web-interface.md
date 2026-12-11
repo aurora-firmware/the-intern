@@ -1,7 +1,7 @@
 ---
 id: S-006
 title: Web interface
-version: '0.15'
+version: '0.16'
 status: approved  # draft | review | approved | superseded
 created: '2026-11-06'
 author: planner
@@ -1125,7 +1125,7 @@ The pages SHALL follow the Aurora Firmware brand.
 | Light Gray | `#F5F5F8` | Content area background |
 | Medium Gray | `#E2E4EA` | Borders, dividers |
 | Text Gray | `#6B7080` | Secondary text, captions |
-| Success Green | `#22C55E` | Done |
+| Success Green | `#22C55E` | Done, nothing needs a team member |
 | Info Blue | `#3B82F6` | In progress |
 | Status Gray | `#9CA3AF` | To do, neutral status |
 
@@ -1466,3 +1466,4 @@ Both were for the Architect, and Feature Architecture resolved them. Neither cha
 | 2026-12-04 | spec-truth reconciliation — PASS | S-006 v0.13 checked after CR-004's reconciliation against ed00f06d (REQ-018 from the feed event alone, AC-018.1; REQ-019 bounds, AC-019.1 and AC-019.2; speed budgets AC-018.2 and AC-019.4 by demonstration with `npm run test:perf`), B-072 (live notices on the Front desk page, REQ-008) and B-073 (test only); no drift. The 0.18.0 demonstration result is in the release form | none |
 | 2026-12-05 | v0.14. Interfaces, Addresses: adds `/ui/#/roles/<role name>`, a role's own page within the Roles page. No requirement or acceptance criterion changed; no identifier added, changed or retired. The pages' layout changed with it (role cards, chat view of the activity, Mail page list), which the requirements leave open by CR-003's rule. | PR #158 review finding F6; product owner approved, 2026-12-05. | None |
 | 2026-12-10 | v0.15. Status page health, usage report and readable values (CR-006). The change-request's approved statement: "the Status page tells at once whether anything needs a team member, keeps the usage that matters for that and makes the rest available on request, and every page gives times in the team member's local time"; "a requirement states what information and which actions the web interface makes available, never how it presents them". REQ-011 changed: the Status page says whether anything needs a team member, as one of three outcomes, and lists each condition, blocking (phase not ready; no default model, with how to sign in to pi; an owned mail account `failing` or `needs_sign_in`) or a warning (a monitored mail account `failing` or `needs_sign_in`), each mail condition naming its account with a way to the Mail page; it gives the service's facts, the usage in total, by model and by tool with no usage per conversation and a way to the Usage report, and the models by provider with their counts, the default and thinking levels; a part not read yet says so. AC-011.1 and AC-011.2 changed; new AC-011.3, AC-011.4 and AC-011.5. New REQ-027, the Usage report, with AC-027.1 to AC-027.4. REQ-001 changed: `/ui/` also offers the Usage report, reached from the Status page, with no sidebar link. REQ-005 changed: every time the web interface gives is in the browser's local time; new AC-005.6. REQ-016: Orange's use adds warnings. AC-023.1 and AC-024.1 changed: they open the Usage report too. Definitions (Page), journey 7, Interfaces (Addresses: `/ui/#/usage`; Service calls consumed: the Status row reads `mail.accounts.list` and no longer `conversations.list`, and a Usage report row), Workflow and Implementation Order (phase 9) follow. REQ-012 doesn't change. No identifier retired. Revised 2026-12-10, before any of it was built, with CR-006's Feature Architecture (Spec finding SF-1, accepted by the product-owner delegate): the Usage report row adds `jobs.get`, for each job's short number; no requirement or AC changed. | CR-006, approved by the product owner on 2026-12-10, with the Architect's pass of the same day. The presentation decisions are in `docs/development/architecture.md`, "The Status page and the Usage report (CR-006)". | CR-006's tasks |
+| 2026-12-11 | v0.16. REQ-016, Contract, colours: Success Green's use adds "nothing needs a team member", as Orange's added warnings in v0.15. The Status page draws the "Everything is up" lamp and each OK check in Success Green. No requirement or acceptance criterion changed; no identifier added, changed or retired. | Spec-truth reconciliation of S-006 v0.15 after CR-006 (2026-12-11, FAIL): the spec was stale, the work right. CR-006's presentation decisions (product owner, 2026-12-10, `docs/development/architecture.md`, "The Status page and the Usage report (CR-006)") give the lamp Success Green when nothing needs a team member; v0.15 added only warnings to Orange. | None |
