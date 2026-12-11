@@ -17,7 +17,6 @@ import {
     Entries,
     EntryItem,
     type HistoryEntry,
-    historyText,
     JobFields,
     type JobRecord,
     Missing,
@@ -27,6 +26,7 @@ import {
 import { refusalText } from "../components/refusal.ts";
 import { ConversationSkills } from "../components/skills_panel.ts";
 import { type FeedConnection, pageClient } from "../feed_connection.ts";
+import { historyText } from "../model/job_history.ts";
 
 type JobDeltaLike = { type: string; number?: string; numbers?: string[]; entry?: WorklogEntry };
 

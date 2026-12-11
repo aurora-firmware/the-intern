@@ -434,7 +434,7 @@ describe("a scheduled run's Job page in chrome", () => {
         const { daemon, port } = await startServer();
         const browser = await launchBrowser(t, "chrome");
         if (browser === undefined) return;
-        const page = await browser.newPage();
+        const page = await (await browser.newContext({ timezoneId: TIME_ZONE, locale: "en-US" })).newPage();
         await setClock(daemon, at(8, 2));
         const number = await untilRun(daemon);
 
@@ -443,8 +443,8 @@ describe("a scheduled run's Job page in chrome", () => {
 
         const text = (await page.locator(ORIGIN).textContent()) ?? "";
         t.assert.match(text, new RegExp(`${ENTRY}`));
-        const fireTime = /fire time (\S+)/.exec(text)?.[1];
-        t.assert.equal(new Date(fireTime ?? "").toISOString(), at(8, 2));
+        t.assert.match(text, new RegExp(`fire time ${pastTimeText(at(8, 2), TIME_ZONE)}`));
+        t.assert.doesNotMatch(text, /\d{4}-\d{2}-\d{2}T/);
         t.assert.doesNotMatch(text, /on demand/);
     });
 
