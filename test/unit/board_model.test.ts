@@ -1,4 +1,7 @@
-/** The Board's decision logic (S-006 REQ-002): columns, instance feed deltas and older Done jobs. */
+/**
+ * The Board's decision logic (S-006 REQ-002): columns, instance feed deltas, older Done jobs, finding a job (AC-002.5)
+ * and the Done jobs by day.
+ */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
@@ -7,7 +10,9 @@ import {
     type BoardJob,
     blockedText,
     boardColumns,
+    doneGroups,
     type JobDelta,
+    matchesSearch,
 } from "../../web/ui/model/board.ts";
 
 const AT = "2026-11-27T10:00:00.000Z";
@@ -241,5 +246,72 @@ describe("blockedText", () => {
 
     it("gives an empty text when the job has no reason", () => {
         assert.equal(blockedText(job("B1", "blocked")), "");
+    });
+});
+
+describe("job_done", () => {
+    it("records how the job ended on its card", () => {
+        const state = applyJobDelta(
+            boardColumns([job("A1", "in_progress")]),
+            { type: "job_done", number: "A1", resolution: { kind: "cancelled", justification: "not needed" } },
+            AT,
+        );
+        assert.equal(state[3]?.jobs[0]?.resolutionKind, "cancelled");
+    });
+});
+
+describe("matchesSearch", () => {
+    const paint = job("W-12", "to_do", { title: "Paint the shed" });
+
+    it("matches the short number, the title or the lead's role, ignoring case and surrounding spaces", () => {
+        assert.equal(matchesSearch(paint, "bob", "w-12"), true);
+        assert.equal(matchesSearch(paint, "bob", " SHED "), true);
+        assert.equal(matchesSearch(paint, "reviewer", "review"), true);
+    });
+
+    it("matches every job when the text is empty and none when nothing holds it", () => {
+        assert.equal(matchesSearch(paint, undefined, "  "), true);
+        assert.equal(matchesSearch(paint, undefined, "bob"), false);
+        assert.equal(matchesSearch(paint, "bob", "toner"), false);
+    });
+});
+
+describe("doneGroups", () => {
+    const now = new Date(2026, 11, 11, 15, 0);
+    const localIso = (days: number, hour: number) => new Date(2026, 11, 11 - days, hour, 0).toISOString();
+    const cards = boardColumns([
+        job("D1", "done", { updatedAt: localIso(0, 9) }),
+        job("D2", "done", { updatedAt: localIso(1, 23) }),
+        job("D3", "done", { updatedAt: localIso(3, 8) }),
+        job("D4", "done", { updatedAt: localIso(7, 8) }),
+        job("D5", "done", { updatedAt: localIso(0, 0) }),
+    ])[3]?.jobs as NonNullable<ReturnType<typeof boardColumns>[3]>["jobs"];
+    const shape = (range: "today" | "week" | "all") =>
+        doneGroups(cards, range, now).map((group) => [group.label, group.jobs.map((entry) => entry.number)]);
+
+    it("shows only today's jobs for Today, in the order the column holds them", () => {
+        assert.deepEqual(shape("today"), [["Today", ["D1", "D5"]]]);
+    });
+
+    it("adds Yesterday and Earlier this week for 7 days, and Older for All", () => {
+        assert.deepEqual(shape("week"), [
+            ["Today", ["D1", "D5"]],
+            ["Yesterday", ["D2"]],
+            ["Earlier this week", ["D3"]],
+        ]);
+        assert.deepEqual(shape("all"), [
+            ["Today", ["D1", "D5"]],
+            ["Yesterday", ["D2"]],
+            ["Earlier this week", ["D3"]],
+            ["Older", ["D4"]],
+        ]);
+    });
+
+    it("puts a job whose time it can't read among the Older ones", () => {
+        const [unread] = boardColumns([job("D6", "done")])[3]?.jobs ?? [];
+        assert.deepEqual(
+            doneGroups(unread === undefined ? [] : [unread], "all", now).map((group) => group.label),
+            ["Older"],
+        );
     });
 });
