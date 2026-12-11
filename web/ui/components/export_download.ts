@@ -26,8 +26,13 @@ export const ExportDownload = () => {
     };
     return h(
         "section",
-        { class: "export-download" },
+        { class: "export-download card" },
         h("h3", null, "Export the-intern data"),
+        h(
+            "p",
+            { class: "export-about" },
+            "One file with every conversation and the whole job record, for a backup or to move The Intern to another computer. Settings (the configuration file, which holds the schedules) aren't in it.",
+        ),
         h(
             "button",
             {

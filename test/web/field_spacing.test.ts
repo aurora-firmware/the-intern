@@ -119,16 +119,26 @@ describe("space between labels, fields and buttons in chrome (B-089, S-006 REQ-0
         t.assert.equal(gapPx >= MIN_FINISH_GAP_PX, true, `Cancel is ${gapPx}px from Complete`);
     });
 
-    for (const [name, path, ready] of [
+    // A page whose form opens on request names the button that opens it and the form's button to wait for.
+    for (const [name, path, ready, opening] of [
         ["Front desk", "/ui/#/desk", "main .create-job button"],
         ["Roles page", "/ui/#/roles", "main .search-paths-form button"],
-        ["Schedules page", "/ui/#/schedules", "main .schedule-create button"],
+        [
+            "Schedules page",
+            "/ui/#/schedules",
+            "main .schedule-new",
+            ["main .schedule-new", "main .schedule-create button"],
+        ],
         ["Workspaces page", "/ui/#/workspaces", "main .workspace-register button"],
         ["Mail page", "/ui/#/mail", "main .mail-notice button"],
     ] as const) {
         it(`keeps the ${name}'s fields, labels and buttons apart`, { timeout: TEST_TIMEOUT_MS }, async (t) => {
             const page = await openPage(t, () => path, ready);
             if (page === undefined) return;
+            if (opening !== undefined) {
+                await page.click(opening[0]);
+                await pageUntil(page, `document.querySelector(${JSON.stringify(opening[1])}) !== null`);
+            }
 
             t.assert.deepEqual(await crowdingOn(page), []);
         });

@@ -25,7 +25,12 @@ const skipDelta = (entry: string, dueTime: string, extra: { openRun?: string } =
     ...extra,
 });
 
-const run = (number: string, firedAt: string): ScheduleHistoryItem => ({ kind: "run", firedAt, jobNumber: number });
+const run = (number: string, firedAt: string): ScheduleHistoryItem => ({
+    kind: "run",
+    firedAt,
+    jobNumber: number,
+    status: "done",
+});
 
 const skipOf = (state: SchedulesState, entry: string): ScheduleHistoryItem[] =>
     state.find((candidate) => candidate.name === entry)?.history ?? [];

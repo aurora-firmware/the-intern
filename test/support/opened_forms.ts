@@ -1,6 +1,7 @@
 /**
  * The forms the web pages draw only on request: a role's form after Edit, the form that creates a role, a mail
- * account's form after Edit and the form that adds one. The page-wide checks (contrast, page words, self-contained)
+ * account's form after Edit and the form that adds one, a schedule entry's form after Edit, the form that adds one and
+ * the question Remove asks. The page-wide checks (contrast, page words, self-contained)
  * open each before they read the page, so what the forms draw is checked too.
  */
 import type { Page } from "playwright-core";
@@ -45,5 +46,27 @@ export const mailFormPages = (): FormPage[] => [
         path: "/ui/#/mail",
         ready: "main .mail-account",
         open: opener("main .mail-add", "main .mail-create input"),
+    },
+];
+
+/** The Schedules page with a form open: the first entry being edited, the form adding an entry, and Remove asking. */
+export const scheduleFormPages = (): FormPage[] => [
+    {
+        name: "Schedules with an entry being edited",
+        path: "/ui/#/schedules",
+        ready: "main .schedule",
+        open: opener("main .schedule .schedule-edit", "main .schedule .schedule-form input"),
+    },
+    {
+        name: "Schedules with the form adding an entry open",
+        path: "/ui/#/schedules",
+        ready: "main .schedule",
+        open: opener("main .schedule-new", "main .schedule-create input"),
+    },
+    {
+        name: "Schedules with Remove asking",
+        path: "/ui/#/schedules",
+        ready: "main .schedule",
+        open: opener("main .schedule .schedule-remove", "main .schedule dialog[open] .schedule-remove-confirm"),
     },
 ];
