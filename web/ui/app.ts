@@ -39,6 +39,13 @@ const showRoute = (route: Route) => {
         shell,
         { active: page === "usage" ? "status" : page },
         h(ConnectionBanner, null),
+        page === "usage"
+            ? h(
+                  "p",
+                  { class: "page-back" },
+                  h("a", { href: "#/status" }, h("span", { "aria-hidden": "true" }, "← "), "Status"),
+              )
+            : null,
         h("h2", { class: "page-heading" }, PAGE_HEADINGS[page]),
         page === "board" ? h(BoardPage, { feed }) : null,
         route.page === "desk" ? h(DeskPage, { feed }) : null,
