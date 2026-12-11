@@ -149,7 +149,7 @@ async function journeySeven(world: World, shoot: Shoot): Promise<void> {
     await row.or(page.getByText("No usage yet", { exact: true })).waitFor(visible);
     if ((await row.count()) > 0) await row.locator("summary").click();
     await shoot(page, "j7-usage-report");
-    await page.getByRole("link", { name: "Status", exact: true }).click();
+    await page.locator("main").getByRole("link", { name: "Status", exact: true }).click();
     await page.getByRole("heading", { name: "Export the-intern data", exact: true }).waitFor(visible);
     const download = page.getByRole("button", { name: "Download", exact: true });
     await download.waitFor(visible);
