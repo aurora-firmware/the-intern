@@ -237,10 +237,15 @@ dialog::backdrop {
     background: rgb(8 10 36 / 60%);
 }
 
-dialog .actions {
+/* A row of buttons */
+.actions {
     display: flex;
-    justify-content: flex-end;
+    flex-wrap: wrap;
     gap: 0.5rem;
+}
+
+dialog .actions {
+    justify-content: flex-end;
     margin-top: 1rem;
 }
 
@@ -258,6 +263,35 @@ label {
     display: flex;
     flex-direction: column;
     gap: 0.25rem;
+}
+
+/* A block that holds labelled fields keeps 1rem between them and the buttons; a rule for a named block wins over it. */
+:where(div, section):has(> label) {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+}
+
+:where(div, section):has(> label) > .button,
+.conversation-controls > .button {
+    align-self: flex-start;
+}
+
+/* The page's actions and a conversation's controls stack their blocks 1rem apart too */
+.job-actions,
+.conversation-controls {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+}
+
+.conversation-controls {
+    margin-bottom: 1rem;
+}
+
+/* Cancel ends the job without its result: it sits a step further from Complete */
+.job-finish .job-cancel {
+    margin-inline-start: 1rem;
 }
 
 input,
@@ -612,8 +646,7 @@ a.role-card:hover {
     font-weight: 400;
 }
 
-.role-actions,
-.role-create .actions {
+.role-actions {
     display: flex;
     flex-wrap: wrap;
     gap: 0.5rem;
@@ -723,15 +756,10 @@ a.role-card:hover {
     background: var(--color-light-gray);
 }
 
-.file-editor .actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem;
-}
-
 /* Conversations as a chat: what an agent is told on the right, its answers on the left, events between them */
 
-details.activity > summary {
+details.activity > summary,
+details.conversation-settings > summary {
     margin-bottom: 0.75rem;
     cursor: pointer;
 }
@@ -929,7 +957,7 @@ details.activity > summary {
 /* Front desk: the hint under the message box */
 
 .desk-hint {
-    margin: 0.25rem 0 0.5rem;
+    margin: 0;
     font-size: 0.875rem;
 }
 
@@ -999,8 +1027,7 @@ details.activity > summary {
     font-weight: 400;
 }
 
-.mail-account-actions,
-.mail-create .actions {
+.mail-account-actions {
     display: flex;
     flex-wrap: wrap;
     gap: 0.5rem;

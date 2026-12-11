@@ -21,34 +21,56 @@ const MIN_BUTTON_GAP_PX = 6;
 const MIN_FINISH_GAP_PX = 14;
 
 /**
- * Runs in the page. For every shown label and button of `main`, finds the shown element before it in the same parent
- * and reports it when that element sits above (labels and buttons) or beside (buttons) with less than the minimum gap.
+ * Runs in the page. For every shown label and button of `main`, finds the shown element before it (a button also the
+ * one after it), going up to the parent's neighbour when the control is the first or last of its block, and reports
+ * it when that element sits above (labels and buttons) or beside (buttons) with less than the minimum gap.
  */
 function findCrowding(limits: { field: number; button: number }): Crowding[] {
     const isShown = (element: Element) => {
         const box = element.getBoundingClientRect();
         return box.width > 0 && box.height > 0 && element.closest("dialog:not([open])") === null;
     };
+    const neighbour = (control: Element, side: "previousElementSibling" | "nextElementSibling"): Element | null => {
+        for (let at: Element | null = control; at !== null && at.tagName !== "MAIN"; at = at.parentElement) {
+            for (let near = at[side]; near !== null; near = near[side]) {
+                if (isShown(near)) return near;
+            }
+        }
+        return null;
+    };
+    /** The shown element at the edge of a block that faces the control: its first child after the control, its last before. */
+    const edge = (block: Element, side: "previousElementSibling" | "nextElementSibling"): Element => {
+        const shown = [...block.children].filter(isShown);
+        const inner = side === "previousElementSibling" ? shown[shown.length - 1] : shown[0];
+        return inner === undefined ? block : edge(inner, side);
+    };
     const describe = (element: Element) =>
         `${element.tagName.toLowerCase()}${element.className ? `.${String(element.className).trim().split(/\s+/).join(".")}` : ""} "${(element.textContent ?? "").trim().slice(0, 30)}"`;
     const found: Crowding[] = [];
     for (const control of document.querySelectorAll("main label, main button")) {
         if (!isShown(control)) continue;
-        let before = control.previousElementSibling;
-        while (before !== null && !isShown(before)) before = before.previousElementSibling;
-        if (before === null) continue;
-        const a = before.getBoundingClientRect();
-        const b = control.getBoundingClientRect();
-        const isOverlappingColumns = a.left < b.right && a.right > b.left;
-        const isOverlappingRows = a.top < b.bottom && a.bottom > b.top;
         const isLabel = control.tagName === "LABEL";
-        const gapPx = isOverlappingColumns
-            ? b.top - a.bottom
-            : isOverlappingRows && !isLabel
-              ? b.left - a.right
-              : Infinity;
-        const limit = isLabel ? limits.field : limits.button;
-        if (gapPx >= 0 && gapPx < limit) found.push({ control: describe(control), before: describe(before), gapPx });
+        for (const side of isLabel
+            ? (["previousElementSibling"] as const)
+            : (["previousElementSibling", "nextElementSibling"] as const)) {
+            const block = neighbour(control, side);
+            if (block === null) continue;
+            const near = edge(block, side);
+            if (/^H[1-6]$/.test(near.tagName)) continue;
+            const mine = control.getBoundingClientRect();
+            const theirs = near.getBoundingClientRect();
+            const [first, second] = side === "previousElementSibling" ? [theirs, mine] : [mine, theirs];
+            const isOverlappingColumns = first.left < second.right && first.right > second.left;
+            const isOverlappingRows = first.top < second.bottom && first.bottom > second.top;
+            const gapPx = isOverlappingColumns
+                ? second.top - first.bottom
+                : isOverlappingRows && !isLabel
+                  ? second.left - first.right
+                  : Infinity;
+            if (gapPx >= 0 && gapPx < (isLabel ? limits.field : limits.button)) {
+                found.push({ control: describe(control), before: describe(near), gapPx });
+            }
+        }
     }
     return found;
 }

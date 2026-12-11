@@ -84,7 +84,7 @@ const Actions = ({ conversationId }: { conversationId: string }) => {
     };
     return h(
         "div",
-        { class: "settings-actions" },
+        { class: "actions settings-actions" },
         h(
             "button",
             {
