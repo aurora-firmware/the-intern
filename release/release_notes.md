@@ -18,11 +18,21 @@ To check a bundle by hand, download it with its `.sha256` file and run `sha256su
 macOS on Apple silicon is released like Linux, but it isn't yet verified on a real Mac. Its behaviour is covered by
 unit tests only.
 
-## In 0.19.1
+## In 0.20.0
 
-The manual and the shipped copy the agents read now say that the daemon notices a pi sign-in within 10 seconds, as it
-does, not 30. The service tests wait on what the daemon does instead of fixed pauses; the program behaves as in
-0.19.0.
+The Status page says first whether anything needs you: a red light for something that stops the work, orange for a
+warning, green when nothing does, with each check beside it. It also shows the default model, the models grouped by
+provider and the usage in total, by model and by tool. A new Usage report, linked from the Status page, lists the
+conversations by cost, 20 at a time. Both stay current without a reload. On the control endpoint, `daemon.status` gives
+the default model, and the new `usage.list` operation lists the conversations by cost.
+
+Costs and token counts are written for people, and the Mail and Schedules pages, each email's date and a job's history
+show local times. A job's history no longer shows internal field names or status codes.
+
+Fixed: a schedule entry's form kept what you typed only until its job changed state, and Save then wrote the old
+values back. A number field of a mail account that held text, such as `60s`, removed the setting and said "saved"; the
+page now shows the refusal and keeps what you typed. On a Blocked job the answer box comes before the edit form, and a
+redirect is confirmed. Links, labels and headings follow the brand's colours, fonts and spacing.
 
 ## Since 0.18.0: the web pages
 
