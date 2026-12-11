@@ -194,9 +194,10 @@ export const EntryCard = ({
     const stored = useRef(entry);
     const now = new Date();
 
-    // A reread that brought different values replaces the form; the team member's own edits stay otherwise.
+    // A reread that brought different form values replaces the form; the team member's own edits stay otherwise,
+    // also when only the entry's next due time or latest run changed.
     useEffect(() => {
-        if (JSON.stringify(stored.current) === JSON.stringify(entry)) return;
+        if (JSON.stringify(fieldsOf(stored.current)) === JSON.stringify(fieldsOf(entry))) return;
         stored.current = entry;
         setFields(fieldsOf(entry));
     }, [entry, setFields]);
