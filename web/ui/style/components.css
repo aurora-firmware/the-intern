@@ -1027,8 +1027,6 @@ details.conversation-settings > summary {
 
 .mail-account-heading h3 {
     margin: 0;
-    font-family: var(--font-display);
-    font-weight: 400;
 }
 
 .mail-account-actions {
