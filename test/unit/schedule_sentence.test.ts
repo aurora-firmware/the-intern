@@ -1,12 +1,7 @@
 /** The Schedules page reads a cron expression as a sentence, and its presets write one (S-007 REQ-012). */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import {
-    cronSentence,
-    isServiceClockElsewhere,
-    PRESETS,
-    presetCron,
-} from "../../web/ui/model/schedule_sentence.ts";
+import { cronSentence, isServiceClockElsewhere, PRESETS, presetCron } from "../../web/ui/model/schedule_sentence.ts";
 
 describe("cronSentence", () => {
     for (const [cron, sentence] of [
