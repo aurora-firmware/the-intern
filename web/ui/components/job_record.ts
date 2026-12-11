@@ -1,5 +1,7 @@
 /**
- * The Job page's record (S-006 REQ-003): its types and the drawing of the job's fields, worklog and history.
+ * The Job page's record (S-006 REQ-003): its types and the drawing of the job's fields, worklog and history. The page
+ * places them: the header with the short number, title and status; the details card with status, lead and origin; the
+ * Resolution box of a Done job and the Blocked box of a Blocked one; and the worklog and history as compact rows.
  */
 import { type ComponentChildren, h } from "preact";
 import { useEffect, useState } from "preact/hooks";
@@ -36,7 +38,6 @@ export type WorklogEntry = { at: string; author: Author; text: string };
 export type HistoryEntry = { at: string; author: Author; field: string; old: unknown; new: unknown };
 
 const TEXT_STYLE = "margin: 0; overflow-wrap: anywhere; white-space: pre-wrap;";
-const LIST_STYLE = "display: flex; flex-direction: column; gap: 0.5rem; margin: 0; padding: 0; list-style: none;";
 
 const addressOf = (observed?: Observed): string =>
     observed?.remoteAddress === undefined
@@ -99,30 +100,148 @@ export const Field = ({ name, label, value }: { name: string; label: string; val
         h("p", { class: "job-value", style: TEXT_STYLE }, value),
     );
 
-export const JobFields = ({ record, now }: { record: JobRecord; now: Date }) => {
-    const { resolution } = record;
+/** A fact of the details card: its label and its value, as a pair of a description list. */
+const Detail = ({ name, label, children }: { name: string; label: string; children?: ComponentChildren }) =>
+    h(
+        "div",
+        { class: "job-field job-detail", "data-field": name },
+        h("dt", null, label),
+        h("dd", { class: "job-value" }, children),
+    );
+
+/** The header: the way back to the Board, then the short number, the title and a pill with the status. */
+export const JobHeader = ({ number, record }: { number: string; record: JobRecord | undefined }) =>
+    h(
+        "div",
+        { class: "job-header" },
+        h("p", { class: "page-back" }, h("a", { href: "#/" }, h("span", { "aria-hidden": "true" }, "← "), "Board")),
+        h(
+            "div",
+            { class: "job-title-row" },
+            h(
+                "h2",
+                { class: "page-heading job-heading" },
+                h("span", { class: "job-number" }, record?.number ?? number),
+                // A job with no title yet shows its short number alone.
+                record === undefined || record.title === ""
+                    ? null
+                    : [
+                          " ",
+                          h(
+                              "span",
+                              { class: "job-field job-title", "data-field": "title", key: "title" },
+                              h("span", { class: "job-value" }, record.title),
+                          ),
+                      ],
+            ),
+            record === undefined
+                ? null
+                : h(
+                      "span",
+                      { class: `status-pill status-pill-${record.status}` },
+                      h("span", { class: "dot", "aria-hidden": "true" }),
+                      STATUS_LABELS[record.status] ?? record.status,
+                  ),
+        ),
+    );
+
+/** The details card: status, lead, origin, and for a job by email the mail account and the request mark. */
+export const JobDetails = ({
+    record,
+    leadRole,
+    now,
+    email,
+}: {
+    record: JobRecord;
+    leadRole: string | undefined;
+    now: Date;
+    email?: { account: string; requestMark: string | undefined };
+}) => {
     const { origin } = record.request;
     const sourceNumber = useJobNumber(origin.kind === "follow_up" ? origin.jobId : undefined);
     return h(
         "section",
-        { class: "card job-record" },
-        h("h3", { class: "job-number" }, record.number),
-        h(Field, { name: "title", label: FIELD_LABELS.title, value: record.title }),
-        h(Field, { name: "description", label: FIELD_LABELS.description, value: record.description }),
-        h(Field, { name: "definition-of-done", label: FIELD_LABELS.definitionOfDone, value: record.definitionOfDone }),
-        h(Field, { name: "status", label: FIELD_LABELS.status, value: STATUS_LABELS[record.status] ?? record.status }),
-        record.status === "blocked"
-            ? h(Field, { name: "blocked-reason", label: FIELD_LABELS.blockedReason, value: record.blockedReason ?? "" })
-            : null,
-        h(Field, { name: "origin", label: "Origin", value: originText(origin, sourceNumber, now) }),
-        record.status === "done" && resolution !== undefined
-            ? [
-                  h(Field, { name: "resolution", label: "Resolution", value: resolution.kind }),
-                  h(Field, { name: "justification", label: "Justification", value: resolution.justification }),
-              ]
-            : null,
+        { class: "side-card job-details", "aria-labelledby": "job-details-heading" },
+        h("h3", { id: "job-details-heading" }, "Details"),
+        h(
+            "dl",
+            { class: "job-detail-list" },
+            h(Detail, { name: "status", label: FIELD_LABELS.status }, STATUS_LABELS[record.status] ?? record.status),
+            leadRole === undefined
+                ? null
+                : h(
+                      Detail,
+                      { name: "lead", label: "Lead" },
+                      h("span", { class: "chip", "data-verbatim": "" }, leadRole),
+                  ),
+            h(Detail, { name: "origin", label: "Origin" }, originText(origin, sourceNumber, now)),
+            email === undefined
+                ? null
+                : [
+                      h(Detail, { name: "account", label: "Mail account", key: "account" }, email.account),
+                      h(
+                          Detail,
+                          { name: "request-mark", label: "Request mark", key: "mark" },
+                          email.requestMark === "true" ? "Set" : "Not set",
+                      ),
+                  ],
+        ),
     );
 };
+
+/** The Blocked box of a Blocked job: its reason, then what the page puts under it, the answer box. */
+export const BlockedBox = ({ record, children }: { record: JobRecord; children?: ComponentChildren }) =>
+    h(
+        "section",
+        { class: "job-blocked", "aria-labelledby": "job-blocked-heading" },
+        h("h3", { id: "job-blocked-heading" }, "Blocked"),
+        h(
+            "div",
+            { class: "job-field", "data-field": "blocked-reason" },
+            h("p", { class: "job-value job-blocked-reason", "data-verbatim": "" }, record.blockedReason ?? ""),
+        ),
+        children,
+    );
+
+/**
+ * The Resolution box of a Done job: how it ended, then what the page passes, the job's answer with its files, and the
+ * justification, folded. A job with no answer shows how it ended and the justification alone.
+ */
+export const ResolutionBox = ({
+    resolution,
+    children,
+}: {
+    resolution: NonNullable<JobRecord["resolution"]>;
+    children?: ComponentChildren;
+}) =>
+    h(
+        "section",
+        { class: "job-resolution", "data-section": "resolution", "aria-labelledby": "job-resolution-heading" },
+        h(
+            "div",
+            { class: "job-resolution-head" },
+            h("h3", { id: "job-resolution-heading" }, "Resolution"),
+            h(
+                "span",
+                {
+                    class: `job-field job-resolution-kind job-resolution-${resolution.kind}`,
+                    "data-field": "resolution",
+                },
+                h("span", { class: "job-value" }, resolution.kind),
+            ),
+        ),
+        children,
+        h(
+            "details",
+            { class: "job-justification" },
+            h("summary", null, "Justification"),
+            h(
+                "div",
+                { class: "job-field", "data-field": "justification" },
+                h("p", { class: "job-value", style: TEXT_STYLE, "data-verbatim": "" }, resolution.justification),
+            ),
+        ),
+    );
 
 /** The jobs related to this one, each a link to its page. `action` draws what the page offers next to a related job. */
 export const RelatedJobs = ({
@@ -137,30 +256,37 @@ export const RelatedJobs = ({
         : h(
               "section",
               { class: "job-related", "data-section": "related" },
-              h("h3", null, "Related jobs"),
               h(
                   "ul",
-                  { style: LIST_STYLE },
+                  { class: "job-related-list" },
                   ...numbers.map((number) =>
                       h("li", { key: number }, h("a", { href: `#/jobs/${number}` }, number), action?.(number) ?? null),
                   ),
               ),
           );
 
-export const Entries = ({ name, title, items }: { name: string; title: string; items: ReturnType<typeof h>[] }) =>
+/** The worklog or the history as compact rows; `empty` says why there are none. */
+export const Entries = ({ name, empty, items }: { name: string; empty: string; items: ReturnType<typeof h>[] }) =>
     h(
         "section",
         { class: `job-${name}`, "data-section": name },
-        h("h3", null, title),
-        h("ul", { style: LIST_STYLE }, ...items),
+        items.length === 0 ? h("p", { class: "job-entries-empty" }, empty) : null,
+        h("ol", { class: "job-entries" }, ...items),
     );
 
+/** One row: the time, who wrote it, and the text. */
 export const EntryItem = ({ entry, text, now }: { entry: WorklogEntry | HistoryEntry; text: string; now: Date }) =>
     h(
         "li",
-        { class: "card job-entry" },
-        h("span", { class: "caption" }, `${timeText(entry.at, now)} `, authorText(entry.author)),
-        h("p", { style: TEXT_STYLE, "data-verbatim": "" }, text),
+        { class: "job-entry" },
+        h(
+            "span",
+            { class: "caption" },
+            h("span", { class: "job-entry-time" }, timeText(entry.at, now)),
+            " ",
+            h("span", { class: "job-entry-who" }, authorText(entry.author)),
+        ),
+        h("p", { class: "job-entry-text", "data-verbatim": "" }, text),
     );
 
 export const Missing = ({ number }: { number: string }) =>

@@ -177,7 +177,9 @@ async function openJob(page: Page, port: number, number: string): Promise<void> 
     await page.waitForSelector("main .job-field");
 }
 
-const emailField = (page: Page, name: string) => page.locator(`main .job-email [data-field="${name}"]`);
+/** A field of the job's email: the email card's, or the mail account and request mark in the details card. */
+const emailField = (page: Page, name: string) =>
+    page.locator(`main :is(.job-email, .job-details) [data-field="${name}"]`);
 
 describe("the Job page's email section in chrome", () => {
     it("shows the account, sender, subject, saved message, attachments, thread and request mark", {
@@ -265,7 +267,8 @@ describe("the Job page's email section in chrome", () => {
 
         await page.waitForFunction(
             () =>
-                document.querySelector('main .job-email [data-field="request-mark"] .job-value')?.textContent === "Set",
+                document.querySelector('main .job-details [data-field="request-mark"] .job-value')?.textContent ===
+                "Set",
             undefined,
             { timeout: WAIT_MS },
         );

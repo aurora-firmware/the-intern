@@ -6,7 +6,13 @@ import { startDaemon } from "../support/daemon_process.ts";
 import { TEST_CA_FILE } from "../support/fake_mail_server.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { startMailRig } from "../support/mail_rig.ts";
-import { mailFormPages, roleFormPages, scheduleFormPages } from "../support/opened_forms.ts";
+import {
+    deskFormPages,
+    jobFormPages,
+    mailFormPages,
+    roleFormPages,
+    scheduleFormPages,
+} from "../support/opened_forms.ts";
 import { scaled } from "../support/time_scale.ts";
 import { until, within } from "../support/wait.ts";
 
@@ -73,7 +79,12 @@ async function openCommonPromptEditing(page: Page): Promise<void> {
     await page.locator("main .skills-instructions .file-editor textarea").waitFor({ timeout: WAIT_MS });
 }
 
-const openJobEditors = (page: Page) => openPanelAndEditor(page, "main details.activity", ".conversation-skills");
+/** Opens the first instruction file of the lead's Skills panel, which is open in the Job page's side column. */
+async function openJobEditors(page: Page): Promise<void> {
+    await page.locator("main .job-skills .skill-row").first().waitFor({ timeout: WAIT_MS });
+    await page.locator("main .job-skills .instruction-row .file-open").first().click({ timeout: WAIT_MS });
+    await page.locator("main .job-skills .file-editor .file-view").waitFor({ timeout: WAIT_MS });
+}
 
 const pagesToOpen = (job: Job): PageToOpen[] => [
     { name: "Board", path: "/ui/#/", ready: "main .board-column .card" },
@@ -104,6 +115,8 @@ const pagesToOpen = (job: Job): PageToOpen[] => [
         open: openJobEditors,
     },
     ...roleFormPages("gp"),
+    ...deskFormPages(),
+    ...jobFormPages(job.number),
     ...scheduleFormPages(),
 ];
 

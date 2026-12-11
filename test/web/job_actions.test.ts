@@ -10,7 +10,7 @@ import { startWebProxy } from "../support/web_proxy.ts";
 const WAIT_MS = scaled(30_000);
 const TEST_TIMEOUT_MS = scaled(120_000);
 const ACTIONS = "main .job-actions";
-const JUSTIFICATION = `${ACTIONS} .job-finish textarea`;
+const JUSTIFICATION = `${ACTIONS} .job-finish [name="justification"]`;
 const ANSWER = `${ACTIONS} .job-finish [name="answer"]`;
 const ANSWER_SECTION = "main [data-section='answer']";
 const REFUSAL = `${ACTIONS} .refusal`;
@@ -40,7 +40,13 @@ const waitForField = (page: Page, name: string, text: string) =>
 
 async function openJob(page: Page, port: number, number: string): Promise<void> {
     await page.goto(pageUrl(port, `/ui/#/jobs/${number}`));
-    await page.waitForSelector(`${ACTIONS} .job-edit`, { timeout: WAIT_MS });
+    await page.waitForSelector(`${ACTIONS} .job-finish`, { timeout: WAIT_MS });
+}
+
+/** Turns the description card into the edit form. */
+async function openEdit(page: Page): Promise<void> {
+    await page.click("main .job-text .job-edit-open");
+    await page.waitForSelector("main .job-edit", { timeout: WAIT_MS });
 }
 
 const confirmButton = (page: Page, name: "Complete job" | "Cancel job") =>
@@ -91,9 +97,10 @@ describe("editing, finishing and relating a job from its page in chrome", () => 
         await openJob(page, port, jobs[0].number);
         await page.evaluate(() => Object.assign(globalThis, { notReloaded: true }));
 
-        await page.fill(`${ACTIONS} .job-edit [name="title"]`, "Paint the shed");
-        await page.fill(`${ACTIONS} .job-edit [name="definitionOfDone"]`, "The shed is green");
-        await page.click(`${ACTIONS} .job-edit button`);
+        await openEdit(page);
+        await page.fill(`main .job-edit [name="title"]`, "Paint the shed");
+        await page.fill(`main .job-edit [name="definitionOfDone"]`, "The shed is green");
+        await page.click(`main .job-edit .job-save`);
 
         await waitForField(page, "title", "Paint the shed");
         await waitForField(page, "definition-of-done", "The shed is green");
@@ -307,14 +314,18 @@ describe("editing, finishing and relating a job from its page in chrome", () => 
         if (browser === undefined) return;
         const page = await browser.newPage();
         await openJob(page, port, jobs[0].number);
-        await page.fill(`${ACTIONS} .job-edit [name="title"]`, "Changed");
+        await openEdit(page);
+        await page.fill(`main .job-edit [name="title"]`, "Changed");
 
         proxy.forceUnavailable("jobs.update");
-        await page.click(`${ACTIONS} .job-edit button`);
+        await page.click(`main .job-edit .job-save`);
         const release = proxy.holdUnavailable("daemon.status");
 
         await page.waitForSelector(BANNER, { timeout: WAIT_MS });
-        const actionButtons = JSON.stringify(`${ACTIONS} button:not(dialog button)`);
+        // Edit's Save, Complete, Cancel job and Relate; Edit, Discard and the skills' Open only change the page.
+        const actionButtons = JSON.stringify(
+            "main .job-edit .job-save, main .job-finish button:not(dialog button), main .job-relate button",
+        );
         await pageUntil(page, `document.querySelectorAll(${actionButtons}).length > 0`);
         await pageUntil(page, `[...document.querySelectorAll(${actionButtons})].every((button) => button.disabled)`);
         t.assert.equal(await page.locator(".refusal").count(), 0);

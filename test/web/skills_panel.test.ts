@@ -33,8 +33,8 @@ async function startRig(): Promise<Rig> {
     return { env, daemon, port: await daemon.networkPort(), job, lead: detail.leadConversation };
 }
 
-const panelOf = (page: Page, rig: Rig) =>
-    page.locator(`main details.activity[data-conversation="${rig.lead}"] .conversation-skills`);
+/** The lead conversation's Skills panel, open in the Job page's side column. */
+const panelOf = (page: Page, _rig: Rig) => page.locator("main .job-skills");
 
 const enabledOf = async (rig: Rig, name: string): Promise<boolean | undefined> =>
     ((await rig.daemon.invoke("skills.list", { conversation: rig.lead })) as SkillListing).skills.find(
@@ -54,7 +54,6 @@ async function openPanel(t: TestContext, rig: Rig) {
     if (browser === undefined) return undefined;
     const page = await browser.newPage();
     await page.goto(pageUrl(rig.port, `/ui/#/jobs/${rig.job.number}`));
-    await panelOf(page, rig).locator("> summary").click({ timeout: WAIT_MS });
     await panelOf(page, rig).locator(".skill-row").first().waitFor({ timeout: WAIT_MS });
     return page;
 }
@@ -104,10 +103,7 @@ describe("the Skills panel on the Job page in chrome", () => {
                     areaFillsEditor: editorRect.width - areaRect.width < 40,
                 };
             },
-            [
-                `main details.activity[data-conversation="${rig.lead}"] .skill-row[data-skill="${SKILL}"]`,
-                `main details.activity[data-conversation="${rig.lead}"] .conversation-skills`,
-            ] as const,
+            [`main .job-skills .skill-row[data-skill="${SKILL}"]`, "main .job-skills"] as const,
         );
         t.assert.equal(await row.count(), 1);
         t.assert.equal(layout.listStyle, "none");
@@ -142,7 +138,7 @@ describe("the Skills panel on the Job page in chrome", () => {
         const rig = await startRig();
         const page = await openPanel(t, rig);
         if (page === undefined) return;
-        const css = `main details.activity[data-conversation="${rig.lead}"] .skill-row[data-skill="${SKILL}"] input[type=checkbox]`;
+        const css = `main .job-skills .skill-row[data-skill="${SKILL}"] input[type=checkbox]`;
         await page.evaluate((selector) => {
             const box = document.querySelector(selector) as HTMLInputElement;
             const seen: boolean[] = [];
@@ -187,7 +183,7 @@ describe("the Skills panel on the Job page in chrome", () => {
         const box = panelOf(page, rig).locator(`.skill-row[data-skill="${SKILL}"] input[type=checkbox]`);
         await page.waitForFunction(
             (css) => (document.querySelector(css) as HTMLInputElement | null)?.checked === true,
-            `main details.activity[data-conversation="${rig.lead}"] .skill-row[data-skill="${SKILL}"] input[type=checkbox]`,
+            `main .job-skills .skill-row[data-skill="${SKILL}"] input[type=checkbox]`,
             { timeout: WAIT_MS, polling: POLL_MS },
         );
         t.assert.equal(await box.isChecked(), true);
@@ -235,7 +231,7 @@ describe("the Skills panel on the Job page in chrome", () => {
 
         await page.waitForFunction(
             ([css, wanted]) => (document.querySelector(css) as HTMLTextAreaElement | null)?.value === wanted,
-            [`main details.activity[data-conversation="${rig.lead}"] .file-editor textarea`, HAND_EDIT] as const,
+            [`main .job-skills .file-editor textarea`, HAND_EDIT] as const,
             { timeout: WAIT_MS, polling: POLL_MS },
         );
         await editor.locator("textarea").fill(`${HAND_EDIT}and one more line\n`);
