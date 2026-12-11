@@ -12,7 +12,7 @@ Nothing else starts a job by itself. A job that ends or a mail that arrives star
 You can add an entry in any of four ways:
 
 - Run [`bob schedules create <name>`](commands.md#schedules).
-- Select **Add** on the [Schedules page](#the-schedules-page).
+- Select **New schedule** on the [Schedules page](#the-schedules-page).
 - Ask the front desk in chat, for example "every night, check that the backups ran". See
   [The front desk](front_desk.md).
 - Edit `config.toml` by hand.
@@ -81,17 +81,27 @@ running keeps its role, model, thinking level and workspace.
 
 Select **Schedules** in the sidebar, or open `/ui/#/schedules`. The page shows one card for each entry:
 
-- The entry's name and its next due time.
-- A form with Cron, Request, Role, Model, Thinking level and Workspace. Choose **Default** to leave a value unset. The
-  name is fixed.
-- **Save** changes the entry, and an unset value clears the entry's value. **Run now** starts a scheduled run.
-  **Remove** deletes the entry.
-- The ten most recent items of the run history, newest first.
+- When the entry runs, as a sentence such as "Every day at 02:00" or "Every Monday at 07:30", with the entry's name and
+  cron below it. A cron that no short sentence fits shows as the cron itself. The sentence uses the service machine's
+  clock; when your browser's clock differs, the sentence says "(service machine time)".
+- The request, and the role, model, thinking level and workspace the entry sets.
+- The next due time, and how long until it.
+- The ten most recent items of the run history, newest first, as coloured dots: Done, In progress, Blocked, To do and
+  Skipped. The legend above the cards names the colours. Point at a dot to read its time and status, which a screen
+  reader also reads out; select a run's dot to open its Job page. A skipped fire's dot links to the open run that held
+  it back, and the card shows the reason of the latest skipped fire below the dots.
+- **Run now** starts a scheduled run. **Edit** opens the entry's form, and **Remove** asks once before it deletes the
+  entry.
 
-Below the cards, **Add an entry** takes a name and the same values, and **Add** creates the entry. If the service
-refuses a value, the page shows its reason next to the form or the entry, and nothing changes. The page follows the
-service as it works: a new scheduled run or skipped fire appears without a reload, and a second browser shows each
-change.
+The form has Cron, Request, Role, Model, Thinking level and Workspace. The buttons above Cron (**Every hour**, **Every
+day**, **Weekdays**, **Every week** and **Every month**) write the cron for you and keep the time it already holds.
+Choose **Default** to leave a value unset. The name is fixed. **Save** changes the entry, and an unset value clears the
+entry's value. **Cancel** closes the form and drops what you typed.
+
+**New schedule** opens the same form with a Name, and **Add schedule** creates the entry. If the service refuses a
+value, the page shows its reason next to the form or the entry, keeps what you typed, and nothing changes. The page
+follows the service as it works: a new scheduled run or skipped fire appears without a reload, and a second browser
+shows each change.
 
 ## Skipped fires
 
