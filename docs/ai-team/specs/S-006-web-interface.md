@@ -1,7 +1,7 @@
 ---
 id: S-006
 title: Web interface
-version: '0.16'
+version: '0.17'
 status: approved  # draft | review | approved | superseded
 created: '2026-11-06'
 author: planner
@@ -184,7 +184,7 @@ and this table names.
 | Every page | `daemon.status`, to check the connection and the version (ADR-007 decisions 6 and 9), and whether a default model is available, for the no-model banner (REQ-023); the instance feed (`GET /feed?scope=instance`), for the count of Blocked jobs and whether an agent is running (REQ-024); `conversations.get`, to learn a new conversation's job, lead flag and seat for the instance view the pages share (ADR-007 decision 11) | — |
 | Board | `jobs.list`, instance feed (`GET /feed?scope=instance`) | — |
 | Job page | `jobs.get`, `jobs.history.list`, `jobs.worklog.list`, `conversations.get`, `conversations.entries`, `conversations.invocations`, `models.list`, `roles.list`, `workspaces.list`, instance feed, the job's conversations on the shared stream (`GET /feed?scope=conversations`, S-003 REQ-006; ADR-007); for the Skills panel, `skills.list`, `instructions.list` and `files.read` (S-008 REQ-013) | `jobs.update`, `jobs.complete`, `jobs.cancel`, `jobs.resume`, `jobs.relate`, `jobs.unrelate`, `conversations.submit`, `conversations.abort`, `conversations.compact`, `conversations.reset`, `conversations.seat`; for the Skills panel, `skills.enable`, `skills.disable` and `files.write` (S-008 REQ-013); Download of a file of the job's answer through the answer file route (S-003 REQ-017) |
-| Front desk | `desk.get`, `conversations.entries`, `submissions.get`, conversation feed, which reaches the page on the shared stream (`GET /feed?scope=conversations`, S-003 REQ-006; ADR-007); for the front desk notices, the instance feed (S-004 REQ-015), `jobs.list` with `frontDesk` `true` and `jobs.get` (S-004 REQ-014, REQ-025) | `conversations.submit`, `conversations.abort`, `jobs.create`; Download of a file of a job's answer through the answer file route (S-003 REQ-017) |
+| Front desk | `desk.get`, `conversations.entries`, `submissions.get`, conversation feed, which reaches the page on the shared stream (`GET /feed?scope=conversations`, S-003 REQ-006; ADR-007); for the front desk notices, the instance feed (S-004 REQ-015), `jobs.list` with `frontDesk` `true` and `jobs.get` (S-004 REQ-014, REQ-025); for the next schedule fires, `schedules.list` (S-007 REQ-009) | `conversations.submit`, `conversations.abort`, `jobs.create`; Download of a file of a job's answer through the answer file route (S-003 REQ-017) |
 | Roles | `roles.list`, `models.list`, `workspaces.list`, instance feed; for the Skills panel and the Skills and instructions section, `skills.list`, `skills.paths.list`, `instructions.list` and `files.read` (S-008 REQ-013) | `roles.create`, `roles.change`, `roles.remove`, `roles.restore`; for the Skills panel and the Skills and instructions section, `skills.enable`, `skills.disable`, `skills.paths.add`, `skills.paths.remove`, `skills.restore`, `instructions.restore` and `files.write` (S-008 REQ-013) |
 | Workspaces | `workspaces.list`, instance feed | `workspaces.register`, `workspaces.unregister` |
 | Status | `daemon.status`, `usage.get`, `models.list`, `mail.accounts.list` (S-009 REQ-005), instance feed | Export download |
@@ -349,7 +349,9 @@ changed, and the start of its description, so a team member can tell jobs apart 
 2026-11-27, CR-003). Its origin needs nothing more: the short number's letter already names the way in (S-004
 REQ-002). A Blocked job SHALL stand out from the others by more than its column,
 and SHALL show its Blocked reason or the start of it. The Done column SHALL show jobs newest first, as `jobs.list`
-returns them, and load more on request. A job SHALL move between columns without a reload when the service reports the
+returns them, and load more on request. The Board SHALL let a team member narrow the jobs it shows to those whose
+short number, title or lead's role contains the text they type, and show every job again when the text is cleared
+(product owner, 2026-12-11, CR-007). A job SHALL move between columns without a reload when the service reports the
 change.
 
 #### AC-002.1 — A job blocks
@@ -385,6 +387,15 @@ change.
   no reload, it shows the start of the new description and the new time of its last change
 
 **Verification:** test — a browser test reading the job's text on the Board, not where each detail sits.
+
+#### AC-002.5 — Finding a job
+
+- **Given:** the Board open with jobs in several columns, one titled with a word no other job has, and one whose lead is
+  seated in a role no other lead has
+- **When:** a team member types that word, then the role, then a short number, then clears the text
+- **Then:** each time the Board shows only the matching jobs; after clearing, it shows every job again
+
+**Verification:** test — a browser test reading the jobs shown, not where they sit.
 
 ### REQ-003 — The job page
 
@@ -647,7 +658,9 @@ answers appearing as they are written. A message sent while the front desk is bu
 `followUp`). The page SHALL offer Stop while the front desk answers, with no confirmation, because it ends only a chat
 turn. Messages still queued at that point SHALL be dropped, and the page SHALL name the dropped messages that it sent
 and still holds. The page SHALL also let a team member create a job directly, with its text and an optional title
-(S-004 REQ-003).
+(S-004 REQ-003). Beside the conversation the page SHALL also show the next schedule fires as the overview gives them
+(REQ-025): soonest first, each with its schedule entry and its due time, linking to the Schedules page, with more on
+request, kept current without a reload (product owner, 2026-12-11, CR-007).
 
 The page SHALL show a front desk notice for each job the front desk created with its create job tool, whose origin
 names the front desk (S-004 REQ-003, REQ-021), at the time the instance feed reports the job Done or Blocked (S-004
@@ -712,6 +725,16 @@ REQ-022).
 - **Then:** it shows, each in its place by time among the front desk's entries, a Done notice saying completed with the
   job's answer, a Done notice saying cancelled and one saying completed, both with no answer, and a Blocked notice with
   the reason
+
+**Verification:** test — a browser test reading the page's text, not where it sits.
+
+#### AC-008.6 — The next schedule fires on the Front desk
+
+- **Given:** a daemon on the fake model with two schedule entries due at known times, and the Front desk page open
+- **When:** the team member reads the page, and a third entry is then created through the service, due before the
+  other two
+- **Then:** the page shows the next fires soonest first, each with its entry's name and due time; after the creation,
+  with no reload, it shows the new entry's next fire first
 
 **Verification:** test — a browser test reading the page's text, not where it sits.
 
@@ -1467,3 +1490,4 @@ Both were for the Architect, and Feature Architecture resolved them. Neither cha
 | 2026-12-05 | v0.14. Interfaces, Addresses: adds `/ui/#/roles/<role name>`, a role's own page within the Roles page. No requirement or acceptance criterion changed; no identifier added, changed or retired. The pages' layout changed with it (role cards, chat view of the activity, Mail page list), which the requirements leave open by CR-003's rule. | PR #158 review finding F6; product owner approved, 2026-12-05. | None |
 | 2026-12-10 | v0.15. Status page health, usage report and readable values (CR-006). The change-request's approved statement: "the Status page tells at once whether anything needs a team member, keeps the usage that matters for that and makes the rest available on request, and every page gives times in the team member's local time"; "a requirement states what information and which actions the web interface makes available, never how it presents them". REQ-011 changed: the Status page says whether anything needs a team member, as one of three outcomes, and lists each condition, blocking (phase not ready; no default model, with how to sign in to pi; an owned mail account `failing` or `needs_sign_in`) or a warning (a monitored mail account `failing` or `needs_sign_in`), each mail condition naming its account with a way to the Mail page; it gives the service's facts, the usage in total, by model and by tool with no usage per conversation and a way to the Usage report, and the models by provider with their counts, the default and thinking levels; a part not read yet says so. AC-011.1 and AC-011.2 changed; new AC-011.3, AC-011.4 and AC-011.5. New REQ-027, the Usage report, with AC-027.1 to AC-027.4. REQ-001 changed: `/ui/` also offers the Usage report, reached from the Status page, with no sidebar link. REQ-005 changed: every time the web interface gives is in the browser's local time; new AC-005.6. REQ-016: Orange's use adds warnings. AC-023.1 and AC-024.1 changed: they open the Usage report too. Definitions (Page), journey 7, Interfaces (Addresses: `/ui/#/usage`; Service calls consumed: the Status row reads `mail.accounts.list` and no longer `conversations.list`, and a Usage report row), Workflow and Implementation Order (phase 9) follow. REQ-012 doesn't change. No identifier retired. Revised 2026-12-10, before any of it was built, with CR-006's Feature Architecture (Spec finding SF-1, accepted by the product-owner delegate): the Usage report row adds `jobs.get`, for each job's short number; no requirement or AC changed. | CR-006, approved by the product owner on 2026-12-10, with the Architect's pass of the same day. The presentation decisions are in `docs/development/architecture.md`, "The Status page and the Usage report (CR-006)". | CR-006's tasks |
 | 2026-12-11 | v0.16. REQ-016, Contract, colours: Success Green's use adds "nothing needs a team member", as Orange's added warnings in v0.15. The Status page draws the "Everything is up" lamp and each OK check in Success Green. No requirement or acceptance criterion changed; no identifier added, changed or retired. | Spec-truth reconciliation of S-006 v0.15 after CR-006 (2026-12-11, FAIL): the spec was stale, the work right. CR-006's presentation decisions (product owner, 2026-12-10, `docs/development/architecture.md`, "The Status page and the Usage report (CR-006)") give the lamp Success Green when nothing needs a team member; v0.15 added only warnings to Orange. | None |
+| 2026-12-11 | v0.17. Front desk next schedule fires and Board job search (CR-007). REQ-002 changed: the Board lets a team member narrow the jobs it shows by short number, title or lead's role; new AC-002.5. REQ-008 changed: the Front desk page also shows the next schedule fires as the overview gives them (REQ-025); new AC-008.6. Interfaces, Service calls consumed, the Front desk row adds `schedules.list`. No identifier retired. The restyle of the Front desk, the Board and the Job page reviewed with it is layout, which the requirements leave open. | CR-007, approved by the product owner on 2026-12-11 after the mock-up review of that day; the Architect's pass was skipped at the product owner's direction, who reviews the whole change on `dev-pi-durable`. | None: built directly, at the product owner's request |

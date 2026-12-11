@@ -708,6 +708,8 @@ fixes only where the data comes from and how it stays current.
   for an `S-` job and a `schedule_fire_skipped` delta, as the Schedules page does (`web/ui/model/schedules.ts`), and
   when the soonest due time shown has passed. The entries are shown soonest first, with more on request from the same
   read.
+  The Front desk shows the same next fires (REQ-008, CR-007) through the same model and the same reads; the rest of
+  the overview stays on the Board.
 - **Times a person reads** (REQ-005, REQ-002, REQ-025). One module, `web/ui/model/time_text.ts`, formats every time a
   page shows with the browser's own `Intl.DateTimeFormat` in its local time zone: the time alone for today, the date
   and time otherwise, with the year only when it isn't the current one. No ISO string reaches the page text. Browser
