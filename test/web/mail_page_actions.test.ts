@@ -323,6 +323,46 @@ describe("the Mail page actions in chrome", () => {
         t.assert.equal(await page.locator(`${card(GOOD.name)} .refusal`).getAttribute("role"), "alert");
     });
 
+    it("refuses a check interval that is not a number and keeps the setting and the typed text (B-098)", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const { daemon, port } = await startServer([GOOD]);
+        await daemon.invoke("mail.accounts.change", { name: GOOD.name, check_interval_seconds: 30 });
+        const page = await openMail(t, port);
+        if (page === undefined) return;
+
+        await editAccount(page, GOOD.name);
+        await page.fill(edit(GOOD.name, "checkIntervalSeconds"), "60s");
+        await page.click(`${card(GOOD.name)} .mail-save`);
+        await page.waitForSelector(`${card(GOOD.name)} .refusal`, { timeout: WAIT_MS });
+
+        t.assert.match(await textOf(page, `${card(GOOD.name)} .refusal`), /check_interval_seconds/);
+        t.assert.equal(await page.inputValue(edit(GOOD.name, "checkIntervalSeconds")), "60s");
+        t.assert.equal(await page.locator(RESULT).count(), 0);
+        const held = (await listAccounts(daemon)).find((account) => account.name === GOOD.name);
+        t.assert.equal((held as { checkIntervalSeconds?: number }).checkIntervalSeconds, 30);
+    });
+
+    it("refuses a port that is not a number on the add form and adds no account (B-098)", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const { rig, daemon, port } = await startServer([GOOD]);
+        const page = await openMail(t, port);
+        if (page === undefined) return;
+
+        await fillCreateForm(page, rig);
+        await page.fill(create("imapPort"), "abc");
+        await page.click("main .mail-create-submit");
+        await page.waitForSelector("main .mail-create .refusal", { timeout: WAIT_MS });
+
+        t.assert.match(await textOf(page, "main .mail-create .refusal"), /imap_port/);
+        t.assert.equal(await page.inputValue(create("imapPort")), "abc");
+        t.assert.deepEqual(
+            (await listAccounts(daemon)).map((account) => account.name),
+            [GOOD.name],
+        );
+    });
+
     it("drops a refused save's message when Cancel drops the change", { timeout: TEST_TIMEOUT_MS }, async (t) => {
         const { port } = await startServer([GOOD]);
         const page = await openMail(t, port);
