@@ -101,27 +101,28 @@ const howLongAgo = (at: string, now: Date): string => {
     return new Intl.RelativeTimeFormat(undefined, { numeric: "auto" }).format(Math.trunc(seconds / size), unit);
 };
 
-/** The start time and how long ago, then the versions and the four folders folded away. */
-const FactsSection = ({ status }: { status: Status }) => {
+/** When the service started, in local time, and how long ago. */
+const StartedLine = ({ startedAt }: { startedAt: string }) => {
     const now = new Date();
     return h(
+        "p",
+        { class: "status-started caption" },
+        "Running since ",
+        h(
+            "span",
+            { "data-field": "startedAt" },
+            h("span", { class: "status-started-time" }, timeText(startedAt, now)),
+            ", ",
+            h("span", { class: "status-started-ago" }, howLongAgo(startedAt, now)),
+        ),
+    );
+};
+
+/** The versions and the four folders, folded away. */
+const FactsSection = ({ status }: { status: Status }) =>
+    h(
         "div",
         { class: "status-facts" },
-        h(
-            "dl",
-            null,
-            field(
-                "Started",
-                "startedAt",
-                h(
-                    Fragment,
-                    null,
-                    h("span", { class: "status-started-time" }, timeText(status.startedAt, now)),
-                    " ",
-                    h("span", { class: "status-started-ago" }, howLongAgo(status.startedAt, now)),
-                ),
-            ),
-        ),
         h(
             "details",
             { class: "status-details" },
@@ -138,10 +139,9 @@ const FactsSection = ({ status }: { status: Status }) => {
             ),
         ),
     );
-};
 
 /** Shows the data of a read part, or says it is being read, and gives the refusal of its read in the part. */
-const readPart = <T>(read: Read<T>, show: (value: T) => ComponentChild) =>
+const readPart = <T>(read: Read<T>, show: (value: T) => ComponentChild, reading?: ComponentChild) =>
     h(
         Fragment,
         null,
@@ -150,8 +150,19 @@ const readPart = <T>(read: Read<T>, show: (value: T) => ComponentChild) =>
             ? show(read.value)
             : read.failure !== undefined && refusalText(read.failure.error) !== undefined
               ? null
-              : h("p", { role: "status" }, "Reading…"),
+              : (reading ?? h("p", { role: "status" }, "Reading…")),
     );
+
+/** Grey bars standing for content not read yet; the "Reading…" text beside them says so in words. */
+const Placeholder = ({ lines }: { lines: number }) =>
+    h(
+        "div",
+        { class: "status-placeholder", "aria-hidden": "true" },
+        Array.from({ length: lines }, (_, index) => h("span", { key: index })),
+    );
+
+const readingWith = (lines: number) =>
+    h(Fragment, null, h("p", { role: "status" }, "Reading…"), h(Placeholder, { lines }));
 
 type Mark = "ok" | "warning" | "blocking" | "info";
 
@@ -211,10 +222,15 @@ const HealthSection = ({ status, mail: mailRead }: { status: Status; mail: Read<
         Fragment,
         null,
         h(
-            "h3",
-            { class: `status-verdict status-mark-${verdict.mark}` },
-            h("span", { class: "status-lamp", "aria-hidden": "true" }),
-            verdict.text,
+            "div",
+            { class: `status-verdict-row status-mark-${verdict.mark}` },
+            h("span", { class: "status-lamp status-lamp-large", "aria-hidden": "true" }),
+            h(
+                "div",
+                null,
+                h("h3", { class: "status-verdict" }, verdict.text),
+                h(StartedLine, { startedAt: status.startedAt }),
+            ),
         ),
         h(
             "ul",
@@ -222,19 +238,8 @@ const HealthSection = ({ status, mail: mailRead }: { status: Status; mail: Read<
             h(Check, { name: "Service", mark: markOf(phase) }, status.phase),
             h(
                 Check,
-                {
-                    name: "Default model",
-                    mark: markOf(model),
-                    className: status.defaultModel === null ? "status-no-model" : undefined,
-                },
-                status.defaultModel === null
-                    ? [
-                          "None. ",
-                          piAgentDir === null
-                              ? "Sign in to pi and choose a default model."
-                              : signInText(signInSteps(piAgentDir)),
-                      ]
-                    : status.defaultModel.model,
+                { name: "Default model", mark: markOf(model) },
+                status.defaultModel === null ? "None" : status.defaultModel.model,
             ),
             h(
                 Check,
@@ -265,6 +270,17 @@ const HealthSection = ({ status, mail: mailRead }: { status: Status; mail: Read<
                     `${status.workerThreads.waiting.length} conversations waiting`,
             ),
         ),
+        status.defaultModel === null
+            ? h(
+                  "p",
+                  { class: "status-no-model status-condition" },
+                  h("strong", null, "No default model."),
+                  " ",
+                  piAgentDir === null
+                      ? "Sign in to pi and choose a default model."
+                      : signInText(signInSteps(piAgentDir)),
+              )
+            : null,
         h(FactsSection, { status }),
     );
 };
@@ -281,9 +297,9 @@ const usageLines = (kind: "model" | "tool", bucket: Record<string, Totals>) =>
                 "data-total-tokens": totals.totalTokens,
             },
             h("td", null, name),
-            h("td", null, tokenText(totals.input)),
-            h("td", null, tokenText(totals.output)),
-            h("td", null, costText(totals.cost.total)),
+            h("td", { class: "status-number" }, tokenText(totals.input)),
+            h("td", { class: "status-number" }, tokenText(totals.output)),
+            h("td", { class: "status-number" }, costText(totals.cost.total)),
         ),
     );
 
@@ -307,9 +323,9 @@ const UsageTable = ({
                 "tr",
                 null,
                 h("th", null, kind === "model" ? "Model" : "Tool"),
-                h("th", null, "Tokens in"),
-                h("th", null, "Tokens out"),
-                h("th", null, "Cost"),
+                h("th", { class: "status-number" }, "Tokens in"),
+                h("th", { class: "status-number" }, "Tokens out"),
+                h("th", { class: "status-number" }, "Cost"),
             ),
         ),
         h("tbody", null, usageLines(kind, bucket)),
@@ -333,7 +349,6 @@ const UsageSection = ({ usage }: { usage: UsageReport }) => {
         Object.keys(usage.tools).length === 0
             ? null
             : h(UsageTable, { title: "By tool", kind: "tool", bucket: usage.tools }),
-        h("p", null, h("a", { href: "#/usage" }, "Usage per conversation")),
     );
 };
 
@@ -470,28 +485,54 @@ export const StatusPage = ({ feed }: { feed: FeedConnection | null | undefined }
     return h(
         "div",
         { class: "status", "data-mail-accounts": JSON.stringify(mailMarks ?? []) },
+        h("p", { class: "page-intro" }, "Is The Intern healthy, what has it spent, and which models can it use."),
         h(
             "div",
             { class: "status-lead" },
             h(
                 "section",
-                { class: "status-health" },
-                readPart(status, (value) => h(HealthSection, { status: value, mail: mailAccounts })),
+                { class: "status-health card" },
+                readPart(
+                    status,
+                    (value) => h(HealthSection, { status: value, mail: mailAccounts }),
+                    h(
+                        Fragment,
+                        null,
+                        h(
+                            "div",
+                            { class: "status-verdict-row status-reading" },
+                            h("span", { class: "status-lamp status-lamp-large", "aria-hidden": "true" }),
+                            h("p", { role: "status" }, "Reading…"),
+                        ),
+                        h(Placeholder, { lines: 2 }),
+                    ),
+                ),
             ),
             h(ExportDownload, null),
         ),
         h(
             "section",
             { class: "status-usage-section" },
-            h("h3", null, "Usage"),
-            readPart(usage, (value) => h(UsageSection, { usage: value })),
+            h(
+                "header",
+                { class: "status-section-heading" },
+                h("h3", null, "Usage, all time"),
+                h("a", { href: "#/usage" }, "Usage per conversation", h("span", { "aria-hidden": "true" }, " →")),
+            ),
+            h(
+                "div",
+                { class: "card" },
+                readPart(usage, (value) => h(UsageSection, { usage: value }), readingWith(3)),
+            ),
         ),
         h(
             "section",
             { class: "status-models" },
-            h("h3", null, "Models"),
-            readPart(models, (value) =>
-                h(ModelsList, { models: value, defaultModel: status.value?.defaultModel?.model ?? null }),
+            h("header", { class: "status-section-heading" }, h("h3", null, "Models")),
+            readPart(
+                models,
+                (value) => h(ModelsList, { models: value, defaultModel: status.value?.defaultModel?.model ?? null }),
+                h("div", { class: "card" }, readingWith(1)),
             ),
         ),
     );

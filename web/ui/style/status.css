@@ -1,107 +1,492 @@
-/* The Status page: the verdict and the four checks and the Usage report (S-006 REQ-016). */
-.status-health {
-    margin-bottom: 1.5rem;
+/* The Status page and the Usage report (S-006 REQ-011, REQ-012, REQ-016, REQ-027): white cards on the content area,
+   a large lamp for the verdict and a tile for each check. Colours come from tokens.css only: Text Gray is a text colour
+   on White alone, so a tinted tile writes its labels in Dark Blue (REQ-020). */
+
+.page-intro {
+    margin: -0.5rem 0 1.5rem;
+    color: var(--color-text-gray);
 }
 
-.status-verdict,
-.status-state,
-.status-check strong {
-    color: var(--color-dark-blue);
+.status-number {
+    text-align: right;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+
+/* The health card and the Export card, side by side, stacked when the window is narrow */
+
+.status-lead {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1rem;
+    align-items: stretch;
+    margin-bottom: 2rem;
+}
+
+.status-lead > .status-health {
+    flex: 1.3 1 26rem;
+    min-width: 0;
+    padding: 1.25rem;
+}
+
+.status-lead > .export-download {
+    flex: 1 1 16rem;
+    min-width: 0;
+    padding: 1.25rem;
+}
+
+.export-download h3 {
+    margin: 0;
+}
+
+.export-about {
+    margin: 0.5rem 0 1rem;
+    color: var(--color-text-gray);
+    line-height: 1.5;
+}
+
+.export-open {
+    min-height: 2.75rem;
+    padding: 0 1.25rem;
+    font-size: 1rem;
+}
+
+/* The verdict: a large lamp, the outcome and when the service started */
+
+.status-verdict-row {
+    display: flex;
+    align-items: center;
+    gap: 1.25rem;
 }
 
 .status-verdict {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
+    margin: 0;
+    font-size: 1.5rem;
+    color: var(--color-dark-blue);
 }
+
+.status-started,
+.status-verdict-row [role="status"] {
+    margin: 0.25rem 0 0;
+}
+
+.status-lamp {
+    --lamp: var(--color-status-gray);
+    display: inline-block;
+    flex: none;
+    width: 0.625rem;
+    height: 0.625rem;
+    border-radius: 50%;
+    background: var(--lamp);
+}
+
+.status-mark-ok {
+    --lamp: var(--color-success-green);
+}
+
+.status-mark-warning {
+    --lamp: var(--color-orange);
+}
+
+.status-mark-blocking {
+    --lamp: var(--color-red);
+}
+
+.status-mark-ok .status-lamp,
+.status-mark-warning .status-lamp,
+.status-mark-blocking .status-lamp {
+    --lamp: inherit;
+}
+
+.status-lamp-large {
+    width: 4rem;
+    height: 4rem;
+    background: radial-gradient(
+        circle at 35% 30%,
+        color-mix(in srgb, var(--lamp) 45%, var(--color-white)),
+        var(--lamp) 55%,
+        color-mix(in srgb, var(--lamp) 75%, var(--color-dark-blue))
+    );
+    box-shadow: 0 0 0 6px color-mix(in srgb, var(--lamp) 15%, transparent);
+}
+
+.status-reading .status-lamp-large {
+    background: var(--color-medium-gray);
+    box-shadow: none;
+}
+
+/* The checks: a two-by-two grid of tiles, the label and its state word above the lamp and the value */
 
 .status-checks {
     list-style: none;
-    margin: 0;
+    margin: 1rem 0 0;
     padding: 0;
     display: grid;
-    gap: 0.5rem;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.625rem;
 }
 
 .status-check {
-    padding: 0.75rem;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas:
+        "name name state"
+        "lamp detail detail";
+    align-items: center;
+    gap: 0.125rem 0.5rem;
+    padding: 0.625rem 0.75rem;
     border: 1px solid var(--color-medium-gray);
-    border-radius: var(--radius-card);
+    border-radius: var(--radius-control);
     background: var(--color-white);
-    box-shadow: var(--shadow-card);
     color: var(--color-dark-blue);
+}
+
+.status-check > strong {
+    grid-area: name;
+    font-size: 0.875rem;
+    font-weight: 300;
+    color: var(--color-text-gray);
+}
+
+.status-check > .status-state {
+    grid-area: state;
+    font-size: 0.875rem;
+    font-weight: 300;
+    color: var(--color-text-gray);
+}
+
+.status-check > .status-lamp {
+    grid-area: lamp;
+    align-self: start;
+    margin-top: 0.375rem;
+}
+
+.status-check-detail {
+    grid-area: detail;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.status-check[data-check="Service"] .status-check-detail::first-letter {
+    text-transform: uppercase;
+}
+
+.status-check-detail ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
 }
 
 .status-check-detail a {
     color: var(--color-dark-blue);
 }
 
-.status-lamp {
-    display: inline-block;
-    width: 0.75rem;
-    height: 0.75rem;
-    margin-right: 0.5rem;
-    border-radius: 50%;
-    background: var(--color-status-gray);
+.status-check.status-mark-warning {
+    border-color: var(--color-orange);
+    background: var(--color-orange-subtle);
 }
 
-.status-verdict .status-lamp {
-    margin-right: 0;
+.status-check.status-mark-blocking {
+    border-color: var(--color-red);
+    background: color-mix(in srgb, var(--color-red) 8%, var(--color-white));
 }
 
-.status-mark-ok > .status-lamp,
-.status-mark-ok .status-lamp {
-    background: var(--color-success-green);
-}
-
-.status-mark-warning > .status-lamp,
-.status-mark-warning .status-lamp {
-    background: var(--color-orange);
-}
-
-.status-mark-blocking > .status-lamp,
-.status-mark-blocking .status-lamp {
-    background: var(--color-red);
-}
-
-.status-mark-info > .status-lamp,
-.status-mark-info .status-lamp {
-    background: var(--color-status-gray);
-}
-
-.status-lead {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 1.5rem;
-    align-items: flex-start;
-}
-
-.status-lead > .status-health {
-    flex: 1 1 24rem;
-}
-
-.status-facts dl {
-    margin: 0.5rem 0;
-}
-
-.status-details summary {
-    cursor: pointer;
+.status-check.status-mark-warning > strong,
+.status-check.status-mark-warning > .status-state,
+.status-check.status-mark-blocking > strong,
+.status-check.status-mark-blocking > .status-state {
     color: var(--color-dark-blue);
 }
 
-.usage-row {
-    margin: 0.25rem 0;
-    padding: 0.5rem 0.75rem;
+.status-check.status-mark-blocking > .status-state,
+.status-check.status-mark-warning > .status-state {
+    font-weight: 600;
+}
+
+/* A condition said in full under the tiles: the no-default-model sign-in steps */
+
+.status-condition {
+    margin: 0.875rem 0 0;
+    padding: 0.75rem 0.875rem;
+    border: 1px solid var(--color-red);
+    border-radius: var(--radius-control);
+    background: color-mix(in srgb, var(--color-red) 8%, var(--color-white));
+    line-height: 1.6;
+    overflow-wrap: anywhere;
+}
+
+.status-condition code {
+    padding: 0 0.3rem;
     border: 1px solid var(--color-medium-gray);
-    border-radius: 0.25rem;
+    border-radius: 4px;
     background: var(--color-white);
+}
+
+/* Versions and folders, folded inside the health card */
+
+.status-details {
+    margin-top: 0.875rem;
+}
+
+.status-details > summary,
+.status-provider > summary {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-height: 2.75rem;
+    list-style: none;
+    cursor: pointer;
+    font-weight: 600;
+    color: var(--color-dark-blue);
+}
+
+.status-details > summary::-webkit-details-marker,
+.status-provider > summary::-webkit-details-marker,
+.usage-row > summary::-webkit-details-marker {
+    display: none;
+}
+
+.status-details > summary::before,
+.status-provider > summary::before,
+.usage-row > summary::before {
+    content: "";
+    flex: none;
+    width: 0.5rem;
+    height: 0.5rem;
+    margin: 0 0.25rem;
+    border-right: 2px solid currentcolor;
+    border-bottom: 2px solid currentcolor;
+    transform: rotate(-45deg);
+}
+
+.status-details[open] > summary::before,
+.status-provider[open] > summary::before,
+.usage-row[open] > summary::before {
+    transform: rotate(45deg);
+}
+
+.status-details dl {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: 0.375rem 1rem;
+    margin: 0.25rem 0 0;
+}
+
+.status-details dl > div {
+    display: contents;
+}
+
+.status-details dt {
+    color: var(--color-text-gray);
+}
+
+.status-details dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+
+/* Usage and Models: a section heading with its link on the right, then a card */
+
+.status-usage-section,
+.status-models {
+    margin-bottom: 2rem;
+}
+
+.status-section-heading {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 0.75rem;
+    margin-bottom: 0.625rem;
+}
+
+.status-section-heading h3 {
+    margin: 0;
+}
+
+.status-usage-section > .card,
+.status-models > .card {
+    padding: 1.25rem;
+}
+
+.status-usage-sum {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+    gap: 0.75rem;
+    margin: 0 0 1rem;
+}
+
+.status-usage-sum dt {
+    font-size: 0.875rem;
+    font-weight: 300;
+    color: var(--color-text-gray);
+}
+
+.status-usage-sum dd {
+    margin: 0;
+    font-size: 1.75rem;
+    font-weight: 700;
+    line-height: 1.2;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+
+.status-usage-table,
+.usage-figures {
+    width: 100%;
+    border-collapse: collapse;
+}
+
+.status-usage-table + .status-usage-table {
+    margin-top: 1.25rem;
+}
+
+.status-usage-table caption {
+    margin-bottom: 0.25rem;
+    text-align: left;
+    font-weight: 600;
+    color: var(--color-dark-blue);
+}
+
+.status-usage-table th,
+.status-usage-table td,
+.usage-figures th,
+.usage-figures td {
+    padding: 0.5rem 0.625rem;
+    border-bottom: 1px solid var(--color-medium-gray);
+    text-align: left;
+    vertical-align: top;
+}
+
+.status-usage-table th,
+.usage-figures th {
+    font-size: 0.875rem;
+    font-weight: 600;
+    color: var(--color-text-gray);
+}
+
+.status-usage-table td:first-child {
+    overflow-wrap: break-word;
+}
+
+.status-usage-table .status-number,
+.usage-figures .status-number {
+    text-align: right;
+}
+
+/* Grey bars while a part is being read */
+
+.status-placeholder span {
+    display: block;
+    height: 0.875rem;
+    margin: 0.5rem 0;
+    border-radius: 4px;
+    background: var(--color-medium-gray);
+}
+
+.status-placeholder span:nth-child(odd) {
+    width: 70%;
+}
+
+.status-placeholder span:nth-child(even) {
+    width: 50%;
+}
+
+/* The models, one folded row for each provider */
+
+.status-provider {
+    margin-bottom: 0.5rem;
+    border: 1px solid var(--color-medium-gray);
+    border-radius: var(--radius-control);
+    background: var(--color-white);
+}
+
+.status-provider > summary {
+    padding: 0.25rem 0.875rem;
+}
+
+.status-provider-logo {
+    flex: none;
+    width: 1.75rem;
+    height: 1.75rem;
+}
+
+.status-provider-initial {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: var(--radius-control);
+    background: var(--color-light-gray);
+    font-weight: 600;
+}
+
+.status-provider-name {
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.status-provider-count {
+    order: 1;
+    margin-left: auto;
+    font-weight: 400;
+    color: var(--color-text-gray);
+}
+
+.status-default-mark {
+    padding: 0 0.5rem;
+    border: 1px solid var(--color-orange-light);
+    border-radius: 999px;
+    background: var(--color-orange-subtle);
+    font-size: 0.875rem;
+    font-weight: 600;
+    color: var(--color-dark-blue);
+}
+
+.status-provider ul {
+    margin: 0;
+    padding: 0 0.875rem 0.625rem 3.25rem;
+    list-style: none;
+}
+
+.status-model {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.25rem 0.75rem;
+    padding: 0.375rem 0;
+    border-top: 1px solid var(--color-light-gray);
+}
+
+.status-model code {
+    overflow-wrap: anywhere;
+}
+
+.status-model-levels {
+    color: var(--color-text-gray);
+}
+
+/* The Usage report: one folded row for each conversation, its figures on the right */
+
+.usage-rows {
+    padding: 0.5rem 1.25rem;
+}
+
+.usage-row {
+    border-bottom: 1px solid var(--color-medium-gray);
+}
+
+.usage-row:last-of-type {
+    border-bottom: none;
 }
 
 .usage-row > summary {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.25rem 1rem;
+    gap: 0.25rem 1.25rem;
     align-items: baseline;
+    padding: 0.75rem 0;
+    list-style: none;
     cursor: pointer;
     color: var(--color-dark-blue);
 }
@@ -113,118 +498,62 @@
 .usage-models,
 .usage-note {
     color: var(--color-text-gray);
+    overflow-wrap: anywhere;
+}
+
+.usage-in {
+    margin-left: auto;
+}
+
+.usage-in,
+.usage-out,
+.usage-cost {
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
 }
 
 .usage-cost {
-    margin-left: auto;
-    font-weight: 600;
+    min-width: 4.5rem;
+    text-align: right;
+    font-weight: 700;
 }
 
 .usage-figures {
-    width: 100%;
-    margin-top: 0.5rem;
-    border-collapse: collapse;
-}
-
-.usage-figures th,
-.usage-figures td {
-    padding: 0.25rem 0.5rem;
-    border-bottom: 1px solid var(--color-medium-gray);
-    text-align: left;
-}
-
-.usage-figures th {
-    background: var(--color-light-gray);
-    color: var(--color-dark-blue);
-}
-
-.usage-more {
-    margin-top: 0.75rem;
-}
-
-.status-usage-sum {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.25rem 2rem;
     margin: 0 0 0.75rem;
 }
 
-.status-usage-sum > div {
-    min-width: 8rem;
+.usage-more {
+    margin: 0.75rem 0;
 }
 
-.status-usage-sum dd {
-    margin: 0;
-    font-weight: 600;
-    color: var(--color-dark-blue);
-}
+@media (max-width: 40rem) {
+    .status-lamp-large {
+        width: 3rem;
+        height: 3rem;
+    }
 
-.status-usage-table {
-    margin-bottom: 0.75rem;
-    border-collapse: collapse;
-}
+    .status-checks {
+        grid-template-columns: minmax(0, 1fr);
+    }
 
-.status-usage-table caption {
-    text-align: left;
-    font-weight: 600;
-    color: var(--color-dark-blue);
-}
+    .status-lead > .status-health,
+    .status-lead > .export-download {
+        flex-basis: 100%;
+    }
 
-.status-usage-table th,
-.status-usage-table td {
-    padding: 0.25rem 0.75rem 0.25rem 0;
-    border-bottom: 1px solid var(--color-medium-gray);
-    text-align: left;
-}
+    .status-usage-table th,
+    .status-usage-table td,
+    .usage-figures th,
+    .usage-figures td {
+        padding: 0.375rem 0.25rem;
+        font-size: 0.875rem;
+    }
 
-.status-usage-table th {
-    color: var(--color-dark-blue);
-}
+    .status-usage-table td:first-child {
+        overflow-wrap: anywhere;
+    }
 
-.status-provider {
-    border-bottom: 1px solid var(--color-medium-gray);
-}
-
-.status-provider > summary {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    padding: 0.375rem 0;
-    cursor: pointer;
-    color: var(--color-dark-blue);
-}
-
-.status-provider-logo {
-    flex: none;
-    width: 1.5rem;
-    height: 1.5rem;
-}
-
-.status-provider-initial {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    border-radius: 50%;
-    background: var(--color-light-gray);
-    font-weight: 600;
-}
-
-.status-provider-name {
-    font-weight: 600;
-}
-
-.status-provider-count {
-    color: var(--color-text-gray);
-}
-
-.status-default-mark {
-    margin-left: 0.5rem;
-    font-weight: 600;
-    color: var(--color-dark-blue);
-}
-
-.status-provider ul {
-    margin: 0 0 0.5rem 2rem;
-    padding: 0;
-    list-style: none;
+    .status-usage-section > .card {
+        padding: 1rem 0.75rem;
+    }
 }
