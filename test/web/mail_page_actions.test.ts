@@ -91,10 +91,33 @@ async function openCreateForm(page: Page): Promise<void> {
     await page.waitForSelector("main .mail-create", { timeout: WAIT_MS });
 }
 
-/** Presses Edit on an account's card, which shows its change form. */
+/**
+ * Presses Edit on an account's card, which shows its change form, and waits until the page has moved focus into it.
+ * The page does that in a late effect: a fill that begins before it can have its text typed into the first field.
+ */
 async function editAccount(page: Page, name: string): Promise<void> {
     await page.click(`${card(name)} .mail-edit`);
     await page.waitForSelector(`${card(name)} .mail-account-form`, { timeout: WAIT_MS });
+    await pageUntil(page, () => document.activeElement?.closest(".mail-account-form") != null, undefined, {
+        timeoutMs: WAIT_MS,
+        pollMs: POLL_MS,
+    });
+}
+
+/**
+ * Holds back the focus the page gives a form's first field after Edit, as a late effect would on a loaded machine;
+ * `releaseFocus()` in the page lets it through.
+ */
+async function holdFormFocus(page: Page): Promise<void> {
+    await page.evaluate(() => {
+        const page = globalThis as { heldFocus?: () => void; releaseFocus?: () => void };
+        const focus = HTMLElement.prototype.focus;
+        HTMLElement.prototype.focus = function (this: HTMLElement, options?: FocusOptions) {
+            if (this.closest(".mail-account-form") === null) return focus.call(this, options);
+            page.heldFocus = () => focus.call(this, options);
+        };
+        page.releaseFocus = () => page.heldFocus?.();
+    });
 }
 
 async function fillCreateForm(page: Page, rig: MailRig): Promise<void> {
@@ -185,6 +208,28 @@ describe("the Mail page actions in chrome", () => {
             { timeoutMs: WAIT_MS, pollMs: POLL_MS },
         );
         t.assert.equal(await isMarked(page), true);
+    });
+
+    it("returns from Edit only once the form has taken focus, so a fill is not moved to another field", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const { port } = await startServer([GOOD]);
+        const page = await openMail(t, port);
+        if (page === undefined) return;
+        await holdFormFocus(page);
+
+        let isReady = false;
+        const editing = editAccount(page, GOOD.name).then(() => {
+            isReady = true;
+        });
+        await pageUntil(page, () => (globalThis as { heldFocus?: unknown }).heldFocus !== undefined);
+        await page.evaluate(() => new Promise((done) => requestAnimationFrame(done)));
+        const wasReadyBeforeFocus = isReady;
+        await page.evaluate(() => (globalThis as { releaseFocus?: () => void }).releaseFocus?.());
+        await editing;
+
+        t.assert.equal(wasReadyBeforeFocus, false);
+        t.assert.equal(await page.evaluate(() => document.activeElement?.closest(".mail-account-form") !== null), true);
     });
 
     it("shows the result of changing the allowlist, setting the notice and removing an account", {
