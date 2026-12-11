@@ -332,6 +332,32 @@ describe("contrast and keyboard use in chrome", () => {
         );
     });
 
+    it("draws the Status page's verdict in Josefin Sans 600, like its section headings (S-006 REQ-016)", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const { port } = await startBlockedJob();
+        const browser = await launchBrowser(t, "chrome");
+        if (browser === undefined) return;
+        const page = await browser.newPage();
+        await page.goto(pageUrl(port, "/ui/#/status"));
+        await page.waitForSelector("main .status-verdict", { timeout: WAIT_MS });
+        await pageUntil(page, () => document.fonts.status === "loaded");
+
+        const fonts = await page.locator("main h3").evaluateAll((headings) =>
+            headings.map((heading) => ({
+                text: heading.textContent?.trim(),
+                family: getComputedStyle(heading).fontFamily,
+                weight: getComputedStyle(heading).fontWeight,
+            })),
+        );
+
+        t.assert.notEqual(fonts.length, 0);
+        t.assert.deepEqual(
+            fonts.filter((font) => !font.family.startsWith('"Josefin Sans"') || font.weight !== "600"),
+            [],
+        );
+    });
+
     it("opens a Blocked job, answers it and goes back with the keyboard alone, the focus visible throughout", {
         timeout: TEST_TIMEOUT_MS,
     }, async (t) => {
