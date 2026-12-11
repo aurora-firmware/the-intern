@@ -98,11 +98,10 @@ async function openCreateForm(page: Page): Promise<void> {
 async function editAccount(page: Page, name: string): Promise<void> {
     await page.click(`${card(name)} .mail-edit`);
     await page.waitForSelector(`${card(name)} .mail-account-form`, { timeout: WAIT_MS });
-    await page.waitForFunction(
-        (form) => document.querySelector(form)?.contains(document.activeElement) === true,
-        `${card(name)} .mail-account-form`,
-        { timeout: WAIT_MS, polling: POLL_MS },
-    );
+    await pageUntil(page, () => document.activeElement?.closest(".mail-account-form") != null, undefined, {
+        timeoutMs: WAIT_MS,
+        pollMs: POLL_MS,
+    });
 }
 
 /**
