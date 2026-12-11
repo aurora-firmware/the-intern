@@ -170,7 +170,13 @@ type Setting = { key: string; field: keyof MailForm; read: (text: string) => unk
 
 const asText = (text: string): string => text.trim();
 // A blank field has no number: `Number("")` would be 0, so it reads as empty text and is left out or set to `null`.
-const asNumber = (text: string): number | string => (text.trim() === "" ? "" : Number(text.trim()));
+// Text that is not a number stays text: `NaN` would reach the wire as `null` and clear the setting, so the service
+// refuses the text instead and says which key.
+const asNumber = (text: string): number | string => {
+    const typed = text.trim();
+    const number = Number(typed);
+    return typed === "" || Number.isNaN(number) ? typed : number;
+};
 
 const SETTINGS: readonly Setting[] = [
     { key: "kind", field: "kind", read: asText },
