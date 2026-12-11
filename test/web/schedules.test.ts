@@ -318,6 +318,40 @@ describe("the Schedules page in chrome", () => {
         t.assert.equal(await page.locator(entryCard).count(), 1);
     });
 
+    it("keeps what a team member typed in an entry's form when a reread changes only its latest run", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const { daemon, port } = await startServer();
+        const browser = await launchBrowser(t, "chrome");
+        if (browser === undefined) return;
+        const page = await browser.newPage();
+        await page.goto(pageUrl(port, "/ui/#/schedules"));
+        await page.waitForSelector(entryCard, { timeout: WAIT_MS });
+        await page.click(`${entryCard} .schedule-run-now`);
+        const number = await untilRun(daemon);
+        await page.waitForSelector(`${RUN_LINKS}[href="#/jobs/${number}"]`, { timeout: WAIT_MS });
+        const cron = `${entryCard} input[name="cron"]`;
+        await page.fill(cron, "0 5 * * *");
+
+        await daemon.invoke("jobs.cancel", { job: number, justification: "Ends the run the form is open beside." });
+        // This entry's read starts after the cancellation, so the card appearing shows that a read saw the changed run.
+        await daemon.invoke("schedules.create", { name: "after", cron: "0 3 * * *", request: "Follows the cancel." });
+        await page.waitForSelector(cardOf("after"), { timeout: WAIT_MS });
+
+        t.assert.equal(await page.inputValue(cron), "0 5 * * *");
+        await page.click(`${entryCard} .schedule-save`);
+        await until(
+            "the service to hold the typed cron",
+            async () => {
+                const listed = (await daemon.invoke("schedules.list", {})) as {
+                    schedules: { name: string; cron: string }[];
+                };
+                return listed.schedules.find((entry) => entry.name === ENTRY)?.cron === "0 5 * * *" ? true : undefined;
+            },
+            { timeoutMs: WAIT_MS, pollMs: POLL_MS },
+        );
+    });
+
     it("shows the service's reason when it refuses a new entry or a change, and keeps the entry as it was", {
         timeout: TEST_TIMEOUT_MS,
     }, async (t) => {
