@@ -208,6 +208,7 @@ The commands are in the [Command reference](commands.md#skills):
 No command prints a file's text or changes it: read and edit files with your own tools, or on the web.
 
 [The web interface](web_interface.md#the-skills-panel) has the same views and changes in the Skills panel, which opens
-from a role on the Roles page, from each conversation on a Job page and from a schedule entry. It adds editing for the
-files. The Roles page also holds the common prompt, the search paths and the restore buttons. The web interface can't
-create or delete a skill folder: put the folder in a search path or in a workspace's `.pi/skills`.
+from a role on the Roles page, from each conversation on a Job page, open in the side column for the lead, and from a
+schedule entry. It adds editing for the files. The Roles page also holds the common prompt, the search paths and the
+restore buttons. The web interface can't create or delete a skill folder: put the folder in a search path or in a
+workspace's `.pi/skills`.
