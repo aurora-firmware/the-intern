@@ -1,7 +1,7 @@
 /** The readable time text the pages show (S-006 REQ-002, REQ-005, REQ-025). */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { timeText } from "../../web/ui/model/time_text.ts";
+import { timeText, untilText } from "../../web/ui/model/time_text.ts";
 
 const ZONE = "Europe/Madrid";
 const NOW = new Date("2026-11-27T15:00:00.000Z");
@@ -49,5 +49,29 @@ describe("timeText", () => {
 
     it("uses the local time zone when none is given", () => {
         assert.match(timeText("2026-11-27T11:38:06.301Z", NOW), /\d{1,2}:\d{2}/);
+    });
+});
+
+describe("untilText", () => {
+    const at = "2026-11-27T15:00:00.000Z";
+    const before = (ms: number) => new Date(Date.parse(at) - ms);
+    const MINUTE = 60_000;
+
+    it("says how long until a time later today, in hours and minutes", () => {
+        assert.equal(untilText(at, before(12 * 60 * MINUTE + 33 * MINUTE + 20_000)), "in 12 h 33 min");
+    });
+
+    it("says minutes alone under an hour, and less than a minute under one", () => {
+        assert.equal(untilText(at, before(33 * MINUTE)), "in 33 min");
+        assert.equal(untilText(at, before(20_000)), "in less than a minute");
+    });
+
+    it("says days and hours from a day on", () => {
+        assert.equal(untilText(at, before((2 * 24 + 18) * 60 * MINUTE + 5 * MINUTE)), "in 2 d 18 h");
+    });
+
+    it("says nothing for a time that has come", () => {
+        assert.equal(untilText(at, new Date(at)), undefined);
+        assert.equal(untilText(at, before(-MINUTE)), undefined);
     });
 });
