@@ -18,6 +18,17 @@ To check a bundle by hand, download it with its `.sha256` file and run `sha256su
 macOS on Apple silicon is released like Linux, but it isn't yet verified on a real Mac. Its behaviour is covered by
 unit tests only.
 
+## In 0.20.1
+
+The Status page, the Usage report and the Schedules page have a new layout. The Status page puts its health in a card:
+a large light with the outcome and how long the service has run, and the four checks as tiles. Export sits in its own
+card, and the usage shows large figures above its tables. The Usage report has a way back to Status.
+
+On the Schedules page each entry is a card that reads as a sentence, such as "Every day at 02:00", with its cron, its
+next due time and its recent runs as coloured dots linked to their jobs. **New schedule** and **Edit** open the form,
+which has presets for common times, and **Remove** asks once. The information and the actions are the same as in
+0.20.0.
+
 ## In 0.20.0
 
 The Status page says first whether anything needs you: a red light for something that stops the work, orange for a
