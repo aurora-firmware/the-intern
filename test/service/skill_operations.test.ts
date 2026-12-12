@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 import { DEFAULT_SHIPPED_ROOT } from "../../src/skills/internal_folder.ts";
 import { deferCleanup } from "../support/cleanup.ts";
+import { HELPER_ROLE } from "../support/helper_role.ts";
 import type { HermeticEnv } from "../support/hermetic_env.ts";
 import { type SkillsRig, startSkillsRig } from "../support/skills_rig.ts";
 import { until } from "../support/wait.ts";
@@ -81,15 +82,16 @@ describe("skills.list", () => {
     });
 
     it("lists a seated agent's catalog from its seat workspace, with its seat", async () => {
-        const rig = await start();
-        const job = (await rig.invoke("jobs.create", { text: "Look around.", role: "bob" })) as {
+        // `helper`, not the default lead role `bob`, so the seat listed is the agent's own.
+        const rig = await start({ helperRole: true });
+        const job = (await rig.invoke("jobs.create", { text: "Look around.", role: HELPER_ROLE })) as {
             leadConversation: string;
         };
 
         const listing = (await rig.invoke("skills.list", { conversation: job.leadConversation })) as Listing;
 
-        assert.equal(listing.seat?.role, "bob");
-        assert.equal(listing.seat?.workspace, join(rig.dirs.dataDir, "workspaces", "bob"));
+        assert.equal(listing.seat?.role, HELPER_ROLE);
+        assert.equal(listing.seat?.workspace, join(rig.dirs.dataDir, "workspaces", HELPER_ROLE));
         assert.ok(listing.skills.some((skill) => skill.name === "carry-out-a-part"));
     });
 });
