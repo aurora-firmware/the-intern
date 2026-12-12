@@ -321,10 +321,10 @@ You can also create a role of your own, name it as an account's triage role, and
 
 ### Check the agents' work
 
-A team member can complete a job that came by email with `bob jobs complete --answer <text>` or the Job page's
-complete action, which has an answer box. The answer is text with no files. A job with the request mark and no answer
-sends no reply, and the history says "result reply not sent: no answer". See
-[Complete or cancel a job](jobs.md#complete-or-cancel-a-job).
+A team member can complete a job that came by email with `bob jobs complete <job> <justification> --answer <text>` or
+the Job page's complete action, which has an answer box. The answer is text with no files. A job with the request mark
+and no answer sends no reply, and the history says "result reply not sent: no answer". See [Complete or cancel a
+job](jobs.md#complete-or-cancel-a-job).
 
 ## The allowlist
 
@@ -372,7 +372,7 @@ from a monitored account. An agent's own mail, through the mail tools, follows t
 
 | Mail | To | When |
 | ---- | -- | ---- |
-| Blocked question | The job's sender, as a reply in the job's thread. When the job didn't come by email, or the sender isn't allowed, the notice address, in a thread of its own. | The lead blocks the job with a mail text that differs from the last one mailed for the job. |
+| Blocked question | The job's sender, as a reply in the job's thread. When the job didn't come by email, its account can't send or the sender isn't allowed, the notice address, in a thread of its own. | The lead blocks the job with a mail text that differs from the last one mailed for the job. |
 | Result reply | The job's sender, in the job's thread. | A job with the request mark is completed with an answer. |
 | Held-back notice | The notice address. | The allowlist holds back an email. |
 | Refused-mail notice | The notice address. | The mail server permanently refuses an email, unless it was addressed to the notice address. Also when The Intern refuses a result reply too large to store. |
@@ -405,18 +405,14 @@ the files a lead attaches.
 
 ## Use the Mail page
 
-The Mail page is at `/ui/#/mail`, in the sidebar. It says in a sentence what an owned and a monitored account are,
-then lists each account with its address, kind, status, last error, last check and settings, and stays current without
-a reload. While no account is owned, a warning stands where the accounts are listed. Each account has **Edit**,
-**Test**, **Sign in** and **Remove** buttons. **Edit** opens the account's form, with **Save** and **Cancel**.
-**+ Add email account** opens the form that adds one. A **Notice mail** section sets the notice address and its sending
-account, with **Save** and **Clear**. It does what the `bob mail` commands do. A secret field is never filled in: leave
-it empty to keep the secret. See [The web interface](web_interface.md#mail).
+The Mail page of the web interface, at `/ui/#/mail`, lists the accounts and lets you add, change, test, sign in and
+remove them, and set the notice address. It does what the `bob mail` commands do.
+[Mail](web_interface.md#mail) describes the page.
 
 ## Accounts and secrets aren't in an export
 
-[The export](jobs.md#export-and-import) holds every saved email and attachment, and `bob import` restores them with
-their jobs. It holds neither `config.toml` nor the secrets, so the accounts aren't in it. After you import a copy on
-another machine, create the accounts again and sign them in. The same holds for the backup in
+[The export](running_the_intern.md#copy-the-database-as-a-backup) holds every saved email and attachment, and `bob
+import` restores them with their jobs. It holds neither `config.toml` nor the secrets, so the accounts aren't in it.
+After you import a copy on another machine, create the accounts again and sign them in. The same holds for the backup in
 [Running The Intern](running_the_intern.md#copy-the-database-as-a-backup): back up `config.toml` on its own, and keep
 your passwords and client secrets where you keep other secrets.

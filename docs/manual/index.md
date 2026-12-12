@@ -61,6 +61,15 @@ message to its lead resumes it.
 
 ## Using the web interface
 
-See [The web interface](web_interface.md): the Board, Job page, Front desk, Roles, Workspaces, Schedules and
-Status pages, how to share a job's address and download a backup, and why anyone who can reach the page can act and
-download everything.
+See [The web interface](web_interface.md): the Board, Job page, Front desk, Roles, Workspaces, Schedules, Mail and
+Status pages and the Usage report, how to share a job's address and download a backup, and why anyone who can reach
+the page can act and download everything.
+
+## Talking to the front desk
+
+See [The front desk and `bob chat`](front_desk.md): what the front desk does and doesn't do, the notices of the jobs
+it created, and how you talk to it on the web and with `bob chat`.
+
+## Command reference
+
+See [Command reference](commands.md): every `bob` command with its options, output and exit codes.

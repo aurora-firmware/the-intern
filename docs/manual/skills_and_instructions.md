@@ -34,7 +34,7 @@ The shipped skills are:
 | Skill | What it teaches | Enabled by default for |
 | ----- | --------------- | ---------------------- |
 | `carry-out-a-part` | How to carry out a part of a job to completion and report back. | `gp` |
-| `about-the-intern` | How The Intern works and how you use and configure it. | `bob`, `desk` |
+| `about-the-intern` | How The Intern works and how you use and configure it. | `bob`, `desk`, `triage` |
 | `bob-command-line` | How an agent uses the `bob` commands from `bash`. | `bob`, `gp` |
 
 ## Edit the text
@@ -47,8 +47,7 @@ You change a file in place, by any of these means:
 - **Through an agent.** An agent with file tools edits the same files. Ask it, for example, to improve a skill.
 
 Every file is read again before each model request, so an edit reaches every running agent it touches from the
-agent's next request. No restart and no reseating is needed. The same holds for a skill folder you add or remove, and
-for a change to the skills an agent has enabled.
+agent's next request. [When a change takes effect](#when-a-change-takes-effect) says the same for each kind of change.
 
 The web page and `bob roles change` write a file only if it is as they last read it. If you edited the file by hand in
 the meantime, the save is refused as a conflict, and the web page keeps your typing and offers the text now on disk.
@@ -56,6 +55,17 @@ A hand edit is never overwritten.
 
 If the common prompt, or a shipped role's file, is deleted, agents go without that part and the service logs why. A
 role of your own whose file is missing or empty can't be seated, and the refusal names the file.
+
+## When a change takes effect
+
+No change on this page needs a restart. Only a hand edit of `config.toml` waits for one (see
+[The configuration file](running_the_intern.md#the-configuration-file)).
+
+- An edit to the common prompt, a role's instructions, a skill or a workspace's context file, by any means, reaches
+  every running agent it touches from the agent's next model request. So does a skill folder you add or remove.
+- A change to one agent's enabled skills applies from that agent's next model request.
+- A change to a role's tools, default skills, model, thinking level or workspace affects only agents seated
+  afterwards. An agent already working keeps its own until its seat changes.
 
 ## Where skills come from
 
@@ -94,18 +104,17 @@ A skill reaches an agent only when it is enabled for that agent. Each agent has 
 
 - **A role's default skills.** The `skills` list of a role names skills, not folders. An agent seated with the role
   starts with that list.
-- **An agent's own set.** After that, you or the agent change the set for that one agent, and it applies from the
-  agent's next model request.
+- **An agent's own set.** After that, you or the agent change the set for that one agent.
 
 ```toml
 [roles.reviewer]
 skills = ["code-review", "about-the-intern"]
 ```
 
-Changing a role's list affects only agents seated with the role afterwards. Agents already working keep their own
-set. A shipped role with no `skills` key gets the defaults of the running version. Once you change a shipped role's
-skills, its list is yours, and an upgrade doesn't change it. A name in the list that no skill matches doesn't stop
-startup: `bob skills list` shows it as `missing:` and the agent goes without it.
+Changing a role's list affects only agents seated afterwards, as [When a change takes
+effect](#when-a-change-takes-effect) says. A shipped role with no `skills` key gets the defaults of the running version.
+Once you change a shipped role's skills, its list is yours, and an upgrade doesn't change it. A name in the list that no
+skill matches doesn't stop startup: `bob skills list` shows it as `missing:` and the agent goes without it.
 
 The skills of an agent's workspace are always enabled, and you can't disable them.
 
@@ -205,7 +214,9 @@ The commands are in the [Command reference](commands.md#skills):
 | `bob instructions list` | Lists the files that build a prompt, in order. |
 | `bob instructions restore` | Restores the common prompt or a shipped role's instructions. |
 
-No command prints a file's text or changes it: read and edit files with your own tools, or on the web.
+`bob roles show` prints a role's instructions, and `bob roles change --instructions` replaces them (see
+[Roles](commands.md#roles)). No command prints or changes a skill file or the common prompt: read and edit those with
+your own tools, or on the web.
 
 [The web interface](web_interface.md#the-skills-panel) has the same views and changes in the Skills panel, which opens
 from a role on the Roles page, from each conversation on a Job page, open in the side column for the lead, and from a

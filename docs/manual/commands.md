@@ -24,7 +24,7 @@ The groups are `jobs`, `conversations`, `roles`, `workspaces`, `models`, `schedu
 and `service`.
 
 In the usage lines below, `<name>` is a required argument. Options come after the arguments and take a value unless the
-table says they are switches. Give an option once, except `--tool` and `--skill`, which you repeat for several values.
+table says they are switches. Give an option once, except those whose table says "repeat".
 
 The group `knowledge` is reserved for a later feature.
 It has no command yet: `bob knowledge list` prints that the group isn't available yet and exits with status 2.
@@ -34,12 +34,11 @@ It has no command yet: `bob knowledge list` prints that the group isn't availabl
 | Option                  | Effect                                                                                   |
 | ----------------------- | ---------------------------------------------------------------------------------------- |
 | `--help`                | Print the usage of that level on standard output and exit 0. Every command and group takes it. |
-| `--json`                | Print the service's answer as JSON instead of text. Every command except `serve` and `import` takes it. |
-| `--runtime-dir <value>` | The directory of the daemon's socket. Every command except `serve` and `import` takes it. |
+| `--json`                | Print the service's answer as JSON instead of text. Not `serve`, `import` or the installation commands but `service status`. |
+| `--runtime-dir <value>` | The directory of the daemon's socket. Not `serve`, `import` or the installation commands. |
 
-`serve` and `import` take their own directory flags, listed with them below. The installation commands in
-[Install, upgrade and remove](#install-upgrade-and-remove) take neither `--json` nor `--runtime-dir`, except that
-`bob service status` takes `--json`.
+`serve` and `import` take their own directory flags, listed with them below. The installation commands are in
+[Install, upgrade and remove](#install-upgrade-and-remove).
 
 ### The runtime directory
 
@@ -176,8 +175,8 @@ Talk to the front desk. Its behaviour depends on where your input comes from.
   `C-3 blocked: <reason>`, one for every block. A Done notice reads `C-3 completed` or `C-3 cancelled`, then the job's
   `Answer:` and a `File:` line with the original path and size of each file it attached. A job that is Done with no
   answer, such as a cancelled one, gets the Done notice alone: `C-3 completed` or `C-3 cancelled`, with no `Answer:`
-  or `File:` line. A job you created yourself or a schedule's run gets no notice.
-  New notices print above the prompt while the chat is open, and nothing a notice shows reaches the front desk's
+  or `File:` line. [Notices of the jobs it created](front_desk.md#notices-of-the-jobs-it-created) says which jobs get
+  one. New notices print above the prompt while the chat is open, and nothing a notice shows reaches the front desk's
   history. A line you type while the front desk
   is busy queues and is answered after the current one. The answer streams: a line still being written shows as one
   row, its last part, and when the line ends it is written whole, so a long URL or command copies as one line. Ctrl-C
@@ -303,10 +302,10 @@ object with the jobs as `a` and `b`.
 Complete an In-progress job, or cancel a job, with a justification. An empty justification is refused with exit 1. Each
 prints the changed job; with `--json` it prints the job.
 
-`bob jobs complete` takes one more option, `--answer <text>`: the job's answer, the text for the person who asked. A
-job that came by email sends it to the sender as the result reply. When the job's email needs an answer and you give
-none, the service refuses the completion with exit 1 and changes nothing; give the option and run the command again.
-`--mail-text` is no longer an option: `bob` prints the usage on standard error and exits 2.
+`bob jobs complete` takes one more option, `--answer <text>`: the job's answer, the text for the person who asked. A job
+that came by email sends it to the sender as the result reply. Without it, the job completes, no reply goes out and the
+history says "result reply not sent: no answer". `--mail-text` is no longer an option: `bob` prints the usage on
+standard error and exits 2.
 
 ### `bob jobs answer <job> <text>`
 
@@ -398,7 +397,7 @@ one line, such as `stopped <id>`. With `--json` each prints the service's answer
 ### `bob conversations seat <id>`
 
 Seat the conversation in a role, with optional overrides. It prints the new seat. With `--json` it prints an object
-with the new seat's `role`, `model` and `workspace`.
+with the new seat's `role`, `model`, `workspace` and, when set, `thinkingLevel`.
 
 | Option                 | Meaning                                                      |
 | ---------------------- | ------------------------------------------------------------ |
@@ -420,7 +419,7 @@ with the new seat's `role`, `model` and `workspace`.
 | `bob roles show <name>`       | Show one role.                                       |
 | `bob roles create <name>`     | Create a role.                                       |
 | `bob roles change <name>`     | Change a role.                                       |
-| `bob roles remove <name>`     | Remove a role.                                       |
+| `bob roles remove <name>`     | Remove a team role. A shipped or seated role is refused. |
 | `bob roles restore <name>`    | Restore a shipped role to its shipped definition.    |
 
 `bob roles list` prints one line per role with its name, whether it is shipped, changed or a team role, and its model.
@@ -583,7 +582,7 @@ refusal exits 1. A value that must be a whole number but isn't exits 2.
 | `--allow <value>`            | An address or `@domain` allowed; repeat for several.                  |
 | `--secret-stdin`             | Read the secret from standard input, not the terminal. A switch.      |
 
-`change` takes three more options.
+`change` takes two more options.
 
 | Option                 | Meaning                                                                       |
 | ---------------------- | ----------------------------------------------------------------------------- |
@@ -591,8 +590,6 @@ refusal exits 1. A value that must be a whole number but isn't exits 2.
 | `--new-secret`         | Read a new password or client secret. A switch.                               |
 
 `--allow` adds to the account's allowlist and `--disallow` removes from it; the other entries stay.
-`--password-command`, `--allow` and `--disallow` are the options you repeat for several values, besides `--tool` and
-`--skill`.
 
 ### `bob mail signin <name>`
 

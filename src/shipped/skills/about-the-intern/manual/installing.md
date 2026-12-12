@@ -85,10 +85,11 @@ shows the service's log. On Linux that command is `journalctl --user -u the-inte
 
 ### Which directories the service uses
 
-The registration fixes the instance directories and the pi login folder that `bob service install` finds in its
-environment: the default folders, or the ones your environment variables and `PI_CODING_AGENT_DIR` choose. The service
-runs with them whatever its supervisor's environment holds. `bob upgrade`, `bob rollback` and `bob uninstall` act on
-them too, not on those of the shell you run them from.
+The registration fixes the instance directories, the pi login folder and the `PATH` that `bob service install` finds in
+its environment: the default folders, or the ones your environment variables and `PI_CODING_AGENT_DIR` choose. The
+service runs with them whatever its supervisor's environment holds. Agents' `bash` finds commands on that `PATH`, so a
+tool you install later in a folder that isn't on it isn't found. `bob upgrade`, `bob rollback` and `bob uninstall` act
+on them too, not on those of the shell you run them from.
 
 To change them, set the new environment, then run `bob service remove` and `bob service install` again. Run on its
 own, `bob service install` again only points the registration at the current version and changes nothing else.
@@ -96,9 +97,8 @@ own, `bob service install` again only points the registration at the current ver
 ### Check the service
 
 Run `bob service status` to see whether the service is registered, whether it starts at boot, whether it runs, which
-version it runs and which directories and pi login folder it uses. It exits 0 in every state. `--json` prints the same
-as one JSON object with the fields `registered`, `startsAtBoot`, `running`, `version`, `configDir`, `stateDir`,
-`dataDir`, `runtimeDir` and `piAgentDir`.
+version it runs and which directories and pi login folder it uses. It exits 0 in every state.
+[Install, upgrade and remove](commands.md#install-upgrade-and-remove) lists the fields of its `--json` output.
 
 ### Remove the service
 
