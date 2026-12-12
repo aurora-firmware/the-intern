@@ -125,8 +125,9 @@ another computer running the same version, or to restore a backup. Run it with
 
 - Stop the instance's daemon first. The step takes the instance's single-owner lock while it runs, so it can't replace
   the database of a running daemon, and a daemon you start meanwhile refuses to start. For a registered service, note
-  the directories `bob service status` shows, run `bob service remove` to stop it, run `bob import` with those
-  directories as its flags, then run `bob service install` from a shell whose environment chooses the same directories
+  the directories `bob service status` shows, run `bob service remove` to stop it, move the old database away (next
+  point), run `bob import` with those directories as its flags, then run `bob service install` from a shell whose
+  environment chooses the same directories
   ([Which directories the service uses](installing.md#which-directories-the-service-uses)).
 - The state directory must hold no database file and no `-wal` or `-shm` file. Move the old database and those files
   away yourself if you mean to replace it.
