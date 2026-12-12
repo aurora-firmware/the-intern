@@ -1,7 +1,7 @@
 ---
 id: S-007
 title: Schedules
-version: '0.8'
+version: '0.9'
 status: approved  # draft | review | approved | superseded
 created: '2026-11-07'
 author: planner
@@ -837,9 +837,9 @@ This spec adds no other setting. One minute (REQ-015, REQ-007) is built in.
    REQ-016).
 4. A lead told by a fire reads an earlier scheduled run's resolution and worklog with its tools (REQ-009, REQ-010).
 5. **Live test 1, moved from S-001.** With a real low-cost model over the pi agent login, a scheduled job for the `bob`
-   role asks for a simple file task in `gp`'s workspace. The lead hands off to `gp` or invokes a `gp` agent, the file
-   appears in `gp`'s workspace, and the transcript shows the seat change or the invocation (`npm run
-   test:live:schedules`).
+   role asks for a simple file task in the workspace of a team role `helper` that the test creates. The lead hands off
+   to `helper` or invokes a `helper` agent, the file appears in `helper`'s workspace, and the transcript shows the seat
+   change or the invocation (`npm run test:live:schedules`).
 6. `git grep -i trigger` finds triggers as a job source nowhere but in Amendment Logs, rejected alternatives and
    statements that triggers don't exist (REQ-014).
 
@@ -873,3 +873,4 @@ None. Feature Architecture settled the scheduling library question (`docs/develo
 | 2026-11-24 | v0.7, same version, revised on the planning branch after the Architect's consistency review (corrections C2, C4) and CR-002's settled details of the same day. REQ-006: a job whose lead waits for a model counts as open. REQ-008: a run now with no model leaves a To do job that counts as the entry's open scheduled run, credited to the settled details. AC-006.6: the next due time comes more than 30 seconds after the default model appears. No identifier added or retired. | Architect's consistency review of 2026-11-24; product owner, CR-002 settled details, 2026-11-24. | CR-002's tasks |
 | 2026-12-03 | v0.8. AC-006.6: the next due time arrives after the daemon's next reading of the pi agent folder (S-001 REQ-027), in place of "more than 30 seconds after that change". No behaviour changes. | Product owner, 2026-12-03, after the test review of 2026-12-02: a requirement that names a duration says whether it is a period the product keeps, an order of events or a speed budget, so that no test measures or waits out wall-clock time. | The test rewrite on `chore/testable-timing-requirements` |
 | 2026-12-04 | spec-truth reconciliation — PASS | S-007 v0.8 checked after CR-004's reconciliation against ed00f06d: AC-006.6 restated as the daemon's next reading of the pi agent folder, no behaviour change; no drift. Fixed waits B-075 deferred remain in schedule_fires tests (AC-003.3, AC-014.1), tracked as B-081 | none |
+| 2026-12-12 | v0.9. Success Criterion 5: the live test's lead hands off to, or invokes, a team role `helper` that the test creates, in place of the shipped role `gp`, which is retired (S-001 v0.22). No behaviour changes. | Product owner decision, 2026-12-12, outside the ai-team process: `gp` is retired (S-001 v0.22). | none |

@@ -2,6 +2,7 @@ import { describe, it } from "node:test";
 import type { Page } from "playwright-core";
 import { launchBrowser, pageUrl } from "../support/browser.ts";
 import { type DaemonProcess, type FakeScript, startDaemon } from "../support/daemon_process.ts";
+import { HELPER_ROLE } from "../support/helper_role.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { holdNextRead } from "../support/hold_read.ts";
 import { scaled } from "../support/time_scale.ts";
@@ -15,12 +16,12 @@ const FIRST_DONE_COUNT = 50;
 const OLDER_DONE_COUNT = 2;
 const COLUMN_TITLES = ["To do", "In progress", "Blocked", "Done"];
 /** A shipped role no other lead is seated in. */
-const SEARCH_ROLE = "gp";
+const SEARCH_ROLE = HELPER_ROLE;
 
 type Job = { id: string; number: string; title: string };
 
 async function startNetworkDaemon(script: FakeScript): Promise<{ daemon: DaemonProcess; port: number }> {
-    const env = await createHermeticEnv();
+    const env = await createHermeticEnv({ helperRole: true });
     const daemon = startDaemon({ hermetic: env, script, turnEndRule: script !== "echo", networkListener: true });
     await daemon.ready;
     return { daemon, port: await daemon.networkPort() };

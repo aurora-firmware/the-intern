@@ -50,7 +50,7 @@ const LEAD_LISTING = {
     depth: 0,
 };
 const SUBMITTED = { submissionId: "28" };
-const SEATED_AS_GP = { role: "gp", model: "faux/faux-1", workspace: `${WORKSPACES}/gp` };
+const SEATED_AS_HELPER = { role: "helper", model: "faux/faux-1", workspace: `${WORKSPACES}/helper` };
 
 const fakeDaemon = () => startFakeDaemonSocket({ operations: CONVERSATION_OPERATIONS });
 
@@ -87,7 +87,7 @@ describe("bob conversations", () => {
 
     it("exits 1 with the service's invalid_input when seat gets no --role", async () => {
         const fake = await fakeDaemon();
-        fake.answer("conversations.seat", SEATED_AS_GP);
+        fake.answer("conversations.seat", SEATED_AS_HELPER);
 
         const result = await runMain(["conversations", "seat", id], fake);
 
@@ -99,24 +99,27 @@ describe("bob conversations", () => {
 
     it("writes a seat record that resets the conversation with --reset and --note", async () => {
         const fake = await fakeDaemon();
-        fake.answer("conversations.seat", SEATED_AS_GP);
+        fake.answer("conversations.seat", SEATED_AS_HELPER);
 
         const result = await runMain(
-            ["conversations", "seat", id, "--role", "gp", "--reset", "--note", "start over"],
+            ["conversations", "seat", id, "--role", "helper", "--reset", "--note", "start over"],
             fake,
         );
 
         assert.equal(result.status, 0, result.stderr);
         assert.deepEqual(fake.calls(), [
-            { name: "conversations.seat", input: { conversationId: id, role: "gp", reset: { note: "start over" } } },
+            {
+                name: "conversations.seat",
+                input: { conversationId: id, role: "helper", reset: { note: "start over" } },
+            },
         ]);
     });
 
     it("exits 2 and leaves the conversation as it was when seat gets --note without --reset", async () => {
         const fake = await fakeDaemon();
-        fake.answer("conversations.seat", SEATED_AS_GP);
+        fake.answer("conversations.seat", SEATED_AS_HELPER);
 
-        const result = await runMain(["conversations", "seat", id, "--role", "gp", "--note", "start over"], fake);
+        const result = await runMain(["conversations", "seat", id, "--role", "helper", "--note", "start over"], fake);
 
         assert.equal(result.status, 2);
         assert.equal(result.stdout, "");

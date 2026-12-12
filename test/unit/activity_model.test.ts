@@ -163,11 +163,11 @@ describe("seatRole", () => {
     });
 
     it("gives the role of the only seat record", () => {
-        assert.equal(seatRole([entry(1), seatEntry(2, "gp")]), "gp");
+        assert.equal(seatRole([entry(1), seatEntry(2, "helper")]), "helper");
     });
 
     it("gives the role of the newest seat record, comparing ids as numbers", () => {
-        assert.equal(seatRole([seatEntry(9, "gp"), seatEntry(10, "bob"), seatEntry(2, "old")]), "bob");
+        assert.equal(seatRole([seatEntry(9, "helper"), seatEntry(10, "bob"), seatEntry(2, "old")]), "bob");
     });
 });
 

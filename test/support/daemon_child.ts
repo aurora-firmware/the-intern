@@ -34,6 +34,7 @@ import { createJob, type JobView } from "../../src/service/job_operations.ts";
 import { type Caller, defineOperation, ServiceError, type ServiceErrorCode } from "../../src/service/operations.ts";
 import { NETWORK_STATE_OPERATION, RESUME_MARKER, type StartDaemonOptions } from "./daemon_process.ts";
 import { createFakeModel, type FakeReply, type FakeTranscript } from "./fake_model.ts";
+import { HELPER_ROLE } from "./helper_role.ts";
 import { createTestClock, type TestClock } from "./schedule_rig.ts";
 import { createTestOperations, type StorageSwitch } from "./test_operations.ts";
 
@@ -72,13 +73,13 @@ const DESK_STEER_PREFIX = "steer ";
 const DESK_STEER_MESSAGE = "from-desk";
 const HANDOFF_NOTE = "CLEAN-NOTE";
 const INVOKED_JOB_PROMPT_PREFIX = "job";
-const HANDOFF_CALL = { name: "handoff", arguments: { role: "gp", contextMode: "clean", note: HANDOFF_NOTE } };
+const HANDOFF_CALL = { name: "handoff", arguments: { role: HELPER_ROLE, contextMode: "clean", note: HANDOFF_NOTE } };
 const PARKED_INVOKE_CALL = {
     name: "invoke",
     arguments: {
         agents: [
-            { role: "gp", contextMode: "clean", jobPrompt: `${INVOKED_JOB_PROMPT_PREFIX} A` },
-            { role: "gp", contextMode: "clean", jobPrompt: `${INVOKED_JOB_PROMPT_PREFIX} B` },
+            { role: HELPER_ROLE, contextMode: "clean", jobPrompt: `${INVOKED_JOB_PROMPT_PREFIX} A` },
+            { role: HELPER_ROLE, contextMode: "clean", jobPrompt: `${INVOKED_JOB_PROMPT_PREFIX} B` },
         ],
         // biome-ignore lint/suspicious/noThenProperty: `then` is the invoke tool's parameter name
         then: "parked",
@@ -89,7 +90,7 @@ const NESTED_PARENT_PROMPT = `${INVOKED_JOB_PROMPT_PREFIX} A`;
 const NESTED_INVOKE_CALL = {
     name: "invoke",
     arguments: {
-        agents: [{ role: "gp", contextMode: "clean", jobPrompt: `${INVOKED_JOB_PROMPT_PREFIX} A1` }],
+        agents: [{ role: HELPER_ROLE, contextMode: "clean", jobPrompt: `${INVOKED_JOB_PROMPT_PREFIX} A1` }],
         // biome-ignore lint/suspicious/noThenProperty: `then` is the invoke tool's parameter name
         then: "parked",
     },
@@ -100,7 +101,7 @@ const UPDATE_JOB_CALL = { name: "update_job", arguments: { definitionOfDone: DEF
 const SINGLE_INVOKE_CALL = {
     name: "invoke",
     arguments: {
-        agents: [{ role: "gp", contextMode: "clean", jobPrompt: `${INVOKED_JOB_PROMPT_PREFIX} A` }],
+        agents: [{ role: HELPER_ROLE, contextMode: "clean", jobPrompt: `${INVOKED_JOB_PROMPT_PREFIX} A` }],
         // biome-ignore lint/suspicious/noThenProperty: `then` is the invoke tool's parameter name
         then: "parked",
     },
@@ -137,7 +138,7 @@ const INVOKE_MANY_CALL = {
     name: "invoke",
     arguments: {
         agents: Array.from({ length: INVOKE_MANY_COUNT }, (_, index) => ({
-            role: "gp",
+            role: HELPER_ROLE,
             contextMode: "clean",
             jobPrompt: `${INVOKED_JOB_PROMPT_PREFIX} ${index + 1}`,
         })),

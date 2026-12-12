@@ -140,7 +140,7 @@ async function start(): Promise<Started> {
             const daemonAuthor = { kind: "daemon" } as const;
             await ctx.jobStore.applyAction(job.id, "start", {}, daemonAuthor);
             await ctx.jobStore.updateFields(job.id, { definitionOfDone: "renewed" }, daemonAuthor);
-            const seat = { ...agents.runtime().catalog.seatFor("gp"), tools: [...JOB_TOOL_NAMES], workspace };
+            const seat = { ...agents.runtime().catalog.seatFor("bob"), tools: [...JOB_TOOL_NAMES], workspace };
             const { conversationId } = await createSeatedConversation(ctx.host, {
                 scope: "job-export-test",
                 key: job.id,

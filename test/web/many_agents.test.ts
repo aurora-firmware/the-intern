@@ -16,7 +16,7 @@ const WORKER_THREADS = INVOKED_COUNT + 2;
 type Job = { id: string; number: string };
 
 async function startManyAgentsJob(): Promise<{ daemon: DaemonProcess; port: number; job: Job; lead: string }> {
-    const env = await createHermeticEnv();
+    const env = await createHermeticEnv({ helperRole: true });
     const daemon = startDaemon({
         hermetic: env,
         script: "invoke-many",

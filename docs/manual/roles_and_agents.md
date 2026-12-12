@@ -12,17 +12,16 @@ A role is what an agent is made from. A role brings:
 - skills, which the agent reads when it needs them, by name
 - a default model, a default thinking level and a default workspace
 
-The Intern ships four roles:
+The Intern ships three roles:
 
 | Role  | What it is for                                                                                          |
 | ----- | ------------------------------------------------------------------------------------------------------- |
-| `bob` | Leads jobs. It is the default lead: a job starts with `bob` unless its source names another role. `bob` defines the job (goal, needs, plan and definition of done), asks for what is missing, then does the work itself, hands it to a better-suited role or invokes other agents for parts of it, and finally verifies the result against the definition of done. |
-| `gp`  | A general-purpose executor. It carries out a part of a job to completion and reports back. It comes with a shipped skill that describes how. |
+| `bob` | Leads jobs. It is the default lead: a job starts with `bob` unless its source names another role. `bob` defines the job (goal, needs, plan and definition of done), asks for what is missing, then does the work itself, hands it to a better-suited role or invokes other agents for parts of it, and finally verifies the result against the definition of done. When another agent invokes it for a part of a job, it carries out the part to completion and reports back, with a shipped skill that describes how. |
 | `desk` | Assists team members in the [front desk](front_desk.md). It answers questions about the work from jobs, conversations, status and usage, turns every request for real work into a job instead of doing it, reports the new job's short number, sets up and runs schedules, and passes answers and steering to a job's conversations when a team member asks. |
 | `triage` | Leads the triage job of an email that reaches an owned mail account. See [The `triage` role](#the-triage-role). |
 
-You can create your own roles, change any role (including `bob`, `gp`, `desk` and `triage`) and remove the roles you created. You
-can't remove a shipped role. You also can't remove a role that a schedule entry names, or a role whose default
+You can create your own roles, change any role (including `bob`, `desk` and `triage`) and remove the roles you created.
+You can't remove a shipped role. You also can't remove a role that a schedule entry names, or a role whose default
 workspace, the one The Intern creates for it, a schedule entry names. The refusal names the entry. A role whose default
 workspace is one you set isn't held by that. A role that an open conversation is seated with can't be removed either:
 the refusal is `conflict` and names the conversations.
@@ -49,7 +48,7 @@ and hyphens, in at most 40 characters in all.
 
 | Key              | Meaning                                                                       | Default                                  |
 | ---------------- | ----------------------------------------------------------------------------- | ---------------------------------------- |
-| `tools`          | A list of tool names: `read`, `write`, `edit`, `bash` and `mail`.              | None for your own roles: required. For `bob` and `gp`, `read`, `write`, `edit` and `bash`. For `desk`, an empty list. For `triage`, `read` and `mail`. |
+| `tools`          | A list of tool names: `read`, `write`, `edit`, `bash` and `mail`.              | None for your own roles: required. For `bob`, `read`, `write`, `edit` and `bash`. For `desk`, an empty list. For `triage`, `read` and `mail`. |
 | `skills`         | A list of skill names. It is the set of skills an agent starts with.           | An empty list. For a shipped role, the defaults of the running version, listed in [The internal folder](skills_and_instructions.md#the-internal-folder). |
 | `model`          | The role's default model, written `provider/id`.                               | The default model of the service account's pi login. |
 | `thinking_level` | The role's default thinking level. It must be one the model supports.          | The default thinking level of the pi login. |
@@ -133,8 +132,8 @@ shows both, and [Skills and instructions](skills_and_instructions.md) explains h
 
 ### Undo a change to a shipped role
 
-A change to `bob`, `gp`, `desk` or `triage` is kept in your configuration, and a change to its instructions in its file in the
-internal folder. The installed copy is never edited. To restore the shipped role while the service runs, use
+A change to `bob`, `desk` or `triage` is kept in your configuration, and a change to its instructions in its file in
+the internal folder. The installed copy is never edited. To restore the shipped role while the service runs, use
 `bob roles restore <name>`. It removes the change from `config.toml`, so the role's skills are the defaults of the
 running version again, and it puts the shipped text back in the role's instruction file. Removing the role's table, or
 only the keys you want to undo, and restarting the service restores the settings but not the instructions. For those,

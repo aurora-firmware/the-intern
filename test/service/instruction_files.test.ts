@@ -159,7 +159,7 @@ describe("a team role whose instruction file is missing or empty", () => {
     for (const [state, damage] of removals) {
         it(`is refused by conversations.seat naming the file when it is ${state} (AC-1)`, async () => {
             const started = await start();
-            const seat = started.agents.runtime().catalog.seatFor("gp");
+            const seat = started.agents.runtime().catalog.seatFor("bob");
             const { conversationId } = await createSeatedConversation(started.ctx.host, {
                 scope: "test",
                 key: "conversation-1",
@@ -173,7 +173,7 @@ describe("a team role whose instruction file is missing or empty", () => {
 
             assert.equal(error.code, "invalid_input");
             assert.ok(error.message.includes(FILE), error.message);
-            assert.equal((await readConversationMeta(started.ctx.host, conversationId))?.seat.role, "gp");
+            assert.equal((await readConversationMeta(started.ctx.host, conversationId))?.seat.role, "bob");
         });
 
         it(`is refused by jobs.create naming the file, and no job is created, when it is ${state} (AC-2)`, async () => {
@@ -226,9 +226,9 @@ describe("a team role whose instruction file is missing or empty", () => {
 
     it("leaves a shipped role's missing file out of the seat instead of refusing it (AC-007.5)", async () => {
         const started = await start();
-        await rm(roleInstructionPath(started.dataDir, "gp"));
+        await rm(roleInstructionPath(started.dataDir, "triage"));
 
-        assert.equal(started.agents.runtime().catalog.seatFor("gp").role, "gp");
+        assert.equal(started.agents.runtime().catalog.seatFor("triage").role, "triage");
     });
 });
 

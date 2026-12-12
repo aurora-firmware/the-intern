@@ -29,10 +29,11 @@ const READY_POLL_TIMEOUT_MS = scaled(30_000);
 export const SHORT_READ_PERIOD_MS = 200;
 
 /**
- * `handoff-clean`: a seated agent's first answer is a Clean handoff to `gp` with the note `CLEAN-NOTE`; the new agent's
- * answer is slow. `invoke-parked`: a lead's first answer is a parked invoke of two `gp` agents with the job prompts
- * `job A` and `job B`; the invoked agents' answers are slow. `invoke-parked-slow-lead`: as `invoke-parked`, but the invoked
- * agents answer at once and the lead's answer to each report is slow, so a kill lands while a report is being delivered.
+ * The scripts that hand off or invoke name the team role `helper`, so a test using one declares it (`helper_role.ts`).
+ * `handoff-clean`: a seated agent's first answer is a Clean handoff to `helper` with the note `CLEAN-NOTE`; the new
+ * agent's answer is slow. `invoke-parked`: a lead's first answer is a parked invoke of two `helper` agents with the job
+ * prompts `job A` and `job B`; the invoked agents' answers are slow. `invoke-parked-slow-lead`: as `invoke-parked`, but
+ * the invoked agents answer at once and the lead's answer to each report is slow, so a kill lands while a report is being delivered.
  * `gated`: every answer waits until the test calls `releaseRuns()`, so a run lasts exactly as long as the test wants.
  * `streaming-gated`: every answer streams its first piece of text and then waits until the test calls `releaseRuns()`,
  * so a partial answer is committed while the turn is still running.
@@ -40,7 +41,7 @@ export const SHORT_READ_PERIOD_MS = 200;
  * conversation with the message `from-desk`, and its answer after the tool result is slow, so a kill lands in that run.
  * `block-with-reason`: a lead blocks its job with the job's text as the reason; after an answer it waits until the test
  * calls `releaseRuns()`, then sets a definition of done and completes the job.
- * `invoke-many`: a lead's first answer is a parked invoke of 8 `gp` agents, whose answers wait until the test calls
+ * `invoke-many`: a lead's first answer is a parked invoke of 8 `helper` agents, whose answers wait until the test calls
  * `releaseRuns()`.
  * `long-output`: a lead's first answer, and that of any input after its old result is compacted away, calls a test tool
  * whose result is 1 MiB of text; an input starting `text only: ` and a compaction summary request are answered with text.

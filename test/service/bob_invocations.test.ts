@@ -26,7 +26,7 @@ const invocationsOf = (daemon: DaemonProcess, conversationId: string) =>
     daemon.invoke("conversations.invocations", { conversationId }) as Promise<Tree>;
 
 async function nestedFixture(): Promise<Fixture> {
-    const env = await createHermeticEnv();
+    const env = await createHermeticEnv({ helperRole: true });
     const daemon = startDaemon({ hermetic: env, script: "invoke-nested", turnEndRule: false });
     await daemon.ready;
     const created = (await daemon.invoke("jobs.create", { text: "Pick the database" })) as JobView;

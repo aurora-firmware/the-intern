@@ -33,9 +33,9 @@ The shipped skills are:
 
 | Skill | What it teaches | Enabled by default for |
 | ----- | --------------- | ---------------------- |
-| `carry-out-a-part` | How to carry out a part of a job to completion and report back. | `gp` |
+| `carry-out-a-part` | How to carry out a part of a job to completion and report back. | `bob` |
 | `about-the-intern` | How The Intern works and how you use and configure it. | `bob`, `desk`, `triage` |
-| `bob-command-line` | How an agent uses the `bob` commands from `bash`. | `bob`, `gp` |
+| `bob-command-line` | How an agent uses the `bob` commands from `bash`. | `bob` |
 
 ## Edit the text
 
@@ -126,7 +126,7 @@ entry that names who made it.
 Enable and disable skills with:
 
 ```
-bob skills enable code-review --role gp
+bob skills enable code-review --role bob
 bob skills enable code-review --conversation 5
 bob skills disable code-review --conversation 5
 ```
@@ -193,9 +193,9 @@ The service stops startup, with an error that names the role and the path, and c
 - a folder is reachable by other accounts. Run `chmod 700` on it, or use another folder.
 
 ::: warning A role skill path into the previous package stops startup
-An earlier version shipped the `gp` skill inside its package, in `src/roles/shipped/skills/`, and a role could name
-that folder, for example `<package>/src/roles/shipped/skills/carry-out-a-part`. This version no longer ships that
-folder, and a package folder is usually reachable by other accounts. A role whose `skills` still holds such a path
+An earlier version shipped the `carry-out-a-part` skill inside its package, in `src/roles/shipped/skills/`, and a role
+could name that folder, for example `<package>/src/roles/shipped/skills/carry-out-a-part`. This version no longer ships
+that folder, and a package folder is usually reachable by other accounts. A role whose `skills` still holds such a path
 stops startup, because the folder is gone or other accounts can reach it. Before you start the new version, open
 `config.toml` and replace the path with the skill's name, for example `skills = ["carry-out-a-part"]`. The shipped
 skills are already in the internal folder, so they need no search path.

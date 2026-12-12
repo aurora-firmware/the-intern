@@ -249,15 +249,15 @@ describe("the mail tools that read", { timeout: TEST_TIMEOUT_MS }, () => {
     it("offers the mail tools to the reader agent and to no other (AC-1)", async () => {
         const started = await start();
         const reader = await started.seat("reader");
-        const gp = await started.seat("gp");
+        const bob = await started.seat("bob");
 
         const toReader = await started.offeredTo(reader.conversationId);
-        const toGp = await started.offeredTo(gp.conversationId);
+        const toBob = await started.offeredTo(bob.conversationId);
         const toDesk = await started.offeredTo(await started.deskId());
 
         for (const name of READ_TOOLS) assert.ok(toReader.includes(name), `the reader is offered ${name}`);
         assert.deepEqual(
-            [toGp, toDesk].map((tools) =>
+            [toBob, toDesk].map((tools) =>
                 tools.filter((name) => (MAIL_TOOL_NAMES as readonly string[]).includes(name)),
             ),
             [[], []],

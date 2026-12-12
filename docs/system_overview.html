@@ -210,7 +210,7 @@ svg .ln.s1 { stroke: var(--s1); } svg .ln.s2 { stroke: var(--s2); } svg .ln.dash
         <path class="ln" d="M104 156 V186"/><path class="ln" d="M301 156 V186"/>
         <text class="tm" x="10" y="262" style="letter-spacing:.06em">JOBS AND AGENT WORK</text>
         <rect class="b s4" x="10" y="268" width="148" height="52" rx="6"/><text class="tm" x="18" y="282" style="font-size:10.5px">S-004</text><text class="tb m" x="84" y="299">Jobs</text><text class="ts m" x="84" y="314">record, steps, blocked</text>
-        <rect class="b s1" x="168" y="268" width="148" height="52" rx="6"/><text class="tm" x="176" y="282" style="font-size:10.5px">S-001</text><text class="tb m" x="242" y="299">Role catalog</text><text class="ts m" x="242" y="314">bob, gp, desk, team roles</text>
+        <rect class="b s1" x="168" y="268" width="148" height="52" rx="6"/><text class="tm" x="176" y="282" style="font-size:10.5px">S-001</text><text class="tb m" x="242" y="299">Role catalog</text><text class="ts m" x="242" y="314">bob, desk, triage + team</text>
         <rect class="b s1" x="326" y="268" width="148" height="52" rx="6"/><text class="tm" x="334" y="282" style="font-size:10.5px">S-001</text><text class="tb m" x="400" y="299">Seating</text><text class="ts m" x="400" y="314">who sits in a conversation</text>
         <rect class="b s1" x="484" y="268" width="148" height="52" rx="6"/><text class="tm" x="492" y="282" style="font-size:10.5px">S-001</text><text class="tb m" x="558" y="299">Coordination</text><text class="ts m" x="558" y="314">handoff, invoke, steer</text>
         <rect class="b s1" x="642" y="268" width="148" height="52" rx="6"/><text class="tm" x="650" y="282" style="font-size:10.5px">S-001</text><text class="tb m" x="716" y="299">Entry routing</text><text class="ts m" x="716" y="314">lead conversation per job</text>
@@ -254,7 +254,7 @@ svg .ln.s1 { stroke: var(--s1); } svg .ln.s2 { stroke: var(--s2); } svg .ln.dash
     <div class="fig">
       <svg viewBox="0 0 800 330" role="img" aria-label="Roles supply defaults to a seat. Job sources start a job's lead conversation. A handoff replaces the agent in the same conversation. An invocation creates new conversations of the same job for new agents, which report back.">
         <rect class="b s1" x="10" y="30" width="150" height="86" rx="6"/>
-        <text class="tb m" x="85" y="52">Roles</text><text class="ts m" x="85" y="70">bob (default lead), gp,</text>
+        <text class="tb m" x="85" y="52">Roles</text><text class="ts m" x="85" y="70">bob (default lead), desk,</text>
         <text class="ts m" x="85" y="86">team roles: instructions,</text><text class="ts m" x="85" y="100">tools, skills, defaults</text>
         <rect class="b s1" x="220" y="30" width="170" height="86" rx="6"/>
         <text class="tb m" x="305" y="52">Seat</text><text class="ts m" x="305" y="70">role + model + thinking</text><text class="ts m" x="305" y="86">+ workspace, with</text><text class="ts m" x="305" y="100">optional overrides</text>
@@ -268,11 +268,11 @@ svg .ln.s1 { stroke: var(--s1); } svg .ln.s2 { stroke: var(--s2); } svg .ln.dash
         <text class="tc s1" x="10" y="150">HANDOFF · same conversation, same worker thread</text>
         <rect class="b s1" x="10" y="160" width="190" height="50" rx="6"/><text class="t m" x="105" y="180">Agent A · role bob</text><text class="ts m" x="105" y="197">its own work ends</text>
         <rect class="b s1" x="300" y="160" width="190" height="50" rx="6"/><text class="t m" x="395" y="180">Seat record</text><text class="ts m" x="395" y="197">old, new, actor, mode, note</text>
-        <rect class="b s1" x="590" y="160" width="200" height="50" rx="6"/><text class="t m" x="690" y="180">Agent B · role gp</text><text class="ts m" x="690" y="197">context: Full | Compact | Clean</text>
+        <rect class="b s1" x="590" y="160" width="200" height="50" rx="6"/><text class="t m" x="690" y="180">Agent B · role helper</text><text class="ts m" x="690" y="197">context: Full | Compact | Clean</text>
         <path class="ln s1" d="M200 185 H300"/><path class="ln s1" d="M490 185 H590"/>
         <text class="tc s1" x="10" y="246">INVOCATION · new conversations of the same job, report back</text>
         <rect class="b s1" x="10" y="256" width="190" height="60" rx="6"/><text class="t m" x="105" y="278">Lead conversation · job A</text><text class="ts m" x="105" y="296">steerable or parked</text>
-        <rect class="b s1" x="400" y="252" width="170" height="30" rx="6"/><text class="t m" x="485" y="272">Conversation #m · gp</text>
+        <rect class="b s1" x="400" y="252" width="170" height="30" rx="6"/><text class="t m" x="485" y="272">Conversation #m · bob</text>
         <rect class="b s1" x="400" y="290" width="170" height="30" rx="6"/><text class="t m" x="485" y="310">Conversation #n · docs</text>
         <path class="ln s1" d="M200 275 L400 267"/><path class="ln s1" d="M200 297 L400 305"/>
         <text class="ts" x="215" y="262">job prompt + context mode</text>
@@ -372,7 +372,7 @@ svg .ln.s1 { stroke: var(--s1); } svg .ln.s2 { stroke: var(--s2); } svg .ln.dash
         <tr><td>Front desk notice</td><td>A notice the front desk chat shows, in <code>bob chat</code> and on the Front desk page, when a job the front desk created is Done or Blocked. It is built from the instance feed and the jobs, not from the front desk's transcript, and the front desk agent doesn't see it (S-005 REQ-009, S-006 REQ-008).</td></tr>
         <tr><td>Specialist role, specialist agent</td><td>A role suited to a kind of work (any role a team creates); an agent of it invoked for part of a job.</td></tr>
         <tr><td>Team knowledge</td><td>The knowledge sources The Intern reads and keeps current: the team's wiki (run by the team), repository docs and other folders.</td></tr>
-        <tr><td>Role</td><td>The base context an agent starts from: instructions (the role's instruction file), tools, default skills (skill names) and default model, thinking level and workspace. Shipped (<code>bob</code>, <code>gp</code>, <code>desk</code>) or created by the team.</td></tr>
+        <tr><td>Role</td><td>The base context an agent starts from: instructions (the role's instruction file), tools, default skills (skill names) and default model, thinking level and workspace. Shipped (<code>bob</code>, <code>desk</code>, <code>triage</code>) or created by the team.</td></tr>
         <tr><td>Agent</td><td>The application of a role in a conversation, and the actor that interacts with the model there. It exists only within a conversation, one at a time, and can be configured during it. Not an operating-system process.</td></tr>
         <tr><td>Seat</td><td>The place of the current agent in a conversation, with its role, model, thinking level and workspace (defaults or overrides).</td></tr>
         <tr><td>Conversation</td><td>The pi-durable meaning: an ordered transcript of entries with its own pi-durable agent. Each belongs to at most one job for its whole life; only the front desk belongs to none.</td></tr>

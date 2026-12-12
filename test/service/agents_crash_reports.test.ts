@@ -23,7 +23,7 @@ type Status = {
 
 // New seats resolve their model from the pi agent folder's default, which here is the fake model.
 async function hermetic(): Promise<HermeticEnv> {
-    const env = await createHermeticEnv();
+    const env = await createHermeticEnv({ helperRole: true });
     await writeFile(
         join(env.piAgentDir, "settings.json"),
         JSON.stringify({ defaultProvider: FAKE_PROVIDER, defaultModel: FAKE_MODEL }),

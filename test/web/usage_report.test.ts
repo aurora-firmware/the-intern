@@ -34,7 +34,7 @@ type World = { daemon: DaemonProcess; port: number; desk: string; job: Job };
  * front desk has answered an input too, so it holds usage; without it, the front desk holds none.
  */
 async function startWorld(isDeskUsed: boolean): Promise<World> {
-    const env = await createHermeticEnv();
+    const env = await createHermeticEnv({ helperRole: true });
     const daemon = startDaemon({ hermetic: env, script: "invoke-and-complete", networkListener: true });
     await daemon.ready;
     const { conversationId: desk } = (await daemon.invoke("desk.get", {})) as { conversationId: string };

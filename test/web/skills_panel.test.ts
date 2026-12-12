@@ -4,6 +4,7 @@ import { describe, it, type TestContext } from "node:test";
 import type { Page } from "playwright-core";
 import { launchBrowser, pageUrl } from "../support/browser.ts";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
+import { HELPER_ROLE } from "../support/helper_role.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
 import { until } from "../support/wait.ts";
@@ -11,7 +12,8 @@ import { until } from "../support/wait.ts";
 const WAIT_MS = scaled(30_000);
 const POLL_MS = 100;
 const TEST_TIMEOUT_MS = scaled(120_000);
-const SKILL = "carry-out-a-part";
+/** A shipped skill that `helper`, the lead's role, does not enable by default. */
+const SKILL = "about-the-intern";
 const TYPED = "typed in the editor";
 const HAND_EDIT = "edited by hand on disk\n";
 
@@ -23,11 +25,12 @@ type SkillListing = {
 };
 type InstructionListing = { files: { kind: string; path: string }[] };
 
+/** A job led by `helper`, a team role whose default skills leave `SKILL` out, so `SKILL` starts unchecked. */
 async function startRig(): Promise<Rig> {
-    const env = await createHermeticEnv();
+    const env = await createHermeticEnv({ helperRole: true });
     const daemon = startDaemon({ hermetic: env, script: "echo", turnEndRule: false, networkListener: true });
     await daemon.ready;
-    const job = (await daemon.invoke("jobs.create", { text: "job one" })) as Job;
+    const job = (await daemon.invoke("jobs.create", { text: "job one", role: HELPER_ROLE })) as Job;
     const detail = (await daemon.invoke("jobs.get", { job: job.id })) as { leadConversation?: string };
     if (detail.leadConversation === undefined) throw new Error(`job ${job.number} has no lead conversation`);
     return { env, daemon, port: await daemon.networkPort(), job, lead: detail.leadConversation };

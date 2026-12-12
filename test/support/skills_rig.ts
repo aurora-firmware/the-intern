@@ -22,6 +22,7 @@ import { createLocalSocketComponent } from "../../src/listeners/local_socket.ts"
 import type { Caller } from "../../src/service/operations.ts";
 import { createSkillsComponent } from "../../src/skills/skills_component.ts";
 import { createFakeModel, type FakeReply, type FakeTranscript } from "./fake_model.ts";
+import { HELPER_ROLE, HELPER_ROLE_TOML, writeHelperInstructions } from "./helper_role.ts";
 import { createHermeticEnv, type HermeticEnv } from "./hermetic_env.ts";
 import { runTestDaemon, stopTestDaemon } from "./in_process_daemon.ts";
 import { scaled } from "./time_scale.ts";
@@ -41,6 +42,8 @@ export type SkillsRigOptions = {
     shippedRoot?: string;
     /** The fake model's reply to a transcript; "ok" by default. */
     reply?: (transcript: FakeTranscript) => FakeReply;
+    /** Declares the team role `helper` (`helper_role.ts`): its instruction file, and its section in each `config.toml`. */
+    helperRole?: boolean;
 };
 
 export type SkillsRig = {
@@ -80,8 +83,12 @@ export async function startSkillsRig(options: SkillsRigOptions = {}): Promise<Sk
     let current: RunningDaemon | undefined;
     let host: HarnessHost | undefined;
 
-    const writeConfig = (configToml: ConfigToml) =>
-        writeFile(join(dirs.configDir, "config.toml"), typeof configToml === "string" ? configToml : configToml(dirs));
+    if (options.helperRole) await writeHelperInstructions(dirs.dataDir);
+    const writeConfig = (configToml: ConfigToml) => {
+        const text = typeof configToml === "string" ? configToml : configToml(dirs);
+        const declares = !options.helperRole || text.includes(`[roles.${HELPER_ROLE}]`);
+        return writeFile(join(dirs.configDir, "config.toml"), declares ? text : `${text}\n${HELPER_ROLE_TOML}`);
+    };
 
     const launch = async (): Promise<void> => {
         const skills = createSkillsComponent({

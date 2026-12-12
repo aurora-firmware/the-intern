@@ -98,7 +98,7 @@ type CreatedJob = { id: string; number: string; leadConversation: string };
 type Started = Awaited<ReturnType<typeof start>>;
 
 async function start() {
-    const env = await createHermeticEnv();
+    const env = await createHermeticEnv({ helperRole: true });
     const fake = registerFauxProvider({ models: [{ id: "model-one", reasoning: true }] });
     deferCleanup(() => fake.unregister());
     // A model call follows the first script that answers it; with none it answers "done".
@@ -545,7 +545,7 @@ describe("a handoff in flight as the lead calls complete_job", () => {
             started,
             job.leadConversation,
             prompt,
-            [{ name: "handoff", arguments: { role: "gp", contextMode: "full" } }],
+            [{ name: "handoff", arguments: { role: "helper", contextMode: "full" } }],
             go.opened,
         );
         leadCompletesWhen(started, reached.opened);
@@ -566,9 +566,9 @@ describe("a handoff in flight as the lead calls complete_job", () => {
         await until("the handoff's result", () => results.length > 0, { timeoutMs: WAIT_MS });
 
         const meta = await readConversationMeta(started.ctx.host, caller);
-        assert.deepEqual([meta?.seat.role, meta?.closed], ["gp", true]);
+        assert.deepEqual([meta?.seat.role, meta?.closed], ["helper", true]);
         assert.deepEqual(results, [
-            { name: "handoff", text: "This conversation is now handled by a new gp agent.", isError: false },
+            { name: "handoff", text: "This conversation is now handled by a new helper agent.", isError: false },
         ]);
     });
 });
@@ -584,7 +584,7 @@ describe("the tools called from and aimed at open conversations", () => {
             lead,
             prompt,
             [
-                { name: "handoff", arguments: { role: "gp", contextMode: "full" } },
+                { name: "handoff", arguments: { role: "helper", contextMode: "full" } },
                 { name: "invoke", arguments: invokeArguments("more work") },
                 { name: "steer", arguments: { conversationId: lead, message: "hi", mode: "followUp" } },
                 { name: "add_worklog", arguments: { text: "a note" } },
@@ -619,7 +619,7 @@ describe("the tools called from and aimed at open conversations", () => {
             ],
         );
         assert.match(results[1]?.text ?? "", /^Invoked conversations: \d+\.$/);
-        assert.equal((await readConversationMeta(started.ctx.host, caller))?.seat.role, "gp");
+        assert.equal((await readConversationMeta(started.ctx.host, caller))?.seat.role, "helper");
         assert.deepEqual(
             (await started.ctx.jobStore.listWorklog(job.id, {})).entries.map((entry) => entry.text),
             ["a note"],
@@ -706,7 +706,7 @@ describe("a tool whose own check passed before the job completed", () => {
 
         const { caller, results } = await completeBetweenTheChecks(started, job, "hand off late", {
             name: "handoff",
-            arguments: { role: "gp", contextMode: "full" },
+            arguments: { role: "helper", contextMode: "full" },
         });
 
         assert.equal((await readConversationMeta(started.ctx.host, caller))?.seat.role, DEFAULT_LEAD_ROLE);
@@ -769,7 +769,7 @@ describe("a clean handoff committed just before the job closes", () => {
             started,
             job.leadConversation,
             "hand off clean",
-            [{ name: "handoff", arguments: { role: "gp", contextMode: "clean", note } }],
+            [{ name: "handoff", arguments: { role: "helper", contextMode: "clean", note } }],
             go.opened,
         );
         leadCompletesWhen(started, reached.opened);

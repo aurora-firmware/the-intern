@@ -1,7 +1,7 @@
 /**
  * Live check of S-008 Success Criterion 6 (AC-008.3): skills over the pi agent login of the account running this
  * script, with one real model. A skill `lint` sits in a search path. The front desk is asked how to add a skill search
- * path: its transcript must show a `skill` call for `about-the-intern` and an answer naming `bob skills add-path`. A `gp`
+ * path: its transcript must show a `skill` call for `about-the-intern` and an answer naming `bob skills add-path`. A `bob`
  * job is then asked to enable `lint` for itself through `bob` and use it: its transcript must show the `bob skills
  * enable` command in a `bash` call and a later `skill` call for `lint`. It makes real model requests, so `npm test`
  * never runs it; run `npm run test:live:skills -- --model <provider/id>` by hand. The pi agent folder is the account's
@@ -115,8 +115,8 @@ async function liveFrontDeskAnswersFromTheManual(daemon: DaemonProcess): Promise
 }
 
 async function liveJobEnablesLintAndUsesIt(daemon: DaemonProcess): Promise<void> {
-    const created = (await daemon.invoke("jobs.create", { text: JOB_REQUEST, role: "gp" })) as JobView;
-    console.log(`  job ${created.number} created for gp`);
+    const created = (await daemon.invoke("jobs.create", { text: JOB_REQUEST, role: "bob" })) as JobView;
+    console.log(`  job ${created.number} created for bob`);
     const conversationId = created.leadConversation;
     assert.ok(conversationId, `job ${created.number} has no lead conversation`);
     let job = created;
@@ -177,7 +177,7 @@ async function runLive(model: string): Promise<void> {
 async function main(): Promise<void> {
     const { values } = parseArgs({ options: { model: { type: "string" } } });
     if (!values.model) throw new Error("Pass the model as --model <provider/id>");
-    const name = "live skills: the desk reads the manual and a gp job enables and uses lint";
+    const name = "live skills: the desk reads the manual and a bob job enables and uses lint";
     try {
         await runLive(values.model);
         console.log(`PASS ${name}`);

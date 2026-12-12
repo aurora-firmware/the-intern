@@ -368,7 +368,7 @@ const entryToml = (name: string, cron: string, extra = ""): string =>
     `[[schedule]]\nname = "${name}"\ncron = "${cron}"\nrequest = "Run ${name}."\n${extra}`;
 
 async function rigWith(configToml: string | ((env: ScheduleRig["env"]) => string)): Promise<ScheduleRig> {
-    const rig = await startScheduleRig({ configToml });
+    const rig = await startScheduleRig({ configToml, helperRole: true });
     return rig;
 }
 
@@ -440,14 +440,14 @@ describe("a scheduled job at each due time", () => {
         await mkdir(workspace);
         await chmod(workspace, 0o700);
         await rig.invoke("workspaces.register", { path: workspace });
-        const extra = `role = "gp"\nmodel = "${FAKE_MODEL}"\nthinking_level = "off"\nworkspace = "${workspace}"\n`;
+        const extra = `role = "helper"\nmodel = "${FAKE_MODEL}"\nthinking_level = "off"\nworkspace = "${workspace}"\n`;
         const registered = await readFile(join(rig.env.configDir, "config.toml"), "utf8");
         await rig.restart(`${registered}\n${entryToml("audit", "0 2 * * *", extra)}`);
         rig.clock.set(at(2));
         const [job] = await waitForJobs(rig, 1);
         assert.ok(job);
         const lead = await leadOf(rig, job.id);
-        assert.deepEqual(lead.seat, { role: "gp", model: FAKE_MODEL, thinkingLevel: "off", workspace });
+        assert.deepEqual(lead.seat, { role: "helper", model: FAKE_MODEL, thinkingLevel: "off", workspace });
         assert.deepEqual(await seatActorOf(rig, lead.id), { kind: "job_source", source: "schedule" });
     });
 
@@ -490,7 +490,7 @@ describe("a scheduled job at each due time", () => {
         assert.ok(first);
         await rig.invoke("schedules.change", {
             name: "nightly",
-            role: "gp",
+            role: "helper",
             request: "Run it again.",
             cron: "5 2 * * *",
         });
@@ -499,7 +499,7 @@ describe("a scheduled job at each due time", () => {
         rig.clock.set(at(2, 5));
         const second = (await waitForJobs(rig, 2)).find((job) => job.id !== first.id);
         assert.ok(second);
-        assert.equal((await leadOf(rig, second.id)).seat.role, "gp");
+        assert.equal((await leadOf(rig, second.id)).seat.role, "helper");
         assert.equal(second.request.text, "Run it again.");
         assert.equal((await leadOf(rig, first.id)).seat.role, "bob");
     });

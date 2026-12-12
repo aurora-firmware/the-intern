@@ -89,7 +89,7 @@ async function startDaemonWithFakeModel(): Promise<Started> {
         jobNumber += 1;
         const created = (await daemon.catalogue.invoke(
             "jobs.create",
-            { text: `job ${jobNumber}`, role: "gp" },
+            { text: `job ${jobNumber}`, role: "bob" },
             caller,
         )) as { leadConversation?: string };
         assert.ok(created.leadConversation, "the job has a lead conversation");

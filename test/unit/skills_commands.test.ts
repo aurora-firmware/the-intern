@@ -33,11 +33,11 @@ const ONE_OF_FLAGS = /exactly one of --role or --conversation/i;
 describe("bob skills usage errors", () => {
     const cases: [string, string[]][] = [
         ["list with no flag", ["skills", "list"]],
-        ["list with both flags", ["skills", "list", "--role", "gp", "--conversation", "5"]],
+        ["list with both flags", ["skills", "list", "--role", "bob", "--conversation", "5"]],
         ["enable with no flag", ["skills", "enable", "code-review"]],
-        ["enable with both flags", ["skills", "enable", "code-review", "--role", "gp", "--conversation", "5"]],
+        ["enable with both flags", ["skills", "enable", "code-review", "--role", "bob", "--conversation", "5"]],
         ["disable with no flag", ["skills", "disable", "code-review"]],
-        ["disable with both flags", ["skills", "disable", "code-review", "--role", "gp", "--conversation", "5"]],
+        ["disable with both flags", ["skills", "disable", "code-review", "--role", "bob", "--conversation", "5"]],
     ];
     for (const [name, argv] of cases) {
         it(`prints usage on standard error and exits 2 for ${name}`, async () => {

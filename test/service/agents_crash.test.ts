@@ -36,7 +36,7 @@ type InvocationTree = { id: string; invoked: InvocationTree[] };
 
 // New seats resolve their model from the pi agent folder's default, which here is the fake model.
 async function hermetic(): Promise<HermeticEnv> {
-    const env = await createHermeticEnv();
+    const env = await createHermeticEnv({ helperRole: true });
     await writeFile(
         join(env.piAgentDir, "settings.json"),
         JSON.stringify({ defaultProvider: FAKE_PROVIDER, defaultModel: FAKE_MODEL }),
@@ -156,7 +156,7 @@ describe("kill -9 during a seat change", () => {
         const { jobId, leadId } = await createJob(first, "lead work");
         await untilRequestAnswered(first, leadId, "lead work");
         await untilIdle(first, [leadId]);
-        const seatChange = await beginCall(first, "conversations.seat", { conversationId: leadId, role: "gp" });
+        const seatChange = await beginCall(first, "conversations.seat", { conversationId: leadId, role: "helper" });
         await crash(first);
         await seatChange;
 
@@ -167,7 +167,7 @@ describe("kill -9 during a seat change", () => {
         const seatRole = (await listingOf(second, leadId)).seat?.role;
         assert.deepEqual(
             [seatRole, records.length],
-            seatRole === "bob" ? ["bob", 1] : ["gp", 2],
+            seatRole === "bob" ? ["bob", 1] : ["helper", 2],
             "either the old seat with no new record or the new seat with its record",
         );
         const listing = await listingOf(second, leadId);
@@ -184,7 +184,7 @@ describe("kill -9 during a Clean handoff", () => {
         const first = start(env, "handoff-clean");
         await first.ready;
         const { jobId, leadId } = await createJob(first, "first input");
-        await until("the handoff to apply", async () => (await listingOf(first, leadId)).seat?.role === "gp", {
+        await until("the handoff to apply", async () => (await listingOf(first, leadId)).seat?.role === "helper", {
             timeoutMs: WAIT_BOUND_MS,
             pollMs: POLL_INTERVAL_MS,
         });
@@ -195,7 +195,7 @@ describe("kill -9 during a Clean handoff", () => {
 
         const records = await assertSeatMatchesRecords(second, leadId);
         const seatRole = (await listingOf(second, leadId)).seat?.role;
-        assert.deepEqual([seatRole, records.length], ["gp", 2], "the handoff is applied with its record");
+        assert.deepEqual([seatRole, records.length], ["helper", 2], "the handoff is applied with its record");
         assert.equal(records[1]?.previous?.role, "bob");
         second.releaseRuns();
         await untilAnswered(second, leadId, "CLEAN-NOTE");

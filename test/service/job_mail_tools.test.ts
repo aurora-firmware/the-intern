@@ -138,7 +138,7 @@ async function start() {
         },
         // Seats a conversation of the job whose seat lists the job tools: the lead's, or an invoked agent's.
         async seat(jobId: string, isLead: boolean): Promise<string> {
-            const seat = { ...agents.runtime().catalog.seatFor("gp"), tools: [...JOB_TOOL_NAMES] };
+            const seat = { ...agents.runtime().catalog.seatFor("bob"), tools: [...JOB_TOOL_NAMES] };
             const { conversationId } = await createSeatedConversation(ctx.host, {
                 scope: "job-mail-tools-test",
                 key: `${jobId}:${isLead}`,

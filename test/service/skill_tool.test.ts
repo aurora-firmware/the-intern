@@ -128,7 +128,7 @@ async function createFixture() {
     });
     deferCleanup(() => host.close());
     const model = `${fake.getModel().provider}/${fake.getModel().id}`;
-    const seatWith = async (enabled: string[], role = "gp") =>
+    const seatWith = async (enabled: string[], role = "helper") =>
         (
             await createSeatedConversation(host, {
                 scope: "s",

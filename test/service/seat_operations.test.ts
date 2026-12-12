@@ -86,7 +86,7 @@ function registerModels(): { registration: FauxProviderRegistration; heldTurn: S
 }
 
 async function start(): Promise<Started> {
-    const env = await createHermeticEnv();
+    const env = await createHermeticEnv({ helperRole: true });
     const { registration: fake, heldTurn } = registerModels();
     deferCleanup(() => fake.unregister());
     const provider = fake.getModel().provider;
@@ -197,7 +197,7 @@ describe("conversations.seat", () => {
     it("runs the next turn with the new role's defaults and records the change with the way in and Full mode", async () => {
         const started = await start();
         await createReviewerRole(started, started.provider);
-        const conversationId = await started.seatConversation("gp");
+        const conversationId = await started.seatConversation("helper");
         await started.runTurn(conversationId, "hello");
 
         await started.seatOperation({ conversationId, role: "reviewer" });
@@ -208,7 +208,7 @@ describe("conversations.seat", () => {
         assert.match(answers[1] ?? "", /from-model-two/);
         const records = await started.records(conversationId);
         const change = records[1] as SeatRecord;
-        assert.equal(change.previous?.role, "gp");
+        assert.equal(change.previous?.role, "helper");
         assert.equal(change.next.role, "reviewer");
         assert.equal(change.next.thinkingLevel, "high");
         assert.deepEqual(change.actor, { kind: "team_member", wayIn: "cli" });
@@ -217,7 +217,7 @@ describe("conversations.seat", () => {
 
     it("records a team member who names no way in as in-process", async () => {
         const started = await start();
-        const conversationId = await started.seatConversation("gp");
+        const conversationId = await started.seatConversation("helper");
 
         await started.seatOperation({ conversationId, role: "bob" }, { actor: { kind: "team_member" } });
 
@@ -227,7 +227,7 @@ describe("conversations.seat", () => {
 
     it("seats the model, thinking level and workspace the change names", async () => {
         const started = await start();
-        const conversationId = await started.seatConversation("gp");
+        const conversationId = await started.seatConversation("helper");
         const workspace = await started.folder("elsewhere");
 
         await started.seatOperation({
@@ -249,7 +249,7 @@ describe("conversations.seat", () => {
 
     it("refuses an unknown role, model, thinking level, workspace or conversation and leaves the seat unchanged", async () => {
         const started = await start();
-        const conversationId = await started.seatConversation("gp");
+        const conversationId = await started.seatConversation("helper");
         const before = await readConversationMeta(started.ctx.host, conversationId);
         const unregistered = join(started.env.root, "unregistered");
 
@@ -277,19 +277,19 @@ describe("conversations.seat", () => {
         const started = await start();
         const conversationId = await started.seatConversation("bob", true);
 
-        await started.seatOperation({ conversationId, role: "gp" });
+        await started.seatOperation({ conversationId, role: "helper" });
 
         const meta = await readConversationMeta(started.ctx.host, conversationId);
         assert.equal(meta?.isLead, true);
         assert.equal(meta?.jobId, "job-1");
-        assert.equal(meta?.seat.role, "gp");
+        assert.equal(meta?.seat.role, "helper");
     });
 
     it("keeps running the tools of a conversation in a workspace that is then unregistered until its seat changes", async () => {
         const started = await start();
         const workspace = await started.folder("temporary");
-        const conversationId = await started.seatConversation("gp");
-        await started.seatOperation({ conversationId, role: "gp", workspace });
+        const conversationId = await started.seatConversation("helper");
+        await started.seatOperation({ conversationId, role: "helper", workspace });
 
         await started.invoke("workspaces.unregister", { path: workspace });
         await started.runTurn(conversationId, "run pwd");
@@ -299,7 +299,7 @@ describe("conversations.seat", () => {
             answers.some((answer) => answer.includes(workspace)),
             `no answer names ${workspace}: ${answers}`,
         );
-        await started.seatOperation({ conversationId, role: "gp" });
+        await started.seatOperation({ conversationId, role: "helper" });
         const meta = await readConversationMeta(started.ctx.host, conversationId);
         assert.notEqual(meta?.seat.workspace, workspace);
     });
@@ -309,7 +309,7 @@ describe("conversations.seat with a reset", () => {
     it("clears the context for the next turn, keeps the earlier entries and records a clean seat change", async () => {
         const started = await start();
         await createReviewerRole(started, started.provider);
-        const conversationId = await started.seatConversation("gp");
+        const conversationId = await started.seatConversation("helper");
         await started.runTurn(conversationId, "hello");
         const entriesBefore = (await started.ctx.host.readEntries(conversationId, { limit: 100 })).entries;
 
@@ -331,7 +331,7 @@ describe("conversations.seat with a reset", () => {
 
     it("gives the model the note as the start of the new context", async () => {
         const started = await start();
-        const conversationId = await started.seatConversation("gp");
+        const conversationId = await started.seatConversation("helper");
         await started.runTurn(conversationId, "hello");
 
         await started.seatOperation({ conversationId, role: "bob", reset: { note: "fresh start" } });
@@ -343,7 +343,7 @@ describe("conversations.seat with a reset", () => {
 
     it("keeps the depth and the job links of the conversation", async () => {
         const started = await start();
-        const conversationId = await started.seatConversation("gp", true);
+        const conversationId = await started.seatConversation("helper", true);
         const before = await readConversationMeta(started.ctx.host, conversationId);
 
         await started.seatOperation({ conversationId, role: "bob", reset: {} });
@@ -358,7 +358,7 @@ describe("conversations.seat with a reset", () => {
     it("lets a running turn finish with the old seat, then clears the context for the new seat", async () => {
         const started = await start();
         await createReviewerRole(started, started.provider);
-        const conversationId = await started.seatConversation("gp");
+        const conversationId = await started.seatConversation("helper");
         await started.runTurn(conversationId, "hello");
         const entriesBefore = (await started.ctx.host.readEntries(conversationId, { limit: 100 })).entries;
         const running = started.runTurn(conversationId, "hold the turn");
@@ -384,7 +384,7 @@ describe("conversations.seat with a reset", () => {
 
     it("refuses a seat that does not resolve, and neither resets nor changes the seat", async () => {
         const started = await start();
-        const conversationId = await started.seatConversation("gp");
+        const conversationId = await started.seatConversation("helper");
         await started.runTurn(conversationId, "hello");
         const before = await readConversationMeta(started.ctx.host, conversationId);
 
@@ -406,7 +406,7 @@ describe("conversations.seat with a reset", () => {
 
     it("refuses a reset that is not an object with an optional note", async () => {
         const started = await start();
-        const conversationId = await started.seatConversation("gp");
+        const conversationId = await started.seatConversation("helper");
 
         assert.equal(
             await refusalCode(started.seatOperation({ conversationId, role: "bob", reset: "yes" })),
@@ -422,7 +422,7 @@ describe("conversations.seat with a reset", () => {
 describe("conversations.reset", () => {
     it("empties the context, keeps every earlier entry and keeps the seat", async () => {
         const started = await start();
-        const conversationId = await started.seatConversation("gp");
+        const conversationId = await started.seatConversation("helper");
         await started.runTurn(conversationId, "hello");
         const before = await readConversationMeta(started.ctx.host, conversationId);
         const entriesBefore = (await started.ctx.host.readEntries(conversationId, { limit: 100 })).entries;
@@ -440,16 +440,16 @@ describe("conversations.reset", () => {
 describe("conversations.seat called by an agent", () => {
     it("records the agent with the role its own conversation is seated in", async () => {
         const started = await start();
-        const callerConversationId = await started.seatConversation("gp");
+        const callerConversationId = await started.seatConversation("helper");
         const conversationId = await started.seatConversation("bob");
 
         await started.seatOperation(
-            { conversationId, role: "gp" },
+            { conversationId, role: "helper" },
             { actor: { kind: "agent", conversationId: callerConversationId } },
         );
 
         const records = await started.records(conversationId);
-        assert.deepEqual(records[1]?.actor, { kind: "agent", conversationId: callerConversationId, role: "gp" });
+        assert.deepEqual(records[1]?.actor, { kind: "agent", conversationId: callerConversationId, role: "helper" });
     });
 
     it("fails as internal and leaves the seat unchanged when the calling agent's conversation is not seated", async () => {
@@ -457,7 +457,10 @@ describe("conversations.seat called by an agent", () => {
         const conversationId = await started.seatConversation("bob");
 
         const code = await refusalCode(
-            started.seatOperation({ conversationId, role: "gp" }, { actor: { kind: "agent", conversationId: "9999" } }),
+            started.seatOperation(
+                { conversationId, role: "helper" },
+                { actor: { kind: "agent", conversationId: "9999" } },
+            ),
         );
 
         assert.equal(code, "internal");
@@ -479,10 +482,10 @@ describe("seatActorFor", () => {
     });
 
     it("names the role of an agent and keeps a job source as it is", () => {
-        assert.deepEqual(seatActorFor({ actor: { kind: "agent", conversationId: "4" } }, "gp"), {
+        assert.deepEqual(seatActorFor({ actor: { kind: "agent", conversationId: "4" } }, "helper"), {
             kind: "agent",
             conversationId: "4",
-            role: "gp",
+            role: "helper",
         });
         assert.deepEqual(seatActorFor({ actor: { kind: "job_source", source: "cron" } }), {
             kind: "job_source",

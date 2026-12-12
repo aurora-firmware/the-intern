@@ -70,6 +70,26 @@ select **Edit**. Roles show as cards, each with its own page. A conversation rea
 that opens to its arguments and result. On the Front desk page, Enter sends and Shift+Enter starts a new line. The Mail
 page lists the accounts, warns while no account is owned, and opens the form that adds one on request.
 
+## Upgrading from 0.21.0 or earlier: the `gp` role is retired
+
+The shipped roles are now `bob`, `desk` and `triage`. `bob` leads jobs and also carries out the parts of a job that
+another agent invokes it for, with the `carry-out-a-part` skill, which is now one of its default skills.
+
+An upgrade maps nothing from `gp` to `bob`, so change what still names `gp` before you upgrade:
+
+- **Schedule entries.** `bob schedules list` shows each entry's role. Run `bob schedules change <name> --role bob` for
+  each entry with `gp`.
+- **Open conversations.** `bob conversations list` shows each conversation's role. Run
+  `bob conversations seat <id> --role bob` for each open one seated as `gp`.
+- **Scripts.** Change `bob jobs create --role gp` to `--role bob`, or leave `--role` out.
+- **`config.toml`.** Remove a `[roles.gp]` table. Left in, it reads as a team role, and without `tools` the service
+  doesn't start.
+- **Your own skill list for `bob`.** If `[roles.bob]` in `config.toml` lists `skills`, the list is yours and the upgrade
+  doesn't add `carry-out-a-part` to it. Run `bob skills enable carry-out-a-part --role bob`.
+
+The upgrade removes `instructions/roles/gp.md` if you haven't edited it, and keeps it if you have. To keep `gp` as a
+role of your own, keep the edited file and give `[roles.gp]` a `tools` list.
+
 ## Upgrading from 0.17.0 or earlier: completing a job with an answer
 
 `bob jobs complete --answer` replaces `--mail-text`. `--mail-text` has no alias: the product makes no compatibility

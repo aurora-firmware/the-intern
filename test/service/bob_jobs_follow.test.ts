@@ -39,7 +39,7 @@ afterEach(async () => {
 });
 
 async function newEnv(): Promise<HermeticEnv> {
-    const env = await createHermeticEnv();
+    const env = await createHermeticEnv({ helperRole: true });
     await writeFile(
         join(env.piAgentDir, "settings.json"),
         JSON.stringify({ defaultProvider: FAKE_PROVIDER, defaultModel: FAKE_MODEL }),
@@ -100,7 +100,7 @@ function leadAttachingFile(filePath: string): (transcript: FakeTranscript) => Fa
         if (lastText.startsWith(INVOKED_PROMPT)) return `echo: ${lastText}`;
         const hasResult = transcript.some((turn) => turn.role === "toolResult");
         if (hasResult) {
-            const agents = [{ role: "gp", contextMode: "clean", jobPrompt: INVOKED_PROMPT }];
+            const agents = [{ role: "helper", contextMode: "clean", jobPrompt: INVOKED_PROMPT }];
             // biome-ignore lint/suspicious/noThenProperty: `then` is the invoke tool's parameter name
             return { toolCall: { name: "invoke", arguments: { agents, then: "parked" } } };
         }

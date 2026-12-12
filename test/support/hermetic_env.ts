@@ -2,6 +2,7 @@ import { chmod, mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deferCleanup } from "./cleanup.ts";
+import { declareHelperRole } from "./helper_role.ts";
 
 const OWNER_ONLY_MODE = 0o700;
 const DROPPED_VARIABLE_PREFIXES = ["BOB_", "PI_"];
@@ -34,12 +35,17 @@ async function createPrivateDir(path: string): Promise<string> {
     return path;
 }
 
+export type HermeticOptions = {
+    /** Declares the team role `helper` (`helper_role.ts`): a section in `config.toml` and its instruction file. */
+    helperRole?: boolean;
+};
+
 /**
  * Makes a fresh temporary root with owner-only config, state, data, runtime and pi agent directories, and an
  * environment for child processes that points at them, so tests never touch personal configuration or a running
  * service. The root is removed when the test that made it ends, or the file when made outside a test (`cleanup.ts`).
  */
-export async function createHermeticEnv(): Promise<HermeticEnv> {
+export async function createHermeticEnv(options: HermeticOptions = {}): Promise<HermeticEnv> {
     const root = await realpath(await mkdtemp(join(tmpdir(), "bob-hermetic-")));
     const configDir = await createPrivateDir(join(root, "config"));
     const stateDir = await createPrivateDir(join(root, "state"));
@@ -59,6 +65,7 @@ export async function createHermeticEnv(): Promise<HermeticEnv> {
 
     const dispose = () => rm(root, { recursive: true, force: true });
     deferCleanup(dispose);
+    if (options.helperRole) await declareHelperRole({ configDir, dataDir });
     return {
         root,
         configDir,

@@ -122,7 +122,7 @@ describe("rolesSection", () => {
         const table = {
             reviewer: { tools: ["read"], skills: ["review", "/skills/old"] },
             bob: { skills: ["about-the-intern", "/skills/older"] },
-            gp: { skills: ["/skills/only"] },
+            triage: { skills: ["/skills/only"] },
         };
         assert.deepEqual(rolesSection.serialize(rolesSection.parse(table)), table);
     });

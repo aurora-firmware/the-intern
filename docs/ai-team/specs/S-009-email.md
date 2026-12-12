@@ -1,7 +1,7 @@
 ---
 id: S-009
 title: Email
-version: '0.8'
+version: '0.9'
 status: approved  # draft | review | approved | superseded
 created: '2026-11-17'
 author: planner
@@ -598,8 +598,8 @@ as instructions and skills of the triage role (S-008); this spec adds no rule en
 
 #### AC-008.1 — The mark only on email jobs
 
-- **Given:** a triage job `E-3` whose lead's role names no `mail`, and a command-line job `C-4`
-- **When:** each lead calls mark request, and then an invoked `gp` agent in `E-3` calls it
+- **Given:** a triage job `E-3` whose lead's role names no `mail`, a command-line job `C-4`, and a team role `helper`
+- **When:** each lead calls mark request, and then an invoked `helper` agent in `E-3` calls it
 - **Then:** `E-3` is marked, and the calls in `C-4` and from the invoked agent are refused with a reason
 
 **Verification:** test — a service test with the fake model.
@@ -692,7 +692,7 @@ A tool call with the same tool call id SHALL act once, as for S-004's job tools.
 
 #### AC-011.1 — The tools only where the tool set names them
 
-- **Given:** a role `reader` whose tool set is `read` and `mail`, and `gp`, whose tool set doesn't name `mail`
+- **Given:** a role `reader` whose tool set is `read` and `mail`, and `bob`, whose tool set doesn't name `mail`
 - **When:** an agent of each is seated in a job, and the front desk is listed
 - **Then:** only the `reader` agent is offered the mail tools
 
@@ -1127,7 +1127,7 @@ The command reference SHALL match `bob mail --help`.
     draft in monitored mailboxes, in place of "does not read or triage team members' own mailboxes") and Works with
     (Command line, Web interface, Skills and instructions); Command line's and Web interface's Responsibility and
     Works with (managing mail accounts, Email); use case 6, the notice address and the triage job.
-  - S-001: the shipped `triage` role (REQ-001, REQ-002, AC-001.1's "exactly `bob`, `gp` and `desk`"); `mail` in a
+  - S-001: the shipped `triage` role (REQ-001, REQ-002, AC-001.1's list of shipped roles); `mail` in a
     role's tool set (REQ-003); removing a role refused while an owned account names it as its triage role (REQ-003).
   - S-002: REQ-018 and AC-018.1 (the instance keeps account secrets in its owner-only secrets store); REQ-006 (the
     directory that holds that store); REQ-021 and Configuration Requirements (`[mail]` and `[[mail_account]]`);
@@ -1214,3 +1214,4 @@ and the request id of an email follow-up in ADR-004 decisions 3 and 5.
 | 2026-12-03 | v0.8. REQ-023 and AC-023.1: announced mail is taken in on the announcement, without waiting for the check interval, in place of "within 10 seconds"; the criterion is stated in test clock time. AC-005.1: verified with the mail clients' connection timeout shortened. AC-007.2: the lead runs at the daemon's next reading of the pi agent folder (S-001 REQ-027). No behaviour changes. | Product owner, 2026-12-03, after the test review of 2026-12-02: a requirement that names a duration says whether it is a period the product keeps, an order of events or a speed budget, so that no test measures or waits out wall-clock time. | The test rewrite on `chore/testable-timing-requirements` |
 | 2026-12-04 | spec-truth reconciliation — PASS | S-009 v0.8 checked after CR-004's reconciliation against ed00f06d (REQ-023 and AC-023.1: announced mail is taken in on the announcement; AC-007.2 restated), 00b87523 (the mail connection timeout is 30 s by default and only a test shortens it, AC-005.1), B-076 and B-080 (test support only) and B-079 (a secret is read without echo, REQ-017); no drift | none |
 | 2026-12-11 | spec-truth reconciliation — PASS | S-009 v0.8 checked after B-092 (test only), B-096 (account headings' font, S-006 REQ-016) and B-098 (8a4e5c24: the Mail page's number fields send non-number text, so the daemon refuses it under REQ-001 as `bob mail` does, REQ-018); no drift | none |
+| 2026-12-12 | v0.9. AC-008.1: the invoked agent is a team role `helper` that the scenario creates; AC-011.1: the role whose tool set doesn't name `mail` is `bob`; Amendment Log: S-001's amended text is named without quoting the retired role `gp` (S-001 v0.22). No behaviour changes. | Product owner decision, 2026-12-12, outside the ai-team process: `gp` is retired (S-001 v0.22). | none |

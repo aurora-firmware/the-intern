@@ -239,7 +239,7 @@ async function start(options: StartOptions = {}) {
             await until("the daemon to become ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_MS });
         },
         async seat(jobId: string): Promise<string> {
-            const seat = { ...agents.runtime().catalog.seatFor("gp"), tools: JOB_TOOLS };
+            const seat = { ...agents.runtime().catalog.seatFor("bob"), tools: JOB_TOOLS };
             const { conversationId } = await createSeatedConversation(host(), {
                 scope: "job-store-failure-test",
                 key: jobId,

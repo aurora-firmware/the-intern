@@ -47,7 +47,7 @@ describe("skills.list", () => {
         const other = await rig.writeSkill(join(first, "y"), "lint", "Lint in y.");
         const winner = await rig.writeSkill(second, "lint", "Lint in b.");
 
-        const listing = (await rig.invoke("skills.list", { role: "gp" })) as Listing;
+        const listing = (await rig.invoke("skills.list", { role: "bob" })) as Listing;
 
         const lint = listing.skills.filter((skill) => skill.name === "lint");
         assert.equal(lint.length, 1);
@@ -57,12 +57,12 @@ describe("skills.list", () => {
 
     it("refuses a call that names both a role and a conversation", async () => {
         const rig = await start();
-        const job = (await rig.invoke("jobs.create", { text: "Look around.", role: "gp" })) as {
+        const job = (await rig.invoke("jobs.create", { text: "Look around.", role: "bob" })) as {
             leadConversation: string;
         };
 
         await assert.rejects(
-            rig.invoke("skills.list", { role: "gp", conversation: job.leadConversation }),
+            rig.invoke("skills.list", { role: "bob", conversation: job.leadConversation }),
             refusal("invalid_input"),
         );
     });
@@ -82,22 +82,24 @@ describe("skills.list", () => {
 
     it("lists a seated agent's catalog from its seat workspace, with its seat", async () => {
         const rig = await start();
-        const job = (await rig.invoke("jobs.create", { text: "Look around.", role: "gp" })) as {
+        const job = (await rig.invoke("jobs.create", { text: "Look around.", role: "bob" })) as {
             leadConversation: string;
         };
 
         const listing = (await rig.invoke("skills.list", { conversation: job.leadConversation })) as Listing;
 
-        assert.equal(listing.seat?.role, "gp");
-        assert.equal(listing.seat?.workspace, join(rig.dirs.dataDir, "workspaces", "gp"));
+        assert.equal(listing.seat?.role, "bob");
+        assert.equal(listing.seat?.workspace, join(rig.dirs.dataDir, "workspaces", "bob"));
         assert.ok(listing.skills.some((skill) => skill.name === "carry-out-a-part"));
     });
 });
 
 const configText = (rig: SkillsRig): string => readFileSync(join(rig.dirs.configDir, "config.toml"), "utf8");
 
-async function seatGp(rig: SkillsRig): Promise<string> {
-    const job = (await rig.invoke("jobs.create", { text: "Look around.", role: "gp" })) as { leadConversation: string };
+async function seatBob(rig: SkillsRig): Promise<string> {
+    const job = (await rig.invoke("jobs.create", { text: "Look around.", role: "bob" })) as {
+        leadConversation: string;
+    };
     return job.leadConversation;
 }
 
@@ -123,13 +125,18 @@ describe("skills.enable and skills.disable for a role", () => {
         const rig = await start({ configToml: searchPathsToml("a") });
         await rig.writeSkill(join(rig.dirs.root, "a"), "code-review", "Review code.");
 
-        const result = (await rig.invoke("skills.enable", { name: "code-review", role: "gp" })) as {
+        const result = (await rig.invoke("skills.enable", { name: "code-review", role: "bob" })) as {
             enabledSkills: string[];
         };
 
-        assert.deepEqual(result.enabledSkills, ["carry-out-a-part", "bob-command-line", "code-review"]);
-        assert.match(configText(rig), /\[roles\.gp\]\s+skills = \[[^\]]*"code-review"/);
-        const prompt = await firstPrompt(rig, await seatGp(rig));
+        assert.deepEqual(result.enabledSkills, [
+            "about-the-intern",
+            "bob-command-line",
+            "carry-out-a-part",
+            "code-review",
+        ]);
+        assert.match(configText(rig), /\[roles\.bob\]\s+skills = \[[^\]]*"code-review"/);
+        const prompt = await firstPrompt(rig, await seatBob(rig));
         assert.match(prompt, /code-review/);
     });
 
@@ -137,7 +144,7 @@ describe("skills.enable and skills.disable for a role", () => {
         const rig = await start();
         const before = configText(rig);
 
-        await assert.rejects(rig.invoke("skills.enable", { name: "no-such-skill", role: "gp" }), refusal("not_found"));
+        await assert.rejects(rig.invoke("skills.enable", { name: "no-such-skill", role: "bob" }), refusal("not_found"));
 
         assert.equal(configText(rig), before);
     });
@@ -158,37 +165,42 @@ describe("skills.enable and skills.disable for a role", () => {
     it("writes a shipped role's full list of defaults with the change", async () => {
         const rig = await start();
 
-        const result = (await rig.invoke("skills.disable", { name: "bob-command-line", role: "gp" })) as {
+        const result = (await rig.invoke("skills.disable", { name: "bob-command-line", role: "bob" })) as {
             enabledSkills: string[];
         };
 
-        assert.deepEqual(result.enabledSkills, ["carry-out-a-part"]);
-        assert.match(configText(rig), /\[roles\.gp\]\s+skills = \[ "carry-out-a-part" \]/);
+        assert.deepEqual(result.enabledSkills, ["about-the-intern", "carry-out-a-part"]);
+        assert.match(configText(rig), /\[roles\.bob\]\s+skills = \[ "about-the-intern", "carry-out-a-part" \]/);
     });
 
     it("succeeds and changes nothing when the disabled name isn't in the list", async () => {
         const rig = await start();
         const before = configText(rig);
 
-        const result = (await rig.invoke("skills.disable", { name: "about-the-intern", role: "gp" })) as {
+        const result = (await rig.invoke("skills.disable", { name: "carry-out-a-part", role: "triage" })) as {
             enabledSkills: string[];
         };
 
-        assert.deepEqual(result.enabledSkills, ["carry-out-a-part", "bob-command-line"]);
+        assert.deepEqual(result.enabledSkills, ["about-the-intern"]);
         assert.equal(configText(rig), before);
     });
 
     it("lists a name once when it is enabled twice and writes nothing the second time", async () => {
         const rig = await start({ configToml: searchPathsToml("a") });
         await rig.writeSkill(join(rig.dirs.root, "a"), "code-review", "Review code.");
-        await rig.invoke("skills.enable", { name: "code-review", role: "gp" });
+        await rig.invoke("skills.enable", { name: "code-review", role: "bob" });
         const before = configText(rig);
 
-        const result = (await rig.invoke("skills.enable", { name: "code-review", role: "gp" })) as {
+        const result = (await rig.invoke("skills.enable", { name: "code-review", role: "bob" })) as {
             enabledSkills: string[];
         };
 
-        assert.deepEqual(result.enabledSkills, ["carry-out-a-part", "bob-command-line", "code-review"]);
+        assert.deepEqual(result.enabledSkills, [
+            "about-the-intern",
+            "bob-command-line",
+            "carry-out-a-part",
+            "code-review",
+        ]);
         assert.equal(configText(rig), before);
     });
 
@@ -197,20 +209,20 @@ describe("skills.enable and skills.disable for a role", () => {
         await rig.writeSkill(join(rig.dirs.root, "a"), "code-review", "Review code.");
         writeFileSync(join(rig.dirs.configDir, "config.toml"), `${configText(rig)}\n# edited by hand\n`);
 
-        await assert.rejects(rig.invoke("skills.enable", { name: "code-review", role: "gp" }), refusal("conflict"));
+        await assert.rejects(rig.invoke("skills.enable", { name: "code-review", role: "bob" }), refusal("conflict"));
     });
 
     it("leaves the enabled set of an agent already seated unchanged", async () => {
         const rig = await start({ configToml: searchPathsToml("a") });
         await rig.writeSkill(join(rig.dirs.root, "a"), "code-review", "Review code.");
-        const conversation = await seatGp(rig);
+        const conversation = await seatBob(rig);
         const before = await enabledOf(rig, { conversation });
 
-        await rig.invoke("skills.enable", { name: "code-review", role: "gp" });
-        await rig.invoke("skills.disable", { name: "carry-out-a-part", role: "gp" });
+        await rig.invoke("skills.enable", { name: "code-review", role: "bob" });
+        await rig.invoke("skills.disable", { name: "carry-out-a-part", role: "bob" });
 
         assert.deepEqual(await enabledOf(rig, { conversation }), before);
-        const forRole = await enabledOf(rig, { role: "gp" });
+        const forRole = await enabledOf(rig, { role: "bob" });
         assert.ok(forRole.includes("code-review"));
         assert.ok(!forRole.includes("carry-out-a-part"));
     });
@@ -257,7 +269,7 @@ describe("skills.paths", () => {
 
         assert.deepEqual(pathsOf(entries), [join(rig.dirs.root, "a"), added]);
         assert.deepEqual(pathsOf(await rig.invoke("skills.paths.list")), [join(rig.dirs.root, "a"), added]);
-        const listing = (await rig.invoke("skills.list", { role: "gp" })) as Listing;
+        const listing = (await rig.invoke("skills.list", { role: "bob" })) as Listing;
         assert.ok(listing.skills.some((skill) => skill.name === "code-review"));
     });
 
@@ -346,6 +358,7 @@ describe("skills and instructions of an agent", () => {
         assert.deepEqual(enabled.map(({ name }) => name).sort(), [
             "about-the-intern",
             "bob-command-line",
+            "carry-out-a-part",
             "code-review",
         ]);
         assert.equal(enabled.find(({ name }) => name === "code-review")?.path, codeReview);
@@ -431,13 +444,13 @@ describe("instructions.restore", () => {
     it("restores a shipped role's file and the common prompt, returning each as instructions.list shows it", async () => {
         const rig = await start();
         const dir = join(rig.dirs.dataDir, "instructions");
-        writeFileSync(join(dir, "roles", "gp.md"), "edited gp\n");
+        writeFileSync(join(dir, "roles", "desk.md"), "edited desk\n");
         writeFileSync(join(dir, "common.md"), "edited common\n");
 
-        const role = await rig.invoke("instructions.restore", { name: "gp" });
+        const role = await rig.invoke("instructions.restore", { name: "desk" });
         const common = await rig.invoke("instructions.restore", { name: "common" });
 
-        const { files } = (await rig.invoke("instructions.list", { role: "gp" })) as { files: InstructionFile[] };
+        const { files } = (await rig.invoke("instructions.list", { role: "desk" })) as { files: InstructionFile[] };
         assert.deepEqual(
             role,
             files.find(({ kind }) => kind === "role"),
@@ -451,8 +464,8 @@ describe("instructions.restore", () => {
             { shipped: true, edited: false },
         );
         assert.equal(
-            readFileSync(join(dir, "roles", "gp.md"), "utf8"),
-            readFileSync(join(DEFAULT_SHIPPED_ROOT, "instructions/roles/gp.md"), "utf8"),
+            readFileSync(join(dir, "roles", "desk.md"), "utf8"),
+            readFileSync(join(DEFAULT_SHIPPED_ROOT, "instructions/roles/desk.md"), "utf8"),
         );
     });
 
