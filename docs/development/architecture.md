@@ -2392,9 +2392,10 @@ the rest. A requirement number with no spec named is S-009's.
     input to the lead of a held job with `JobHeldError`, `conflict`, naming the hold's line. `conversations.submit`,
     the `steer` tool, the front desk's steering tool and the component API's `conversations.steer` all pass through
     it, so nothing reaches a held lead and repair rule 3 never resumes a held job.
-  - `jobs.resume`: without `mailAccount` on a held job, `conflict`; with `mailAccount` on a job that isn't held,
-    `invalid_input`; with a `text` on a held job whose `then` isn't `resume`, `invalid_input` (S-004's failed guard),
-    checked before the hooks so nothing is sent. With both, the job store asks the status-change hooks with the
+  - `jobs.resume`, checked in this order after the status check (a job that isn't Blocked stays `conflict`, as
+    S-004 REQ-005 states) and before the hooks, so nothing is sent: with `mailAccount` on a Blocked job that isn't
+    held, `invalid_input`; on a held job, without `mailAccount`, `conflict`, whatever its `text`; then, with a `text`
+    on a held job whose `then` isn't `resume`, `invalid_input` (S-004's failed guard). With both, the job store asks the status-change hooks with the
     action `resume` and the account; a hook refuses with `JobChangeRefusedError`, which gains a code so the operation
     answers `invalid_input`.
   - The release transaction: the hooks' work, `mail_account` set to the named account, the hold cleared, and then, as
