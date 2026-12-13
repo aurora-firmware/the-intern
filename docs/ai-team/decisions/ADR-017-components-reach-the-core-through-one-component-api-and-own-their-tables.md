@@ -43,6 +43,17 @@ process and the one database file of ADR-001.
    still commit together (S-004 REQ-018). Email adds a job's email details to `jobs.get` through the read hook (S-004
    Interfaces), and runs its own writes in a job transaction in place of `writeMail`. The hook doesn't widen ADR-001
    decision 4: a component that pairs a new write with a job change amends that decision first, as owed mail did.
+
+   **A hook may hold a change** (amended 2026-12-13 for CR-011; until the product owner approves CR-011, a hook only
+   refuses or adds work, as above). Asked about a lead's block or complete, a hook may return a hold: a line for the
+   team. The core then writes the job Blocked with the hold, in the one transaction with the hook's work. A held block
+   keeps the lead's reason before the line, and a held complete keeps the answer and the justification to complete
+   with later. A component also holds a Blocked job inside its own job transaction, and the core asks a turn-end hook
+   before S-004 REQ-008's rule, so a component can hold an In progress job at its lead's next turn end. While a job is
+   held, the core refuses every input to its lead `conflict`, and refuses `jobs.resume` unless it names `mailAccount`,
+   the job field S-004 defines. A resume that names it asks the hooks, which check it and write their release in the
+   resume's transaction; the core then sets the job's mail account, and completes the job, blocks it again with the
+   lead's own reason, or resumes it, as the hold records. The core stores and shows the hold and names no component.
 3. **Each component owns its tables.** A component's tables are named `intern_<component>_*`, and its migrations and
    schema version are its own, kept in one row per component of a new table `intern_component_schema`.
    `intern_schema` keeps the core's version. Startup reads every component's version with the core's at step 4,
