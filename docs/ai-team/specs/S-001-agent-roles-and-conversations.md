@@ -1,6 +1,6 @@
 ---
 title: Agent roles and conversations
-version: '0.24'
+version: '0.25'
 status: approved  # draft | review | approved | superseded
 created: '2026-10-15'
 author: planner
@@ -50,10 +50,10 @@ members and turns their requests into jobs. Success Criteria lists the observabl
 | Job source, origin | A job source starts a job and its lead conversation: a request from a team member (command line, web interface, email), a schedule fire, or a follow-up job created by an agent. The origin of a conversation records its job source, the invoking conversation for an agent invocation, or "front desk" for the front desk. |
 | Front desk | The one standing conversation of an instance that assists team members (REQ-021). It belongs to no job. Team members reach it from the command line and the web interface; it answers questions about the work, creates jobs that agents take, sets up and runs schedules, and passes answers and steering to a job's conversations. It never does the work itself. |
 | Front-desk tools | The tools offered only in the front desk: job tools that name the job they act on, reads of conversations, status and usage, steering of a job's conversations, and schedule tools (REQ-022). S-004 offers one of these, read schedule runs, in a job's conversations too. |
-| No model | A role or a seat has no model when no override, no role default and no pi agent default names a model for it (REQ-003). This is the case when the service account has no pi login, and also once pi agent's settings stop naming a default model while the daemon runs (REQ-027). A model that is named but can't be resolved is not "no model": it stays an error (Configuration Requirements). |
+| No model | A role or a seat has no model when no override, no role default and no pi agent default names a model for it (REQ-003). This is the case when the pi agent folder in use names no default model, and also once pi agent's settings stop naming a default model while the daemon runs (REQ-027). A model that is named but can't be resolved is not "no model": it stays an error (Configuration Requirements). |
 | Waiting for a model | The state of a conversation whose seat has no model and that has work to do: input it has accepted, the continuation of a handoff, or a compaction it needs. It runs no model turn, is idle and holds no worker thread, and its transcript shows the no-model notice (REQ-027). |
 | Waiting period | The stretch of time a conversation is waiting for a model. It starts with the first input that waits and ends when the conversation runs. A daemon stop, kill or restart doesn't end it (REQ-027). |
-| No-model notice | The error notice that there is no default model. A conversation waiting for a model shows it in its transcript once per waiting period (REQ-027); the daemon status reports it with how to sign in to pi (S-002 REQ-003). Roles that configure their own model still run. |
+| No-model notice | The error notice that there is no default model. A conversation waiting for a model shows it in its transcript once per waiting period (REQ-027); the daemon status reports it with how to sign in through The Intern, or that an external pi agent folder is managed with pi (S-002 REQ-003). Roles that configure their own model still run. |
 
 ### pi agent and pi-durable terms
 
@@ -77,7 +77,7 @@ models, login, settings, skills and context files. Where a term exists in both, 
 | New, fork, reset | `/new` starts a new pi agent session file; `/fork` copies one | A reset entry clears the model's context inside the same conversation; creating a conversation starts an empty one; a fork copies entries up to a point | A Clean handoff and a reset stay in the same conversation. Only job sources, agent invocations and the creation of the front desk (REQ-021) create conversations. A Full-context invocation may be built on a pi-durable fork. |
 | Compaction | Summarises older messages near the context limit, or on `/compact` | The same, as a pi-durable task, on by default | Automatic compaction is unchanged by this spec, and it is what keeps the front desk's context bounded (REQ-024). The Compact context mode is an extra compaction guided by the agent's note. |
 | Steer, follow-up | Messages queued during a run: a steer arrives after the current tool calls, a follow-up after the run ends. Held in memory. | The same, through a durable inbox | The same meanings (REQ-020), and durable. |
-| Default model, thinking level | Chosen by pi agent's settings | None; the host passes them | "pi agent's default" (REQ-003) is what the pi agent settings of the account the-intern runs as select. A pi login on a fresh pi agent folder writes the default model into those settings with it. When they select no default model, a role with no configured model has no model (REQ-003, REQ-027). |
+| Default model, thinking level | Chosen by pi agent's settings | None; the host passes them | "pi agent's default" (REQ-003) is what the settings of the pi agent folder the instance uses select (S-002 REQ-021); The Intern's sign-in writes the default model into them (S-002 REQ-023). A pi login on a fresh pi agent folder writes the default model into those settings with it. When they select no default model, a role with no configured model has no model (REQ-003, REQ-027). |
 
 ## Users and Journeys
 
@@ -111,9 +111,10 @@ Journeys, in priority order:
    jobs, conversations, status and usage; asks it to pass an answer to a Blocked job or to stop or redirect a job's
    agents; and resets it to start clean, while compaction keeps it within its context. Delivered by REQ-021, REQ-022,
    REQ-023, REQ-024, REQ-025.
-8. **Work waits for a pi login.** With no pi login, the front desk still exists and a team member's input and jobs are
-   accepted; they wait with the no-model notice and run, in the order their input was accepted, once a team member
-   signs in to pi, with no restart and nothing sent again. Delivered by REQ-003, REQ-010, REQ-012, REQ-013, REQ-021,
+8. **Work waits for a model.** With no default model, the front desk still exists and a team member's input and jobs
+   are accepted; they wait with the no-model notice and run, in the order their input was accepted, once a team member
+   signs in through The Intern, or the external pi agent folder names a default model, with no restart and nothing
+   sent again. Delivered by REQ-003, REQ-010, REQ-012, REQ-013, REQ-021,
    REQ-027.
 
 ## Exclusions
@@ -263,9 +264,9 @@ Each assistant entry is returned with the seat that produced it (REQ-007).
   holds no instruction text and names its default skills by name (S-008 REQ-005, REQ-011).
 - The common prompt, the job-lifecycle instructions and each role's instruction file in the internal folder, the skill
   catalog, each agent's enabled set and the `skill` tool, from S-008 (S-008 REQ-001, REQ-002, REQ-004 to REQ-008).
-- The pi agent login, model registry and default model and thinking level of the account the-intern runs as (S-002
-  REQ-018). A default model that appears or disappears while the daemon runs is noticed at the daemon's next
-  reading of the pi agent folder, without a restart (REQ-027).
+- The pi agent login, model registry and default model and thinking level of the pi agent folder the instance uses
+  (S-002 REQ-018, REQ-021). A default model that appears or disappears while the daemon runs is noticed at the daemon's
+  next reading of the pi agent folder, without a restart (REQ-027).
 - A workspace's `AGENTS.md`/`CLAUDE.md` files, from the workspace and its parent directories, and its skills.
 - Admission and worker threads from S-002 (S-002 REQ-010).
 
@@ -326,7 +327,7 @@ Startup: the daemon makes sure the front desk exists                            
   ↓
 A team member writes from the command line or the web interface (way in C or W)            REQ-021, REQ-023
   ↓
-No model? → input accepted, no-model notice, waits for a model; runs once a pi login appears  REQ-027
+No model? → input accepted, no-model notice, waits for a model; runs once a default model appears  REQ-027
   ↓
 Waits for a worker thread if all are busy, like any input                                   REQ-010, REQ-021
   ↓
@@ -1728,13 +1729,13 @@ details of the same day):
   conversation ends its wait, so its waiting input is not answered when a model is available (REQ-008), and the close
   of its job ends the wait too (REQ-026).
 
-When pi agent's settings come to name a default model while the daemon runs, such as when a team member signs in to pi,
-the daemon SHALL notice it at its next reading of the pi agent folder, without a restart and without writing into
-the folder (S-002 REQ-018). The daemon SHALL then give every open conversation whose seat has no model that default
-model, with an ordinary seat change recorded with the daemon as actor (REQ-005, REQ-007; ADR-014 decision 5). Every
-conversation waiting for a model SHALL then run, the conversations in the order their input was accepted, taking worker
-threads like other work (REQ-010), and nobody has to send anything again. A no-model notice already in a transcript
-stays there, because a transcript is append-only.
+When pi agent's settings come to name a default model while the daemon runs, such as when a team member signs in through
+The Intern (S-002 REQ-023), or signs in with pi to an external pi agent folder, the daemon SHALL notice it at its next
+reading of the pi agent folder, without a restart and without writing into the folder (S-002 REQ-018). The daemon SHALL
+then give every open conversation whose seat has no model that default model, with an ordinary seat change recorded with
+the daemon as actor (REQ-005, REQ-007; ADR-014 decision 5). Every conversation waiting for a model SHALL then run, the
+conversations in the order their input was accepted, taking worker threads like other work (REQ-010), and nobody has to
+send anything again. A no-model notice already in a transcript stays there, because a transcript is append-only.
 
 When pi agent's settings stop naming a default model while the daemon runs, the daemon SHALL notice it at its next
 reading of the pi agent folder, and a role with no configured model has no model again (REQ-003). A run that has already
@@ -1838,6 +1839,16 @@ runs.
 **Verification:** test — a unit test with an injected timer (`test/unit/model_runtime.test.ts`). The service and
 browser tests of this requirement start the daemon with a shorter reading period and wait for the outcome, never for
 a length of time.
+
+#### AC-027.9 — A sign-in through The Intern starts waiting work at once
+
+- **Given:** a conversation waiting for a model, on a daemon started with a reading period much longer than the test,
+  and a fake provider
+- **When:** a team member signs in through The Intern and chooses a default model, and `models.signin.wait` reports
+  `signed_in`
+- **Then:** the waiting conversation runs, with nothing sent again and no wait for the next reading of the folder
+
+**Verification:** test — a service test on a fake provider.
 
 ## Quality Requirements
 
@@ -1946,15 +1957,13 @@ the file stops the daemon at startup, an invalid runtime change is refused with 
   conversation live in its own document, with redelivery as the only recovery (ADR-001 decision 4); host writes during
   a running turn are queued (ADR-003); inputs sent on someone's behalf are their own entry kinds (ADR-004). A pi-durable
   upgrade that changes these behaviours needs a review of REQ-006, REQ-008, REQ-019, REQ-020, REQ-017 and REQ-026.
-- **pi agent login and settings** of the account the-intern runs as. They give the models, the default model and the
-  default thinking level (REQ-003). A missing login, which leaves pi agent's settings with no default model, doesn't
-  stop the daemon: a seat with no model waits for one, and runs once the settings name a default model (REQ-027). A
-  login that names a model but fails fails model requests, not the daemon (S-002).
-- **Assumption, confirmed in pi-coding-agent 1.4.0, with exceptions: a pi login on a fresh pi agent folder writes a
-  default model into pi agent's settings.** It writes none for llama.cpp, for a provider that has no default model, or
-  when the provider's default model isn't available; pi then tells the team member to choose one with `/model`. "Signs
-  in to pi" in REQ-027 means that the settings the daemon reads come to name a default model, so in those cases signing
-  in includes choosing a default model with `/model` (S-002 REQ-003).
+- **pi agent login and settings** of the pi agent folder the instance uses (S-002 REQ-021). They give the models, the
+  default model and the default thinking level (REQ-003). A missing login, which leaves pi agent's settings with no
+  default model, doesn't stop the daemon: a seat with no model waits for one, and runs once the settings name a default
+  model (REQ-027). A login that names a model but fails fails model requests, not the daemon (S-002).
+- **Signing in includes choosing a default model.** "Signs in" in REQ-027 means that the settings the daemon reads
+  come to name a default model. Through The Intern, signing in includes choosing a default model and thinking level
+  (S-002 REQ-023). With an external pi agent folder, the team member chooses one with pi.
 - **Assumption, confirmed by the implementation:** the account the-intern runs as is the boundary of what agents can
   reach; workspaces don't confine agents (S-000, ADR-002).
 - **Assumption, confirmed in the pinned pi-durable 1.4.0: automatic compaction needs no job and no trigger from the
@@ -2088,3 +2097,4 @@ answers:
 | 2026-12-12 | v0.22. The shipped roles are `bob`, `desk` and `triage`: `gp` is retired. `bob` also carries out parts of a job when another agent invokes it, with the `carry-out-a-part` skill among its default skills (REQ-001, AC-001.1, REQ-002, AC-002.1, Success Criteria 1 to 3). Acceptance scenarios that seated or invoked `gp` as a second role with the full tool set now use a team role `helper` that the scenario creates (AC-004.1, AC-004.3, AC-022.6 and the live acceptance tests, Success Criteria 2 and 3). An instance that upgrades does no mapping of `gp`: an unedited `gp.md` is removed by S-008's upgrade rule, and anything still naming `gp` is refused as an unknown role; the release notes say what a team member changes before upgrading. | Product owner decision, 2026-12-12, outside the ai-team process: two shipped roles that both lead and do work were one role too many; `gp`'s method lives on as `bob`'s `carry-out-a-part` skill. | none |
 | 2026-12-13 | v0.23. A removed mail account holds the mail its jobs owe (CR-011). REQ-020 changed: a message sent to a job's lead conversation parked because its job is Blocked continues it, unless the job is held for a removed account (S-009 REQ-003): then a submit is refused `conflict` and the `steer` tool returns an error result, naming the held mail, and neither delivers anything. REQ-022 changed: the Steering bullet gains the same exception; the tool returns an error result and the front desk's run goes on. REQ-014 changed: the answer to the job's question makes the lead ready again, except for a job held for a removed account, which a team member resumes by naming an account (S-004 REQ-006). S-009 AC-003.7 verifies all three; no identifier added or retired. | CR-011, approved by the product owner on 2026-12-13: "Until an account is named, every other input to the lead of a held job is refused, naming the held mail and the removed account, and the job stays Blocked: a team member's message (`conversations.submit`, `bob jobs answer` without `--mail-account`) and `jobs.resume` without `mailAccount` are refused `conflict`; an agent's `steer` tool and the front desk's steering tool return an error result, and the caller's run goes on." | CR-011's tasks |
 | 2026-12-13 | v0.24. One owner for the job lifecycle (CR-008). Interfaces, Consumed: the job-lifecycle instructions from S-008, with S-008 REQ-001. REQ-002 changed: `bob`'s instructions direct it, as a lead, to do the work itself, hand it off or invoke other agents for parts, and to treat their reports as evidence to check, the job's lifecycle coming from the job-lifecycle instructions' `lead.md` (S-004 REQ-008); invoked for a part, `part.md`, delivered with the job prompt, directs it; `triage` writes the definition of done "a decision is taken about this email" under `lead.md`. AC-002.1 changed: the job-lifecycle instructions in place of the `carry-out-a-part` skill; `bob`'s text covers doing, delegating and checking reports, `lead.md` defining, asking, verifying and completing, `part.md` carrying out a part and reporting back; `bob`'s defaults become `about-the-intern` and `bob-command-line`. REQ-003 changed: an edit to `lead.md` reaches every running agent it applies to from its next model request; an edit to `part.md` reaches the next invocation. REQ-005 changed: a job's lead sees `lead.md` as its file holds it at that model request. REQ-006 changed: a handoff that passes a job's lead gives the new lead `lead.md` unless the conversation holds it, which the lead's system prompt section satisfies in every context mode; a handoff in an invoked conversation gives only what its context mode gives. AC-006.3 changed: the new lead's first model request holds `lead.md`. REQ-008 changed: the job prompt is delivered with `part.md`'s text, read at each invocation, in every context mode, whatever the role's skills; a Compact compaction is guided by the job prompt alone. AC-008.1 changed to match. New AC-008.8: `part.md` with the job prompt in each mode, an edit between two invocations reaches the second only, a deleted file gives the job prompt alone and a diagnostic. Assumptions and Dependencies, S-008: it also holds the job-lifecycle instructions. No identifier retired. | CR-008, approved by the product owner on 2026-12-13: "`part.md` reaches an invoked agent with the job prompt of the invocation (S-001 REQ-008), in every context mode, whatever the role's `skills` list holds" … "A handoff that makes a new lead (S-001 REQ-006) includes `lead.md` if it is not in the conversation already" … "A handoff inside an invoked conversation delivers nothing extra." | CR-008's tasks |
+| 2026-12-13 | v0.25. Signing in to model providers through The Intern (CR-010). Added: AC-027.9 (waiting work runs once `models.signin.wait` reports `signed_in` with a default model, with no wait for the reading period). Changed: REQ-027 (a default model comes to be named when a team member signs in through The Intern, S-002 REQ-023, or signs in with pi to an external pi agent folder); Definitions, "No model" (the pi agent folder in use names no default model), "No-model notice" (how to sign in through The Intern, or that an external folder is managed with pi) and "Default model, thinking level" (the settings of the folder the instance uses, which The Intern's sign-in writes); journey 8 ("Work waits for a model"); Interfaces, Consumed; Workflow ("runs once a default model appears"); Assumptions, the `/model` assumption restated. No identifier retired. | CR-010, approved by the product owner on 2026-12-13: "we should sign in through the intern. We give the option to use an existing pi installation credentials, but the-intern shall not explain how to login there." and "the-intern does not modify the existing pi folder. It shall keep its own pi folder if it needs to. … The authentication of pi is kept internally but giving the option for the user to use an existing pi folder external to the-intern." | CR-010's tasks |
