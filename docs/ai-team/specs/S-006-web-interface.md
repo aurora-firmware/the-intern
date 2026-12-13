@@ -1,7 +1,7 @@
 ---
 id: S-006
 title: Web interface
-version: '0.17'
+version: '0.18'
 status: approved  # draft | review | approved | superseded
 created: '2026-11-06'
 author: planner
@@ -40,7 +40,7 @@ and the shared vocabulary of `docs/system_overview.html`. It adds these terms:
 | Redirect | The action that sends a team member's words to a running agent, to take into account after its current tool round. |
 | Answer | Text a team member gives a Blocked job through `jobs.resume`, delivered to its lead agent (S-004 REQ-006). This spec refines the shared term: "answer" alone keeps this meaning here, and the shared Answer is always written "the job's answer". |
 | Job's answer | The Answer of the shared vocabulary and S-004 REQ-025: the text a job's lead writes for the person who asked, apart from the justification, with the files it attaches, each kept as a copy in the job record. |
-| Front desk notice | A notice the Front desk page shows in the chat when a job the front desk created is Done or Blocked. It is built from the instance feed and the jobs, not from the front desk's transcript, and the front desk agent doesn't see it (REQ-008). |
+| Front desk notice | A notice the Front desk page shows in the chat when a job the front desk created, or a scheduled run it started, is Done or Blocked. It is built from the instance feed and the jobs, not from the front desk's transcript, and the front desk agent doesn't see it (REQ-008). |
 | Connection banner | The notice a page shows while it can't reach the service. |
 | Export download | The file of the whole saved state that a browser receives from the Status page. |
 | Overview | The summary of the work REQ-025 lists, on one page: the count of jobs in each status, the most recent job changes and the next schedule fires. |
@@ -80,7 +80,7 @@ Journeys, in priority order:
    REQ-023.
 10. **Read what came back.** They read a Done job's answer first on its Job page, download its attached files or copy
     their paths, and read in the front desk's chat the job's answer or question of each job the front desk created
-    (CR-004). Delivered by REQ-003, REQ-008, REQ-014.
+    and each scheduled run it started (CR-004, CR-012). Delivered by REQ-003, REQ-008, REQ-014.
 
 ## Exclusions
 
@@ -252,7 +252,8 @@ Done job
   no answer (cancelled, completed without one, or before CR-004) → none shown       REQ-003
 
 Front desk notices
-  a job the front desk created is Done or Blocked → a notice in the chat, no reload REQ-008
+  a job the front desk created, or a scheduled run it started, is Done or Blocked
+    → a notice in the chat, no reload                                               REQ-008
   reload → notices rebuilt from the jobs, each in its place by time                 REQ-008
   reconnect or lagging feed → missed notices shown once                             REQ-014
 
@@ -663,8 +664,9 @@ and still holds. The page SHALL also let a team member create a job directly, wi
 request, kept current without a reload (product owner, 2026-12-11, CR-007).
 
 The page SHALL show a front desk notice for each job the front desk created with its create job tool, whose origin
-names the front desk (S-004 REQ-003, REQ-021), at the time the instance feed reports the job Done or Blocked (S-004
-REQ-015) (product owner, 2026-12-01, CR-004):
+names the front desk (S-004 REQ-003, REQ-021), and for each scheduled run the front desk started with its run tool
+(S-007 REQ-013), at the time the instance feed reports the job Done or Blocked (S-004 REQ-015) (product owner,
+2026-12-01, CR-004; 2026-12-13, CR-012):
 
 - A Done notice names the job by its short number and says how it ended, completed or cancelled, with the job's answer
   when it has one, each attached file with its original path and size, and Download and Copy path as on the Job page
@@ -675,10 +677,10 @@ REQ-015) (product owner, 2026-12-01, CR-004):
 
 After a reload the page SHALL rebuild the notices from those jobs and show each in its place, by time, among the front
 desk's entries it shows, so no notice is lost; the page holds no notice of its own (REQ-017). A job a team member
-created directly, and a schedule run the front desk started, get no notice: their answers stay with the job (S-004
-REQ-025). Nothing is written into the front desk's transcript, and the front desk takes no model turn for a notice
-(S-001 REQ-020). A team member answers a Blocked question by asking the front desk to pass the answer on (S-001
-REQ-022).
+created directly, and a scheduled run a team member started or the schedule fired, get no notice: their answers stay
+with the job (S-004 REQ-025). Nothing is written into the front desk's transcript, and the front desk takes no model
+turn for a notice (S-001 REQ-020). A team member answers a Blocked question by asking the front desk to pass the
+answer on (S-001 REQ-022).
 
 #### AC-008.1 — Chat creates a job
 
@@ -707,24 +709,29 @@ REQ-022).
 
 #### AC-008.4 — Notices of the front desk's jobs
 
-- **Given:** the Front desk page open, with a front desk on the fake model that creates a job when asked
+- **Given:** the Front desk page open, with a front desk on the fake model that creates a job when asked and starts a
+  scheduled run when asked
 - **When:** the front desk creates `W-n`, its lead blocks it with a reason, a team member answers it, and its lead
-  completes it with a job's answer attaching a file; a job created directly on the page completes too
+  completes it with a job's answer attaching a file; the front desk starts a run `S-m` of a schedule entry, which
+  completes with a job's answer; a job created directly on the page completes too, and so does a run of the same entry
+  started with `schedules.run`
 - **Then:** with no reload, the page shows a Blocked notice for `W-n` with the reason, then a Done notice saying it
   completed, with the job's answer and the file's original path and size, Download and Copy path; the download is
-  identical to the file at completion; no notice shows for the direct job; and the front desk's transcript holds no
-  notice
+  identical to the file at completion; it shows a Done notice for `S-m` saying it completed, with its job's answer; no
+  notice shows for the direct job or for the run started with `schedules.run`; and the front desk's transcript holds
+  no notice
 
 **Verification:** test — a browser test reading the page's text, not where it sits.
 
 #### AC-008.5 — Notices after a reload
 
 - **Given:** jobs the front desk created: one completed with a job's answer, one cancelled, one a team member completed
-  without an answer, and one Blocked; and the Front desk page open
+  without an answer, and one Blocked; a scheduled run the front desk started, completed with a job's answer; and the
+  Front desk page open
 - **When:** the page is reloaded
 - **Then:** it shows, each in its place by time among the front desk's entries, a Done notice saying completed with the
-  job's answer, a Done notice saying cancelled and one saying completed, both with no answer, and a Blocked notice with
-  the reason
+  job's answer, a Done notice saying cancelled and one saying completed, both with no answer, a Blocked notice with
+  the reason, and the run's Done notice saying completed with its job's answer
 
 **Verification:** test — a browser test reading the page's text, not where it sits.
 
@@ -1416,7 +1423,8 @@ None. The web interface adds no setting. The existing `[network]` section of `co
 7. The usability review has run on the pages with CR-003's requirements, a team session has followed it, and the product
    owner has closed both (REQ-026). Measured by the records of AC-026.1 and AC-026.2.
 8. A Done job's answer is read first on its Job page with its files downloadable, and the answers and questions of the
-   jobs the front desk created appear in its chat, after a reload too (REQ-003, REQ-008, REQ-014). Measured by the
+   jobs the front desk created and the scheduled runs it started appear in its chat, after a reload too (REQ-003,
+   REQ-008, REQ-014). Measured by the
    browser tests in CI.
 
 ## Implementation Order
@@ -1491,3 +1499,4 @@ Both were for the Architect, and Feature Architecture resolved them. Neither cha
 | 2026-12-10 | v0.15. Status page health, usage report and readable values (CR-006). The change-request's approved statement: "the Status page tells at once whether anything needs a team member, keeps the usage that matters for that and makes the rest available on request, and every page gives times in the team member's local time"; "a requirement states what information and which actions the web interface makes available, never how it presents them". REQ-011 changed: the Status page says whether anything needs a team member, as one of three outcomes, and lists each condition, blocking (phase not ready; no default model, with how to sign in to pi; an owned mail account `failing` or `needs_sign_in`) or a warning (a monitored mail account `failing` or `needs_sign_in`), each mail condition naming its account with a way to the Mail page; it gives the service's facts, the usage in total, by model and by tool with no usage per conversation and a way to the Usage report, and the models by provider with their counts, the default and thinking levels; a part not read yet says so. AC-011.1 and AC-011.2 changed; new AC-011.3, AC-011.4 and AC-011.5. New REQ-027, the Usage report, with AC-027.1 to AC-027.4. REQ-001 changed: `/ui/` also offers the Usage report, reached from the Status page, with no sidebar link. REQ-005 changed: every time the web interface gives is in the browser's local time; new AC-005.6. REQ-016: Orange's use adds warnings. AC-023.1 and AC-024.1 changed: they open the Usage report too. Definitions (Page), journey 7, Interfaces (Addresses: `/ui/#/usage`; Service calls consumed: the Status row reads `mail.accounts.list` and no longer `conversations.list`, and a Usage report row), Workflow and Implementation Order (phase 9) follow. REQ-012 doesn't change. No identifier retired. Revised 2026-12-10, before any of it was built, with CR-006's Feature Architecture (Spec finding SF-1, accepted by the product-owner delegate): the Usage report row adds `jobs.get`, for each job's short number; no requirement or AC changed. | CR-006, approved by the product owner on 2026-12-10, with the Architect's pass of the same day. The presentation decisions are in `docs/development/architecture.md`, "The Status page and the Usage report (CR-006)". | CR-006's tasks |
 | 2026-12-11 | v0.16. REQ-016, Contract, colours: Success Green's use adds "nothing needs a team member", as Orange's added warnings in v0.15. The Status page draws the "Everything is up" lamp and each OK check in Success Green. No requirement or acceptance criterion changed; no identifier added, changed or retired. | Spec-truth reconciliation of S-006 v0.15 after CR-006 (2026-12-11, FAIL): the spec was stale, the work right. CR-006's presentation decisions (product owner, 2026-12-10, `docs/development/architecture.md`, "The Status page and the Usage report (CR-006)") give the lamp Success Green when nothing needs a team member; v0.15 added only warnings to Orange. | None |
 | 2026-12-11 | v0.17. Front desk next schedule fires and Board job search (CR-007). REQ-002 changed: the Board lets a team member narrow the jobs it shows by short number, title or lead's role; new AC-002.5. REQ-008 changed: the Front desk page also shows the next schedule fires as the overview gives them (REQ-025); new AC-008.6. Interfaces, Service calls consumed, the Front desk row adds `schedules.list`. No identifier retired. The restyle of the Front desk, the Board and the Job page reviewed with it is layout, which the requirements leave open. | CR-007, approved by the product owner on 2026-12-11 after the mock-up review of that day; the Architect's pass was skipped at the product owner's direction, who reviews the whole change on `dev-pi-durable`. | None: built directly, at the product owner's request |
+| 2026-12-13 | v0.18. The front desk notices of the scheduled runs it started (CR-012). REQ-008 changed: the page shows a front desk notice for each job the front desk created with its create job tool and for each scheduled run the front desk started with its run tool (S-007 REQ-013); a job a team member created directly, and a scheduled run a team member started or the schedule fired, get none. AC-008.4 changed: the front desk also starts a scheduled run, which completes, and the page shows its Done notice; a run started with `schedules.run` shows none. AC-008.5 changed: one of the jobs is a scheduled run the front desk started, whose notice is rebuilt after a reload. Definitions (Front desk notice), journey 10, Workflow (Front desk notices) and Success Criterion 8 follow. No identifier added or retired. | CR-012, approved by the product owner on 2026-12-13: "A scheduled run the front desk starts with its run tool (S-007 REQ-013) gets the front desk notices that a job the front desk created with `create_job` gets today (S-006 REQ-008, S-005 REQ-009) … A run a team member starts with `bob schedules run` or the Schedules page, and a run the schedule fires itself, get no notice." | CR-012's tasks |
