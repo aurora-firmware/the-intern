@@ -251,9 +251,10 @@ in `config.toml`. Then it keeps running. With no model, a message you send is ac
 same **Notice** entry as a [Job page](#work-sent-with-no-default-model-on-the-job-page). The front desk answers once a
 model is available, and you send nothing again. The [no-model banner](#the-no-model-banner) is shown above the chat.
 
-The page also shows a notice for each job the front desk created, when the job is Done or Blocked, so you don't have to
-ask. [Notices of the jobs it created](front_desk.md#notices-of-the-jobs-it-created) says which jobs get one and how
-they come back after a reload or a reconnect. A notice is a card in the chat, among the front desk's entries by time.
+The page also shows a notice for each job the front desk created and each scheduled run it started, when it is Done or
+Blocked, so you don't have to ask. [Notices of the jobs it created](front_desk.md#notices-of-the-jobs-it-created) says
+which jobs and runs get one and how they come back after a reload or a reconnect. A notice is a card in the chat,
+among the front desk's entries by time.
 
 - A **Done** notice names the job by its short number and says whether it was completed or cancelled. When the job has
   an answer, the notice shows it and each attached file with its original path, its size, **Download** and
