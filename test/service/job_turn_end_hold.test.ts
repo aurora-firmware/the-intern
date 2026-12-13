@@ -67,7 +67,15 @@ async function launch(
     model: ReturnType<typeof fakeModel>,
     options: { turnEndRule: boolean; hook?: Answer },
 ) {
-    const logger = createLogger({ stream: { write: () => true } });
+    const lines: string[] = [];
+    const logger = createLogger({
+        stream: {
+            write: (chunk) => {
+                lines.push(String(chunk));
+                return true;
+            },
+        },
+    });
     const agents = await createAgentsComponent({ logger });
     const jobs = await createJobsComponent({ agents, logger, turnEndRule: options.turnEndRule });
     const asked: string[] = [];
@@ -112,6 +120,7 @@ async function launch(
         daemon,
         ctx,
         asked,
+        lines,
         createJob: async (text: string) =>
             (await daemon.catalogue.invoke("jobs.create", { text }, webCaller)) as {
                 id: string;
@@ -154,6 +163,11 @@ describe("the turn-end hook that holds a job", () => {
             [job.id],
         );
         assert.deepEqual(await started.steersOf(job.leadConversation), []);
+        // Submitting a reminder to the lead of a held job is refused, which the rule logs as a failed check.
+        assert.deepEqual(
+            started.lines.filter((line) => line.includes("turn-end check failed")),
+            [],
+        );
     });
 
     it("blocks an In progress job held at startup, before any reminder (AC-2)", async () => {
