@@ -68,7 +68,7 @@ the page can act and download everything.
 ## Talking to the front desk
 
 See [The front desk and `bob chat`](front_desk.md): what the front desk does and doesn't do, the notices of the jobs
-it created, and how you talk to it on the web and with `bob chat`.
+it created and the scheduled runs it started, and how you talk to it on the web and with `bob chat`.
 
 ## Command reference
 
