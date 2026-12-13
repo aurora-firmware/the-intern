@@ -1,7 +1,7 @@
 ---
 id: S-004
 title: Jobs
-version: '0.24'
+version: '0.25'
 status: approved  # draft | review | approved | superseded
 created: '2026-11-02'
 author: planner
@@ -723,9 +723,11 @@ holds no first input.
 
 ### REQ-008 — The lead's first duty and the reminder rule
 
-The lead's first input and the system prompt of every lead SHALL state that the lead first makes sure the job has a
-definition of done and, if it can't write one, blocks the job with a reason, and that before it completes the job it
-checks the result against the definition of done and states the evidence in the justification.
+The system prompt of every lead SHALL hold the text of the job-lifecycle instructions' `lead.md` (S-008 REQ-001), read
+from the internal folder before each model request (S-008 REQ-007), whatever the skills of the lead's role. It states
+that the lead first makes sure the job has a definition of done and, if it can't write one, blocks the job with a reason,
+and that before it completes the job it checks the result against the definition of done and states the evidence in the
+justification. The lead's first input doesn't carry the duty (CR-008).
 
 When a team member's abort, directly (S-001 REQ-008) or through the front desk's stop tool (S-001 REQ-022), names the
 lead conversation of an In progress job, and the lead is running, has input queued, is parked for reports or awaits a
@@ -833,6 +835,17 @@ waits for nothing. This is the same rule applied to saved state, not a repair ru
   resolution `cancelled`
 
 **Verification:** test — a service test on the fake model with every worker thread held.
+
+#### AC-008.9 — The lead's duty comes from `lead.md`
+
+- **Given:** a job whose lead runs on the fake model, with the job-lifecycle instructions' `lead.md` as shipped
+- **When:** the lead makes its first model request, then a request after a compaction; a team member then edits
+  `lead.md` by hand; and, in a second case, `lead.md` is deleted before the lead's first request
+- **Then:** the first request and the one after the compaction hold `lead.md`'s text in the system prompt, and the first
+  input doesn't hold it; the lead's next model request after the edit holds the edited text; with the file deleted, the
+  system prompt holds no lead's duty section, the daemon logs a diagnostic, and the lead runs
+
+**Verification:** test — a service test on the fake model.
 
 ### REQ-009 — Related jobs
 
@@ -1465,8 +1478,8 @@ setting changes the statuses, the actions or the letters.
   job source.
 - **Node's SQLite.** The daemon's Node 24 SQLite support provides the online backup that REQ-016 uses.
 - **CR-004's other specs.** S-009 sends the answer as the result reply; S-005 and S-006 show it and the front desk's
-  notices; S-003 adds the answer file route; S-002 lists `jobs.answer.read`; S-008's common prompt keeps internals
-  out of answers.
+  notices; S-003 adds the answer file route; S-002 lists `jobs.answer.read`; S-008's job-lifecycle instructions'
+  `lead.md` keeps internals out of answers.
 
 ## Success Criteria
 
@@ -1550,3 +1563,4 @@ None. CR-004's Feature Architecture (ADR-016) resolved both of its questions:
 | 2026-12-04 | spec-truth reconciliation — PASS | S-004 v0.22 checked after CR-004's reconciliation against ed00f06d: AC-023.1 restated as the daemon's next reading of the pi agent folder, no behaviour change; no drift | none |
 | 2026-12-13 | v0.23. The front desk notices of the scheduled runs it started (CR-012). REQ-014 changed: with `frontDesk` `true`, `jobs.list` keeps the jobs the front desk created with its create job tool and the scheduled runs it started (S-007 REQ-013), in place of "a schedule run the front desk started isn't one". New AC-014.2: the filter returns a job the front desk created and a run it started, and neither a run started with `schedules.run` nor a job a team member created. REQ-025 changed, "Where it goes": the front desk's chat shows the answer for the jobs the front desk created and the scheduled runs it started; the answer of a scheduled run a team member started or the schedule fired, or of a follow-up job, goes nowhere beyond the job itself. Interfaces, the `jobs.list` row: the `frontDesk` description follows. No identifier retired. | CR-012, approved by the product owner on 2026-12-13: "A scheduled run the front desk starts with its run tool (S-007 REQ-013) gets the front desk notices that a job the front desk created with `create_job` gets today (S-006 REQ-008, S-005 REQ-009) … A run a team member starts with `bob schedules run` or the Schedules page, and a run the schedule fires itself, get no notice." | CR-012's tasks |
 | 2026-12-13 | v0.24. A removed mail account holds the mail its jobs owe (CR-011). Interfaces, the job fields Contract: new field `hold`, `{ line, then }`, set by the daemon when it holds mail for a removed account (S-009 REQ-003), not editable, present only while the job is Blocked by a hold; `blockedReason` is set by the block action or a hold; `answer` is absent while a held completion waits. The history entry Contract, `account_removed`: a held email is sent from the account a team member names, and only mail of a job that didn't come by the account's mail, or was Done, is never sent. The author Contract: the daemon's automatic changes gain a hold for a removed account; a held question's block is the lead's. Job operations: `jobs.resume` gains an optional `mailAccount`; `jobs.get` and `jobs.list` return `hold`. REQ-005 changed: the block row's Who gains the daemon for held mail; the resume row's Who excludes a held job from input and requires `mailAccount` from a team member's `jobs.resume` on one; the complete row's side effect gains the held completion, with the block's guard. REQ-006 changed: a held job resumes only through `jobs.resume` with `mailAccount`, other input is refused, the order of `jobs.resume`'s checks, and a `then` `block` job stays Blocked with its earlier reason. REQ-008 changed: a lead's turn end with mail held blocks the job with the hold, with no reminder, and so does the startup check. REQ-018 changed: rule 3 doesn't resume a held job; a held lead's unfinished run is aborted at startup; a third mail bullet, held mail at startup, the one mail step that changes a job's fields. REQ-025 changed: `jobs.answer.read` refuses a job that isn't Done `not_found`. Workflow follows. No identifier added or retired; S-009 AC-003.3 to AC-003.10 verify these changes. | CR-011, approved by the product owner on 2026-12-13: "removing a mail address makes the pending jobs that depended on it blocked. we dont delete them. If you add the account again, the job stays blocked asking for the user [team member] to confirm." … "A held completion is a block, so it has the block's guard" … "The job stays Blocked until a team member tells it which account to use." … "`jobs.resume` gains an optional `mailAccount`, the name of an owned account." | CR-011's tasks |
+| 2026-12-13 | v0.25. One owner for the job lifecycle (CR-008). REQ-008 changed, first paragraph: the system prompt of every lead holds the text of the job-lifecycle instructions' `lead.md` (S-008 REQ-001), read from the internal folder before each model request (S-008 REQ-007), whatever the skills of the lead's role; the lead's first input no longer carries the duty. The rest of REQ-008 is unchanged. New AC-008.9: a lead's model requests hold `lead.md`'s text in the system prompt, the first and one after a compaction alike, and the first input doesn't hold it; a team member's edit reaches the lead's next model request; with the file deleted, the section is left out with a diagnostic and the lead runs. REQ-006 unchanged: a resumed job's lead finds the resume guidance in `lead.md`, in its system prompt. Assumptions and Dependencies, "CR-004's other specs": the job-lifecycle instructions' `lead.md`, in place of S-008's common prompt, keeps internals out of answers. No identifier retired. | CR-008, approved by the product owner on 2026-12-13: "the lead's lifecycle of a job has one owner: the shipped job-lifecycle instructions. Every other text keeps only its own responsibility." … "`lead.md` is the text of the lead's `intern-lead-duty` system prompt section, in place of the hard-coded `LEAD_DUTY` … It is no longer delivered in the lead's first input." | CR-008's tasks |
