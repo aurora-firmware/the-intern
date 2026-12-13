@@ -1,7 +1,7 @@
 ---
 id: S-004
 title: Jobs
-version: '0.23'
+version: '0.24'
 status: approved  # draft | review | approved | superseded
 created: '2026-11-02'
 author: planner
@@ -151,9 +151,10 @@ What this specification explicitly does NOT cover:
 | `definitionOfDone` | anyone | yes | What decides that the job is done; may be empty until the lead writes one |
 | `leadConversation` | read from the conversation that records the job as its lead (S-001 REQ-012) | no | The job's lead conversation (S-001 REQ-012); the lead agent is the one seated in it |
 | `status` | actions only | no | `to_do`, `in_progress`, `blocked` or `done` (REQ-005) |
-| `blockedReason` | the block action | no | Present only while `status` is `blocked` |
+| `blockedReason` | the block action or a hold | no | Present only while `status` is `blocked` |
+| `hold` | the daemon, when it holds mail for a removed account (S-009 REQ-003) | no | `{ "line": <the account line>, "then": "complete" \| "block" \| "resume" }`, present only while the job is Blocked by a hold, until a team member names an account or cancels the job; never on a To do, In progress or Done job. `then` is what the job does once a team member names an account: `complete` for a held completion; `block` for a held question, a lead's block held with an owed email, and a Blocked job held at removal; `resume` for an owed email held at a turn end |
 | `resolution` | the complete and cancel actions | no | `{ "kind": "completed" \| "cancelled", "justification": <text> }`, present only when `status` is `done` |
-| `answer` | the complete action | no | `{ "text": <text>, "files": [ { "path": <the file's original absolute path>, "size": <bytes> } ] }`, present only when the job was completed with an answer; `files` is empty when none is attached (REQ-025) |
+| `answer` | the complete action | no | `{ "text": <text>, "files": [ { "path": <the file's original absolute path>, "size": <bytes> } ] }`, present only when the job was completed with an answer; `files` is empty when none is attached (REQ-025); absent while a held completion waits (S-009 REQ-003) |
 | `related` | relate and unrelate | through those operations | The short numbers of the Related jobs |
 | `requestMark` | the lead agent, through the mark request tool | through that tool only | Present only for a job that came by email: whether its email asks The Intern for something (S-009 REQ-008) |
 | `email` | the job store, from Email | no | Present only for a job that came by email: the account, the sender, the subject, the saved message and attachments, and the job thread (S-009 REQ-007, REQ-009) |
@@ -175,15 +176,17 @@ entry has `old` null and `new` naming what happened to one email, as `{ "mail": 
   says "refused by the server" (S-009 REQ-022). A result reply too large for the daemon to store, over 1,000,000,000
   bytes, is a `refused` entry too: the daemon refuses it, never sends it, and the entry carries the daemon's reason in
   place of a server's message, its `new` saying "refused by The Intern: too large to store" (S-009 REQ-015)
-- `account_removed`: an owed email never sent because its account was removed; its `new` says "not sent: account
-  removed" (S-009 REQ-003)
+- `account_removed`: an email held because its account was removed, sent from the account a team member names when
+  they resume the job; or, for a job that didn't come by the account's mail or was Done, never sent; its `new` says
+  "not sent: account removed" (S-009 REQ-003)
 - `not_sent`: a result reply not sent because a team member completed a job with the request mark without an answer;
   its `new` also says "result reply not sent: no answer" (S-009 REQ-015)
 
 **Contract** (author of a worklog or history entry): an agent, with its conversation and seated role; a team member,
 with the way in and the observed details of REQ-003; or the daemon, for automatic changes (start, a resume on input to
-the lead, the reminder rule and its blocks, a cancel after a refused start, repair, and every `mail` entry but an email
-an agent sent through the send tool, whose author is that agent).
+the lead, the reminder rule and its blocks, a cancel after a refused start, repair, a hold for a removed account (a held
+completion, a hold at a lead's turn end, the account line a removal adds), and every `mail` entry but an email an
+agent sent through the send tool, whose author is that agent). A held question's block is the lead's (S-009 REQ-003).
 
 ### Exposed: job operations
 
@@ -193,15 +196,15 @@ job accepts its job ID or its short number in any letter case (REQ-002).
 | Operation | Kind | Input | Result | Requirement |
 |---|---|---|---|---|
 | `jobs.create` | control | `text` (required), `title`, `statedBy`, `idempotencyKey` (S-002 REQ-013), the role, model, thinking level and registered workspace a team member or schedule entry may name (S-001 REQ-012), and `origin`: job sources only (a schedule's entry and fire time, and for a run on demand what REQ-003 lists); refused from any other caller (S-002 AC-012.5) | the new job | REQ-003, REQ-007 |
-| `jobs.get` | read | job | the job with its worklog and history, newest last, its answer when it has one, and, for a job that came by email, its email details and request mark | REQ-014, REQ-025 |
-| `jobs.list` | read | optional `status`, `letter`, `relatedTo`, `schedule` (a schedule entry's name, S-007 REQ-009), `mailAccount` (a mail account's name, S-009), `frontDesk` (`true` only: the jobs the front desk created with its create job tool, REQ-021, and the scheduled runs it started, S-007 REQ-013), `limit`, `cursor` | jobs without worklog and history, newest first, and a cursor | REQ-014 |
+| `jobs.get` | read | job | the job with its worklog and history, newest last, its answer when it has one, its `hold` when it has one, and, for a job that came by email, its email details and request mark | REQ-014, REQ-025 |
+| `jobs.list` | read | optional `status`, `letter`, `relatedTo`, `schedule` (a schedule entry's name, S-007 REQ-009), `mailAccount` (a mail account's name, S-009), `frontDesk` (`true` only: the jobs the front desk created with its create job tool, REQ-021, and the scheduled runs it started, S-007 REQ-013), `limit`, `cursor` | jobs without worklog and history, with their `hold` when they have one, newest first, and a cursor | REQ-014 |
 | `jobs.update` | control | job and any of `title`, `description`, `definitionOfDone` | the job | REQ-004 |
 | `jobs.worklog.add` | control | job, `text` | the entry | REQ-010 |
 | `jobs.worklog.list`, `jobs.history.list` | read | job, `limit`, `cursor` | entries, oldest first, and a cursor | REQ-010, REQ-011 |
 | `jobs.counts` | read | none | the number of jobs in each status: `to_do`, `in_progress`, `blocked`, `done` | REQ-024 |
 | `jobs.changes.list` | read | optional `limit`, `cursor` | the recent changes across all jobs, newest first, and a cursor | REQ-024 |
 | `jobs.relate`, `jobs.unrelate` | control | two jobs | both jobs' `related` | REQ-009 |
-| `jobs.resume` | control | job, optional `text` delivered to the lead | the job | REQ-005, REQ-006 |
+| `jobs.resume` | control | job, optional `text` delivered to the lead, optional `mailAccount`, the owned account to send a held job's mail from (S-009 REQ-003) | the job | REQ-005, REQ-006 |
 | `jobs.complete` | control | job, `justification`, optional `answer`: the job's answer as text, with no files, which a job with the request mark sends as its result reply (S-009 REQ-015) | the job | REQ-005, REQ-007, REQ-025 |
 | `jobs.cancel` | control | job, `justification` | the job | REQ-005, REQ-007 |
 | `jobs.export` | control | `path`: an absolute file path on the machine that doesn't exist yet | the path and size written | REQ-016 |
@@ -311,6 +314,7 @@ Lead makes sure a definition of done exists                                     
 Lacks something → block (reason) → Blocked                                                 REQ-006
   (block refused while an invoked agent of the job still works)                             REQ-006
   answer: any input to the lead, or jobs.resume → In progress, reason cleared               REQ-006
+    (a held job: only jobs.resume naming an account, S-009 REQ-003)
   ↓
 Team member's abort names the lead of an In progress job                                   REQ-008
   (lead running, input queued, parked for reports or awaiting a report)
@@ -493,9 +497,9 @@ A job's status SHALL be one of To do, In progress, Blocked and Done, and SHALL c
 | Action | From → to | Who | Guard | Side effect |
 |---|---|---|---|---|
 | start | To do → In progress | the daemon | — | written when the lead conversation's first run takes a worker thread, before its first model request; a run that resumes after a crash with the job still To do writes it then |
-| block | In progress → Blocked | the lead agent; the daemon, under the reminder rule (REQ-008) | Blocked reason not empty; no invoked conversation of the job still running or awaited | parks the lead conversation (REQ-006) |
-| resume | Blocked → In progress | the daemon, on any input to the lead conversation; a team member, through `jobs.resume` | — | clears the Blocked reason; the lead continues (REQ-006) |
-| complete | In progress → Done | the lead agent, or a team member through `jobs.complete` | definition of done not empty; justification not empty; when the lead uses the tool, an answer not empty, each file it attaches readable, and the only tool call of its model turn | resolution `completed` and the answer recorded (REQ-025); aborts the job's remaining conversations, and, when the lead completes through its tool, ends its own run at that call, and closes every conversation of the job (REQ-007) |
+| block | In progress → Blocked | the lead agent; the daemon, under the reminder rule (REQ-008), and when mail is held for a removed account (S-009 REQ-003) | Blocked reason not empty; no invoked conversation of the job still running or awaited | parks the lead conversation (REQ-006) |
+| resume | Blocked → In progress | the daemon, on any input to the lead conversation of a job that isn't held; a team member, through `jobs.resume`, which for a held job must name `mailAccount` | — | clears the Blocked reason; the lead continues (REQ-006) |
+| complete | In progress → Done | the lead agent, or a team member through `jobs.complete` | definition of done not empty; justification not empty; when the lead uses the tool, an answer not empty, each file it attaches readable, and the only tool call of its model turn | resolution `completed` and the answer recorded (REQ-025); aborts the job's remaining conversations, and, when the lead completes through its tool, ends its own run at that call, and closes every conversation of the job (REQ-007); a completion whose result reply is held, or of a job that holds mail (S-009 REQ-003), ends as a block by the daemon, with the block's guard: while an invoked conversation runs or is awaited, the complete tool returns an error result as AC-006.3 states, and `jobs.complete` is refused `invalid_input`; otherwise the tool ends the lead's run, the lead parks, and the answer and justification are kept; the job completes once the held mail is sent |
 | cancel | To do, In progress or Blocked → Done | anyone through `jobs.cancel` | justification not empty | resolution `cancelled`, with no answer; aborts and closes every conversation of the job (REQ-007) |
 
 A job SHALL never return to To do, and Done is final: no edit, worklog entry or action changes a Done job; relate and
@@ -586,6 +590,13 @@ job is Blocked, whether or not it has parked yet (a team member's input, an answ
 `jobs.resume`), SHALL resume the job: In progress, the Blocked reason cleared, and the lead continuing on a free worker
 thread. `jobs.resume` with no text SHALL deliver a note that a team member resumed the job. The old reason stays in the
 history.
+
+A job held for a removed account (S-009 REQ-003) SHALL resume only through `jobs.resume` with `mailAccount`; other input
+to its lead SHALL be refused `conflict`, or an error result for a tool, until then (CR-011). `jobs.resume` on a held job
+SHALL be checked in this order: without `mailAccount` it is refused `conflict`, whatever its `text`; with `mailAccount`
+and a `text`, it is refused `invalid_input` unless the hold's `then` is `resume`. A `mailAccount` on a Blocked job that
+isn't held is refused `invalid_input`. Once a team member names an account, a job whose hold's `then` is `block` SHALL
+stay Blocked with the reason it had before the hold.
 
 #### AC-006.1 — Blocked holds no worker thread
 
@@ -732,6 +743,10 @@ conversation running or awaited), the daemon SHALL:
 - otherwise, the first time, send the lead one reminder to continue, block or complete
 - otherwise, when the turn after a reminder ends the same way, block the job with the reason "the lead stopped without
   completing or blocking"
+
+When a lead's turn ends with its job In progress, nothing left to wait for and mail held for a removed account (S-009
+REQ-003), the daemon SHALL block the job with the hold instead of applying the rule, with no reminder; the startup
+check SHALL do the same (CR-011).
 
 The rule applies to a job's lead only, never to the front desk (REQ-022). A reminder is spent once the job blocks or
 resumes, so the next stop gets one again. An answer resumes a job blocked after an abort as REQ-006 states. Input that
@@ -1252,8 +1267,8 @@ email had.
 - **The kept files.** The read operation `jobs.answer.read` SHALL return the kept copy of one file of a job's answer,
   named by its position in the answer from 1, with its name and size, as a stream, for the network listener's answer
   file route (S-003 REQ-017). It SHALL refuse an unknown job, or a position the job's answer doesn't hold, with
-  `not_found`. Export and import
-  carry the kept copies (REQ-016, REQ-017).
+  `not_found`, and SHALL refuse a job that isn't Done `not_found` (CR-011). Export and import carry the kept copies
+  (REQ-016, REQ-017).
 
 The shipped instructions SHALL tell leads that an answer shows no short number, job, role or file path unless the
 person who asked for the job asked for one (S-008 REQ-001; S-009 REQ-016).
@@ -1320,6 +1335,10 @@ writes another entry:
    awaiting reports, and loses its held messages and queued input; it and any compaction still running in it are then
    aborted (S-001 REQ-026)
 
+Rule 3 SHALL NOT resume a held job (S-009 REQ-003): no input reaches its lead while it is held. At startup, the
+unfinished run of a held job's lead SHALL be aborted before work resumes, as rule 4 aborts a Done job's conversations;
+no run reaches a held lead (CR-011).
+
 Rule 3 is applied before rule 2. After the repair rules, the daemon checks REQ-008's rule for each
 In progress job whose lead is idle and waits for nothing; this is REQ-008 applied to saved state, not a repair rule. A
 reminder this check owes is submitted at the same point as a rule's input.
@@ -1336,8 +1355,12 @@ fields, status or conversations, only its history.
   the job or the input to a job's lead each one became, so that whatever crash, restart, outage or sign-in pause cuts
   intake short, each email after the account's starting point becomes exactly one triage job or one input, and none
   is skipped.
+- **Held mail** (S-009 REQ-003). For an account the configuration file no longer holds, the startup step SHALL hold
+  the account's mail as a removal does, setting the hold and Blocked reason of a Blocked job of the account, before
+  work resumes; this is the one mail step that changes a job's fields (CR-011).
 
-S-009 AC-021.1, AC-022.1 and AC-022.2 verify these rules.
+S-009 AC-021.1, AC-022.1 and AC-022.2 verify these rules. S-009 AC-003.5 verifies the held mail, and S-009 AC-003.10
+the abort of a held lead's run.
 
 #### AC-018.1 — One crash per rule
 
@@ -1526,3 +1549,4 @@ None. CR-004's Feature Architecture (ADR-016) resolved both of its questions:
 | 2026-12-03 | v0.22. AC-023.1: the job goes In progress at the daemon's next reading of the pi agent folder (S-001 REQ-027), in place of "within 30 seconds of the change". No behaviour changes. | Product owner, 2026-12-03, after the test review of 2026-12-02: a requirement that names a duration says whether it is a period the product keeps, an order of events or a speed budget, so that no test measures or waits out wall-clock time. | The test rewrite on `chore/testable-timing-requirements` |
 | 2026-12-04 | spec-truth reconciliation — PASS | S-004 v0.22 checked after CR-004's reconciliation against ed00f06d: AC-023.1 restated as the daemon's next reading of the pi agent folder, no behaviour change; no drift | none |
 | 2026-12-13 | v0.23. The front desk notices of the scheduled runs it started (CR-012). REQ-014 changed: with `frontDesk` `true`, `jobs.list` keeps the jobs the front desk created with its create job tool and the scheduled runs it started (S-007 REQ-013), in place of "a schedule run the front desk started isn't one". New AC-014.2: the filter returns a job the front desk created and a run it started, and neither a run started with `schedules.run` nor a job a team member created. REQ-025 changed, "Where it goes": the front desk's chat shows the answer for the jobs the front desk created and the scheduled runs it started; the answer of a scheduled run a team member started or the schedule fired, or of a follow-up job, goes nowhere beyond the job itself. Interfaces, the `jobs.list` row: the `frontDesk` description follows. No identifier retired. | CR-012, approved by the product owner on 2026-12-13: "A scheduled run the front desk starts with its run tool (S-007 REQ-013) gets the front desk notices that a job the front desk created with `create_job` gets today (S-006 REQ-008, S-005 REQ-009) … A run a team member starts with `bob schedules run` or the Schedules page, and a run the schedule fires itself, get no notice." | CR-012's tasks |
+| 2026-12-13 | v0.24. A removed mail account holds the mail its jobs owe (CR-011). Interfaces, the job fields Contract: new field `hold`, `{ line, then }`, set by the daemon when it holds mail for a removed account (S-009 REQ-003), not editable, present only while the job is Blocked by a hold; `blockedReason` is set by the block action or a hold; `answer` is absent while a held completion waits. The history entry Contract, `account_removed`: a held email is sent from the account a team member names, and only mail of a job that didn't come by the account's mail, or was Done, is never sent. The author Contract: the daemon's automatic changes gain a hold for a removed account; a held question's block is the lead's. Job operations: `jobs.resume` gains an optional `mailAccount`; `jobs.get` and `jobs.list` return `hold`. REQ-005 changed: the block row's Who gains the daemon for held mail; the resume row's Who excludes a held job from input and requires `mailAccount` from a team member's `jobs.resume` on one; the complete row's side effect gains the held completion, with the block's guard. REQ-006 changed: a held job resumes only through `jobs.resume` with `mailAccount`, other input is refused, the order of `jobs.resume`'s checks, and a `then` `block` job stays Blocked with its earlier reason. REQ-008 changed: a lead's turn end with mail held blocks the job with the hold, with no reminder, and so does the startup check. REQ-018 changed: rule 3 doesn't resume a held job; a held lead's unfinished run is aborted at startup; a third mail bullet, held mail at startup, the one mail step that changes a job's fields. REQ-025 changed: `jobs.answer.read` refuses a job that isn't Done `not_found`. Workflow follows. No identifier added or retired; S-009 AC-003.3 to AC-003.10 verify these changes. | CR-011, approved by the product owner on 2026-12-13: "removing a mail address makes the pending jobs that depended on it blocked. we dont delete them. If you add the account again, the job stays blocked asking for the user [team member] to confirm." … "A held completion is a block, so it has the block's guard" … "The job stays Blocked until a team member tells it which account to use." … "`jobs.resume` gains an optional `mailAccount`, the name of an owned account." | CR-011's tasks |
