@@ -26,6 +26,8 @@ import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(20_000);
 const LINE = "the mail the job owes is held";
+// biome-ignore lint/suspicious/noThenProperty: `then` is the field name the specification gives the hold
+const HELD = { line: LINE, then: "resume" };
 const BLOCKED_BY_RULE = "the lead stopped without completing or blocking";
 
 type Answer = (job: Job) => { line: string } | undefined;
@@ -140,12 +142,17 @@ describe("the turn-end hook that holds a job", () => {
 
         const job = await started.createJob("held job");
         await started.waitForBlock(job.id);
+        // The rule checks one turn end at a time: once a later job has blocked, the first job's check has ended.
+        await started.waitForBlock((await started.createJob("marker job")).id);
 
         const stored = await started.ctx.jobStore.getJob(job.id);
         assert.equal(stored.blockedReason, LINE);
-        assert.deepEqual(stored.hold, { line: LINE, then: "resume" });
+        assert.deepEqual(stored.hold, HELD);
         assert.deepEqual(await started.blockAuthors(job.id), [DAEMON]);
-        assert.deepEqual(started.asked, [job.id]);
+        assert.deepEqual(
+            started.asked.filter((id) => id === job.id),
+            [job.id],
+        );
         assert.deepEqual(await started.steersOf(job.leadConversation), []);
     });
 
@@ -168,7 +175,7 @@ describe("the turn-end hook that holds a job", () => {
         const stored = await second.ctx.jobStore.getJob(job.id);
         assert.equal(stored.status, "blocked");
         assert.equal(stored.blockedReason, LINE);
-        assert.deepEqual(stored.hold, { line: LINE, then: "resume" });
+        assert.deepEqual(stored.hold, HELD);
         assert.deepEqual(await second.blockAuthors(job.id), [DAEMON]);
         assert.deepEqual(await second.steersOf(job.leadConversation), []);
     });
