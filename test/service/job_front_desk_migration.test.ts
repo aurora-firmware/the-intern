@@ -46,7 +46,7 @@ describe("job schema migration 10", () => {
             );
         });
         await older.close();
-        assert.equal(VERSION_BEFORE + 1, JOB_SCHEMA_VERSION);
+        assert.ok(VERSION_BEFORE < JOB_SCHEMA_VERSION);
 
         const agents = await createAgentsComponent({ logger: quietLogger });
         const jobs = await createJobsComponent({ agents, logger: quietLogger, turnEndRule: false });

@@ -36,12 +36,24 @@ export type ActionInput = ModelActionInput & {
     questionText?: string;
     /** The answer a complete writes with its resolution (S-004 REQ-025). A cancel writes none. */
     answer?: { text: string; stagedFiles?: string[] };
+    /** The daemon's held block: the job's hold, with the line as the Blocked reason (S-009 REQ-003). */
+    hold?: { line: string; then: "resume" };
+};
+
+/** What the `hold` column stores: the line a held job waits behind and what happens once it is told (CR-011). */
+export type JobHold = {
+    line: string;
+    then: "complete" | "block" | "resume";
+    /** The Blocked reason before the line, for `block`. */
+    reason?: string;
+    /** The justification and author a held complete writes, for `complete`. */
+    completion?: { justification: string; author: JobAuthor };
 };
 
 /** The text the lead wrote for the person who asked, and the files it kept with it (S-004 REQ-025). */
 export type JobAnswer = { text: string; files: { path: string; size: number }[] };
 
-export const JOB_SCHEMA_VERSION = 10;
+export const JOB_SCHEMA_VERSION = 11;
 
 /**
  * The jobs the front desk started: its request origin names the front desk, or its scheduled run's `onDemand` does. The
@@ -143,6 +155,8 @@ export type Job = {
     definitionOfDone: string;
     status: JobStatus;
     blockedReason?: string;
+    /** The line a held Blocked job waits behind, and what happens after it. */
+    hold?: { line: string; then: JobHold["then"] };
     resolution?: Resolution;
     related: string[];
     /** The mail account the job came through, present only for a job that came by email. */
@@ -214,7 +228,11 @@ export type EntryPage = { limit?: number; cursor?: string };
 
 export type JobChange =
     | { type: "job_created"; job: Job }
-    | { type: "job_changed"; number: string; fields: Partial<Record<EditableField | "requestMark", string>> }
+    | {
+          type: "job_changed";
+          number: string;
+          fields: Partial<Record<EditableField | "requestMark" | "blockedReason", string>>;
+      }
     | { type: "worklog_added"; number: string; entry: WorklogEntry }
     | { type: "status_changed"; number: string; old: JobStatus; new: JobStatus; blockedReason?: string }
     | { type: "job_done"; number: string; resolution: Resolution; answer?: JobAnswer }
@@ -441,6 +459,8 @@ export const JOB_MIGRATIONS: readonly string[] = [
     DROP INDEX intern_jobs_by_front_desk;
     CREATE INDEX intern_jobs_by_front_desk ON intern_jobs (created_at) WHERE ${FRONT_DESK_ORIGIN_SQL};
     `,
+    // The hold of a Blocked job, JSON or null: the mail a job owes through a removed mail account (CR-011). No data.
+    "ALTER TABLE intern_jobs ADD COLUMN hold TEXT;",
 ];
 
 if (JOB_MIGRATIONS.length !== JOB_SCHEMA_VERSION) throw new Error("JOB_SCHEMA_VERSION and MIGRATIONS are out of step");
@@ -549,6 +569,7 @@ type JobRow = {
     definition_of_done: string;
     status: JobStatus;
     blocked_reason: string | null;
+    hold: string | null;
     resolution_kind: Resolution["kind"] | null;
     resolution_justification: string | null;
     request_text: string;
@@ -562,7 +583,7 @@ type JobRow = {
     answer_text: string | null;
 };
 
-const JOB_COLUMNS = `id, letter, n, title, description, definition_of_done, status, blocked_reason, resolution_kind,
+const JOB_COLUMNS = `id, letter, n, title, description, definition_of_done, status, blocked_reason, hold, resolution_kind,
     resolution_justification, request_text, origin, stated_by, created_at, updated_at, done_at, mail_account,
     request_mark, answer_text`;
 
@@ -599,6 +620,10 @@ async function toJob(executor: HostSqlExecutor, row: JobRow): Promise<Job> {
         if (row.request_mark !== null) job.requestMark = row.request_mark;
     }
     if (row.blocked_reason !== null) job.blockedReason = row.blocked_reason;
+    if (row.hold !== null && row.status === "blocked") {
+        const { line, then } = JSON.parse(row.hold) as JobHold;
+        job.hold = { line, then };
+    }
     if (row.resolution_kind !== null) {
         job.resolution = { kind: row.resolution_kind, justification: row.resolution_justification ?? "" };
     }
@@ -835,7 +860,7 @@ async function insertIn(tx: HostSqlExecutor, input: NewJob): Promise<Inserted> {
         input.email === undefined ? null : NO_REQUEST_MARK,
     );
     await writeChange(tx, id, now, "created");
-    if (input.writeOnCreate !== undefined) await input.writeOnCreate(jobTransactionOf(tx), id);
+    if (input.writeOnCreate !== undefined) await input.writeOnCreate(jobTransactionOf(tx, []), id);
     if (input.idempotencyKey !== undefined) {
         await tx.run(
             "INSERT INTO intern_job_keys (scope, key, job) VALUES (?, ?, ?)",
@@ -891,12 +916,41 @@ async function addMailHistory(
     await addHistory(tx, jobId, { at: new Date().toISOString(), author, field: "mail", old: null, new: detail });
 }
 
-function jobTransactionOf(tx: HostSqlExecutor): JobTransaction {
+async function holdBlockedIn(tx: HostSqlExecutor, jobId: string, line: string, changes: JobChange[]): Promise<void> {
+    const row = await findRow(tx, jobId);
+    if (row.status !== "blocked") {
+        refuse({ code: "conflict", message: `hold refused: the job is ${row.status}, not Blocked` });
+    }
+    const reason = row.blocked_reason ?? "";
+    const next = `${reason}\n\n${line}`;
+    // biome-ignore lint/suspicious/noThenProperty: `then` is the field name S-004 gives the job's hold
+    const hold: JobHold = { line, then: "block", reason };
+    const at = new Date().toISOString();
+    await tx.run(
+        "UPDATE intern_jobs SET blocked_reason = ?, hold = ?, updated_at = ? WHERE id = ?",
+        next,
+        JSON.stringify(hold),
+        at,
+        row.id,
+    );
+    await addHistory(tx, row.id, {
+        at,
+        author: { kind: "daemon" },
+        field: "blockedReason",
+        old: row.blocked_reason,
+        new: next,
+    });
+    changes.push({ type: "job_changed", number: formatNumber(row.letter, row.n), fields: { blockedReason: next } });
+}
+
+/** The transaction a component's work runs in; the changes its writes make are added to `changes`. */
+function jobTransactionOf(tx: HostSqlExecutor, changes: JobChange[]): JobTransaction {
     return {
         run: (sql, ...params) => tx.run(sql, ...params),
         get: <T extends object>(sql: string, ...params: HostSqlValue[]) => tx.get<T>(sql, ...params),
         all: <T extends object>(sql: string, ...params: HostSqlValue[]) => tx.all<T>(sql, ...params),
         addMailHistory: (jobId, entry, author) => addMailHistory(tx, jobId, entry, author),
+        holdBlocked: (jobId, line) => holdBlockedIn(tx, jobId, line, changes),
     };
 }
 
@@ -1117,16 +1171,35 @@ const ACTION_RESOLUTIONS: Readonly<Partial<Record<JobAction, Resolution["kind"]>
 };
 
 // The hooks' writes, with the job as it was before the change, in the status write's own transaction.
-async function writeHookWork(tx: HostSqlExecutor, row: JobRow, works: readonly JobStatusChangeWork[]): Promise<void> {
+async function writeHookWork(
+    tx: HostSqlExecutor,
+    row: JobRow,
+    works: readonly JobStatusChangeWork[],
+    changes: JobChange[],
+): Promise<void> {
     if (!works.some((work) => work.write !== undefined)) return;
     const before = await toJob(tx, row);
-    const hookTx = jobTransactionOf(tx);
+    const hookTx = jobTransactionOf(tx, changes);
     for (const work of works) await work.write?.(hookTx, before);
 }
 
 // The text a status change gives the person who asked, which the hooks are asked with.
 const changeTextOf = (action: JobAction, input: ActionInput): string | undefined =>
     action === "block" ? input.questionText : action === "complete" ? input.answer?.text : undefined;
+
+/** The hold a block writes, from the daemon's own or a hook's, and the Blocked reason with it. */
+function heldBlockOf(
+    input: ActionInput,
+    works: readonly JobStatusChangeWork[],
+): { hold: JobHold; blockedReason: string } | undefined {
+    const reason = input.blockedReason as string;
+    if (input.hold !== undefined) return { hold: input.hold, blockedReason: reason };
+    const line = works.find((work) => work.hold !== undefined)?.hold?.line;
+    if (line === undefined) return undefined;
+    // biome-ignore lint/suspicious/noThenProperty: `then` is the field name S-004 gives the job's hold
+    const hold: JobHold = { line, then: "block", reason };
+    return { hold, blockedReason: `${reason}\n\n${line}` };
+}
 
 async function applyActionIn(
     tx: HostSqlExecutor,
@@ -1147,7 +1220,15 @@ async function applyActionIn(
     const number = formatNumber(row.letter, row.n);
     await tx.run("UPDATE intern_jobs SET status = ?, updated_at = ? WHERE id = ?", check.to, at, row.id);
     await addHistory(tx, row.id, { at, author, field: "status", old: row.status, new: check.to });
-    const reason = action === "block" ? (input.blockedReason as string) : null;
+    const hook = action === "block" ? heldBlockOf(input, works) : undefined;
+    const reason = action === "block" ? (hook?.blockedReason ?? (input.blockedReason as string)) : null;
+    if (hook !== undefined || row.hold !== null) {
+        await tx.run(
+            "UPDATE intern_jobs SET hold = ? WHERE id = ?",
+            hook === undefined ? null : JSON.stringify(hook.hold),
+            row.id,
+        );
+    }
     if (reason !== row.blocked_reason) {
         await tx.run("UPDATE intern_jobs SET blocked_reason = ? WHERE id = ?", reason, row.id);
         await addHistory(tx, row.id, { at, author, field: "blockedReason", old: row.blocked_reason, new: reason });
@@ -1157,7 +1238,8 @@ async function applyActionIn(
         const entry = action === "block" ? (input.blockedAfterEntry ?? null) : null;
         await tx.run("UPDATE intern_jobs SET blocked_after_entry = ? WHERE id = ?", entry, row.id);
     }
-    await writeHookWork(tx, row, works);
+    const hookChanges: JobChange[] = [];
+    await writeHookWork(tx, row, works, hookChanges);
     const kind = ACTION_RESOLUTIONS[action];
     const changeKind = changeKindOf(row.status, check.to, kind);
     if (changeKind !== undefined) await writeChange(tx, row.id, at, changeKind);
@@ -1183,7 +1265,7 @@ async function applyActionIn(
     }
     const value = await toJob(tx, await findRow(tx, row.id));
     if (change.type === "job_done" && value.answer !== undefined) change.answer = value.answer;
-    return { value, changes: [change] };
+    return { value, changes: [change, ...hookChanges] };
 }
 
 export function createJobStore(db: HostDatabase, options: JobStoreOptions = {}): JobStore {
@@ -1308,8 +1390,18 @@ export function createJobStore(db: HostDatabase, options: JobStoreOptions = {}):
                 page,
                 toHistoryEntry,
             ),
-        transaction: (work) => transact((tx) => work(jobTransactionOf(tx))),
-        read: (work) => work(jobTransactionOf(db)),
+        async transaction(work) {
+            const changes: JobChange[] = [];
+            const result = await transact((tx) => work(jobTransactionOf(tx, changes)));
+            for (const change of changes) report(change);
+            return result;
+        },
+        async read(work) {
+            const changes: JobChange[] = [];
+            const result = await work(jobTransactionOf(db, changes));
+            for (const change of changes) report(change);
+            return result;
+        },
         onStatusChange: (hook) => register(statusHooks, hook),
         onRead: (hook) => register(readHooks, hook),
         async readAdditions(job) {

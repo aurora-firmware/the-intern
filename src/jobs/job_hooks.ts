@@ -15,6 +15,11 @@ import type { Job, MailHistoryEntry } from "./job_store.ts";
  */
 export type JobTransaction = Pick<HostSqlExecutor, "run" | "get" | "all"> & {
     addMailHistory(jobId: string, entry: MailHistoryEntry, author: JobAuthor): Promise<void>;
+    /**
+     * Holds a Blocked job: the hold's `then` is `block`, and the Blocked reason becomes the reason the job had, a blank
+     * line and the line, with a history entry by the daemon. Refuses a job that is not Blocked with `JobRefusedError`.
+     */
+    holdBlocked(jobId: string, line: string): Promise<void>;
 };
 
 /** A status change a hook is asked about, before anything is written. */
@@ -37,6 +42,11 @@ export type JobStatusChangeWork = {
      * before the change. A throw rolls back the whole write and is a failed job store write (S-004 REQ-020).
      */
     write?(tx: JobTransaction, job: Job): Promise<void>;
+    /**
+     * Holds a lead's block: the store writes the Blocked reason as the lead's reason, a blank line and the line, and
+     * the job's hold with `then` `block`.
+     */
+    hold?: { line: string };
     /** Called once the write has committed, never for a write that failed. */
     committed?(): void;
 };

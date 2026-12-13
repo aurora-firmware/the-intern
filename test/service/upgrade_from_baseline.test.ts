@@ -82,6 +82,12 @@ async function snapshot(db: HostDatabase, skipsTable: string): Promise<Snapshot>
     return tables;
 }
 
+/** What the upgrade adds to a job row the baseline file holds: the null `hold` column of job schema version 11. */
+const withNewColumns = (before: Snapshot): Snapshot => ({
+    ...before,
+    intern_jobs: (before.intern_jobs ?? []).map((row) => ({ ...row, hold: null })),
+});
+
 async function seedBaselineFile(env: HermeticEnv): Promise<Snapshot> {
     const db = await openHostDatabase(join(env.stateDir, DATABASE_NAME));
     try {
@@ -142,7 +148,7 @@ describe("the upgrade from a database of the baseline release", () => {
             const oldSkips = await db.get("SELECT name FROM sqlite_master WHERE name = 'intern_schedule_skips'");
             assert.equal(oldSkips, undefined);
             // Email's startup drops the intake record of an account the configuration doesn't hold, as before.
-            const { intern_mail_intake: _kept, ...rest } = before;
+            const { intern_mail_intake: _kept, ...rest } = withNewColumns(before);
             assert.deepEqual(await snapshot(db, "intern_schedules_skips"), { ...rest, intern_mail_intake: [] });
         } finally {
             await db.close();
@@ -156,7 +162,7 @@ describe("the upgrade from a database of the baseline release", () => {
         try {
             await migrateJobStore(db, COMPONENT_SCHEMAS);
 
-            assert.deepEqual(await snapshot(db, "intern_schedules_skips"), before);
+            assert.deepEqual(await snapshot(db, "intern_schedules_skips"), withNewColumns(before));
         } finally {
             await db.close();
         }
