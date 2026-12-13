@@ -2370,6 +2370,94 @@ notice model, its rebuild, its placing and its catch-up stay as they are.
     REQ-017's unit test comparing the copies. The pages link to the anchor `#notices-of-the-jobs-it-created`, so a
     new heading for that section changes the links with it.
 
+## A removed mail account holds the mail its jobs owe (CR-011)
+
+This is how CR-011 is built. It binds once CR-011 is approved, and changes nothing for other work before then.
+ADR-001 decision 4 (Held mail) and ADR-017 decision 2 (A hook may hold a change), both amended for CR-011, hold the
+durable part; the Email design above (Owed mail and the outbox) and the job hooks (Daemon internals, Job hooks) cover
+the rest. A requirement number with no spec named is S-009's.
+
+- **The hold, in the core.** A core migration adds `intern_jobs.hold`, JSON or null: `{ line, leadReason?,
+  completion? }`, where `completion` is `{ justification, author }`. It takes the next job schema version after
+  CR-012's 10, whichever of the two is built later taking the higher one. A release from before it refuses the file
+  (S-004 REQ-001); the pre-upgrade copy covers a rollback (ADR-013). `jobs.get` and `jobs.list` return a held job's
+  hold as the job field S-004 names for it.
+- **What the core does with it.**
+  - Input: the check beside the closed check in `src/host/job_section.ts`, inside the job's serial section, refuses
+    input to the lead of a held job with `JobHeldError`, `conflict`, naming the hold's line. `conversations.submit`,
+    the `steer` tool, the front desk's steering tool and the component API's `conversations.steer` all pass through
+    it, so nothing reaches a held lead and repair rule 3 never resumes a held job.
+  - `jobs.resume`: without `mailAccount` on a held job, `conflict`; with `mailAccount` on a job that isn't held,
+    `invalid_input`. With both, the job store asks the status-change hooks with the action `resume` and the account;
+    a hook refuses with `JobChangeRefusedError`, which gains a code so the operation answers `invalid_input`.
+  - The release transaction: the hooks' work, `mail_account` set to the named account, the hold cleared, and then, as
+    the hold records: with `completion`, the resume (the team member) and the complete (the hold's author, its
+    justification, the answer already written), with the conversations closed after the commit as any complete; with
+    `leadReason`, the Blocked reason set back to it and the job left Blocked and parked; otherwise the resume, with the
+    team member's text or note as `jobs.resume` delivers it today.
+  - `jobs.cancel` ends a held job as any Blocked job, and clears the hold.
+- **Holding a change.** A status-change hook's answer may carry `hold: { line }`. For a lead's block, the core writes
+  the block with the reason the lead gave, a blank line and the hold's line, and `leadReason` set. For a lead's
+  complete, it writes a block in place of Done, with the daemon as author and the line as the reason, and writes
+  `answer_text`, the staged files' positions and `completion` as the completion would; `answer` stays absent until the
+  job is Done, and `jobs.answer.read` refuses a job that isn't Done `not_found`. The complete tool still ends the
+  lead's run, and the lead parks as after a block. A complete that would be held has the block's guard: an invoked
+  conversation still running or awaited refuses it with an error result, as S-004 AC-006.3, so nothing is left to
+  abort.
+- **Holding at a turn end.** The jobs component offers a turn-end hook, `jobs.onTurnEnd`, asked by
+  `src/jobs/turn_end_rule.ts` after a live stop mark and before REQ-008's rule, for an In progress lead that waits for
+  nothing. A hook that answers a line makes the daemon block the job with it, held. The startup check of the rule asks
+  it too.
+- **The mail facts.** Email's next migration adds `intern_mail_removed_jobs (job PRIMARY KEY, account, address)`. The
+  outbox gains the state `held`; `state` is text, so no migration changes it. Rows an earlier version turned
+  `account_removed` stay so, final, and their jobs aren't held (CR-011, Existing instances: confirmed).
+- **Removing an account.** The removal's transaction after the file write, `markAccountRemoved` in
+  `src/mail/mail_store.ts`, writes a removed-account record for each job of the account that isn't Done, then, for
+  each `owed` row of the account:
+  - of a Blocked job of the account: the row turns `held` and the job is held in the same transaction, through the job
+    transaction, its reason the lead's with the line;
+  - of an In progress job of the account: the row turns `held`; the turn-end hook holds the job;
+  - of a Done job of the account: the row turns `held` and the job's number joins the removal's result;
+  - of a job that didn't come by the account: the row turns `account_removed`, as today.
+
+  Each gets the `account_removed` history entry. At startup step 7, `settleMailRows` in
+  `src/mail/mail_component.ts` does the same for each account that a job not Done, or an `owed` row, names and the
+  file no longer holds, and logs a warning naming each Done job whose reply it held.
+- **The mail policy** (`src/mail/outbox.ts`). A job with a removed-account record or a `held` row is the case:
+  - a lead's block whose question would go to the sender: the mail text is required as today, the `question:` row is
+    written `held` to the sender with the job thread's headers, and the hook answers a hold;
+  - a lead's complete that owes a result reply, or of a job with a `held` row: the `result:` row, if owed, is written
+    `held`, and the hook answers a hold;
+  - a resume naming an account: refused unless the account is in the file, `owned`, with an SMTP host and not
+    removed; the work turns the job's `held` rows `owed` with that account, deletes the record, and wakes the senders
+    after the commit. The sender composes each row at step 2 from the named account and checks its allowlist again
+    (REQ-012), so a sender the named account doesn't allow is held back with its notice.
+
+  `mail_model.ts` writes the line from the account's name and the mail the job owes, as the CR's example reads.
+- **Email replies.** Intake's `input` route treats `JobHeldError` as it treats `ConversationClosedError`: the route
+  turns `related` and the email becomes a new triage job related to the held job. This follows the option recommended
+  to the Planner; if the product owner chooses otherwise, only this route changes.
+- **Surfaces.** `bob jobs answer --mail-account <name>` calls `jobs.resume` with the account and the text, if any.
+  The Job page's answer form of a held job reads `mail.accounts.list`, offers the owned accounts with an SMTP host,
+  and calls `jobs.resume`. `mail.accounts.remove` returns the numbers of the Done jobs whose reply it held; `bob mail
+  remove` prints them and the Mail page shows them.
+- **Volatility.** Which mail a removal holds, and what a release does, rest on product owner answers of the same day
+  and on findings still open. The hold is generic in the core and every mail rule sits in the mail policy and
+  `markAccountRemoved`, so a change there leaves the core alone.
+- **Checks.**
+  - S-009 AC-003.3, AC-003.4, AC-003.6 and AC-003.7: service tests on the fake model against the fake mail server,
+    extending `test/service/mail_account_removal.test.ts`. "No model turn" is the fake model's request count after
+    the release.
+  - S-009 AC-003.5: a service test that stops the daemon, removes the account from `config.toml` and starts it again.
+  - The core: a unit test of the hold's decisions in `job_model.ts`, and a service test of a held lead refusing
+    `conversations.submit`, the `steer` tool and the front desk's steering tool `conflict`.
+  - S-005's new criterion for `bob jobs answer --mail-account`: a service test of the command.
+  - S-006's account choice: a web test of the Job page.
+  - The migrations: a service test that opens a file at the earlier versions and finds its jobs unheld and its
+    `account_removed` rows unchanged.
+  - The manual pages the CR lists and their `about-the-intern` copies: inspection, and S-008 REQ-017's unit test
+    comparing the copies.
+
 ## Rejected approaches
 
 Implementation approaches weighed and rejected. ADR-001, Alternatives Considered, gives the full reasoning for the ones
