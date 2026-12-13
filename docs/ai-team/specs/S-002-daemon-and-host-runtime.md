@@ -1,6 +1,6 @@
 ---
 title: Daemon and host runtime
-version: '0.23'
+version: '0.24'
 status: approved  # draft | review | approved | superseded
 created: '2026-10-16'
 author: planner
@@ -161,7 +161,7 @@ failed (REQ-013). **Contract** (operation names and kinds):
 | `skills.paths.add`, `skills.paths.remove` | control | Skill search paths (S-008 REQ-004; REQ-022) |
 | `skills.restore` | control | Restore a shipped skill (S-008 REQ-003) |
 | `instructions.list` | read | The instruction files that build a role's or an agent's prompt (S-008 REQ-009) |
-| `instructions.restore` | control | Restore the common prompt or a shipped role's instructions (S-008 REQ-003) |
+| `instructions.restore` | control | Restore the common prompt, the job-lifecycle instructions or a shipped role's instructions (S-008 REQ-003) |
 | `files.read` | read | The text of a skill file or an instruction file, with a version token (S-008 REQ-010) |
 | `files.write` | control | Replace the text of a skill file or an instruction file (S-008 REQ-010) |
 | `mail.accounts.list`, `mail.accounts.get` | read | Mail accounts with their settings, status, last error and last check (S-009 REQ-005) |
@@ -1188,3 +1188,4 @@ The two design questions CR-002 left to its Feature Architecture are resolved:
 | 2026-12-03 | v0.22. Interfaces, REQ-003, AC-003.3 and Configuration Requirements: a default model that appears or disappears is noticed at the daemon's next reading of the pi agent folder (S-001 REQ-027), in place of "within 30 seconds". REQ-005, AC-005.2, AC-005.3 and AC-007.1: the criteria name the stop bound, a value the daemon is started with, in place of 10 seconds; AC-005.3 is verified on a shorter bound by the order of events. No behaviour changes. | Product owner, 2026-12-03, after the test review of 2026-12-02: a requirement that names a duration says whether it is a period the product keeps, an order of events or a speed budget, so that no test measures or waits out wall-clock time. | The test rewrite on `chore/testable-timing-requirements` |
 | 2026-12-04 | spec-truth reconciliation — PASS | S-002 v0.22 checked after CR-004's reconciliation against ed00f06d, 00b87523 and d6c9d10e: the stop bound is 10 s by default and only a test shortens it, and overrunning it logs an error and exits 1 (REQ-005, AC-005.3 on a shorter bound by the order of events); the outbox's wait at stop follows it; no drift | none |
 | 2026-12-10 | v0.23. Two read additions for S-006's Status page and Usage report (CR-006). The change-request's approved statement: "`daemon.status` gains `defaultModel`: the default model's `provider/id` and thinking level, or `null` when pi agent names none"; "New read operation `usage.list {limit}`: the `limit` conversations that cost most, each with its usage, and `count`, the number of conversations with any usage. `limit` is a positive integer, 20 when not given. Conversations are ordered by cost, highest first; equal costs by total tokens, highest first, then by conversation id"; another value of `limit` is refused as invalid input. REQ-003 changed and new AC-003.4: the status operation gives the default model, or `null`. REQ-012 changed and new AC-012.8: the read operation that lists the conversations that cost most, its input rule and its order. Interfaces (the `daemon.status` row and a new `usage.list` row) and Implementation Order (phase 7) follow. No existing operation, caller or answer field changes; no identifier retired. | CR-006, approved by the product owner on 2026-12-10 (the Architect's findings F1 and F2), with the Architect's pass of the same day. | CR-006's tasks |
+| 2026-12-13 | v0.24. One owner for the job lifecycle (CR-008). Interfaces, "Exposed: the service operation catalogue", the `instructions.restore` row changed: "Restore the common prompt, the job-lifecycle instructions or a shipped role's instructions (S-008 REQ-003)". No identifier added, changed or retired. | CR-008, approved by the product owner on 2026-12-13: "`instructions.restore` takes `job-lifecycle` beside `common` and the shipped role names, and restores both shipped files of `instructions/job-lifecycle/`." | CR-008's tasks |
