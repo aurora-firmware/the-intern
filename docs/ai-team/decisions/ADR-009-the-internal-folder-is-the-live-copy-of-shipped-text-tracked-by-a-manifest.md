@@ -50,6 +50,14 @@ they are.
    a pure function of what it read, so equal input gives a byte-identical prompt (S-008 REQ-015). A seat no longer
    carries instruction text.
 
+   **The job-lifecycle instructions** (amended 2026-12-13 for CR-008; until the product owner approves CR-008, the
+   layout and the reads are as above). `src/shipped/instructions/job-lifecycle/` holds `lead.md` and `part.md`, shipped
+   files like the others, so the start rule, the manifest and the edited mark apply to them unchanged. For a job's
+   lead, the read before each model request also takes `lead.md`. `part.md` is not part of any system prompt: it is
+   read once per invocation and delivered with the job prompt, so an edit reaches the next invocation, not an agent
+   already invoked. `instructions.restore` of `job-lifecycle` replaces each shipped file of that folder in one step of
+   the serial queue and records their hashes with one manifest write; a file a team member added there stays.
+
 ## Consequences
 
 - One hash per shipped file is all the history needed, and a team member may edit by any means.
