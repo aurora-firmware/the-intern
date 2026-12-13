@@ -1,7 +1,7 @@
 ---
 id: S-005
 title: Command line
-version: '0.16'
+version: '0.17'
 status: approved  # draft | review | approved | superseded
 created: '2026-11-03'
 author: planner
@@ -39,7 +39,7 @@ of `docs/system_overview.html`. It adds these terms:
 | JSON output | What a data command prints with `--json`: the service's answer unchanged, one JSON value per line when following (REQ-003). |
 | Terminal | Standard input and output connected to a terminal (a TTY). |
 | Job's answer | The Answer of the shared vocabulary and S-004 REQ-025: the text a job's lead writes for the person who asked, with the files it attaches. This spec writes "the job's answer" for it, apart from the front desk's answers in the chat and from answering a Blocked job (REQ-005). |
-| Front desk notice | A notice `bob chat` shows when a job the front desk created is Done or Blocked. It is built from the instance feed and the jobs, not from the front desk's transcript, and the front desk agent doesn't see it (REQ-009). |
+| Front desk notice | A notice `bob chat` shows when a job the front desk created, or a scheduled run it started, is Done or Blocked. It is built from the instance feed and the jobs, not from the front desk's transcript, and the front desk agent doesn't see it (REQ-009). |
 
 ## Users and Journeys
 
@@ -54,9 +54,9 @@ Journeys, in priority order:
 
 1. **Talk to The Intern.** `bob chat` opens the front desk, shows its recent history and reads lines; a line typed while
    it is busy queues, Ctrl-C stops the current turn and drops the queued lines, naming them, Ctrl-D leaves, and the chat
-   reconnects when the daemon restarts. When a job the front desk created is Done or Blocked, the chat shows the job's
-   answer or its question (CR-004). Without a terminal it answers the lines piped to it and exits. Delivered by REQ-009,
-   REQ-010, REQ-015.
+   reconnects when the daemon restarts. When a job the front desk created, or a scheduled run it started, is Done or
+   Blocked, the chat shows the job's answer or its question (CR-004, CR-012). Without a terminal it answers the lines
+   piped to it and exits. Delivered by REQ-009, REQ-010, REQ-015.
 2. **Give and manage jobs directly.** `bob jobs create`, `list`, `show`, `update`, `answer`, `complete`, `cancel` and
    `relate`; jobs created here have the origin letter `C`, and `bob jobs show` prints the job's answer. Delivered by
    REQ-004, REQ-005.
@@ -210,8 +210,8 @@ Subscribe: snapshot, then deltas, printed as lines                              
   │        turn, queued lines dropped and named, chat stays open; Ctrl-D → exit 0            REQ-009
   ├─ chat with no model: the no-model notice, chat stays open; lines answered once a model
   │        is available                                                                      REQ-009
-  ├─ chat: a job the front desk created is Done or Blocked → a front desk notice;
-  │        at start, the notices rebuilt among the history by time                           REQ-009
+  ├─ chat: a job the front desk created, or a scheduled run it started, is Done or Blocked
+  │        → a front desk notice; at start, the notices rebuilt among the history by time    REQ-009
   ├─ chat without a terminal: submit each line, wait until it settles, print its answer,
   │        exit 0 at end of input; notices of jobs Done or Blocked meanwhile on
   │        standard error, none rebuilt                                                      REQ-010
@@ -507,8 +507,9 @@ open. It submits each line as above; the lines wait for a model in the front des
 stream once a model is available (product owner, 2026-11-24, CR-002).
 
 `bob chat` SHALL show a front desk notice for each job the front desk created with its create job tool, whose origin
-names the front desk (S-004 REQ-003, REQ-021), at the time the instance feed reports the job Done or Blocked (S-004
-REQ-015) (product owner, 2026-12-01, CR-004):
+names the front desk (S-004 REQ-003, REQ-021), and for each scheduled run the front desk started with its run tool
+(S-007 REQ-013), at the time the instance feed reports the job Done or Blocked (S-004 REQ-015) (product owner,
+2026-12-01, CR-004; 2026-12-13, CR-012):
 
 - A Done notice names the job by its short number and says how it ended, completed or cancelled, with the job's
   answer and each attached file's original path and size when it has one. A cancelled job, a job a team member
@@ -517,10 +518,10 @@ REQ-015) (product owner, 2026-12-01, CR-004):
   it, for every block of the job, the daemon's own blocks included.
 
 When it starts on a terminal, `bob chat` SHALL rebuild the notices from those jobs and show each in its place, by time,
-among the history entries it prints, so no notice is lost. A job a team member created directly, and a schedule run
-the front desk started, get no notice: their answers stay with the job (S-004 REQ-025). Nothing is written into the
-front desk's transcript, and the front desk takes no model turn for a notice (S-001 REQ-020). A team member answers a
-Blocked question by asking the front desk to pass the answer on (S-001 REQ-022).
+among the history entries it prints, so no notice is lost. A job a team member created directly, and a scheduled run
+a team member started or the schedule fired, get no notice: their answers stay with the job (S-004 REQ-025). Nothing
+is written into the front desk's transcript, and the front desk takes no model turn for a notice (S-001 REQ-020). A
+team member answers a Blocked question by asking the front desk to pass the answer on (S-001 REQ-022).
 
 #### AC-009.1 — A chat with a queued line
 
@@ -561,24 +562,28 @@ Blocked question by asking the front desk to pass the answer on (S-001 REQ-022).
 
 #### AC-009.5 — Notices of the front desk's jobs
 
-- **Given:** `bob chat` on a terminal, a front desk on the fake model that creates a job when asked, and a job a team
-  member creates directly with `bob jobs create`
+- **Given:** `bob chat` on a terminal, a front desk on the fake model that creates a job when asked and starts a
+  scheduled run when asked, and a job a team member creates directly with `bob jobs create`
 - **When:** the front desk creates `C-n`, its lead blocks it with a reason, a team member answers it, and its lead
-  completes it with a job's answer attaching a file; the direct job's lead completes it too
+  completes it with a job's answer attaching a file; the front desk starts a run `S-m` of a schedule entry, which
+  completes with a job's answer; the direct job's lead completes it too, and so does a run of the same entry started
+  with `bob schedules run`
 - **Then:** at the block the chat shows a Blocked notice for `C-n` with the reason, and at the completion a Done notice
-  saying it completed, with the job's answer and the file's original path and size; it shows no notice for the direct
-  job; the front desk's transcript holds no notice, and the front desk took no model turn after it created the job
+  saying it completed, with the job's answer and the file's original path and size; it shows a Done notice for `S-m`
+  saying it completed, with its job's answer; it shows no notice for the direct job or for the run started with
+  `bob schedules run`; the front desk's transcript holds no notice, and the front desk took no model turn after it
+  created the job or started the run
 
 **Verification:** test — a service test driving `bob chat` on a pseudo-terminal on the fake model.
 
 #### AC-009.6 — Notices rebuilt at start
 
 - **Given:** jobs the front desk created: one completed with a job's answer, one cancelled, one a team member
-  completed without one, and one Blocked
+  completed without one, and one Blocked; and a scheduled run the front desk started, completed with a job's answer
 - **When:** a team member runs `bob chat` on a terminal
 - **Then:** the history shows, each in its place by time among the front desk's entries, a Done notice saying completed
-  with the job's answer, a Done notice saying cancelled and one saying completed, both with none, and a Blocked notice
-  with the reason
+  with the job's answer, a Done notice saying cancelled and one saying completed, both with none, a Blocked notice
+  with the reason, and the run's Done notice saying completed with its job's answer
 
 **Verification:** test — a service test driving `bob chat` on a pseudo-terminal on the fake model.
 
@@ -590,8 +595,8 @@ a wait ends with the submission still unsettled (each wait lasts at most 5 minut
 the front desk's answer with `conversations.entries`, print it and, at the end of input, exit 0.
 
 Without a terminal, `bob chat` SHALL keep standard output for the front desk's answers (AC-010.1). It SHALL write to
-standard error, where notices go, the front desk notice (REQ-009) of each job the front desk created that is Done or
-Blocked while it runs, and SHALL rebuild none at start (CR-004).
+standard error, where notices go, the front desk notice (REQ-009) of each job the front desk created, and of each
+scheduled run it started, that is Done or Blocked while it runs, and SHALL rebuild none at start (CR-004, CR-012).
 
 When the front desk has no model (S-001 REQ-027), `bob chat` without a terminal SHALL submit every line of its input,
 each accepted into the front desk's transcript, without waiting for answers. It SHALL print the no-model notice once on
@@ -905,9 +910,9 @@ sense.
 4. The manual's command reference lists every command and option `bob --help` shows for each group (REQ-017).
    Measured by inspection.
 5. `bob chat` and `bob follow` survive a daemon restart without exiting (REQ-015). Measured by `npm test`.
-6. In `bob chat`, the job's answer of a job the front desk created appears when the job is Done, and again when `bob
-   chat` starts later; `bob jobs show` and `bob jobs follow` print a job's answer (REQ-004, REQ-006, REQ-009). Measured
-   by `npm test`.
+6. In `bob chat`, the job's answer of a job the front desk created, or of a scheduled run it started, appears when
+   the job is Done, and again when `bob chat` starts later; `bob jobs show` and `bob jobs follow` print a job's
+   answer (REQ-004, REQ-006, REQ-009). Measured by `npm test`.
 
 ## Implementation Order
 
@@ -956,3 +961,4 @@ whose seat's model is `null` (Interfaces, the `bob chat` row).
 | 2026-12-12 | v0.15. AC-011.2 seats a team role `helper` that the scenario creates, in place of the shipped role `gp`, which is retired (S-001 v0.22). No behaviour changes. | Product owner decision, 2026-12-12, outside the ai-team process: `gp` is retired (S-001 v0.22). | none |
 | 2026-12-12 | v0.15, same version. Interfaces: `bob jobs follow` no longer reads `jobs.history.list`. The command had printed, at the job's end, the status changes it missed while the daemon was away, read from the history; REQ-015 says missed instance-feed events are not replayed, and the command now follows it. No requirement changed. | Product owner decision, 2026-12-12: the code follows the spec. | none |
 | 2026-12-13 | v0.16. One spelling of the thinking option (CR-009). Interfaces, the closing paragraph of "Exposed: the `bob` commands": `--thinking` joins `--json`, `--runtime-dir` and `--help` as a contract option name. Interfaces, "Exposed: conventions every group follows": new bullet, `--thinking <value>` on every command that takes a thinking level. REQ-001 changed: a command that takes a thinking level (a seat's, a role's default or a schedule entry's) takes it as `--thinking`, in every group. Added: AC-001.4. No identifier retired. | CR-009, approved by the product owner on 2026-12-13: "The product owner decided in a review that the command line spells the thinking level option one way: `--thinking`. … After the change, `bob schedules create` and `bob schedules change` take `--thinking <value>`, with the same meaning: the thinking level of the run's lead. … `--thinking-level` is dropped, with no alias … `--thinking` becomes a contract option name of the command line, like `--json`, `--runtime-dir` and `--help`." | CR-009's tasks |
+| 2026-12-13 | v0.17. The front desk notices of the scheduled runs it started (CR-012). REQ-009 changed: `bob chat` shows a front desk notice for each job the front desk created with its create job tool and for each scheduled run the front desk started with its run tool (S-007 REQ-013); a job a team member created directly, and a scheduled run a team member started or the schedule fired, get none. AC-009.5 and AC-009.6 changed: they gain the run case, a Done notice for a run the front desk started, live and rebuilt at start, and none for a run started with `bob schedules run`. REQ-010 changed: without a terminal, `bob chat` writes to standard error the notice of each job the front desk created, and of each scheduled run it started, that is Done or Blocked while it runs. AC-010.5 unchanged. Definitions (Front desk notice), journey 1, Workflow (the chat line) and Success Criterion 6 follow. No identifier added or retired. | CR-012, approved by the product owner on 2026-12-13: "A scheduled run the front desk starts with its run tool (S-007 REQ-013) gets the front desk notices that a job the front desk created with `create_job` gets today (S-006 REQ-008, S-005 REQ-009) … A run a team member starts with `bob schedules run` or the Schedules page, and a run the schedule fires itself, get no notice." | CR-012's tasks |
