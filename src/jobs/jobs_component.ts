@@ -7,7 +7,7 @@ import type { DaemonComponent, ServiceContext } from "../daemon/daemon.ts";
 import type { Logger } from "../daemon/logger.ts";
 import { onInputSubmitted } from "../host/conversation_control.ts";
 import { onLeadStopMarked, onLeadStopped } from "../host/invocation.ts";
-import { setJobStatusCheck } from "../host/job_section.ts";
+import { setJobHoldCheck, setJobStatusCheck } from "../host/job_section.ts";
 import { waitForMarkedConversations } from "../host/repair_abort.ts";
 import { readConversationMeta } from "../host/seating.ts";
 import { jobActionOperations } from "../service/job_action_operations.ts";
@@ -77,6 +77,7 @@ export async function createJobsComponent(options: JobsComponentOptions): Promis
     let stopLeadListening: (() => void) | undefined;
     let stopMarkListening: (() => void) | undefined;
     let stopJobStatusCheck: (() => void) | undefined;
+    let stopJobHoldCheck: (() => void) | undefined;
     let markedByRepair: string[] = [];
     let firstInputsOwed: PendingFirstInput[] = [];
     let heldDeliveriesOwed: PendingHeldDelivery[] = [];
@@ -103,6 +104,15 @@ export async function createJobsComponent(options: JobsComponentOptions): Promis
                 stopJobStatusCheck = setJobStatusCheck(ctx.host, async (jobId) => {
                     try {
                         return (await ctx.jobStore.getJob(jobId)).status;
+                    } catch (error) {
+                        if (error instanceof JobNotFoundError) return undefined;
+                        throw error;
+                    }
+                });
+                stopJobHoldCheck = setJobHoldCheck(ctx.host, async (jobId) => {
+                    try {
+                        const { hold } = await ctx.jobStore.getJob(jobId);
+                        return hold === undefined ? undefined : { line: hold.line };
                     } catch (error) {
                         if (error instanceof JobNotFoundError) return undefined;
                         throw error;
@@ -155,6 +165,8 @@ export async function createJobsComponent(options: JobsComponentOptions): Promis
             async stop() {
                 stopJobStatusCheck?.();
                 stopJobStatusCheck = undefined;
+                stopJobHoldCheck?.();
+                stopJobHoldCheck = undefined;
                 stopListening?.();
                 stopListening = undefined;
                 stopInputListening?.();
