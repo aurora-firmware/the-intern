@@ -191,8 +191,12 @@ async function writeFinish(
     try {
         const job = await ctx.jobStore.getJob(jobId);
         // A complete that a hook holds is a block, so it has the block's guard and the block's entry (S-004 REQ-005).
-        const held = action === "complete" ? await heldCompleteInput(ctx, job.id) : {};
-        const input = { justification, ...held, ...(answer !== undefined && { answer }) };
+        const heldCompleteGuard = () => heldCompleteInput(ctx, job.id);
+        const input = {
+            justification,
+            ...(action === "complete" && { heldCompleteGuard }),
+            ...(answer !== undefined && { answer }),
+        };
         return await ctx.jobStore.applyAction(job.id, action, input, author);
     } catch (error) {
         await ctx.jobStore.removeStagedAnswerFiles(answer?.stagedFiles ?? []).catch((removeError: unknown) => {

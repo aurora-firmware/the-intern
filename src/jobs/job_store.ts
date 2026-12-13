@@ -36,6 +36,11 @@ export type ActionInput = ModelActionInput & {
     questionText?: string;
     /** The answer a complete writes with its resolution (S-004 REQ-025). A cancel writes none. */
     answer?: { text: string; stagedFiles?: string[] };
+    /**
+     * Read only when a hook holds a complete, before the write: the invocation that refuses it and the lead's newest
+     * entry for the block (S-004 REQ-005). A complete that nothing holds never reads them.
+     */
+    heldCompleteGuard?: () => Promise<{ activeInvocation?: string; blockedAfterEntry?: string }>;
     /** The daemon's held block: the job's hold, with the line as the Blocked reason (S-009 REQ-003). */
     hold?: { line: string; then: "resume" };
 };
@@ -1449,7 +1454,10 @@ export function createJobStore(db: HostDatabase, options: JobStoreOptions = {}):
         unrelate: (a, b, author) => write((tx) => setLinkByRef(tx, a, b, false, author)),
         async applyAction(ref, action, input, author) {
             const works = await askStatusHooks(ref, action, input, author);
-            const job = await write((tx) => applyActionIn(tx, ref, action, input, author, works));
+            const isHeld = action === "complete" && works.some((work) => work.hold !== undefined);
+            const written =
+                isHeld && input.heldCompleteGuard ? { ...input, ...(await input.heldCompleteGuard()) } : input;
+            const job = await write((tx) => applyActionIn(tx, ref, action, written, author, works));
             for (const work of works) afterCommit(() => work.committed?.());
             return job;
         },
