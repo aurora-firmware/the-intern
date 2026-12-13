@@ -1,7 +1,7 @@
 ---
 id: S-000
 title: System Overview
-version: '0.12'
+version: '0.13'
 status: approved  # draft | review | approved | superseded
 created: '2026-10-27'
 author: planner
@@ -155,10 +155,10 @@ person's access.
 
 - **Name:** Command line.
 - **Responsibility:** Commands for using and running The Intern: starting the service, chatting with the front desk,
-  where the answers and questions of the jobs it created appear, creating jobs, listing them and reading their history,
-  answering blocked jobs, following and stopping work, managing schedules, roles, skills, instructions, knowledge
-  sources and mail accounts, exporting and importing the job record, and the installation commands that register,
-  upgrade, roll back and remove The Intern.
+  where the answers and questions of the jobs it created and the scheduled runs it started appear, creating jobs,
+  listing them and reading their history, answering blocked jobs, following and stopping work, managing schedules,
+  roles, skills, instructions, knowledge sources and mail accounts, exporting and importing the job record, and the
+  installation commands that register, upgrade, roll back and remove The Intern.
 - **Boundary:** It holds no state and implements no behaviour of its own; each command calls an operation of the
   Intern service, reached on the machine. There are three exceptions: starting the service and S-004's import step,
   which run while no daemon serves the instance, and the installation commands of Installation and service setup,
@@ -171,9 +171,9 @@ person's access.
 
 - **Name:** Web interface.
 - **Responsibility:** The team's browser view of The Intern: a board of all jobs with their definitions, status, open
-  questions and evidence; chatting with the front desk, where the answers and questions of the jobs it created appear;
-  creating jobs and answering questions; following an agent live and stopping or redirecting it; and managing schedules,
-  roles, skills, instructions, knowledge sources and mail accounts.
+  questions and evidence; chatting with the front desk, where the answers and questions of the jobs it created and the
+  scheduled runs it started appear; creating jobs and answering questions; following an agent live and stopping or
+  redirecting it; and managing schedules, roles, skills, instructions, knowledge sources and mail accounts.
 - **Boundary:** It holds no work and no state of its own and adds no capabilities: every action calls an operation of
   the Intern service. It has no login of its own; who can reach it follows from the network setup of the machine.
 - **Works with:** Intern service, Jobs, Schedules, Agents and roles, Skills and instructions, Team
@@ -363,3 +363,4 @@ person's access.
 | 2026-11-22 | v0.10. Command line: Responsibility names the installation commands; Boundary adds them as a third exception, commands that manage the program and the service and call no operation apart from reading the running version; Works with names Installation and service setup. Installation and service setup: Works with names Command line, and Jobs and Skills and instructions, whose saved state its pre-upgrade copy holds; its Decisions needed are answered by S-010 (release form, release pipeline, service registration, upgrade with a pre-upgrade copy and rollback) and removed. No platform change: both platforms are released, and macOS verification on a real Mac is pending (S-010). | S-010 architecture consistency review, finding B1, 2026-11-22: the installation commands call no operation and hold state, against Command line's Boundary. | S-010's tasks |
 | 2026-11-26 | v0.11. Command line, Boundary: the installation commands call no operation apart from `daemon.status`, which reads the running daemon's phase and version (it said "reading the running version"). No behaviour change; no identifier added or retired. | S-010 v0.4, from the spec-truth reconciliation of 2026-11-26: the ready wait of `bob service install`, `bob upgrade` and `bob rollback` also reads the phase. Approved by the loop acting as product owner while the team member is away (escalation of the S-010 v0.4 consistency review). | none |
 | 2026-12-01 | v0.12. A job's answer (CR-004). Jobs, Responsibility: the job record holds the answer the lead writes for the person who asked, with the files it attaches. Command line and Web interface, Responsibility: chatting with the front desk shows the answers and questions of the jobs it created. The front desk's description in Agents and roles stays: its agent doesn't see these notices. Web interface's Boundary holds, because the notices are rebuilt from the jobs. No identifier added, changed or retired. | Cross-spec amendment carried by CR-004, approved by the product owner on 2026-12-01; the Architect's consistency review (correction C10). | CR-004's tasks |
+| 2026-12-13 | v0.13. The front desk notices of the scheduled runs it started (CR-012). Command line and Web interface, Responsibility: chatting with the front desk shows the answers and questions of the jobs it created and the scheduled runs it started. No identifier added, changed or retired. | Cross-spec amendment carried by CR-012, approved by the product owner on 2026-12-13: "A scheduled run the front desk starts with its run tool (S-007 REQ-013) gets the front desk notices that a job the front desk created with `create_job` gets today (S-006 REQ-008, S-005 REQ-009) … A run a team member starts with `bob schedules run` or the Schedules page, and a run the schedule fires itself, get no notice." | CR-012's tasks |
