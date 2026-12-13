@@ -18,6 +18,10 @@ To check a bundle by hand, download it with its `.sha256` file and run `sha256su
 macOS on Apple silicon is released like Linux, but it isn't yet verified on a real Mac. Its behaviour is covered by
 unit tests only.
 
+## One spelling of the thinking option
+
+`bob schedules create` and `bob schedules change` take `--thinking` in place of `--thinking-level`, which is gone.
+
 ## In 0.22.0
 
 The `gp` role is retired: `bob` now also carries out the parts of a job that another agent invokes it for, with the

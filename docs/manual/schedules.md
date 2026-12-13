@@ -44,7 +44,7 @@ workspace = "/srv/infra"
 | `thinking_level` | No       | The thinking level of the run's lead. Without it, the role's default.                        |
 | `workspace`      | No       | The absolute path of a registered workspace. Without it, the role's default workspace.       |
 
-The file uses `thinking_level`. The command takes `--thinking-level`, and the page labels it Thinking level. Any other
+The file uses `thinking_level`. The command takes `--thinking`, and the page labels it Thinking level. Any other
 key is refused. A refusal names the entry, the key and the reason.
 
 ### Hand edits
