@@ -16,7 +16,7 @@ import {
 } from "../host/conversation_control.ts";
 import type { HarnessHost } from "../host/harness_host.ts";
 import { abortWithAwaited } from "../host/invocation.ts";
-import { ConversationClosedError } from "../host/job_section.ts";
+import { ConversationClosedError, JobHeldError } from "../host/job_section.ts";
 import { readConversationMeta } from "../host/seating.ts";
 import { holdForParked, steerConversation, steerEntryFor } from "../host/steering.ts";
 import { type Caller, defineOperation, type Operation, ServiceError } from "./operations.ts";
@@ -85,6 +85,7 @@ async function mappingHostErrors<T>(action: () => Promise<T>): Promise<T> {
         if (error instanceof HostNotFoundError) throw new ServiceError("not_found", error.message);
         if (error instanceof HostBusyError) throw new ServiceError("busy", error.message);
         if (error instanceof ConversationClosedError) throw new ServiceError("conflict", error.message);
+        if (error instanceof JobHeldError) throw new ServiceError("conflict", error.message);
         if (error instanceof HostConflictError) throw new ServiceError("conflict", error.message);
         throw error;
     }
@@ -121,7 +122,7 @@ async function submitOrSteer(host: HarnessHost, input: SubmitInput, caller: Call
         if (isHeld) return { held: true };
         // A reject input records its sender and way in like any other; its busy refusal stays.
         const entry = steerEntryFor({ ...message, mode: "followUp" });
-        return submitInput(host, conversationId, { ...input, entry });
+        return submitInput(host, conversationId, { ...input, entry, checkHold: true });
     }
     // A conversation parked for an answer continues with a reject input as a follow-up.
     const mode = busyMode === "reject" ? "followUp" : busyMode;
