@@ -23,12 +23,14 @@ import { createDeskComponent } from "../../src/desk/desk_component.ts";
 import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
 import { createNetworkListenerComponent } from "../../src/listeners/network_listener.ts";
 import { networkSection } from "../../src/listeners/network_section.ts";
+import { createSchedulesComponent } from "../../src/schedules/schedules_component.ts";
 import { launchBrowser, pageUrl } from "../support/browser.ts";
 import { deferCleanup } from "../support/cleanup.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { trackOperations } from "../support/hold_read.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { waitForJobStatus } from "../support/job_status.ts";
+import { createTestClock } from "../support/schedule_rig.ts";
 import { scaled } from "../support/time_scale.ts";
 import { until } from "../support/wait.ts";
 
@@ -41,9 +43,14 @@ const ANSWERED = "answered job";
 const BLOCKING = "blocking job";
 const REASON = "Which certificate should be renewed?";
 const ANSWER_TEXT = "The certificate is renewed, and the file holds the details.";
+const ENTRY = "nightly";
+const ASK_FOR_RUN = "please run the nightly entry";
 const FILE_CONTENT = Buffer.from("the file, as it was at completion\n");
+// The entry is due at 02:00 and the test clock stands at 01:59 for the whole test, so no entry fires.
+const CLOCK_START = new Date(2026, 10, 8, 1, 59, 0);
 
 type Job = { id: string; number: string; status: string };
+type Run = { kind: "run"; job: { id: string; number: string } } | { kind: "skip" };
 type World = {
     daemon: RunningDaemon;
     port: number;
@@ -60,7 +67,8 @@ const textOf = (content: unknown): string =>
 /**
  * The lead's script, by the marker in its first message. The gated job waits for the gate, blocks with the reason and
  * completes with an answer and the file once it is answered; the answered job completes at once with them; the
- * blocking job blocks and stays so; any other job, and the front desk, answers "done".
+ * blocking job blocks and stays so; any other job answers "done". The front desk answers "done" too, but runs the
+ * schedule entry when its latest message asks for it. The entry's request is the answered job's marker.
  */
 function modelScript(fake: FauxProviderRegistration, file: string, gate: Promise<void>): FauxResponseFactory {
     const respond: FauxResponseFactory = async (context) => {
@@ -68,6 +76,15 @@ function modelScript(fake: FauxProviderRegistration, file: string, gate: Promise
         const first = context.messages.find((message) => message.role === "user");
         const opening = first === undefined ? "" : textOf(first.content);
         const results = context.messages.filter((message) => message.role === "toolResult").length;
+        const lastUser = context.messages.findLast((message) => message.role === "user");
+        if (lastUser !== undefined && textOf(lastUser.content).includes(ASK_FOR_RUN)) {
+            const after = context.messages.slice(context.messages.indexOf(lastUser));
+            return after.some((message) => message.role === "toolResult")
+                ? fauxAssistantMessage("done")
+                : fauxAssistantMessage([fauxToolCall("run_schedule", { name: ENTRY }, { id: "run" })], {
+                      stopReason: "toolUse",
+                  });
+        }
         const update = fauxToolCall("update_job", { definitionOfDone: "The certificate is renewed" }, { id: "update" });
         const block = fauxToolCall("block_job", { reason: REASON }, { id: "block" });
         const complete = fauxToolCall(
@@ -121,20 +138,24 @@ async function startWorld(): Promise<World> {
     );
     await writeFile(
         join(env.configDir, "config.toml"),
-        `[network]\naddress = "127.0.0.1"\nport = ${UNUSED_CONFIGURED_PORT}\n`,
+        `[network]\naddress = "127.0.0.1"\nport = ${UNUSED_CONFIGURED_PORT}\n\n` +
+            `[[schedule]]\nname = "${ENTRY}"\ncron = "0 2 * * *"\nrequest = "${ANSWERED} of the schedule"\n`,
     );
     const logger = createLogger({ stream: { write: () => true } });
     const agents = await createAgentsComponent({ logger });
     const jobs = await createJobsComponent({ agents, logger, turnEndRule: false });
     const desk = await createDeskComponent({ agents, jobs, logger });
+    const schedules = await createSchedulesComponent({ logger, clock: createTestClock(CLOCK_START) });
     const network = createNetworkListenerComponent({ freePort: true });
     const daemon = runTestDaemon({
+        agents,
+        jobs,
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
         env: env.env,
         homeDir: env.root,
         logger,
         sections: [...agents.sections, networkSection],
-        components: [agents.component, jobs.component, desk.component, network],
+        components: [agents.component, jobs.component, desk.component, schedules.component, network],
         operations: [...agents.operations, ...jobs.operations, ...desk.operations],
         prepareModels: (runtime) => {
             const implementation = getApiProvider(fake.api);
@@ -171,6 +192,25 @@ const createByFrontDesk = (world: World, text: string): Promise<Job> =>
 
 const createDirectly = (world: World, text: string): Promise<Job> =>
     invoke(world, "jobs.create", { text }) as Promise<Job>;
+
+const runsOfEntry = async (world: World): Promise<Job[]> =>
+    ((await invoke(world, "schedules.runs", { name: ENTRY })) as { items: Run[] }).items.flatMap((item) =>
+        item.kind === "run" ? [item.job as Job] : [],
+    );
+
+/** Asks the front desk to run the entry and returns the run it started, once the job exists. */
+async function askForRun(world: World): Promise<Job> {
+    await sendToFrontDesk(world, ASK_FOR_RUN);
+    const runs = await until(
+        "the front desk's run of the entry",
+        async () => {
+            const found = await runsOfEntry(world);
+            return found.length === 1 ? found : undefined;
+        },
+        { timeoutMs: WAIT_MS },
+    );
+    return runs[0] as Job;
+}
 
 /** Waits until the clock has passed the job's last change, so what happens next has a later time than it. */
 async function passLastChange(world: World, job: Job): Promise<void> {
@@ -284,6 +324,37 @@ describe("the front desk's notices on the Front desk page in chrome", () => {
         })) as { entries: unknown[] };
         t.assert.equal(JSON.stringify(entries).includes(ANSWER_TEXT), false);
     });
+    it("shows a Done notice for the run the front desk started, and none for a team member's run of the entry", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const world = await startWorld();
+        const browser = await launchBrowser(t, "chrome");
+        if (browser === undefined) return;
+        const page = await browser.newPage();
+        const calls = trackOperations(page);
+        await openDesk(page, world.port);
+        await calls.settled();
+
+        const run = await askForRun(world);
+        const done = noticeOf(page, `${run.number} completed`);
+        await done.waitFor({ timeout: WAIT_MS });
+        t.assert.equal(await done.getByText(ANSWER_TEXT).count(), 1);
+        const { entries } = (await invoke(world, "conversations.entries", {
+            conversationId: world.desk,
+            limit: 500,
+        })) as { entries: unknown[] };
+        t.assert.equal(JSON.stringify(entries).includes(ANSWER_TEXT), false);
+
+        const byTeamMember = (await invoke(world, "schedules.run", { name: ENTRY })) as Job;
+        await waitForJobStatus(() => statusOf(world, byTeamMember), "done");
+        // A job the front desk creates later ends after the team member's run, so its notice shows the run was passed.
+        const later = await createByFrontDesk(world, ANSWERED);
+        await noticeOf(page, `${later.number} completed`).waitFor({ timeout: WAIT_MS });
+        t.assert.notEqual(byTeamMember.number, run.number);
+        t.assert.equal(await noticeOf(page, byTeamMember.number).count(), 0);
+        t.assert.equal(await noticeOf(page, `${run.number} completed`).count(), 1);
+    });
+
     it("shows each notice in its place by time among the front desk's entries after a reload", {
         timeout: TEST_TIMEOUT_MS,
     }, async (t) => {
@@ -337,6 +408,43 @@ describe("the front desk's notices on the Front desk page in chrome", () => {
         t.assert.equal(await page.getByText(ANSWER_TEXT).count(), 1);
         t.assert.equal(await noticeOf(page, `${cancelled.number} cancelled`).getByText("Answer").count(), 0);
         t.assert.equal(await noticeOf(page, `${plain.number} completed`).getByText("Answer").count(), 0);
+    });
+
+    it("shows the run the front desk started in its place after a reload, beside a job it created", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const world = await startWorld();
+        await sendToFrontDesk(world, "message one");
+        const answered = await createByFrontDesk(world, ANSWERED);
+        await waitForJobStatus(() => statusOf(world, answered), "done");
+        await passLastChange(world, answered);
+        const run = await askForRun(world);
+        await waitForJobStatus(() => statusOf(world, run), "done");
+        await passLastChange(world, run);
+        await sendToFrontDesk(world, "message three");
+        const browser = await launchBrowser(t, "chrome");
+        if (browser === undefined) return;
+        const page = await browser.newPage();
+        await openDesk(page, world.port);
+        await page.reload();
+        await page.waitForSelector("main details.activity");
+
+        await noticeOf(page, `${run.number} completed`).waitFor({ timeout: WAIT_MS });
+        await noticeOf(page, `${answered.number} completed`).waitFor({ timeout: WAIT_MS });
+        const text = (await page.locator("main").textContent()) ?? "";
+        const places = [
+            "message one",
+            `${answered.number} completed`,
+            ASK_FOR_RUN,
+            `${run.number} completed`,
+            "message three",
+        ].map((words) => text.indexOf(words));
+        t.assert.equal(Math.min(...places) >= 0, true, `a text is missing from the page: ${places}`);
+        t.assert.deepEqual(
+            places,
+            [...places].sort((a, b) => a - b),
+        );
+        t.assert.equal(await noticeOf(page, `${run.number} completed`).getByText(ANSWER_TEXT).count(), 1);
     });
 
     it("shows a notice once when a rebuild and a delta both give it", { timeout: TEST_TIMEOUT_MS }, async (t) => {
