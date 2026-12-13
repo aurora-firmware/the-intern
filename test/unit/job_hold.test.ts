@@ -1,3 +1,4 @@
+// biome-ignore-all lint/suspicious/noThenProperty: `then` is the field name S-004 gives the job's hold
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -66,7 +67,10 @@ describe("the job hold", () => {
         const job = await store.getJob("C-1");
         assert.equal(job.blockedReason, "why");
         assert.equal("hold" in job, false);
-        assert.equal((await store.listJobs({})).jobs.every((listed) => !("hold" in listed)), true);
+        assert.equal(
+            (await store.listJobs({})).jobs.every((listed) => !("hold" in listed)),
+            true,
+        );
     });
 
     it("writes a lead's block with the hold's line after its reason and returns the hold, ac_2", async () => {
@@ -81,13 +85,21 @@ describe("the job hold", () => {
         assert.deepEqual(blocked.hold, { line: LINE, then: "block" });
         assert.deepEqual((await store.getJob(job.id)).hold, { line: LINE, then: "block" });
         assert.deepEqual((await store.listJobs({})).jobs[0]?.hold, { line: LINE, then: "block" });
-        const history = (await store.listHistory(job.id, {})).entries.filter((entry) => entry.field === "blockedReason");
+        const history = (await store.listHistory(job.id, {})).entries.filter(
+            (entry) => entry.field === "blockedReason",
+        );
         assert.deepEqual(
             history.map((entry) => [entry.author, entry.new]),
             [[lead, `Need an answer.\n\n${LINE}`]],
         );
         assert.deepEqual(changes, [
-            { type: "status_changed", number: "C-1", old: "in_progress", new: "blocked", blockedReason: `Need an answer.\n\n${LINE}` },
+            {
+                type: "status_changed",
+                number: "C-1",
+                old: "in_progress",
+                new: "blocked",
+                blockedReason: `Need an answer.\n\n${LINE}`,
+            },
         ]);
     });
 
@@ -102,9 +114,14 @@ describe("the job hold", () => {
         assert.equal(held.status, "blocked");
         assert.equal(held.blockedReason, `Need an answer.\n\n${LINE}`);
         assert.deepEqual(held.hold, { line: LINE, then: "block" });
-        const history = (await store.listHistory(job.id, {})).entries.filter((entry) => entry.field === "blockedReason");
+        const history = (await store.listHistory(job.id, {})).entries.filter(
+            (entry) => entry.field === "blockedReason",
+        );
         const last = history[history.length - 1];
-        assert.deepEqual([last?.author, last?.old, last?.new], [daemon, "Need an answer.", `Need an answer.\n\n${LINE}`]);
+        assert.deepEqual(
+            [last?.author, last?.old, last?.new],
+            [daemon, "Need an answer.", `Need an answer.\n\n${LINE}`],
+        );
     });
 
     it("refuses to hold a job that is not Blocked, ac_3", async () => {
@@ -130,7 +147,9 @@ describe("the job hold", () => {
 
         assert.equal(blocked.blockedReason, LINE);
         assert.deepEqual(blocked.hold, { line: LINE, then: "resume" });
-        const history = (await store.listHistory(job.id, {})).entries.filter((entry) => entry.field === "blockedReason");
+        const history = (await store.listHistory(job.id, {})).entries.filter(
+            (entry) => entry.field === "blockedReason",
+        );
         assert.deepEqual(history[history.length - 1]?.author, daemon);
     });
 

@@ -46,7 +46,8 @@ async function activeInvocationOf(ctx: ServiceContext, jobId: string): Promise<s
 
 /**
  * Blocks the job with the reason, then parks its lead conversation to wait for an answer. The question text, the block
- * tool's mail text, goes to the job store's status-change hooks, which may refuse the block or write with it.
+ * tool's mail text, goes to the job store's status-change hooks, which may refuse the block or write with it. A
+ * `hold` is the daemon's held block at a lead's turn end: the line is the reason.
  */
 export async function blockJob(
     deps: JobActionDeps,
@@ -54,6 +55,7 @@ export async function blockJob(
     reason: string,
     author: JobAuthor,
     questionText?: string,
+    hold?: { line: string; then: "resume" },
 ): Promise<Job> {
     const { ctx, options } = deps;
     const job = await ctx.jobStore.getJob(jobId);
@@ -69,6 +71,7 @@ export async function blockJob(
             ...(activeInvocation !== undefined && { activeInvocation }),
             ...(blockedAfterEntry !== null && { blockedAfterEntry }),
             ...(questionText !== undefined && { questionText }),
+            ...(hold !== undefined && { hold }),
         },
         author,
     );
