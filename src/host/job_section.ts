@@ -28,6 +28,20 @@ export class JobDoneError extends Error {
     }
 }
 
+/** Input to the lead of a held job is refused: a team member has to name a mail account first (S-009 REQ-003). */
+export class JobHeldError extends Error {
+    readonly conversationId: string;
+    readonly line: string;
+
+    constructor(conversationId: string, line: string) {
+        super(`Conversation "${conversationId}" takes no input: its job is held. ${line}`);
+        this.name = "JobHeldError";
+        this.conversationId = conversationId;
+        this.line = line;
+    }
+}
+
+type JobHoldCheck = (jobId: string) => Promise<{ line: string } | undefined>;
 type JobStatusCheck = (jobId: string) => Promise<JobStatus | undefined>;
 type SectionHook = (conversationId: string) => void | Promise<void>;
 type QueueHook = (jobId: string, conversationId: string) => void;
@@ -35,6 +49,7 @@ type QueueHook = (jobId: string, conversationId: string) => void;
 // The last section of each job that still holds or awaits work; a job with none has no entry.
 const sectionTails = new WeakMap<HarnessHost, Map<string, Promise<void>>>();
 const jobStatusChecks = new WeakMap<HarnessHost, JobStatusCheck>();
+const jobHoldChecks = new WeakMap<HarnessHost, JobHoldCheck>();
 const sectionHooks = new WeakMap<HarnessHost, SectionHook>();
 const queueHooks = new WeakMap<HarnessHost, QueueHook>();
 
@@ -72,6 +87,17 @@ export function setJobStatusCheck(host: HarnessHost, check: JobStatusCheck): () 
     jobStatusChecks.set(host, check);
     return () => {
         if (jobStatusChecks.get(host) === check) jobStatusChecks.delete(host);
+    };
+}
+
+/**
+ * Registers how the host learns a job's hold: the hold's line, or `undefined` for a job that is not held. A new check
+ * replaces the old one; with none no job is held.
+ */
+export function setJobHoldCheck(host: HarnessHost, check: JobHoldCheck): () => void {
+    jobHoldChecks.set(host, check);
+    return () => {
+        if (jobHoldChecks.get(host) === check) jobHoldChecks.delete(host);
     };
 }
 
@@ -117,20 +143,32 @@ export async function refuseIfClosed(host: HarnessHost, conversationId: string):
     await sectionHooks.get(host)?.(conversationId);
 }
 
+/** Throws `JobHeldError` when the conversation leads a job the registered hold check reports held. Call it in the section. */
+async function refuseIfLeadHeld(host: HarnessHost, conversationId: string): Promise<void> {
+    const meta = await readConversationMeta(host, conversationId);
+    if (meta === undefined || !meta.isLead || meta.jobId === null) return;
+    const hold = await jobHoldChecks.get(host)?.(meta.jobId);
+    if (hold !== undefined) throw new JobHeldError(conversationId, hold.line);
+}
+
 /**
- * Runs the work in the conversation's job section, after the closed check passes inside it. The front desk and a
- * conversation without an `intern.conversation` document run the work with no section and no check.
+ * Runs the work in the conversation's job section, after the closed check passes inside it. With `checkHold`, the hold
+ * check follows the closed check and refuses the lead of a held job: only the paths that place a team member's or an
+ * agent's input set it. The front desk and a conversation without an `intern.conversation` document run the work with
+ * no section and no check.
  */
 export async function inOpenConversation<T>(
     host: HarnessHost,
     conversationId: string,
     work: () => Promise<T>,
+    options: { checkHold?: boolean } = {},
 ): Promise<T> {
     const meta = await readConversationMeta(host, conversationId);
     if (meta === undefined || meta.jobId === null) return work();
     queueHooks.get(host)?.(meta.jobId, conversationId);
     return inJobSection(host, meta.jobId, async () => {
         await refuseIfClosed(host, conversationId);
+        if (options.checkHold === true) await refuseIfLeadHeld(host, conversationId);
         return work();
     });
 }

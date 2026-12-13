@@ -66,7 +66,7 @@ async function openFixture() {
     const host = await openHarnessHost({
         databaseFile: join(env.root, "state.sqlite"),
         models: modelsFor(fake),
-        harnessSettings: {},
+        harnessSettings: { compaction: { keepRecentTokens: 1 } },
         extensions: [],
         defaultCwd: process.cwd(),
         logger: quietLogger,
@@ -221,7 +221,10 @@ describe("submitInput with checkHold to the lead of a held job (AC-2)", () => {
             holdJob1(host);
             const before = await transcriptKinds(host, id);
 
-            await assertRefused(submitInput(host, id, { content: "hi", requestId: "r1", busyMode, checkHold: true }), id);
+            await assertRefused(
+                submitInput(host, id, { content: "hi", requestId: "r1", busyMode, checkHold: true }),
+                id,
+            );
 
             assert.deepEqual(await transcriptKinds(host, id), before);
             assert.equal(await hasQueuedInput(host, id), false);
@@ -263,15 +266,17 @@ describe("an abort and a compaction of a held lead (AC-3)", () => {
     it("carries out the compaction of an idle lead", async () => {
         const { host, lead } = await openFixture();
         const id = await lead("job-1");
-        const { submissionId } = await submitInput(host, id, { content: "hi", requestId: "r0", busyMode: "followUp" });
-        await until("the run", async () => (await submissionState(host, submissionId)).state === "done", {
-            timeoutMs: WAIT_MS,
-        });
+        for (const requestId of ["r0", "r1"]) {
+            const { submissionId } = await submitInput(host, id, { content: "hi", requestId, busyMode: "followUp" });
+            await until("the run", async () => (await submissionState(host, submissionId)).state === "done", {
+                timeoutMs: WAIT_MS,
+            });
+        }
         holdJob1(host);
 
         await compactConversation(host, id);
 
-        assert.ok((await transcriptKinds(host, id)).some((kind) => kind.includes("compaction")));
+        assert.ok((await transcriptKinds(host, id)).includes("pi.compaction"));
     });
 });
 

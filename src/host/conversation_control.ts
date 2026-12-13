@@ -125,23 +125,27 @@ export async function submissionIdFor(
 export async function submitInput(
     host: HarnessHost,
     conversationId: string,
-    input: { content: string; requestId: string; busyMode: BusyMode; entry?: InputRecord },
+    input: { content: string; requestId: string; busyMode: BusyMode; entry?: InputRecord; checkHold?: boolean },
 ): Promise<{ submissionId: string }> {
     const conversation = await requireConversation(host, conversationId);
     const isRepeat = (await findSubmission(host, conversation, input.requestId)) !== undefined;
     try {
         // The listeners run after the section is released: a listener may enter the job's section itself.
-        const submission = await inOpenConversation(host, conversationId, () =>
-            conversation.submit(
-                {
-                    type: "input",
-                    content: input.content,
-                    requestId: input.requestId,
-                    whenBusy: input.busyMode,
-                    ...(input.entry !== undefined && { entry: input.entry as InputEntry }),
-                },
-                context,
-            ),
+        const submission = await inOpenConversation(
+            host,
+            conversationId,
+            () =>
+                conversation.submit(
+                    {
+                        type: "input",
+                        content: input.content,
+                        requestId: input.requestId,
+                        whenBusy: input.busyMode,
+                        ...(input.entry !== undefined && { entry: input.entry as InputEntry }),
+                    },
+                    context,
+                ),
+            { checkHold: input.checkHold === true },
         );
         if (!isRepeat) await notifyInputSubmitted(host, { conversationId, requestId: input.requestId });
         return { submissionId: String(submission.id) };
