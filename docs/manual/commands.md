@@ -413,7 +413,7 @@ sends only the options you give. The service checks every value, and a refusal e
 | `--request <value>` | The request of each scheduled run. |
 | `--role <value>` | The role of the run's lead. |
 | `--model <value>` | The model of the run's lead. |
-| `--thinking-level <value>` | The thinking level of the run's lead. |
+| `--thinking <value>` | The thinking level of the run's lead. |
 | `--workspace <value>` | The workspace of the run. |
 
 ## Mail
