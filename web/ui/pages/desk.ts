@@ -373,7 +373,7 @@ export const DeskPage = ({ feed }: { feed: FeedConnection | null | undefined }) 
             h(
                 "div",
                 { class: "desk-compose-row" },
-                h("p", { id: SEND_HINT_ID, class: "desk-hint caption" }, "Enter sends; Shift+Enter starts a new line."),
+                h("p", { id: SEND_HINT_ID, class: "desk-hint caption" }, "Shift+Enter for new line"),
                 isBusy
                     ? h(
                           "button",

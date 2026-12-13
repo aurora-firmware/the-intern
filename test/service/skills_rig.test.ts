@@ -27,16 +27,18 @@ async function untilPrompts(rig: SkillsRig, conversationId: string, count: numbe
     );
 }
 
-async function seatGp(rig: SkillsRig): Promise<string> {
-    const job = (await rig.invoke("jobs.create", { text: "Look around.", role: "gp" })) as { leadConversation: string };
+async function seatBob(rig: SkillsRig): Promise<string> {
+    const job = (await rig.invoke("jobs.create", { text: "Look around.", role: "bob" })) as {
+        leadConversation: string;
+    };
     return job.leadConversation;
 }
 
 describe("the skills rig", () => {
-    it("answers operations as a team member and finds the system text of a seated gp agent", async () => {
+    it("answers operations as a team member and finds the system text of a seated bob agent", async () => {
         const rig = await start();
 
-        const conversationId = await seatGp(rig);
+        const conversationId = await seatBob(rig);
         const [prompt] = await untilPrompts(rig, conversationId, 1);
 
         assert.ok(prompt && prompt.length > 0, "the request carried system text");
@@ -46,8 +48,8 @@ describe("the skills rig", () => {
     it("records each request's system text under its own conversation", async () => {
         const rig = await start();
 
-        const first = await seatGp(rig);
-        const second = await seatGp(rig);
+        const first = await seatBob(rig);
+        const second = await seatBob(rig);
         await untilPrompts(rig, first, 1);
         await untilPrompts(rig, second, 1);
 
@@ -59,7 +61,7 @@ describe("the skills rig", () => {
     it("answers with the replies it is given", async () => {
         const rig = await start({ reply: () => "from the rig" });
 
-        const conversationId = await seatGp(rig);
+        const conversationId = await seatBob(rig);
         await untilPrompts(rig, conversationId, 1);
 
         await until(
@@ -74,10 +76,10 @@ describe("the skills rig", () => {
         const root = await mkdtemp(join(tmpdir(), "bob-shipped-"));
         deferCleanup(() => rm(root, { recursive: true, force: true }));
         await cp(DEFAULT_SHIPPED_ROOT, root, { recursive: true });
-        await writeFile(join(root, "instructions", "roles", "gp.md"), "SHIPPED-ROOT-MARKER\n");
+        await writeFile(join(root, "instructions", "roles", "bob.md"), "SHIPPED-ROOT-MARKER\n");
         const rig = await start({ shippedRoot: root });
 
-        const conversationId = await seatGp(rig);
+        const conversationId = await seatBob(rig);
         const [prompt] = await untilPrompts(rig, conversationId, 1);
 
         assert.match(prompt ?? "", /SHIPPED-ROOT-MARKER/);
@@ -95,7 +97,7 @@ describe("the skills rig", () => {
 
     it("restarts on the same directories with the configuration it is given", async () => {
         const rig = await start({ configToml: "" });
-        const conversationId = await seatGp(rig);
+        const conversationId = await seatBob(rig);
         await untilPrompts(rig, conversationId, 1);
         const { configDir, dataDir } = rig.dirs;
 

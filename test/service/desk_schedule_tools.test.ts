@@ -160,7 +160,7 @@ async function start() {
         turn += 1;
         const requestId = `script-${turn}`;
         if (begin === "agent") {
-            const actor = { kind: "agent" as const, conversationId: "9999", role: "gp" };
+            const actor = { kind: "agent" as const, conversationId: "9999", role: "bob" };
             await steerConversation(ctx.host, deskId, { content: SCRIPT_INPUT, mode: "followUp", actor, requestId });
             await until("the front desk's run to end", () => isIdle(deskId), { timeoutMs: WAIT_MS });
             return seen;

@@ -129,12 +129,12 @@ describe("the internal folder at startup", () => {
         const daemon = await fixture.start();
         const roles = join(fixture.env.dataDir, "instructions/roles");
         await writeFile(join(roles, "bob.md"), "edited bob\n");
-        await writeFile(join(fixture.shippedRoot, "instructions/roles/gp.md"), "new gp\n");
+        await writeFile(join(fixture.shippedRoot, "instructions/roles/desk.md"), "new desk\n");
         await writeFile(join(fixture.shippedRoot, "instructions/roles/bob.md"), "new bob\n");
 
         await restart(daemon, fixture);
 
-        assert.equal(await readFile(join(roles, "gp.md"), "utf8"), "new gp\n");
+        assert.equal(await readFile(join(roles, "desk.md"), "utf8"), "new desk\n");
         assert.equal(await readFile(join(roles, "bob.md"), "utf8"), "edited bob\n");
     });
 
@@ -278,11 +278,11 @@ describe("instructions.restore", () => {
     it("announces one files_changed delta naming the role file and kind role", async () => {
         const fixture = await createFixture();
         const daemon = await fixture.start();
-        const file = join(fixture.env.dataDir, "instructions/roles/gp.md");
-        await writeFile(file, "edited gp\n");
+        const file = join(fixture.env.dataDir, "instructions/roles/desk.md");
+        await writeFile(file, "edited desk\n");
         fixture.announced.length = 0;
 
-        await daemon.catalogue.invoke("instructions.restore", { name: "gp" }, TEAM_MEMBER);
+        await daemon.catalogue.invoke("instructions.restore", { name: "desk" }, TEAM_MEMBER);
 
         assert.deepEqual(fixture.announced, [{ path: file, kind: "role" }]);
     });
@@ -301,7 +301,7 @@ describe("instructions.restore", () => {
 });
 
 describe("an edited skill file after a restart", () => {
-    it("is the text a gp agent's skill call returns", async () => {
+    it("is the text a bob agent's skill call returns", async () => {
         const toolResults: string[] = [];
         const reply = (transcript: FakeTranscript): FakeReply => {
             const last = transcript.at(-1);
@@ -321,7 +321,7 @@ describe("an edited skill file after a restart", () => {
             );
 
             await rig.restart();
-            const job = (await rig.invoke("jobs.create", { text: "begin", role: "gp" })) as {
+            const job = (await rig.invoke("jobs.create", { text: "begin", role: "bob" })) as {
                 leadConversation: string;
             };
             await until("the first request", async () => (await rig.systemPrompts(job.leadConversation)).length > 0, {

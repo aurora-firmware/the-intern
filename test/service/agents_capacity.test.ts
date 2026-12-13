@@ -45,7 +45,7 @@ const usersOf = (messages: Message[]): string[] => messages.filter((m) => m.role
 const requestKeyOf = (firstInput: string): string => firstInput.split("\n\n")[1] ?? firstInput;
 
 async function start(script: Script) {
-    const env = await createHermeticEnv();
+    const env = await createHermeticEnv({ helperRole: true });
     const fake = registerFauxProvider({ models: [{ id: "model-one", reasoning: true }] });
     deferCleanup(() => fake.unregister());
     const calls: ModelCall[] = [];
@@ -136,7 +136,7 @@ const parkedInvokeCall = (jobPrompt: string): AssistantMessage =>
     fauxAssistantMessage(
         [
             fauxToolCall("invoke", {
-                agents: [{ role: "gp", contextMode: "clean", jobPrompt }],
+                agents: [{ role: "helper", contextMode: "clean", jobPrompt }],
                 // biome-ignore lint/suspicious/noThenProperty: `then` is the invoke tool's parameter name
                 then: "parked",
             } as JsonObject),

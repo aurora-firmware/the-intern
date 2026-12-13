@@ -4,7 +4,7 @@
  * one with `web interface`, and nothing in the request changes that.
  */
 import assert from "node:assert/strict";
-import { writeFile } from "node:fs/promises";
+import { appendFile, writeFile } from "node:fs/promises";
 import { type OutgoingHttpHeaders, request } from "node:http";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -95,14 +95,14 @@ type Fixture = {
 type Extra = { input?: Record<string, unknown>; headers?: OutgoingHttpHeaders };
 
 async function startFixture(): Promise<Fixture> {
-    const env = await createHermeticEnv();
+    const env = await createHermeticEnv({ helperRole: true });
     const fake = createFakeModel(() => "ok");
     const provider = fake.getModel().provider;
     await writeFile(
         join(env.piAgentDir, "settings.json"),
         JSON.stringify({ defaultProvider: provider, defaultModel: fake.getModel().id }),
     );
-    await writeFile(join(env.configDir, "config.toml"), `[network]\naddress = "${LOOPBACK}"\nport = 8080\n`);
+    await appendFile(join(env.configDir, "config.toml"), `[network]\naddress = "${LOOPBACK}"\nport = 8080\n`);
     const agents = await createAgentsComponent({ logger: quietLogger });
     const jobs = await createJobsComponent({ agents, logger: quietLogger, turnEndRule: false });
     const network = createNetworkListenerComponent({ freePort: true });
@@ -228,7 +228,7 @@ describe("the way in recorded through each listener", { timeout: TEST_TIMEOUT_MS
         const fixture = await startFixture();
         const conversationId = await fixture.idleConversation("seated");
 
-        await fixture.call("local socket", "conversations.seat", { conversationId, role: "gp" });
+        await fixture.call("local socket", "conversations.seat", { conversationId, role: "helper" });
         await fixture.call("network listener", "conversations.seat", { conversationId, role: "bob" });
 
         const changes = seatActors(await fixture.entries(conversationId)).slice(1);
@@ -265,7 +265,7 @@ describe("the way in recorded through each listener", { timeout: TEST_TIMEOUT_MS
         const conversationId = await fixture.idleConversation("claimed-in-input");
         const claims = inputClaims(conversationId);
 
-        await fixture.call("local socket", "conversations.seat", { ...claims, conversationId, role: "gp" });
+        await fixture.call("local socket", "conversations.seat", { ...claims, conversationId, role: "helper" });
         await fixture.submitAndSettle("local socket", conversationId, "claiming", { input: claims });
         const created = (await fixture.call("local socket", "jobs.create", { ...claims, text: "go" })) as CreatedJob;
 
@@ -280,7 +280,7 @@ describe("the way in recorded through each listener", { timeout: TEST_TIMEOUT_MS
         const conversationId = await fixture.idleConversation("claimed-in-headers");
         const headers = headerClaims(conversationId);
 
-        await fixture.call("local socket", "conversations.seat", { conversationId, role: "gp" }, headers);
+        await fixture.call("local socket", "conversations.seat", { conversationId, role: "helper" }, headers);
         await fixture.submitAndSettle("local socket", conversationId, "claiming", { headers });
         const created = (await fixture.call("local socket", "jobs.create", { text: "go" }, headers)) as CreatedJob;
 

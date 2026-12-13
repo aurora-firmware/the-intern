@@ -24,7 +24,7 @@ type JobRecord = {
 type HistoryEntry = { field: string; new: unknown };
 
 async function startOnScript(): Promise<DaemonProcess> {
-    const env = await createHermeticEnv();
+    const env = await createHermeticEnv({ helperRole: true });
     await writeFile(
         join(env.piAgentDir, "settings.json"),
         JSON.stringify({ defaultProvider: FAKE_PROVIDER, defaultModel: FAKE_MODEL }),

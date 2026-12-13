@@ -11,6 +11,7 @@ import { createJobsComponent, type WritePoint } from "../../src/jobs/jobs_compon
 import { DEFAULT_LEAD_ROLE } from "../../src/roles/shipped_roles.ts";
 import type { Caller } from "../../src/service/operations.ts";
 import { deferCleanup } from "./cleanup.ts";
+import { HELPER_ROLE } from "./helper_role.ts";
 import { createHermeticEnv } from "./hermetic_env.ts";
 import { runTestDaemon } from "./in_process_daemon.ts";
 import { scaled } from "./time_scale.ts";
@@ -32,7 +33,7 @@ export type Hooks = { onWrite?: (point: WritePoint, jobId: string) => void | Pro
 export const call = (name: string, args: Record<string, unknown>): Step => ({ calls: [{ name, arguments: args }] });
 export const invokeAndWait = (jobPrompt: string, mode: "parked" | "steerable"): Step =>
     call("invoke", {
-        agents: [{ role: "gp", contextMode: "clean", jobPrompt }],
+        agents: [{ role: HELPER_ROLE, contextMode: "clean", jobPrompt }],
         // biome-ignore lint/suspicious/noThenProperty: `then` is the parameter name the specification gives the tool
         then: mode,
     });
@@ -64,7 +65,7 @@ export const textOf = (content: unknown): string =>
  * contains, one step per model reply; any other conversation (and a script that has run out) answers in plain text.
  */
 export async function start(scripts: Record<string, Step[]>, options: StartOptions = {}) {
-    const env = await createHermeticEnv();
+    const env = await createHermeticEnv({ helperRole: true });
     const fake = registerFauxProvider({ models: [{ id: "model-one", reasoning: true }] });
     deferCleanup(() => fake.unregister());
     const userMessages: Record<string, string[]> = {};

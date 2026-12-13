@@ -20,7 +20,7 @@ async function startNetworkDaemon(
     script: FakeScript,
     delayMs?: number,
 ): Promise<{ daemon: DaemonProcess; port: number }> {
-    const env = await createHermeticEnv();
+    const env = await createHermeticEnv({ helperRole: true });
     const daemon = startDaemon({
         hermetic: env,
         script,
@@ -126,7 +126,7 @@ describe("the Job page's live activity in chrome", () => {
                 hasText: `job ${prompt}`,
             });
             t.assert.equal(await invoked.count(), 1);
-            t.assert.equal(await invoked.locator("> summary").textContent(), "gp");
+            t.assert.equal(await invoked.locator("> summary").textContent(), "helper");
         }
         t.assert.equal(await sectionOf(page, lead).locator("summary").first().textContent(), "bob");
         t.assert.equal(await page.evaluate(() => "notReloaded" in globalThis), true);

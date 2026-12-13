@@ -2,6 +2,7 @@ import { describe, it } from "node:test";
 import type { Locator, Page } from "playwright-core";
 import { launchBrowser, pageUrl } from "../support/browser.ts";
 import { type DaemonProcess, type FakeScript, startDaemon } from "../support/daemon_process.ts";
+import { HELPER_ROLE } from "../support/helper_role.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
 import { until } from "../support/wait.ts";
@@ -20,7 +21,7 @@ type Message = { role?: string; timestamp?: number; isError?: boolean; content?:
 type Entry = { id: string; kind: string; data: Message[] | null; at?: number };
 
 async function startServer(script: FakeScript): Promise<{ daemon: DaemonProcess; port: number }> {
-    const env = await createHermeticEnv();
+    const env = await createHermeticEnv({ helperRole: true });
     const daemon = startDaemon({ hermetic: env, script, turnEndRule: true, networkListener: true });
     await daemon.ready;
     return { daemon, port: await daemon.networkPort() };
@@ -199,7 +200,7 @@ describe("the activity's times and tool outcomes in chrome", () => {
         });
         const [steered] = await toolResultsOf(daemon, desk, 1);
         await toolResultsOf(daemon, lead, 1);
-        await daemon.invoke("conversations.seat", { conversationId: lead, role: "gp" });
+        await daemon.invoke("conversations.seat", { conversationId: lead, role: HELPER_ROLE });
         await daemon.invoke("conversations.reset", { conversationId: lead });
         await waitForKinds(daemon, lead, ["intern.steer", "intern.seat", "pi.reset"]);
         const leadPage = await openInZone(t, pageUrl(port, `/ui/#/jobs/${job.number}`));

@@ -5,7 +5,6 @@
  */
 import { type Client, createClient } from "../client/client.ts";
 import { nodeTransport } from "../client/node_transport.ts";
-import type { JobStatus } from "../jobs/job_model.ts";
 import type { Job, JobAnswer } from "../jobs/job_store.ts";
 import type { CommandInput, CommandSpec } from "./command_line.ts";
 import { EXIT_CODES } from "./command_line.ts";
@@ -59,8 +58,6 @@ export const followCommand: CommandSpec = {
     callsService: true,
     run: follow,
 };
-
-const HISTORY_PAGE_SIZE = 500;
 
 type JobSnapshot = { jobs: { number: string }[] };
 type ConversationRef = { id: string; jobId: string | null };
@@ -122,26 +119,6 @@ function followConversation(follow: JobFollow, conversationId: string) {
     return { feed, catchUp };
 }
 
-type StatusChange = { old: JobStatus; new: JobStatus };
-type HistoryPage = { entries: { field: string; old: JobStatus; new: JobStatus }[]; cursor?: string };
-
-/** Every status change in the job's history, oldest first. */
-async function statusChangesOf(client: Client, job: string): Promise<StatusChange[]> {
-    const changes: StatusChange[] = [];
-    let cursor: string | undefined;
-    do {
-        const page = (await client.invoke("jobs.history.list", {
-            job,
-            limit: HISTORY_PAGE_SIZE,
-            ...(cursor !== undefined && { cursor }),
-        })) as HistoryPage;
-        for (const entry of page.entries)
-            if (entry.field === "status") changes.push({ old: entry.old, new: entry.new });
-        cursor = page.cursor;
-    } while (cursor !== undefined);
-    return changes;
-}
-
 function answerOf(answer: JobAnswer | undefined): string[] {
     return answer === undefined ? [] : answerLines(answer);
 }
@@ -155,8 +132,6 @@ function endLines(job: Job): string[] {
 async function followJob(follow: JobFollow, client: Client): Promise<void> {
     const { input, socketPath, job, stop, finished } = follow;
     stop.signal.addEventListener("abort", () => finished.resolve(), { once: true });
-    const knownChangeCount = (await statusChangesOf(client, job.id)).length;
-    const printedChanges: StatusChange[] = [];
     const conversations = new Map<string, ReturnType<typeof followConversation>>();
     const feeds: Promise<void>[] = [];
 
@@ -167,26 +142,9 @@ async function followJob(follow: JobFollow, client: Client): Promise<void> {
         feeds.push(followed.feed);
     }
 
-    // The feed has no replay, so a change made while it was down is read from the history; the changes printed
-    // live are matched to the history in order and skipped.
-    async function printMissedChanges(): Promise<void> {
-        const changes = (await statusChangesOf(client, job.id)).slice(knownChangeCount);
-        let printedCount = 0;
-        for (const change of changes) {
-            const printed = printedChanges[printedCount];
-            if (printed?.old === change.old && printed.new === change.new) {
-                printedCount += 1;
-                continue;
-            }
-            const line = jobEventLine({ type: "job_status_changed", number: job.number, ...change });
-            if (line !== undefined) writeLine(input.io, line);
-        }
-    }
-
     async function finish(endText: string[]): Promise<void> {
         if (!input.json) {
             await Promise.all([...conversations.values()].map((followed) => followed.catchUp(client)));
-            await printMissedChanges();
             for (const line of endText) writeLine(input.io, line);
         }
         finished.resolve();
@@ -225,7 +183,6 @@ async function followJob(follow: JobFollow, client: Client): Promise<void> {
                 await finish(resolutionLine === undefined ? [] : [resolutionLine, ...answerOf(answer)]);
                 return;
             }
-            if (event.type === "job_status_changed") printedChanges.push(event as unknown as StatusChange);
             const line = input.json ? undefined : jobEventLine(delta);
             if (line !== undefined) writeLine(input.io, line);
         },

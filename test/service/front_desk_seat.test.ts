@@ -63,7 +63,7 @@ const standInDesk = () =>
     });
 
 async function boot(): Promise<Booted> {
-    const env = await createHermeticEnv();
+    const env = await createHermeticEnv({ helperRole: true });
     const fake = registerFauxProvider({ models: [{ id: "model-one", reasoning: true }] });
     deferCleanup(() => fake.unregister());
     let lastOffered: OfferedTool[] = [];
@@ -177,11 +177,11 @@ describe("the front desk's extension selection", () => {
         assert.notEqual(readJobs[0]?.description, DESK_READ_JOB_DESCRIPTION);
     });
 
-    it("offers gp's tools and the front-desk tools when gp is seated in the front desk's conversation", async () => {
+    it("offers helper's tools and the front-desk tools when helper is seated in the front desk's conversation", async () => {
         const booted = await boot();
         const id = await seatFrontDesk(booted, DEFAULT_LEAD_ROLE);
 
-        await booted.daemon.catalogue.invoke("conversations.seat", { conversationId: id, role: "gp" }, webCaller);
+        await booted.daemon.catalogue.invoke("conversations.seat", { conversationId: id, role: "helper" }, webCaller);
         const offered = await booted.offeredTo(id);
 
         const names = offered.map((tool) => tool.name);

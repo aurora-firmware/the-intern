@@ -766,14 +766,14 @@ describe("runDaemon with no default model", () => {
     it("exits non-zero naming step 5, the role and the value when a configured model does not resolve", async () => {
         const env = await createHermeticEnv();
         envs.push(env);
-        await writeFile(join(env.configDir, "config.toml"), '[roles.gp]\nmodel = "nowhere/missing"\n');
+        await writeFile(join(env.configDir, "config.toml"), '[roles.triage]\nmodel = "nowhere/missing"\n');
         const child = startDaemon({ hermetic: env, realModels: true });
 
         const { code } = await child.exited;
 
         assert.notEqual(code, 0);
         assert.match(child.stderr(), /step=5/);
-        assert.match(child.stderr(), /gp/);
+        assert.match(child.stderr(), /triage/);
         assert.match(child.stderr(), /nowhere\/missing/);
     });
 });

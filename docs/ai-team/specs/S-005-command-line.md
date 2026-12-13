@@ -1,7 +1,7 @@
 ---
 id: S-005
 title: Command line
-version: '0.14'
+version: '0.15'
 status: approved  # draft | review | approved | superseded
 created: '2026-11-03'
 author: planner
@@ -123,7 +123,7 @@ resolved by the service, S-004 REQ-002):
 | `bob jobs relate <job> <job>`, `bob jobs unrelate <job> <job>` | `jobs.relate`, `jobs.unrelate` (S-004 REQ-009) | REQ-004 |
 | `bob jobs complete <job> <justification>`, `bob jobs cancel <job> <justification>` | `jobs.complete`, `jobs.cancel` (S-004 REQ-005, REQ-007); `bob jobs complete --answer <text>` passes `jobs.complete`'s `answer`, the job's answer (S-004 REQ-025; S-009 REQ-015) | REQ-004 |
 | `bob jobs answer <job> <text>` | `jobs.get` for the lead conversation, then `conversations.submit` to it (S-001 REQ-020; S-004 REQ-006) | REQ-005 |
-| `bob jobs follow <job>` | `jobs.get`, `jobs.history.list`, `conversations.list` and `conversations.get` for the job's conversations, the instance feed filtered to the job, and the conversation feed and `conversations.entries` of each of its conversations (S-002 REQ-014; S-004 REQ-015); `jobs.get` and the "job done" delta carry the answer (S-004 REQ-025) | REQ-006 |
+| `bob jobs follow <job>` | `jobs.get`, `conversations.list` and `conversations.get` for the job's conversations, the instance feed filtered to the job, and the conversation feed and `conversations.entries` of each of its conversations (S-002 REQ-014; S-004 REQ-015); `jobs.get` and the "job done" delta carry the answer (S-004 REQ-025) | REQ-006 |
 | `bob follow` | the instance feed (S-002 REQ-014) | REQ-007 |
 | `bob status` | `daemon.status` (S-002 REQ-003) | REQ-008 |
 | `bob usage` | `usage.get` for the total, `conversations.list`, then `usage.get` for each conversation (S-002 REQ-012) | REQ-008 |
@@ -650,10 +650,10 @@ steered or held. A closed conversation (S-001 REQ-026) lists with status `closed
 
 #### AC-011.2 — Seat, reset and compact
 
-- **Given:** a conversation seated as `bob`
-- **When:** a team member runs `bob conversations seat <id>` naming `gp`, then `reset` and `compact` on it, and once
-  more `seat` naming an unknown role
-- **Then:** the seat record names `gp` and way in `command line`, the reset and compaction appear in the transcript,
+- **Given:** a conversation seated as `bob`, and a team role `helper` with the tools `read`, `write`, `edit` and `bash`
+- **When:** a team member runs `bob conversations seat <id>` naming `helper`, then `reset` and `compact` on it, and
+  once more `seat` naming an unknown role
+- **Then:** the seat record names `helper` and way in `command line`, the reset and compaction appear in the transcript,
   and the unknown role is refused with exit 1 and the seat unchanged
 
 **Verification:** test — a service test running `bob` as a child process on the fake model.
@@ -937,3 +937,5 @@ whose seat's model is `null` (Interfaces, the `bob chat` row).
 | 2026-12-01 | v0.13, same version, revised on the planning branch with CR-004's Feature Architecture (ADR-016). Interfaces, the `bob chat` row: the front desk notices are read with `jobs.list` with `frontDesk` `true` and `jobs.get`. Definitions: new Job's answer; journeys 1 and 3, Workflow, REQ-004, AC-004.2, AC-004.3 (retitled), REQ-006, AC-006.1, REQ-009, AC-009.5, AC-009.6, AC-015.4 and Success Criterion 6 write "the job's answer" for CR-004's answer, apart from the front desk's answers and answering a Blocked job. No behaviour change; no identifier added, changed or retired. | CR-004 Feature Architecture, ADR-016 decision 6, Spec findings 5 and 6, 2026-12-01. | CR-004's tasks |
 | 2026-12-03 | v0.14. AC-008.2: the last `bob status` runs after the daemon's next reading of the pi agent folder (S-001 REQ-027), in place of "30 seconds after the change". No behaviour changes. | Product owner, 2026-12-03, after the test review of 2026-12-02: a requirement that names a duration says whether it is a period the product keeps, an order of events or a speed budget, so that no test measures or waits out wall-clock time. | The test rewrite on `chore/testable-timing-requirements` |
 | 2026-12-04 | spec-truth reconciliation — PASS | S-005 v0.14 checked after CR-004's reconciliation against ed00f06d (AC-008.2 restated), B-072 (a created job's origin is read from its request, so live notices show, AC-009.5), B-074 and B-080 (tests only) and B-079 (raw mode before the secret prompt, no interface change); no drift. Fixed waits B-075 deferred remain in bob_chat_notices and bob_restart tests, tracked as B-081 | none |
+| 2026-12-12 | v0.15. AC-011.2 seats a team role `helper` that the scenario creates, in place of the shipped role `gp`, which is retired (S-001 v0.22). No behaviour changes. | Product owner decision, 2026-12-12, outside the ai-team process: `gp` is retired (S-001 v0.22). | none |
+| 2026-12-12 | v0.15, same version. Interfaces: `bob jobs follow` no longer reads `jobs.history.list`. The command had printed, at the job's end, the status changes it missed while the daemon was away, read from the history; REQ-015 says missed instance-feed events are not replayed, and the command now follows it. No requirement changed. | Product owner decision, 2026-12-12: the code follows the spec. | none |

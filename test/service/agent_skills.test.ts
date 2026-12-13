@@ -9,6 +9,7 @@ import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import type { FakeReply, FakeTranscript } from "../support/fake_model.ts";
+import { HELPER_SKILLS } from "../support/helper_role.ts";
 import { type SkillsRig, startSkillsRig } from "../support/skills_rig.ts";
 import { scaled } from "../support/time_scale.ts";
 import { until } from "../support/wait.ts";
@@ -37,7 +38,7 @@ async function start(): Promise<Started> {
         if (last?.text === "use it") return { toolCall: { name: "skill", arguments: { name: CODE_REVIEW } } };
         return "ok";
     };
-    const rig = await startSkillsRig({ reply });
+    const rig = await startSkillsRig({ reply, helperRole: true });
     const skillFolder = await rig.writeSkill(join(rig.dirs.dataDir, "skills"), CODE_REVIEW, "Review code.");
     return { rig, toolResults, skillFolder };
 }
@@ -110,17 +111,15 @@ describe("skills.enable for one running agent", () => {
         );
     });
 
-    it("resets the set to the new role's defaults when the agent is handed off to gp", async () => {
+    it("resets the set to the new role's defaults when the agent is handed off to helper", async () => {
         const { rig } = await start();
         const { lead } = await startJob(rig, "bob", "job");
         await rig.invoke("skills.enable", { name: CODE_REVIEW, conversation: lead });
         assert.ok((await enabledOf(rig, lead)).includes(CODE_REVIEW));
 
-        await rig.invoke("conversations.seat", { conversationId: lead, role: "gp" });
+        await rig.invoke("conversations.seat", { conversationId: lead, role: "helper" });
 
-        const enabled = await enabledOf(rig, lead);
-        assert.ok(enabled.includes("carry-out-a-part"));
-        assert.ok(!enabled.includes(CODE_REVIEW));
+        assert.deepEqual(await enabledOf(rig, lead), [...HELPER_SKILLS]);
     });
 
     it("refuses a name the agent's catalog doesn't hold, and an unknown conversation, as not found", async () => {
@@ -172,9 +171,10 @@ describe("skills.enable for one running agent", () => {
 describe("skills.disable for one running agent", () => {
     it("removes a skill from that agent's set and lists it no more", async () => {
         const { rig } = await start();
-        const { lead } = await startJob(rig, "gp", "job");
+        const { lead } = await startJob(rig, "bob", "job");
         await rig.invoke("skills.enable", { name: CODE_REVIEW, conversation: lead });
         assert.deepEqual(listedIn(await say(rig, lead, "before")), [
+            "about-the-intern",
             "bob-command-line",
             "carry-out-a-part",
             CODE_REVIEW,
@@ -184,14 +184,18 @@ describe("skills.disable for one running agent", () => {
             enabledSkills: string[];
         };
 
-        assert.deepEqual(result.enabledSkills, ["bob-command-line", CODE_REVIEW]);
-        assert.deepEqual(listedIn(await say(rig, lead, "after")), ["bob-command-line", CODE_REVIEW]);
+        assert.deepEqual(result.enabledSkills, ["about-the-intern", "bob-command-line", CODE_REVIEW]);
+        assert.deepEqual(listedIn(await say(rig, lead, "after")), [
+            "about-the-intern",
+            "bob-command-line",
+            CODE_REVIEW,
+        ]);
     });
 
     it("refuses a skill the agent's workspace supplies as invalid input", async () => {
         const { rig } = await start();
-        const { lead } = await startJob(rig, "gp", "job");
-        const workspace = join(rig.dirs.dataDir, "workspaces", "gp");
+        const { lead } = await startJob(rig, "bob", "job");
+        const workspace = join(rig.dirs.dataDir, "workspaces", "bob");
         await rig.writeSkill(join(workspace, ".pi", "skills"), "lint", "Lint the code.");
 
         await assert.rejects(
@@ -241,7 +245,7 @@ describe("an agent enabling a skill for itself through bob", () => {
     it("lists the skill in the agent's next model request", async () => {
         const rig = await startWithLintOnSearchPath();
 
-        const { lead } = await startJob(rig, "gp", ENABLE_IT);
+        const { lead } = await startJob(rig, "bob", ENABLE_IT);
 
         await until("the request after the bash call", async () => (await rig.systemPrompts(lead)).length >= 2, {
             timeoutMs: WAIT_MS,
@@ -253,7 +257,7 @@ describe("an agent enabling a skill for itself through bob", () => {
 
     it("records the enable with a team member at the command line as actor", async () => {
         const rig = await startWithLintOnSearchPath();
-        const { lead } = await startJob(rig, "gp", ENABLE_IT);
+        const { lead } = await startJob(rig, "bob", ENABLE_IT);
         await until("the request after the bash call", async () => (await rig.systemPrompts(lead)).length >= 2, {
             timeoutMs: WAIT_MS,
         });

@@ -21,11 +21,15 @@ bob skills enable code-review --conversation $BOB_CONVERSATION_ID
 
 ## How the commands behave
 
-- Add `--json` to any command to get its answer as JSON. Prefer it when you read the output with a script.
+- Add `--json` to get a command's answer as JSON. Prefer it when you read the output with a script.
 - Data goes to standard output. Errors go to standard error. The exit code is 0 for success, 1 when The Intern refused
   or failed (standard error holds the reason), 2 for a usage error and 3 when no daemon answers.
 - `bob <group> --help` and `bob <group> <command> --help` list the commands and options at each level.
 - Commands act at once and in the name of the service account, so check the id or name before you change anything.
+- A command acts as a team member on the command line, not as you. For your own job, use your job tools
+  (`update_job`, `block_job`, `complete_job` with its files) and `handoff`, not `bob jobs` or `bob conversations seat`:
+  those skip the checks the job tools make, record a team member as the actor, and an answer they give carries no
+  files.
 
 ## Skills
 

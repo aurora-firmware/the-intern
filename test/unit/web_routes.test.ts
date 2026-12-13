@@ -17,7 +17,7 @@ describe("parseRoute", () => {
     });
 
     it("answers a role's route with its name", () => {
-        assert.deepEqual(parseRoute("#/roles/gp"), { page: "role", name: "gp" });
+        assert.deepEqual(parseRoute("#/roles/helper"), { page: "role", name: "helper" });
         assert.deepEqual(parseRoute("#/roles/code%20review"), { page: "role", name: "code review" });
     });
 
@@ -35,7 +35,7 @@ describe("parseRoute", () => {
             "#/jobs/",
             "#/jobs/W-3/x",
             "#/roles/",
-            "#/roles/gp/x",
+            "#/roles/helper/x",
             "#/roles/%E0",
             "#/desk/x",
             "#desk",
@@ -54,7 +54,7 @@ describe("routeHash", () => {
             "#/jobs/W-3",
             "#/desk",
             "#/roles",
-            "#/roles/gp",
+            "#/roles/helper",
             "#/roles/code%20review",
             "#/workspaces",
             "#/status",

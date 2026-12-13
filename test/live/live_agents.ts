@@ -3,7 +3,8 @@
  * this script, with one real model. Live test 1 moved to S-007, Success Criterion 5. They make
  * real model requests, so `npm test` never runs them; run `npm run test:live:agents -- --model <provider/id>` by
  * hand. Live test 2 runs through the service operations, since the command line does not exist yet (product owner
- * ruling, 2026-10-31). The pi agent folder is the account's own: nothing here writes to it.
+ * ruling, 2026-10-31). Each test declares the team role `helper` with the shipped tools. The pi agent folder is the
+ * account's own: nothing here writes to it.
  */
 import assert from "node:assert/strict";
 import { chmod, mkdir, readFile, rm } from "node:fs/promises";
@@ -14,6 +15,7 @@ import { SEAT_RECORD_KIND } from "../../src/host/seating.ts";
 import { resolvePiAgentDir } from "../../src/models/model_runtime.ts";
 import type { JobView } from "../../src/service/job_operations.ts";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
+import { declareHelperRole, HELPER_ROLE } from "../support/helper_role.ts";
 import type { HermeticEnv } from "../support/hermetic_env.ts";
 import { until, within } from "../support/wait.ts";
 
@@ -24,7 +26,7 @@ const STOP_BOUND_MS = 30_000;
 const SETTLE_TIMEOUT_MS = 300_000;
 const ENTRIES_LIMIT = 200;
 const FILE_NAME = "hello.txt";
-const FILE_CONTENT = "hello from gp";
+const FILE_CONTENT = "hello from helper";
 
 type Entry = { id: string; kind: string; data: unknown; seat?: { role: string } };
 type LiveTest = { name: string; run(model: string): Promise<void> };
@@ -83,6 +85,7 @@ async function expectCleanExit(daemon: DaemonProcess): Promise<void> {
 
 async function withDaemon(model: string, run: (daemon: DaemonProcess) => Promise<void>): Promise<void> {
     const env = await createLiveEnv();
+    await declareHelperRole(env);
     const daemon = startDaemon({ hermetic: env, realModels: true, model });
     try {
         await daemon.ready;
@@ -113,15 +116,15 @@ async function untilJobDone(daemon: DaemonProcess, number: string): Promise<void
     );
 }
 
-async function liveSeatChangeAttributesAnswerToGp(model: string): Promise<void> {
+async function liveSeatChangeAttributesAnswerToHelper(model: string): Promise<void> {
     await withDaemon(model, async (daemon) => {
         const { number, conversationId } = await startLead(daemon, "bob", "Reply with the single word: ready", model);
         await untilJobDone(daemon, number);
-        const seat = (await daemon.invoke("conversations.seat", { conversationId, role: "gp", model })) as {
+        const seat = (await daemon.invoke("conversations.seat", { conversationId, role: HELPER_ROLE, model })) as {
             role: string;
             workspace: string;
         };
-        assert.equal(seat.role, "gp");
+        assert.equal(seat.role, HELPER_ROLE);
         const prompt = `Create the file ${FILE_NAME} in your current directory containing exactly: ${FILE_CONTENT}. Then reply done.`;
         const { submissionId } = (await daemon.invoke("conversations.submit", {
             conversationId,
@@ -134,10 +137,10 @@ async function liveSeatChangeAttributesAnswerToGp(model: string): Promise<void> 
         const entries = await entriesOf(daemon, conversationId);
         const seatIndex = entries.findLastIndex((entry) => entry.kind === SEAT_RECORD_KIND);
         const answers = entries.slice(seatIndex).filter((entry) => entry.kind === "pi.assistant");
-        assert.ok(answers.length > 0, "gp gave no answer after the seat change");
+        assert.ok(answers.length > 0, "helper gave no answer after the seat change");
         assert.ok(
-            answers.every((entry) => entry.seat?.role === "gp"),
-            "an answer after the change is not attributed to gp",
+            answers.every((entry) => entry.seat?.role === HELPER_ROLE),
+            "an answer after the change is not attributed to helper",
         );
         const written = await readFile(join(seat.workspace, FILE_NAME), "utf8");
         assert.ok(written.includes(FILE_CONTENT), `${FILE_NAME} in ${seat.workspace} holds: ${written}`);
@@ -154,7 +157,7 @@ type Invocations = { invoked: { role: string | null }[] };
 
 async function liveParkedInvocationDeliversBothReports(model: string): Promise<void> {
     await withDaemon(model, async (daemon) => {
-        const { conversationId } = await startLead(daemon, "gp", INVOKE_PROMPT, model);
+        const { conversationId } = await startLead(daemon, HELPER_ROLE, INVOKE_PROMPT, model);
         await until(
             "two invoked bob agents",
             async () => {
@@ -164,7 +167,7 @@ async function liveParkedInvocationDeliversBothReports(model: string): Promise<v
             { timeoutMs: WAIT_BOUND_MS, pollMs: POLL_INTERVAL_MS },
         );
         await until(
-            "the gp agent to continue after both reports",
+            "the helper agent to continue after both reports",
             async () => {
                 const entries = await entriesOf(daemon, conversationId);
                 const firstCall = entries.findIndex((entry) => entry.kind === "pi.assistant" && !isFinalAnswer(entry));
@@ -184,9 +187,12 @@ async function liveParkedInvocationDeliversBothReports(model: string): Promise<v
 }
 
 const LIVE_TESTS: LiveTest[] = [
-    { name: "live 2: a seat change to gp attributes the next answer to gp", run: liveSeatChangeAttributesAnswerToGp },
     {
-        name: "live 3: a parked gp agent continues after both bob reports",
+        name: "live 2: a seat change to helper attributes the next answer to helper",
+        run: liveSeatChangeAttributesAnswerToHelper,
+    },
+    {
+        name: "live 3: a parked helper agent continues after both bob reports",
         run: liveParkedInvocationDeliversBothReports,
     },
 ];

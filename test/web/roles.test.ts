@@ -19,6 +19,8 @@ const NOTE = "main .roles-note";
 const CREATE_FORM = "main .role-create";
 const CHANGE_PATH = "/operations/roles.change";
 const BANNER = ".connection-banner";
+/** A shipped role other than `bob`, which the seating test changes: it has tools, a default skill and its own file. */
+const SHIPPED_ROLE = "triage";
 
 type Role = {
     name: string;
@@ -73,7 +75,7 @@ async function seatedInstructions(daemon: DaemonProcess, text: string): Promise<
 
 async function openRoles(page: Page, port: number): Promise<void> {
     await page.goto(pageUrl(port, "/ui/#/roles"));
-    await page.waitForSelector(roleTile("gp"), { timeout: WAIT_MS });
+    await page.waitForSelector(roleTile(SHIPPED_ROLE), { timeout: WAIT_MS });
 }
 
 /** Opens a role's own page, which shows the role to read. */
@@ -96,22 +98,22 @@ describe("the Roles page in chrome", () => {
         const browser = await launchBrowser(t, "chrome");
         if (browser === undefined) return;
         const page = await browser.newPage();
-        await openRole(page, port, "gp");
-        const shipped = (await roleOf(daemon, "gp"))?.instructions;
+        await openRole(page, port, SHIPPED_ROLE);
+        const shipped = (await roleOf(daemon, SHIPPED_ROLE))?.instructions;
 
-        await editRole(page, "gp");
-        await page.fill(`${roleCard("gp")} textarea[name="instructions"]`, "Do it my way.");
-        await page.click(`${roleCard("gp")} .role-save`);
-        await pageUntil(page, `document.querySelector('${roleCard("gp")}')?.dataset.changed === "true"`);
-        t.assert.equal((await roleOf(daemon, "gp"))?.instructions, "Do it my way.");
+        await editRole(page, SHIPPED_ROLE);
+        await page.fill(`${roleCard(SHIPPED_ROLE)} textarea[name="instructions"]`, "Do it my way.");
+        await page.click(`${roleCard(SHIPPED_ROLE)} .role-save`);
+        await pageUntil(page, `document.querySelector('${roleCard(SHIPPED_ROLE)}')?.dataset.changed === "true"`);
+        t.assert.equal((await roleOf(daemon, SHIPPED_ROLE))?.instructions, "Do it my way.");
 
-        await page.click(`${roleCard("gp")} .role-restore`);
-        await pageUntil(page, `document.querySelector('${roleCard("gp")}')?.dataset.changed === "false"`);
-        const restored = await roleOf(daemon, "gp");
+        await page.click(`${roleCard(SHIPPED_ROLE)} .role-restore`);
+        await pageUntil(page, `document.querySelector('${roleCard(SHIPPED_ROLE)}')?.dataset.changed === "false"`);
+        const restored = await roleOf(daemon, SHIPPED_ROLE);
         t.assert.equal(restored?.instructions, shipped);
         t.assert.equal(restored?.changed, false);
-        await editRole(page, "gp");
-        t.assert.equal(await page.inputValue(`${roleCard("gp")} textarea[name="instructions"]`), shipped);
+        await editRole(page, SHIPPED_ROLE);
+        t.assert.equal(await page.inputValue(`${roleCard(SHIPPED_ROLE)} textarea[name="instructions"]`), shipped);
     });
 
     it("shows a role's instructions drawn as Markdown, with no text box until Edit, and Cancel drops what was typed", {
@@ -202,7 +204,7 @@ describe("the Roles page in chrome", () => {
 
         await page.click(roleTile("reviewer"));
         await page.click(`${roleCard("reviewer")} .role-remove`);
-        await page.waitForSelector(roleTile("gp"), { timeout: WAIT_MS });
+        await page.waitForSelector(roleTile(SHIPPED_ROLE), { timeout: WAIT_MS });
         await pageUntil(page, `document.querySelector('${roleTile("reviewer")}') === null`);
         t.assert.equal(await roleOf(daemon, "reviewer"), undefined);
     });
@@ -238,23 +240,23 @@ describe("the Roles page in chrome", () => {
         const browser = await launchBrowser(t, "chrome");
         if (browser === undefined) return;
         const page = await browser.newPage();
-        await openRole(page, port, "gp");
-        const token = (await roleOf(daemon, "gp"))?.instructionsVersion;
+        await openRole(page, port, SHIPPED_ROLE);
+        const token = (await roleOf(daemon, SHIPPED_ROLE))?.instructionsVersion;
         const bodies: Record<string, unknown>[] = [];
         page.on("request", (request) => {
             if (new URL(request.url()).pathname === CHANGE_PATH) bodies.push(request.postDataJSON());
         });
 
-        await editRole(page, "gp");
-        await page.fill(`${roleCard("gp")} textarea[name="instructions"]`, "Do it my way.");
-        await page.click(`${roleCard("gp")} .role-save`);
-        await pageUntil(page, `document.querySelector('${roleCard("gp")}')?.dataset.changed === "true"`);
+        await editRole(page, SHIPPED_ROLE);
+        await page.fill(`${roleCard(SHIPPED_ROLE)} textarea[name="instructions"]`, "Do it my way.");
+        await page.click(`${roleCard(SHIPPED_ROLE)} .role-save`);
+        await pageUntil(page, `document.querySelector('${roleCard(SHIPPED_ROLE)}')?.dataset.changed === "true"`);
 
         t.assert.equal(typeof token, "string");
         t.assert.equal(bodies[0]?.instructionsVersion, token);
         await pageUntil(
             page,
-            `document.querySelector('${roleCard("gp")} .role-instructions')` +
+            `document.querySelector('${roleCard(SHIPPED_ROLE)} .role-instructions')` +
                 `?.textContent.includes("Do it my way.") === true`,
         );
     });
@@ -266,16 +268,16 @@ describe("the Roles page in chrome", () => {
         const browser = await launchBrowser(t, "chrome");
         if (browser === undefined) return;
         const page = await browser.newPage();
-        await openRole(page, port, "gp");
+        await openRole(page, port, SHIPPED_ROLE);
         const bodies: Record<string, unknown>[] = [];
         page.on("request", (request) => {
             if (new URL(request.url()).pathname === CHANGE_PATH) bodies.push(request.postDataJSON());
         });
 
-        await editRole(page, "gp");
-        await page.fill(`${roleCard("gp")} textarea[name="tools"]`, "read");
-        await page.click(`${roleCard("gp")} .role-save`);
-        await pageUntil(page, `document.querySelector('${roleCard("gp")}')?.dataset.changed === "true"`);
+        await editRole(page, SHIPPED_ROLE);
+        await page.fill(`${roleCard(SHIPPED_ROLE)} textarea[name="tools"]`, "read");
+        await page.click(`${roleCard(SHIPPED_ROLE)} .role-save`);
+        await pageUntil(page, `document.querySelector('${roleCard(SHIPPED_ROLE)}')?.dataset.changed === "true"`);
 
         t.assert.equal("instructions" in (bodies[0] ?? {}), false);
         t.assert.equal("instructionsVersion" in (bodies[0] ?? {}), false);
@@ -288,16 +290,19 @@ describe("the Roles page in chrome", () => {
         const browser = await launchBrowser(t, "chrome");
         if (browser === undefined) return;
         const page = await browser.newPage();
-        await openRole(page, port, "gp");
+        await openRole(page, port, SHIPPED_ROLE);
 
-        await writeFile(join(env.dataDir, "instructions", "roles", "gp.md"), "Edited by hand.");
-        await editRole(page, "gp");
-        await page.fill(`${roleCard("gp")} textarea[name="instructions"]`, "My typed text.");
-        await page.click(`${roleCard("gp")} .role-save`);
+        await writeFile(join(env.dataDir, "instructions", "roles", `${SHIPPED_ROLE}.md`), "Edited by hand.");
+        await editRole(page, SHIPPED_ROLE);
+        await page.fill(`${roleCard(SHIPPED_ROLE)} textarea[name="instructions"]`, "My typed text.");
+        await page.click(`${roleCard(SHIPPED_ROLE)} .role-save`);
 
-        await page.waitForSelector(`${roleCard("gp")} .refusal`, { timeout: WAIT_MS });
-        t.assert.equal(await page.inputValue(`${roleCard("gp")} textarea[name="instructions"]`), "My typed text.");
-        t.assert.notEqual((await roleOf(daemon, "gp"))?.instructions, "My typed text.");
+        await page.waitForSelector(`${roleCard(SHIPPED_ROLE)} .refusal`, { timeout: WAIT_MS });
+        t.assert.equal(
+            await page.inputValue(`${roleCard(SHIPPED_ROLE)} textarea[name="instructions"]`),
+            "My typed text.",
+        );
+        t.assert.notEqual((await roleOf(daemon, SHIPPED_ROLE))?.instructions, "My typed text.");
     });
 
     it("shows that a role's instruction file is missing", { timeout: TEST_TIMEOUT_MS }, async (t) => {
@@ -309,14 +314,17 @@ describe("the Roles page in chrome", () => {
         const page = await browser.newPage();
         await openRoles(page, port);
         await page.waitForSelector(`${roleTile("ghost")} .instructions-missing-mark`, { timeout: WAIT_MS });
-        t.assert.equal(await page.locator(`${roleTile("gp")} .instructions-missing-mark`).count(), 0);
+        t.assert.equal(await page.locator(`${roleTile(SHIPPED_ROLE)} .instructions-missing-mark`).count(), 0);
 
         await openRole(page, port, "ghost");
         await page.waitForSelector(`${roleCard("ghost")} .instructions-missing`, { timeout: WAIT_MS });
-        await openRole(page, port, "gp");
-        t.assert.equal(await page.locator(`${roleCard("gp")} .instructions-missing`).count(), 0);
-        await editRole(page, "gp");
-        t.assert.equal(await page.locator(`${roleCard("gp")} textarea[name="instructions"]`).isDisabled(), false);
+        await openRole(page, port, SHIPPED_ROLE);
+        t.assert.equal(await page.locator(`${roleCard(SHIPPED_ROLE)} .instructions-missing`).count(), 0);
+        await editRole(page, SHIPPED_ROLE);
+        t.assert.equal(
+            await page.locator(`${roleCard(SHIPPED_ROLE)} textarea[name="instructions"]`).isDisabled(),
+            false,
+        );
     });
 
     it("tells a team role's missing file to be created again by hand", { timeout: TEST_TIMEOUT_MS }, async (t) => {
@@ -341,18 +349,18 @@ describe("the Roles page in chrome", () => {
         timeout: TEST_TIMEOUT_MS,
     }, async (t) => {
         const { port, env } = await startServer();
-        await rm(join(env.dataDir, "instructions", "roles", "gp.md"));
+        await rm(join(env.dataDir, "instructions", "roles", `${SHIPPED_ROLE}.md`));
         const browser = await launchBrowser(t, "chrome");
         if (browser === undefined) return;
         const page = await browser.newPage();
-        await openRole(page, port, "gp");
+        await openRole(page, port, SHIPPED_ROLE);
 
-        const notice = await page.locator(`${roleCard("gp")} .instructions-missing`).textContent({
+        const notice = await page.locator(`${roleCard(SHIPPED_ROLE)} .instructions-missing`).textContent({
             timeout: WAIT_MS,
         });
 
-        t.assert.match(notice ?? "", /instructions\/roles\/gp\.md/);
-        t.assert.match(notice ?? "", /bob instructions restore gp/);
+        t.assert.match(notice ?? "", /instructions\/roles\/triage\.md/);
+        t.assert.match(notice ?? "", /bob instructions restore triage/);
     });
 
     it("disables the Instructions box of a role whose file is missing", { timeout: TEST_TIMEOUT_MS }, async (t) => {
@@ -406,10 +414,10 @@ describe("the Roles page in chrome", () => {
         const browser = await launchBrowser(t, "chrome");
         if (browser === undefined) return;
         const page = await browser.newPage();
-        await openRole(page, port, "gp");
-        await editRole(page, "gp");
+        await openRole(page, port, SHIPPED_ROLE);
+        await editRole(page, SHIPPED_ROLE);
 
-        const label = await page.locator(`${roleCard("gp")} label:has(textarea[name="skills"])`).textContent();
+        const label = await page.locator(`${roleCard(SHIPPED_ROLE)} label:has(textarea[name="skills"])`).textContent();
 
         t.assert.match(label ?? "", /Skills \(names, one per line\)/);
     });
@@ -478,17 +486,17 @@ describe("the Roles page in chrome", () => {
         const browser = await launchBrowser(t, "chrome");
         if (browser === undefined) return;
         const page = await browser.newPage();
-        await openRole(page, port, "gp");
-        await editRole(page, "gp");
+        await openRole(page, port, SHIPPED_ROLE);
+        await editRole(page, SHIPPED_ROLE);
 
         daemon.kill9();
         await daemon.exited;
 
         await pageUntil(page, `document.querySelector(${JSON.stringify(BANNER)}) !== null`);
         for (const selector of [
-            `${roleCard("gp")} .role-save`,
-            `${roleCard("gp")} .role-restore`,
-            `${roleCard("gp")} .role-remove`,
+            `${roleCard(SHIPPED_ROLE)} .role-save`,
+            `${roleCard(SHIPPED_ROLE)} .role-restore`,
+            `${roleCard(SHIPPED_ROLE)} .role-remove`,
         ]) {
             t.assert.equal(await page.locator(selector).isDisabled(), true, selector);
         }
@@ -550,7 +558,7 @@ describe("the Skills and instructions section of the Roles page in chrome", () =
 
     it("shows a restored shipped skill as not edited", { timeout: TEST_TIMEOUT_MS }, async (t) => {
         const { daemon, port } = await startServer();
-        const listed = (await daemon.invoke("skills.list", { role: "gp" })) as { skills: SkillEntry[] };
+        const listed = (await daemon.invoke("skills.list", { role: "bob" })) as { skills: SkillEntry[] };
         const skill = listed.skills.find((entry) => entry.name === SKILL);
         if (skill === undefined) throw new Error(`${SKILL} is not shipped`);
         await writeFile(join(skill.path, "SKILL.md"), "---\nname: carry-out-a-part\ndescription: mine\n---\n\nMine.\n");
@@ -563,23 +571,23 @@ describe("the Skills and instructions section of the Roles page in chrome", () =
         await page.click(`${shippedSkill} .skill-restore`);
 
         await pageUntil(page, `document.querySelector(${JSON.stringify(shippedSkill)})?.dataset.edited === "false"`);
-        const after = (await daemon.invoke("skills.list", { role: "gp" })) as { skills: SkillEntry[] };
+        const after = (await daemon.invoke("skills.list", { role: "bob" })) as { skills: SkillEntry[] };
         t.assert.equal(after.skills.find((entry) => entry.name === SKILL)?.edited, false);
     });
 
     it("changes a role's default skills from its Skills panel", { timeout: TEST_TIMEOUT_MS }, async (t) => {
         const { daemon, port } = await startServer();
-        const listed = (await daemon.invoke("skills.list", { role: "gp" })) as {
+        const listed = (await daemon.invoke("skills.list", { role: SHIPPED_ROLE })) as {
             skills: { name: string; enabled: boolean }[];
         };
         const checked = listed.skills.find((entry) => entry.enabled)?.name;
-        if (checked === undefined) throw new Error("gp has no skill enabled");
-        await daemon.invoke("skills.disable", { role: "gp", name: checked });
+        if (checked === undefined) throw new Error(`${SHIPPED_ROLE} has no skill enabled`);
+        await daemon.invoke("skills.disable", { role: SHIPPED_ROLE, name: checked });
         const browser = await launchBrowser(t, "chrome");
         if (browser === undefined) return;
         const page = await browser.newPage();
-        await openRole(page, port, "gp");
-        const panel = `${roleCard("gp")} .role-skills`;
+        await openRole(page, port, SHIPPED_ROLE);
+        const panel = `${roleCard(SHIPPED_ROLE)} .role-skills`;
         await page.click(`${panel} > summary`);
         const box = page.locator(`${panel} .skill-row[data-skill="${checked}"] input[type=checkbox]`);
         await box.waitFor({ timeout: WAIT_MS });
@@ -588,14 +596,14 @@ describe("the Skills and instructions section of the Roles page in chrome", () =
 
         await until(
             `the role to list ${checked}`,
-            async () => ((await roleOf(daemon, "gp"))?.skills ?? []).includes(checked),
+            async () => ((await roleOf(daemon, SHIPPED_ROLE))?.skills ?? []).includes(checked),
             { timeoutMs: WAIT_MS, pollMs: POLL_MS },
         );
     });
 
     it("shows the common prompt in the editor", { timeout: TEST_TIMEOUT_MS }, async (t) => {
         const { daemon, port } = await startServer();
-        const listing = (await daemon.invoke("instructions.list", { role: "gp" })) as {
+        const listing = (await daemon.invoke("instructions.list", { role: "bob" })) as {
             files: { kind: string; path: string }[];
         };
         const common = listing.files.find((file) => file.kind === "common");

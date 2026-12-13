@@ -4,7 +4,7 @@
  * opens is undone when the test that opened it ends.
  */
 import assert from "node:assert/strict";
-import { writeFile } from "node:fs/promises";
+import { appendFile, writeFile } from "node:fs/promises";
 import { type IncomingMessage, type OutgoingHttpHeaders, request } from "node:http";
 import { join } from "node:path";
 import { mock } from "node:test";
@@ -254,14 +254,15 @@ export async function startFixture(
     modelOptions: FakeModelOptions = {},
     piSettings: Record<string, unknown> = {},
 ): Promise<Fixture> {
-    const env = await createHermeticEnv();
+    // `helper` gives a test a second role to seat.
+    const env = await createHermeticEnv({ helperRole: true });
     const fake = createFakeModel(reply, modelOptions);
     const provider = fake.getModel().provider;
     await writeFile(
         join(env.piAgentDir, "settings.json"),
         JSON.stringify({ defaultProvider: provider, defaultModel: fake.getModel().id, ...piSettings }),
     );
-    await writeFile(join(env.configDir, "config.toml"), `[network]\naddress = "${LOOPBACK}"\nport = 8080\n`);
+    await appendFile(join(env.configDir, "config.toml"), `[network]\naddress = "${LOOPBACK}"\nport = 8080\n`);
     const agents = await createAgentsComponent({ logger: quietLogger });
     const jobs = await createJobsComponent({ agents, logger: quietLogger, turnEndRule: false });
     const network = createNetworkListenerComponent({ freePort: true });

@@ -97,7 +97,7 @@ describe("converting an older role's skill paths at startup", () => {
         const started = await startWith(async (env) => {
             const folder = await makeSkill(env.root, "code-review");
             await makeSkill(env.root, "carry-out-a-part");
-            return `[roles.reviewer]\ninstructions = "Review."\ntools = ["read"]\nskills = ["${folder}"]\n\n[roles.gp]\nskills = ["carry-out-a-part", "${folder}"]\n`;
+            return `[roles.reviewer]\ninstructions = "Review."\ntools = ["read"]\nskills = ["${folder}"]\n\n[roles.triage]\nskills = ["carry-out-a-part", "${folder}"]\n`;
         });
 
         const folder = join(started.env.root, "skills", "code-review");
@@ -107,7 +107,10 @@ describe("converting an older role's skill paths at startup", () => {
         const reviewer = started.agents.runtime().catalog.seatFor("reviewer");
         assert.deepEqual(reviewer.skills, ["code-review"]);
         assert.equal(await readFile(roleInstructionPath(started.env.dataDir, "reviewer"), "utf8"), "Review.");
-        assert.deepEqual(started.agents.runtime().catalog.seatFor("gp").skills, ["carry-out-a-part", "code-review"]);
+        assert.deepEqual(started.agents.runtime().catalog.seatFor("triage").skills, [
+            "carry-out-a-part",
+            "code-review",
+        ]);
     });
 
     it("adds each folder after the existing paths and only once (AC-1)", async () => {
@@ -205,11 +208,11 @@ describe("converting an older role's instructions at startup", () => {
     });
 
     it("writes a shipped role's instructions to its file and marks the file edited (AC-2)", async () => {
-        const started = await startWith('[roles.gp]\ninstructions = "Do the part."\n');
+        const started = await startWith('[roles.triage]\ninstructions = "Do the part."\n');
 
-        assert.equal(await readFile(roleInstructionPath(started.env.dataDir, "gp"), "utf8"), "Do the part.");
+        assert.equal(await readFile(roleInstructionPath(started.env.dataDir, "triage"), "utf8"), "Do the part.");
         const states = await shippedFileStates({ dataDir: started.env.dataDir, shippedRoot: DEFAULT_SHIPPED_ROOT });
-        assert.equal(states["instructions/roles/gp.md"]?.edited, true);
+        assert.equal(states["instructions/roles/triage.md"]?.edited, true);
     });
 
     it("leaves config.toml byte for byte unchanged when no older key is present (AC-3)", async () => {

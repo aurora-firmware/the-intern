@@ -1,9 +1,10 @@
 # Giving, following and answering jobs
 
 A job is the unit of work you give The Intern: a request, what must be delivered, and the record of how it went. This
-page explains what a job is, how it moves from To do to Done, and how you create, follow, edit, answer and end one.
-Until the command line and the web interface release their own commands and pages for jobs, you work with jobs through
-the job operations, which you call over the local socket.
+page explains what a job is, how it moves from To do to Done, and how you create, follow, edit, answer and end one. You
+work with jobs with the [`bob jobs`](commands.md#jobs) commands, on the [Board and Job pages](web_interface.md#board) of
+the web interface, or through the front desk. Under them are the job operations, which [Work with jobs over the local
+socket](#work-with-jobs-over-the-local-socket) shows.
 
 ## What a job is
 
@@ -31,7 +32,8 @@ A job holds these fields:
 | `createdAt`, `updatedAt`, `doneAt` | When the job was created, last changed and became Done.                      |
 
 You can edit `title`, `description` and `definitionOfDone`. Every other field changes only through the actions below.
-A job read with `jobs.get` also shows its `leadConversation`, the conversation the lead works in.
+A job read with `bob jobs show --json` or `jobs.get` also shows its `leadConversation`, the conversation the lead works
+in.
 
 ### Short numbers
 
@@ -54,7 +56,7 @@ A job has one of four statuses and moves between them only through five actions.
 
 | Status      | Meaning                                                                                  |
 | ----------- | ---------------------------------------------------------------------------------------- |
-| To do       | The job exists and its lead waits for a free worker thread.                              |
+| To do       | The job exists and its lead waits for a free worker thread, or for a model.              |
 | In progress | The lead is working on it.                                                               |
 | Blocked     | The lead lacks something and waits for an answer. No agent works on the job.             |
 | Done        | The job ended, completed or cancelled. This status is final.                             |
@@ -63,9 +65,9 @@ A job has one of four statuses and moves between them only through five actions.
 | -------- | -------------------------------------- | ----------------------------------------------------------------------------- |
 | start    | To do to In progress                   | The Intern, when the lead's first run gets a worker thread.                   |
 | block    | In progress to Blocked                 | The lead agent only. It needs a Blocked reason.                               |
-| resume   | Blocked to In progress                 | The Intern, on any message to the lead; or you, with `jobs.resume`.           |
-| complete | In progress to Done, `completed`       | The lead agent, or you with `jobs.complete`. It needs a definition of done and a justification; the lead also gives an answer. |
-| cancel   | To do, In progress or Blocked to Done, `cancelled` | You, with `jobs.cancel`. It needs a justification. |
+| resume   | Blocked to In progress                 | The Intern, on any message to the lead, such as `bob jobs answer` or the Job page's answer. |
+| complete | In progress to Done, `completed`       | The lead agent, or you with `bob jobs complete` or the Job page. It needs a definition of done and a justification; the lead also gives an answer. |
+| cancel   | To do, In progress or Blocked to Done, `cancelled` | You, with `bob jobs cancel` or the Job page. It needs a justification. |
 
 An action from a status that doesn't allow it is refused as `conflict`. An action with a missing reason or
 justification, or a complete with no definition of done, is refused as `invalid_input` and names the field.
@@ -109,9 +111,10 @@ so Blocked never means a pause that you asked for. The lead can't block while an
 
 To answer, send the lead a message. Any message that reaches the lead of a Blocked job resumes the job: it becomes In
 progress, the Blocked reason is cleared, and the lead continues with your message as its input. The old reason stays in
-the job's history. You can send the message with `jobs.resume`, as shown below, or with any other operation that sends
-input to the lead conversation. A repeat of a message the lead already has, sent with the same `requestId`, reaches
-the lead no second time, so it doesn't resume the job. Use a new `requestId` for a new answer.
+the job's history. Send it with `bob jobs answer <job> <text>`, with **Send answer and resume** on the Job page, through
+the front desk, or with the `jobs.resume` operation shown below. A repeat of a message the lead already has, sent with
+the same `requestId`, reaches the lead no second time, so it doesn't resume the job. Use a new `requestId` for a new
+answer.
 
 The Intern blocks a job on the lead's behalf in two cases, with the daemon as author in the history:
 
@@ -131,6 +134,9 @@ the job's reason.
 When all worker threads are in use, the lead of a new job waits for one and the job stays To do. If you stop that lead,
 the job stays To do with an idle lead and no reminder. The Job page offers no Stop on the lead of a To do job, but it
 offers Cancel; a message to the lead starts it once a worker thread is free, and the job goes In progress.
+
+A lead with no model of its own also waits while pi's settings name no default model, and its job stays To do until a
+model is available. See [Models and the pi login](running_the_intern.md#models-and-the-pi-login).
 
 ## The resolution
 
@@ -154,13 +160,13 @@ an error that names the path, and the job stays In progress with no answer. Only
 These jobs have no answer:
 
 - A cancelled job.
-- A job you completed with `jobs.complete` and no `answer`.
+- A job you completed without an answer.
 - A job completed before the release that added answers.
 
-You read the answer in `jobs.get`, on the Job page and with `bob jobs show`, and `bob jobs follow` shows it too. The
-front desk's chat shows it only for the jobs the front desk created. You download a kept file as
-[Download an answer file](#download-an-answer-file) says. A job that came by email sends its answer as the
-[result reply](#the-result-reply).
+You read the answer on the Job page, with `bob jobs show` and in `jobs.get`, and `bob jobs follow` shows it too. The
+front desk's chat shows it only for the [jobs the front desk created](front_desk.md#notices-of-the-jobs-it-created). You
+download a kept file as [Download an answer file](#download-an-answer-file) says. A job that came by email sends its
+answer as the [result reply](#the-result-reply).
 
 ## Jobs that come by email
 
@@ -191,17 +197,10 @@ show the mark, and `bob jobs show` prints it under `Email:`. The mark decides wh
 
 When the lead of a job blocks it, it writes the Blocked reason for the team and, when the question can be mailed, a
 mail text for the person who answers, as the `mailText` of its block tool. The block is refused without the mail text
-in that case. The Intern mails the
-mail text and never the Blocked reason:
-
-- To the job's sender, as a reply in the job's thread, when the job came by email, its account can send and the
-  allowlist allows the sender.
-- Otherwise to the notice address, in a thread of its own for the job, when one is set. A job from the command line
-  or a schedule has no sender to ask, so its question goes there.
-
-When no notice address is set and the sender can't be asked, nothing is mailed. The Blocked reason waits on the Job page
-and in `bob` either way. A mail text that equals the last one mailed for the job isn't mailed again, and a block The
-Intern makes itself, such as "no definition of done", is never mailed.
+in that case. The Intern mails the mail text and never the Blocked reason, to the job's sender or to the notice
+address; [What The Intern sends](email.md#what-the-intern-sends) gives who gets it and when. The Blocked reason waits on
+the Job page and in `bob` either way. A block The Intern makes itself, such as "no definition of done", is never
+mailed.
 
 A reply to the question resumes the job. An email in an owned inbox that answers an email of the job, by its
 `In-Reply-To` or `References` header, reaches the lead as input from its sender, like any answer to a
@@ -212,9 +211,8 @@ relates to nothing.
 ### The result reply
 
 When the lead completes a job that has the request mark, The Intern mails the job's [answer](#the-answer) to the
-job's sender as a reply in the job's thread, from the account the job came through, when that account can send and the
-allowlist allows the sender. The reply carries the kept copy of each file the answer attaches, under its file name. The
-completion justification is never mailed.
+job's sender, with the kept copy of each file attached to it. [The result reply](email.md#the-result-reply) on the Email
+page gives the rules. The completion justification is never mailed.
 
 A job without the mark sends nothing when it completes, and a cancelled job sends nothing. When you complete a job with
 the mark yourself, give an answer with `bob jobs complete <job> <justification> --answer <text>`, with the `answer` of
@@ -264,7 +262,8 @@ Each job has two records. You read both with `jobs.get`, or page them with `jobs
 ## Related jobs and follow-up jobs
 
 Related is a link between two different jobs of any status, in both directions. It is the only link between jobs;
-there are no sub-jobs or dependencies. Relate and unrelate through `jobs.relate` and `jobs.unrelate`. Relating two jobs
+there are no sub-jobs or dependencies. Relate and unrelate with `bob jobs relate` and `bob jobs unrelate`, in **Related
+jobs** on the Job page, or through `jobs.relate` and `jobs.unrelate`. Relating two jobs
 that are already related changes nothing.
 
 An agent that finds more work while it works on a job creates a follow-up job with its job tools. The new job has the
@@ -273,9 +272,10 @@ sets the create job tool's optional `related` flag.
 
 ## Work with jobs over the local socket
 
-Every call is a `POST` of a JSON body to `/operations/<name>`, made with the `application/json` content type. The local
-socket is `bob.sock` in the runtime directory (see [Running The Intern](running_the_intern.md)). The examples use
-`curl` and set the socket once:
+The [`bob jobs`](commands.md#jobs) commands and the web pages call these operations for you. Call them yourself from a
+script that doesn't use `bob`. Every call is a `POST` of a JSON body to `/operations/<name>`, made with the
+`application/json` content type. The local socket is `bob.sock` in the runtime directory (see [Running The
+Intern](running_the_intern.md)). The examples use `curl` and set the socket once:
 
 ```
 SOCKET="$XDG_RUNTIME_DIR/the-intern/bob.sock"
@@ -289,7 +289,7 @@ is refused answers `{"error": {"code": …, "message": …}}`, where the code is
 | `invalid_input` | A required input is missing or wrong, a guard failed or a field can't be edited. |
 | `not_found`     | No job has that number.                                                          |
 | `conflict`      | The action isn't allowed from the job's status, the job is Done, or the conversation is closed. |
-| `busy`          | The database is in use. Export again in a moment.                                |
+| `busy`          | What the call needs is in use: the database during an export, an open run of a schedule entry, or a running conversation. Try again later. |
 | `unavailable`   | The service is stopping.                                                         |
 | `internal`      | The service failed. After a failed database write the service stops (see [Running The Intern](running_the_intern.md#start-the-service)). |
 
@@ -443,9 +443,9 @@ this route; a `POST` to `/operations/jobs.answer.read` is refused as `invalid_in
 
 ### Export and import
 
-`jobs.export` copies the whole database to a new file while The Intern keeps working. It holds the jobs, their
-worklogs and histories, the answers with their kept files, and the conversations and queued work, but not
-`config.toml`, so back that file up on its own:
+`jobs.export` copies the whole database to a new file while The Intern keeps working, as [`bob
+export`](commands.md#bob-export-file) does. [Copy the database as a
+backup](running_the_intern.md#copy-the-database-as-a-backup) says what the copy holds and what you back up on your own:
 
 ```
 curl --unix-socket "$SOCKET" -X POST -H 'Content-Type: application/json' \
@@ -453,12 +453,12 @@ curl --unix-socket "$SOCKET" -X POST -H 'Content-Type: application/json' \
 ```
 
 The answer is the path and the size written. The path must be absolute and name a file that doesn't exist yet in a
-folder that does. [Running The Intern](running_the_intern.md#copy-the-database-as-a-backup) describes the copy.
+folder that does.
 
-The import step places an exported file as the database of an instance that has none, and the job answers and their
-kept files come back with it. It runs while the service is
+The import step places an exported file as the database of an instance that has none. It runs while the service is
 stopped, as [`bob import <file>`](commands.md#bob-import-file). See
-[Running The Intern](running_the_intern.md#restore-a-copy-as-the-database) for what it checks and refuses.
+[Restore a copy as the database](running_the_intern.md#restore-a-copy-as-the-database) for the steps and what it
+checks.
 
 ## What jobs don't do
 

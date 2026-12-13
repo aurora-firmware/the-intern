@@ -12,25 +12,23 @@ A role is what an agent is made from. A role brings:
 - skills, which the agent reads when it needs them, by name
 - a default model, a default thinking level and a default workspace
 
-The Intern ships four roles:
+The Intern ships three roles:
 
 | Role  | What it is for                                                                                          |
 | ----- | ------------------------------------------------------------------------------------------------------- |
-| `bob` | Leads jobs. It is the default lead: a job starts with `bob` unless its source names another role. `bob` defines the job (goal, needs, plan and definition of done), asks for what is missing, then does the work itself, hands it to a better-suited role or invokes other agents for parts of it, and finally verifies the result against the definition of done. |
-| `gp`  | A general-purpose executor. It carries out a part of a job to completion and reports back. It comes with a shipped skill that describes how. |
+| `bob` | Leads jobs. It is the default lead: a job starts with `bob` unless its source names another role. `bob` defines the job (goal, needs, plan and definition of done), asks for what is missing, then does the work itself, hands it to a better-suited role or invokes other agents for parts of it, and finally verifies the result against the definition of done. When another agent invokes it for a part of a job, it carries out the part to completion and reports back, with a shipped skill that describes how. |
 | `desk` | Assists team members in the [front desk](front_desk.md). It answers questions about the work from jobs, conversations, status and usage, turns every request for real work into a job instead of doing it, reports the new job's short number, sets up and runs schedules, and passes answers and steering to a job's conversations when a team member asks. |
 | `triage` | Leads the triage job of an email that reaches an owned mail account. See [The `triage` role](#the-triage-role). |
 
-You can create your own roles, change any role (including `bob`, `gp`, `desk` and `triage`) and remove the roles you created. You
-can't remove a shipped role. You also can't remove a role that a schedule entry names, or a role whose default
+You can create your own roles, change any role (including `bob`, `desk` and `triage`) and remove the roles you created.
+You can't remove a shipped role. You also can't remove a role that a schedule entry names, or a role whose default
 workspace, the one The Intern creates for it, a schedule entry names. The refusal names the entry. A role whose default
 workspace is one you set isn't held by that. A role that an open conversation is seated with can't be removed either:
 the refusal is `conflict` and names the conversations.
 
-A change to a role's tools, default skills, model, thinking level or workspace affects only agents seated after the
-change. An agent that is already working keeps its tools, enabled skills, model, thinking level and workspace until its
-seat changes. A change to a role's instructions is the exception: it reaches the agents of the role from their next
-model request. See [Skills and instructions](skills_and_instructions.md).
+A change to a role's instructions reaches the agents of the role from their next model request. Any other change to a
+role affects only agents seated afterwards. See
+[When a change takes effect](skills_and_instructions.md#when-a-change-takes-effect).
 
 A role of your own whose instruction file is missing or empty can't be seated. A seat change, the start of a job's lead
 and a job that names the role are refused, and a handoff or an invocation gives the agent an error result. Each refusal
@@ -50,8 +48,8 @@ and hyphens, in at most 40 characters in all.
 
 | Key              | Meaning                                                                       | Default                                  |
 | ---------------- | ----------------------------------------------------------------------------- | ---------------------------------------- |
-| `tools`          | A list of tool names: `read`, `write`, `edit`, `bash` and `mail`.              | None for your own roles: required. For `bob` and `gp`, `read`, `write`, `edit` and `bash`. For `desk`, an empty list. For `triage`, `read` and `mail`. |
-| `skills`         | A list of skill names. It is the set of skills an agent starts with.           | An empty list. For a shipped role, the defaults of the running version, listed below. |
+| `tools`          | A list of tool names: `read`, `write`, `edit`, `bash` and `mail`.              | None for your own roles: required. For `bob`, `read`, `write`, `edit` and `bash`. For `desk`, an empty list. For `triage`, `read` and `mail`. |
+| `skills`         | A list of skill names. It is the set of skills an agent starts with.           | An empty list. For a shipped role, the defaults of the running version, listed in [The internal folder](skills_and_instructions.md#the-internal-folder). |
 | `model`          | The role's default model, written `provider/id`.                               | The default model of the service account's pi login. |
 | `thinking_level` | The role's default thinking level. It must be one the model supports.          | The default thinking level of the pi login. |
 | `workspace`      | The absolute path of the role's default workspace. It must be registered.      | The role's own workspace, described below. |
@@ -60,9 +58,9 @@ In a job, every role is also offered `handoff`, `invoke` and `steer` (see [Shari
 tools `read_job`, `read_schedule_runs`, `update_job`, `add_worklog`, `create_job`, `relate_jobs`, `block_job` and
 `complete_job`. `read_job` reads the agent's own job, or another job when you name it. `read_schedule_runs` reads the
 history of a schedule entry. A tool list can't leave them out, so you don't list them. Only a job's lead can use
-`block_job` and `complete_job`: an agent it invoked gets an error result from either, and its run goes on.
-`complete_job` must be the only tool call of its turn. An agent seated before the job tools existed keeps its tools
-until its seat changes.
+`block_job` and `complete_job`: an agent it invoked gets an error result from either, and its run goes on. `block_job`
+and `complete_job` must each be the only tool call of its turn. An agent seated before the job tools existed keeps its
+tools until its seat changes.
 
 A table has no `instructions` key. A role's instructions are the text of its file, `instructions/roles/<role>.md` in
 the internal folder under the data directory. You write them when you create the role, and edit the file afterwards.
@@ -74,21 +72,9 @@ describes.
 For a shipped role, set only the keys you want to change. Any key you leave out keeps its shipped value. For your own
 role, `tools` is required, and you give its instructions when you create it.
 
-The shipped roles start with these skills:
-
-| Role   | Skills                                  |
-| ------ | --------------------------------------- |
-| `bob`  | `about-the-intern`, `bob-command-line`  |
-| `gp`   | `carry-out-a-part`, `bob-command-line`  |
-| `desk` | `about-the-intern`                      |
-| `triage` | `about-the-intern`                    |
-
-A shipped role with no `skills` key gets the defaults of the running version. Once you change its skills, the list is
-yours and an upgrade doesn't change it.
-
-The list is only where an agent starts. Each agent has its own enabled set, which you or the agent change while it
-works, and which a change of seat resets to the new role's defaults. A name in the list that no skill matches doesn't
-stop the service: the agent goes without it. [Enable skills](skills_and_instructions.md#enable-skills) describes both.
+The `skills` list is only where an agent starts: each agent has its own enabled set, which you or the agent change
+while it works. [Enable skills](skills_and_instructions.md#enable-skills) describes both, and what an upgrade does to
+a shipped role's list.
 
 Every agent, the front desk included, is also offered the `skill` tool, whatever its role's tool list says. It reads the
 text of a skill the agent has enabled. You don't list it. See [The `skill` tool](skills_and_instructions.md#the-skill-tool).
@@ -133,15 +119,8 @@ its role's tools say, and any other agent or job is refused. See [The request ma
 
 The shipped `triage` role leads the triage job of each email that reaches an owned mail account, unless you name
 another role as the account's triage role. Its tool set is `read` and `mail`, and its skill is `about-the-intern`. Its
-instructions direct the agent to:
-
-- write the job's definition of done as its first duty, then read the saved email and its attachments
-- take one decision: discard the email, record what matters and complete, hand a request off, or block the job to ask
-  for what is missing
-- set the request mark only when the email asks The Intern for something
-- rewrite a request so that its definition of done states the work, and hand it off to a suitable role
-- write each mail text for the person who reads it, with none of The Intern's internals
-- follow the team's own triage rules
+instructions have the agent read the email and take one decision: discard it, record it, hand a request off or ask for
+what is missing. [Triage](email.md#triage) describes the decisions.
 
 You change the role like any shipped role: its tools, skills, model, thinking level, workspace and instructions, and
 `bob roles restore triage` undoes the change. You can't remove it, and you can't remove a role that an owned mail
@@ -153,8 +132,8 @@ shows both, and [Skills and instructions](skills_and_instructions.md) explains h
 
 ### Undo a change to a shipped role
 
-A change to `bob`, `gp`, `desk` or `triage` is kept in your configuration, and a change to its instructions in its file in the
-internal folder. The installed copy is never edited. To restore the shipped role while the service runs, use
+A change to `bob`, `desk` or `triage` is kept in your configuration, and a change to its instructions in its file in
+the internal folder. The installed copy is never edited. To restore the shipped role while the service runs, use
 `bob roles restore <name>`. It removes the change from `config.toml`, so the role's skills are the defaults of the
 running version again, and it puts the shipped text back in the role's instruction file. Removing the role's table, or
 only the keys you want to undo, and restarting the service restores the settings but not the instructions. For those,
@@ -225,12 +204,8 @@ You can change roles and workspaces while the service runs, and the change appli
 checks the file at startup. An invalid change is refused with the reason, and nothing changes. A valid change is
 written to `config.toml`. A change to a role's instructions is written to the role's instruction file instead.
 
-What applies when:
-
-- An edit to a role's instructions or to the common prompt, by any means, reaches running agents from their next model
-  request. No restart and no new seat is needed.
-- A change to a role's tools, default skills, model, thinking level or workspace affects only agents seated afterwards.
-- A change to one agent's enabled skills applies from that agent's next model request.
+[When a change takes effect](skills_and_instructions.md#when-a-change-takes-effect) says which agents each change
+reaches, and from when.
 
 The service reads hand edits of `config.toml` only at startup. After you edit the file by hand, restart the service
 before you make a change another way. See [Running The Intern](running_the_intern.md#the-configuration-file).
@@ -244,28 +219,12 @@ workspaces. `bob skills` and `bob instructions` cover skills and instruction fil
 Every job has one lead agent at a time. It works in the job's lead conversation, carries the job from definition to
 verification, and is the only agent that completes it. Other agents work on parts of the job and never complete it.
 
-A lead's turn can end with the job still In progress and nothing left to wait for: no input queued for it and no
-invoked agent of the job running or reporting. The Intern then acts for the job:
+When a lead stops with the job still In progress and nothing left to wait for, The Intern reminds it once and then
+blocks the job, or blocks it at once when it has no definition of done. [A Blocked job](jobs.md#a-blocked-job) gives
+the rules, and what happens when you stop the lead.
 
-- If the job has no definition of done, it blocks the job with the reason "no definition of done".
-- Otherwise it sends the lead one reminder, which asks it to continue, block or complete the job. If the lead stops
-  again without completing or blocking, the Intern blocks the job with the reason "the lead stopped without completing
-  or blocking".
-
-The reminder shows in the lead's conversation as a steer from the daemon, and the block shows in the job's history with
-the daemon as author. A job that is blocked and then resumed gets a new reminder at the lead's next stop.
-
-A stop you make is the exception. When you stop the lead of an In progress job while it runs, has input queued or
-waits for agents it invoked, the lead gets no reminder. Once the stop and the aborts that follow it have ended, the
-Intern blocks the job with the reason "stopped by a team member", with the daemon as author in the history, whatever the
-definition of done holds. A message to the lead resumes the job. Stopping an idle lead changes nothing, and stopping
-the lead of a Blocked job keeps its reason. [A Blocked job](jobs.md#a-blocked-job) describes the answer.
-
-Every role carries the job tools, whatever its tool list says. They read the job, edit its title, description and
-definition of done, add to its worklog, create a follow-up job and relate jobs. A follow-up job is Related to the job
-only when the agent chooses to relate it. Only the job's lead can block and complete the job. An agent the lead
-invoked gets an error result from either, and its run goes on. A message sent to a lead that is parked for its Blocked
-job continues it and resumes the job. [Giving, following and answering jobs](jobs.md) describes jobs in full.
+Every role carries the job tools, as [The `[roles.<name>]` tables](#the-roles-name-tables) lists.
+[Giving, following and answering jobs](jobs.md) describes jobs in full.
 
 Every role is also offered three capabilities for sharing the work.
 

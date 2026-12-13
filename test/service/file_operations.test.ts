@@ -287,7 +287,7 @@ describe("files.write", () => {
 
     it("sends one files_changed delta naming the role file and kind role, and a hand edit sends none", async () => {
         const fixture = await createFixture();
-        const path = join(fixture.env.dataDir, "instructions/roles/gp.md");
+        const path = join(fixture.env.dataDir, "instructions/roles/desk.md");
         const { version } = await fixture.read(path);
         await writeFile(path, "hand edit\n");
         assert.deepEqual(fixture.announced, []);

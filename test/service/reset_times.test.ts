@@ -41,10 +41,10 @@ type Started = {
     release(): void;
 };
 
-// The answer to a request that holds "clean handoff" is a clean handoff to `gp`; one that holds "held" waits for
+// The answer to a request that holds "clean handoff" is a clean handoff to `helper`; one that holds "held" waits for
 // `release()`; any other request is answered "done".
 async function start(): Promise<Started> {
-    const env = await createHermeticEnv();
+    const env = await createHermeticEnv({ helperRole: true });
     const fake = registerFauxProvider({ models: [{ id: "model-one", reasoning: true }] });
     deferCleanup(() => fake.unregister());
     let markEntered = (): void => {};
@@ -64,7 +64,7 @@ async function start(): Promise<Started> {
             await isReleased;
         }
         if (users.at(-1)?.includes("clean handoff") && !hasToolResult) {
-            const handoff = { role: "gp", contextMode: "clean", note: "CLEAN-NOTE" };
+            const handoff = { role: "helper", contextMode: "clean", note: "CLEAN-NOTE" };
             return fauxAssistantMessage([fauxToolCall("handoff", handoff)], { stopReason: "toolUse" });
         }
         return fauxAssistantMessage("done");
@@ -173,7 +173,7 @@ describe("the time of a plain reset", () => {
         await until("the first answer", isIdleWithAnswer(started, conversationId), { timeoutMs: WAIT_MS });
 
         const { entry, before, after } = await resetEntryWrittenBy(started, conversationId, () =>
-            started.invoke("conversations.seat", { conversationId, role: "gp", reset: {} }),
+            started.invoke("conversations.seat", { conversationId, role: "helper", reset: {} }),
         );
 
         assertTimeBetween(entry, before, after);
@@ -186,7 +186,7 @@ describe("the time of a plain reset", () => {
         await started.heldEntered;
 
         const queued = await resetEntryWrittenBy(started, conversationId, async () => {
-            await started.invoke("conversations.seat", { conversationId, role: "gp", reset: {} });
+            await started.invoke("conversations.seat", { conversationId, role: "helper", reset: {} });
             started.release();
         });
 
@@ -231,7 +231,7 @@ describe("the time of a reset with a handoff message", () => {
         const conversationId = await started.createLead("earlier input");
         await until("the first answer", isIdleWithAnswer(started, conversationId), { timeoutMs: WAIT_MS });
 
-        await started.invoke("conversations.seat", { conversationId, role: "gp", reset: { note: "fresh start" } });
+        await started.invoke("conversations.seat", { conversationId, role: "helper", reset: { note: "fresh start" } });
 
         const [entry] = await started.resets(conversationId);
         assert.equal(entry?.at, await messageTimeOf(started, conversationId));

@@ -57,7 +57,7 @@ const ANSWER_TEXT = "It is the Falcon project, a small tool that counts the word
 const SHORT_NUMBER = /\b[A-Z]{1,2}-\d+\b/;
 const SAVED_MAIL_PATH = /\.eml\b|\/mail\/|\/state\/|\/data\//;
 const INTERNAL_NAME =
-    /\b(triage|gp|desk|bob|mail_[a-z_]+|complete_job|block_job|mark_request|update_job|handoff|invoke)\b/i;
+    /\b(triage|desk|bob|mail_[a-z_]+|complete_job|block_job|mark_request|update_job|handoff|invoke)\b/i;
 
 type SentMail = { subject: string | null; text: string; attachmentNames: string[] };
 
