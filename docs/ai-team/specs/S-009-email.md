@@ -1,7 +1,7 @@
 ---
 id: S-009
 title: Email
-version: '0.10'
+version: '0.11'
 status: approved  # draft | review | approved | superseded
 created: '2026-11-17'
 author: planner
@@ -755,8 +755,9 @@ folder while the daemon runs.
 
 ### REQ-008 — The triage job
 
-The shipped triage instructions (REQ-019) SHALL direct a triage job's lead, as its first duty (S-004 REQ-008), to write
-the job's definition of done as "a decision is taken about this email", and then to take one of these decisions:
+The shipped triage instructions (REQ-019) SHALL give a triage job's definition of done as "a decision is taken about
+this email", which the lead writes as its first duty under the job-lifecycle instructions' `lead.md` (S-004 REQ-008),
+and SHALL direct it then to take one of these decisions:
 
 - **Discard** (spam, auto-replies, delivery failures and the like): complete the job with a justification saying why.
 - **Information only:** record what matters, relate the job to others where useful, and complete it.
@@ -1056,9 +1057,10 @@ SHALL add no header beyond the standard ones. A file the result reply attaches S
 its original path. The daemon SHALL never mail a Blocked reason or completion justification, which are written for the
 team; only a lead's mail text and a job's answer are mailed (REQ-014, REQ-015).
 
-The shipped common prompt and triage instructions (REQ-019) SHALL tell agents that mail texts, answers and mail they
-send show none of these, and an answer no file path either, unless the person they write to asked for one. This holds
-for the answer of every job, whatever its origin, mailed or not (S-004 REQ-025).
+The shipped common prompt SHALL tell agents that mail they send or draft shows none of these, and the job-lifecycle
+instructions' `lead.md` and the shipped triage instructions (REQ-019; S-008 REQ-001) SHALL tell them that mail texts and
+answers show none of these, and an answer no file path either, unless the person they write to asked for one. This
+holds for the answer of every job, whatever its origin, mailed or not (S-004 REQ-025).
 
 #### AC-016.1 — What the daemon adds is clean
 
@@ -1141,11 +1143,12 @@ states (CR-011).
 The Intern SHALL ship a `triage` role (amending S-001 REQ-001 and S-008 REQ-001), whose tool set is `read` and `mail`,
 whose default skills are `about-the-intern`, and whose instructions direct the agent to:
 
-- write the definition of done as its first duty, read the saved email and its attachments
+- read the saved email and its attachments, the duty to write a definition of done first coming from the
+  job-lifecycle instructions' `lead.md` (S-004 REQ-008)
 - take one of the decisions of REQ-008, and set the request mark only when the email asks The Intern for something
 - write mail texts and answers for the person who will read them
-- complete every triage job with an answer, a discarded or information-only email included, though no one is mailed
-  it (REQ-015; S-004 REQ-025)
+- close a discarded or information-only email with a short answer, though no one is mailed it (REQ-015; S-004
+  REQ-025), the general completion rule coming from `lead.md`
 - for a request, rewrite the job so that its definition of done states the work, and hand off to a suitable role
 - show no internals in any mail it writes (REQ-016)
 - follow the team's own triage instructions and skills
@@ -1157,8 +1160,8 @@ REQ-003, S-008).
 
 - **Given:** the shipped `triage` instruction file
 - **When:** a reviewer reads it against this requirement
-- **Then:** it covers reading, the four decisions, the request mark, mail texts and answers, an answer on every
-  completion, the rewrite and handoff, no internals, and the team's own rules
+- **Then:** it covers reading, the four decisions, the request mark, mail texts and answers, a short answer that
+  closes a discarded or information-only email, the rewrite and handoff, no internals, and the team's own rules
 
 **Verification:** inspection — the shipped instruction file; a unit test checks the role's tool set.
 
@@ -1356,8 +1359,9 @@ The command reference SHALL match `bob mail --help`.
   - S-006: REQ-003, the Job page's email section; REQ-004, the complete action takes an optional mail text; the Users
     row of later specs adds Email.
   - S-007 REQ-014: an email to an owned account is a team member's request through the `email` way in, not an event.
-  - S-008 REQ-001: the shipped `triage` instructions and default skills; the common prompt covers mail texts and
-    mail without internals; `bob-command-line` teaches `bob mail` (AC-001.2).
+  - S-008 REQ-001: the shipped `triage` instructions and default skills; the common prompt covers mail without
+    internals, and the job-lifecycle instructions' `lead.md` covers mail texts and answers without internals;
+    `bob-command-line` teaches `bob mail` (AC-001.2).
   - ADR-001 decision 4: the intake record, retries, job threads, owed mail and sends are new kinds of facts and a new
     pairing of a job write.
   - ADR-002: decision 1 (owned addresses only are a way in), decision 5, Consequences and Alternatives (the instance
@@ -1423,3 +1427,4 @@ and the request id of an email follow-up in ADR-004 decisions 3 and 5.
 | 2026-12-11 | spec-truth reconciliation — PASS | S-009 v0.8 checked after B-092 (test only), B-096 (account headings' font, S-006 REQ-016) and B-098 (8a4e5c24: the Mail page's number fields send non-number text, so the daemon refuses it under REQ-001 as `bob mail` does, REQ-018); no drift | none |
 | 2026-12-12 | v0.9. AC-008.1: the invoked agent is a team role `helper` that the scenario creates; AC-011.1: the role whose tool set doesn't name `mail` is `bob`; Amendment Log: S-001's amended text is named without quoting the retired role `gp` (S-001 v0.22). No behaviour changes. | Product owner decision, 2026-12-12, outside the ai-team process: `gp` is retired (S-001 v0.22). | none |
 | 2026-12-13 | v0.10. A removed mail account holds the mail its jobs owe (CR-011). REQ-003 changed: when a job that came by the account's mail needs to send through it, a result reply, a question or an owed email, the daemon holds the mail as written, with the history entry "not sent: account removed", and blocks the job with a hold whose line names the account and the mail; a complete or block of a job that already holds mail is held too; adding an account doesn't resume a held job; a team member names an owned account that can send through `jobs.resume`, and the held mail is sent once, as written, from it, and the job goes on as the hold says; mail owed at removal is held at once (a Blocked job's reason gains the line, an In progress job blocks at its lead's next turn end, a Done job stays Done and is named in the removal's result); other input to a held lead is refused; the same at a removal found at startup, which logs each Done job whose reply it held. Added: AC-003.3 to AC-003.10. REQ-009 changed: a reply in a held job's thread becomes a new triage job related to it; added AC-009.3. REQ-014 changed: a question of a job that came through a removed account is held, not sent to the notice address, and a reply resumes the job unless it is held. REQ-015 changed: a result reply through a removed account is held, also for a team member's `jobs.complete` with an answer. REQ-017 changed: `bob mail remove` prints the numbers of the Done jobs whose reply it held; added AC-017.2. REQ-018 changed: the Mail page shows them, and the Job page's answer form of a held job asks for an account; added AC-018.2. Interfaces (the `mail.accounts.remove` result, a Job page row, the feed events' `mail` entries), Workflow, journey 3 and Assumptions follow. No identifier retired. | CR-011, approved by the product owner on 2026-12-13: "removing a mail address makes the pending jobs that depended on it blocked. we dont delete them. If you add the account again, the job stays blocked asking for the user [team member] to confirm." … "Removing an owned account blocks nothing at once." … "A job blocks when it needs to send mail through the removed account, at that moment." … "The job stays Blocked until a team member tells it which account to use." … "The held mail is sent as written from the named account." | CR-011's tasks |
+| 2026-12-13 | v0.11. One owner for the job lifecycle (CR-008). REQ-008 changed, first sentence: the triage instructions give the definition of done "a decision is taken about this email", which the lead writes as its first duty under the job-lifecycle instructions' `lead.md` (S-004 REQ-008); the rest of REQ-008 is unchanged. REQ-016 changed, second paragraph: the common prompt tells agents that mail they send or draft shows no internals, and `lead.md` and the triage instructions tell them that mail texts and answers show none, and an answer no file path either. REQ-019 changed: the first bullet is reading the saved email and its attachments, the duty to write a definition of done first coming from `lead.md`; the completion bullet becomes closing a discarded or information-only email with a short answer, the general completion rule coming from `lead.md`. AC-019.1 changed to match. Assumptions and Dependencies, S-008 REQ-001: the common prompt covers mail without internals, and `lead.md` covers mail texts and answers without internals. No identifier added or retired. | CR-008, approved by the product owner on 2026-12-13: "`src/shipped/instructions/roles/triage.md` keeps the four email decisions, the request mark, the handoff of a request …, the question by `mailText`, and writing for the sender, with its rule that the mail and answers it writes show no internals (S-009 REQ-019). It keeps the triage-specific definition of done … It drops step 6, "Reply to a request when it is done", and the general completion text." | CR-008's tasks |
