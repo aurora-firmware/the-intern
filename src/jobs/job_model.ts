@@ -125,6 +125,39 @@ export const checkAction = (status: JobStatus, action: JobAction, input: ActionI
     return guardFailure(action, input) ?? { ok: true, to };
 };
 
+export type ResumeRefusal = { code: "conflict" | "invalid_input"; reason: string };
+
+/**
+ * The refusals of `jobs.resume`, in order, before any hook runs: a job that isn't Blocked, an account on a job that
+ * isn't held, a held job without an account, and a text on a held job whose `then` isn't `resume`. Whether the account
+ * itself may send is the mail hook's check.
+ */
+export const resumeRefusal = (input: {
+    status: JobStatus;
+    hold?: { line: string; then: "complete" | "block" | "resume" };
+    mailAccount?: string;
+    text?: string;
+}): ResumeRefusal | undefined => {
+    const { status, hold, mailAccount, text } = input;
+    if (status !== "blocked") {
+        return { code: "conflict", reason: `resume is not possible from status ${status}` };
+    }
+    if (hold === undefined) {
+        if (mailAccount === undefined) return undefined;
+        return { code: "invalid_input", reason: "mailAccount is for a job held on mail; this job is not held" };
+    }
+    if (mailAccount === undefined) {
+        return { code: "conflict", reason: `the job is held on mail (${hold.line}); resume it naming a mailAccount` };
+    }
+    if (text !== undefined && hold.then !== "resume") {
+        return {
+            code: "invalid_input",
+            reason: `text is refused: the held mail (${hold.line}) completes or blocks the job; resume gives no text`,
+        };
+    }
+    return undefined;
+};
+
 export const EDITABLE_FIELDS = ["title", "description", "definitionOfDone"] as const;
 export type EditableField = (typeof EDITABLE_FIELDS)[number];
 
