@@ -20,6 +20,17 @@ type HistoryEntry = { at: string; field: string; new: unknown };
 const asRecord = (value: unknown): Record<string, unknown> =>
     typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
 
+/**
+ * Whether a job's origin is the front desk's: a request with `frontDesk`, or a scheduled run whose `onDemand` has
+ * `frontDesk` (CR-012). A fired run, a team member's run and a follow-up are not.
+ */
+export function isFrontDeskOrigin(origin: unknown): boolean {
+    const record = asRecord(origin);
+    if (record.kind === "request") return record.frontDesk !== undefined;
+    if (record.kind === "schedule") return asRecord(record.onDemand).frontDesk !== undefined;
+    return false;
+}
+
 /** The notices a `jobs.get` result gives: a Blocked notice per block and a Done notice at the completion. */
 export function noticesOfJob(job: unknown): DeskNotice[] {
     const record = asRecord(job);
@@ -159,8 +170,7 @@ export function createNoticeWatcher(invoke: Invoke): NoticeWatcher {
             const record = asRecord(delta);
             const number = String(asRecord(record.job).number ?? record.number);
             if (record.type === "job_created") {
-                const origin = asRecord(asRecord(asRecord(record.job).request).origin);
-                if (origin.kind === "request" && origin.frontDesk !== undefined) {
+                if (isFrontDeskOrigin(asRecord(asRecord(record.job).request).origin)) {
                     tracked.set(number, undefined);
                     known.add(number);
                 }
