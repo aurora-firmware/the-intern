@@ -75,6 +75,13 @@ gives every seat with no model pi agent's default by an ordinary seat write when
    returns the new one for later uses, and the old one stays with the requests already streaming. It then re-reads the
    default. The daemon reads the folder only, and its state changes at most 10 seconds after the files do, within S-001
    REQ-027's 30 seconds. `daemon.status` reports `noDefaultModel` from this state.
+
+   **The own folder** (amended 2026-12-13 for CR-010; until the product owner approves CR-010, as above). The reading
+   is the same for the instance's own pi agent folder and an external one (ADR-018 decision 1), and it writes nothing
+   into either. The daemon reads an external folder only. In its own folder, The Intern's sign-in, sign-out and
+   default-model write change files, and each then runs this reading at once, serialized with the timer's, before it
+   reports success (ADR-018 decisions 2 and 4). The own folder always has pi's credential store, which creates
+   `auth.json` when a sign-in stores the first credential.
 7. **Recovery.** A crash between pi-durable's `no_model` commit and the fact's commit leaves an open conversation with
    no model and work the model hasn't answered: an entry the model sees, an input or a handoff's tool result, after
    its newest assistant entry. At startup step 7, before

@@ -27,6 +27,11 @@ folder that every installation command creates to keep the service stopped and r
    `PATH` (the one `bob service install` ran with), `HOME` and `BOB_SERVICE_LABEL` (the unit name or launchd label).
    An upgrade or rollback switches `current` (ADR-013) and never rewrites the registration. Running
    `bob service install` again rewrites the registration from the record below.
+
+   **The resolved pi agent folder** (amended 2026-12-13 for CR-010; until the product owner approves CR-010, it is
+   `PI_CODING_AGENT_DIR` or pi's default folder). It is `PI_CODING_AGENT_DIR` when the environment of
+   `bob service install` sets it, and the instance's own folder, `<state dir>/pi-agent/`, otherwise (ADR-018
+   decisions 1 and 5). The unit or plist sets the variable to it either way.
 2. **Linux: a user unit with lingering.** `~/.config/systemd/user/the-intern.service` with `Restart=on-failure`,
    `RestartSec=5`, `StartLimitIntervalSec=0`, `KillMode=mixed`, `TimeoutStopSec=20`,
    `ConditionPathExists=!<hold file>` and `WantedBy=default.target`, enabled with `systemctl --user enable`.

@@ -36,6 +36,12 @@ Intern runs as bounds what it can do, not logins or per-action rules.
    it obtains for them, in its owner-only secrets store (ADR-010). Mail accounts are the only such accounts today, and
    a later kind of account keeps its secrets in the same store. No other credential is copied into the instance's
    directories, and no credential is kept in the database or anywhere else (S-002 REQ-018, S-009 REQ-002, REQ-020).
+
+   **The instance's own pi agent folder** (amended 2026-12-13 for CR-010; until the product owner approves CR-010, as
+   above). Models come from the pi agent folder the instance uses (ADR-018 decision 1). An external folder is used in
+   place as above. The instance's own folder, `<state dir>/pi-agent/`, is a second place in the instance's directories
+   that holds credentials: the model credentials and default model a team member sets through The Intern's sign-in,
+   written there and nowhere else (ADR-018 decision 2).
 6. **Owner-only files.** Every directory and file The Intern creates on its machine, the export route's temporary copy
    included, is accessible only to the service account, and an unsafe existing directory stops startup (S-002
    REQ-006). A file a client saves from the export route is outside this rule. So is a save that replaces an
