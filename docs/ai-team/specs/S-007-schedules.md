@@ -1,7 +1,7 @@
 ---
 id: S-007
 title: Schedules
-version: '0.9'
+version: '0.10'
 status: approved  # draft | review | approved | superseded
 created: '2026-11-07'
 author: planner
@@ -168,7 +168,7 @@ These follow S-005's conventions: `--json`, exit codes, and short numbers in any
 |---|---|---|
 | `bob schedules list` | `schedules.list` | REQ-011 |
 | `bob schedules show <name>` | `schedules.get`, `schedules.runs` | REQ-011 |
-| `bob schedules create <name>` | `schedules.create`, with `--cron`, `--request` and the optional seat values | REQ-011 |
+| `bob schedules create <name>` | `schedules.create`, with `--cron`, `--request` and the optional seat options `--role`, `--model`, `--thinking` and `--workspace` | REQ-011 |
 | `bob schedules change <name>` | `schedules.change` | REQ-011 |
 | `bob schedules remove <name>` | `schedules.remove` | REQ-011 |
 | `bob schedules run <name>` | `schedules.run` | REQ-011 |
@@ -874,3 +874,4 @@ None. Feature Architecture settled the scheduling library question (`docs/develo
 | 2026-12-03 | v0.8. AC-006.6: the next due time arrives after the daemon's next reading of the pi agent folder (S-001 REQ-027), in place of "more than 30 seconds after that change". No behaviour changes. | Product owner, 2026-12-03, after the test review of 2026-12-02: a requirement that names a duration says whether it is a period the product keeps, an order of events or a speed budget, so that no test measures or waits out wall-clock time. | The test rewrite on `chore/testable-timing-requirements` |
 | 2026-12-04 | spec-truth reconciliation — PASS | S-007 v0.8 checked after CR-004's reconciliation against ed00f06d: AC-006.6 restated as the daemon's next reading of the pi agent folder, no behaviour change; no drift. Fixed waits B-075 deferred remain in schedule_fires tests (AC-003.3, AC-014.1), tracked as B-081 | none |
 | 2026-12-12 | v0.9. Success Criterion 5: the live test's lead hands off to, or invokes, a team role `helper` that the test creates, in place of the shipped role `gp`, which is retired (S-001 v0.22). No behaviour changes. | Product owner decision, 2026-12-12, outside the ai-team process: `gp` is retired (S-001 v0.22). | none |
+| 2026-12-13 | v0.10. Interfaces, "Exposed: the `bob schedules` commands", the `bob schedules create` row: it names the seat options `--role`, `--model`, `--thinking` and `--workspace`. REQ-011 unchanged: it already follows S-005's conventions, where `--thinking` is now a contract option name (S-005 v0.16). No REQ or AC identifier added, changed or retired. | CR-009, approved by the product owner on 2026-12-13: "After the change, `bob schedules create` and `bob schedules change` take `--thinking <value>`, with the same meaning: the thinking level of the run's lead. … `--thinking-level` is dropped, with no alias." | CR-009's tasks |
