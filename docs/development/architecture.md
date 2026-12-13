@@ -2363,8 +2363,11 @@ notice model, its rebuild, its placing and its catch-up stay as they are.
   - S-006 AC-008.4 and AC-008.5: browser tests, with the fake model calling the front desk's run tool on an entry of
     the test clock's schedules, as `test/web/schedules.test.ts` sets them up. The product exposes nothing new.
   - S-005 AC-009.5 and AC-009.6: service tests driving `bob chat` on a pseudo-terminal on the fake model, as today.
-  - The manual (`docs/manual/front_desk.md` and its `about-the-intern` copy): inspection, and S-008 REQ-017's unit
-    test comparing the copies.
+  - The manual: every page that says which jobs get a notice or what the `frontDesk` filter keeps, today
+    `docs/manual/front_desk.md` (Notices of the jobs it created, and On the web), `jobs.md` (the answer, and
+    `jobs.list`'s `frontDesk`), `web_interface.md` (Front desk) and `commands.md` (`bob chat`), each with its
+    `about-the-intern` copy: inspection, and S-008 REQ-017's unit test comparing the copies. The pages link to the
+    anchor `#notices-of-the-jobs-it-created`, so a new heading for that section changes the links with it.
 
 ## Rejected approaches
 
