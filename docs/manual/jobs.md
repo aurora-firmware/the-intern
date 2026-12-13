@@ -164,8 +164,9 @@ These jobs have no answer:
 - A job completed before the release that added answers.
 
 You read the answer on the Job page, with `bob jobs show` and in `jobs.get`, and `bob jobs follow` shows it too. The
-front desk's chat shows it only for the [jobs the front desk created](front_desk.md#notices-of-the-jobs-it-created). You
-download a kept file as [Download an answer file](#download-an-answer-file) says. A job that came by email sends its
+front desk's chat shows it only for the [jobs the front desk created](front_desk.md#notices-of-the-jobs-it-created)
+and the scheduled runs it started. You download a kept file as [Download an answer file](#download-an-answer-file)
+says. A job that came by email sends its
 answer as the [result reply](#the-result-reply).
 
 ## Jobs that come by email
@@ -315,7 +316,8 @@ Intern records it from the way in you used.
 List jobs, newest first. `jobs.list` takes the optional `status` (`to_do`, `in_progress`, `blocked` or `done`),
 `letter` (`C`, `W`, `E`, `S` or `A`), `relatedTo` (a job), `schedule` (a schedule entry's name, for the jobs it ran),
 `mailAccount` (a mail account's name, for the jobs that came through it; `bob jobs list --mail <name>` does the same),
-`frontDesk` (`true` only: the jobs the front desk created with its create job tool), `limit` (1 to 500, 50 when you
+`frontDesk` (`true` only: the jobs the front desk created with its create job tool and the scheduled runs it
+started with its run tool), `limit` (1 to 500, 50 when you
 give none) and `cursor`.
 It answers a page of jobs without worklog and history, and a `cursor` for the next page when there is one:
 
@@ -324,7 +326,7 @@ curl --unix-socket "$SOCKET" -X POST -H 'Content-Type: application/json' \
   -d '{"status": "blocked", "letter": "E"}' http://localhost/operations/jobs.list
 ```
 
-To list only the jobs the front desk created:
+To list only the jobs the front desk created and the scheduled runs it started:
 
 ```
 curl --unix-socket "$SOCKET" -X POST -H 'Content-Type: application/json' \
