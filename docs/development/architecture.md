@@ -2458,6 +2458,83 @@ the rest. A requirement number with no spec named is S-009's.
   - The manual pages the CR lists and their `about-the-intern` copies: inspection, and S-008 REQ-017's unit test
     comparing the copies.
 
+## One owner for the job lifecycle (CR-008)
+
+This is how CR-008 is built. It binds once CR-008 is approved, and changes nothing for other work before then. ADR-009,
+amended for CR-008 (The job-lifecycle instructions), holds the durable part; the Skills and instructions design above
+covers the rest. A requirement number with no spec named is S-008's.
+
+- **The files.** `src/shipped/instructions/job-lifecycle/lead.md` and `part.md` are shipped files: the start rule
+  seeds, upgrades and records them with no change to `src/skills/internal_folder.ts`'s rule, which walks the whole
+  shipped tree. `internal_folder.ts` gains `jobLifecyclePath(dataDir, "lead" | "part")`. The shipped skill folder
+  `skills/carry-out-a-part/` goes, so the start rule removes an unedited copy and keeps an edited one, which stays in
+  the catalog as any internal skill. `bob`'s defaults in `src/roles/shipped_roles.ts` become `about-the-intern` and
+  `bob-command-line`.
+- **`lead.md` in the system prompt.** `readPromptParts` in `src/prompt/prompt_sources.ts` reads `lead.md` in its
+  parallel read when the document says `isLead`, and not otherwise, through `readPromptFile`, so a missing or empty
+  file gives the diagnostic a missing common prompt gives. `PromptParts` gains `leadDuty?: string`, and
+  `renderPromptSections` renders the `intern-lead-duty` section from it, left out when the conversation isn't a lead
+  or the file gave no text. The section keeps its key and its place after `intern-role`, so an unedited file keeps
+  the prompt byte-identical from one request to the next (REQ-015). `LEAD_DUTY` goes from `src/prompt/role_prompt.ts`.
+  A handoff keeps the conversation and its `isLead`, so the new lead's first request holds the section in every
+  context mode, and a compaction, which never touches the system prompt, keeps it (S-001 REQ-006 and S-004 REQ-008
+  as CR-008 amends them).
+- **The lead's first input.** `leadStartFor` in `src/service/job_operations.ts` builds the job's number and its
+  request, and for a scheduled run a blank line and the scheduled run notice, with nothing after it. Repair rule 1
+  builds the same text, so a start cut short by an upgrade gets the new one.
+- **`part.md` with the job prompt.** The coordination extension's options gain
+  `partInstructions(): Promise<string | undefined>`, which `createAgentsComponent` wires to a new
+  `readPartInstructions({ dataDir, diagnostics })` in `prompt_sources.ts`, reading the file the way `readPromptFile`
+  does with the agents component's diagnostic log. The
+  `invoke` tool reads it once per call, after the seats resolve, and gives each `InvocationRequest` its text as
+  `partText`. `submitJobPrompt` in `src/host/invocation.ts` submits one input, the job prompt, a blank line and the
+  part text, or the job prompt alone when there is none; a Compact context is still compacted with the job prompt
+  alone as instructions. One input keeps one run per invocation and one request id, so the crash rule (submit only
+  when no submission carries the request id) holds unchanged; a crash before the submission reads the file again.
+  The text the agent got is the input the transcript shows, so the Job page shows the part text after the job prompt.
+- **Volatility.** Where the lifecycle text reaches an agent changed three times in CR-008's own questions (first
+  input, system prompt, a resume input). The text is data in the internal folder; the two delivery points are each
+  one function, `renderPromptSections` for `lead.md` and `submitJobPrompt`'s composition for `part.md`, so moving
+  either changes one function and its reader. No other code names the files.
+- **Listing, restore and the feed.** `instructions.list` for a conversation whose document says `isLead` lists
+  `lead.md` after the role's file, with the kind `job-lifecycle`; for a role, or a conversation that isn't a lead, it
+  lists no lifecycle file, because neither prompt holds one. `instructions.restore` with the name `job-lifecycle`
+  restores every shipped file under `instructions/job-lifecycle/` through a new `restoreShippedFiles` in
+  `internal_folder.ts`: one step of the file store's queue copies each file atomically, then writes the manifest once,
+  then announces each path. `files_changed` gives the kind `job-lifecycle` for a file of that folder, in place of
+  `instructions`. The name `job-lifecycle` is checked after `common` and before the shipped role names; no shipped
+  role has that name. `bob instructions restore job-lifecycle` prints each restored file as the command prints one.
+- **The reminder.** `REMINDER_TEXT` in `src/jobs/turn_end_rule.ts` names the lead's duty in the instructions and
+  names no file. CR-011 also changes `turn_end_rule.ts` (its turn-end hook), so the two breakdowns order their tasks
+  on that file.
+- **The shipped text.** `common.md`, `bob.md` and `triage.md` lose the parts CR-008 moves; `bob-command-line` loses
+  every option. CR-009 changes the option spelling in that skill, so the two breakdowns order their tasks on that file.
+  The `about-the-intern` copies of `skills_and_instructions.md` and `roles_and_agents.md` follow the manual pages.
+- **Checks.**
+  - S-004 AC-008.9: a service test on the fake model, reading the system prompt of each request through the skills
+    rig (`test/support/skills_rig.ts`) and the compaction through `test/support/compaction_rig.ts`: the first request
+    and one after a compaction hold `lead.md`'s text, the first input doesn't, an edit by hand reaches the next request,
+    and a deleted file leaves the section out with a diagnostic in the captured log while the lead runs. The product
+    exposes nothing new.
+  - S-001 AC-006.3: the existing handoff service test also reads the new lead's first request for the section.
+  - S-001 AC-008.8 (and AC-008.1 as amended): a service test on the fake model in `test/service/invocation.test.ts`
+    that invokes in each context mode and reads each invoked conversation's input: the job prompt with `part.md`'s
+    text; an edit between two invocations reaches the second only; a deleted file gives the job prompt alone and a
+    diagnostic.
+  - S-008 AC-003.4: a service test in `test/service/internal_folder.test.ts` that starts on a shipped root with
+    `carry-out-a-part` and without the lifecycle folder, then on one with the folder and without the skill, through
+    `SkillsComponentOptions.shippedRoot`, once with the skill edited and once not, and a role whose `skills` names it;
+    the role starts, `skills.list` marks the name missing when the skill is gone, and an agent it invokes gets
+    `part.md`.
+  - S-008 AC-001.1 and S-001 AC-002.1's unit check: the existing tests with the new defaults. AC-002.1, AC-004.1,
+    AC-008.2, AC-011.1 and AC-012.1: the existing tests with `bob-command-line` as the fixture skill.
+  - S-008 AC-009.1 and the restore: `test/service/skill_operations.test.ts`, for a lead conversation and for
+    `instructions.restore` of `job-lifecycle`.
+  - S-008 AC-001.2, S-001 AC-002.1 and S-009 AC-019.1: inspection of the shipped text. S-009 AC-016.2 and S-008
+    AC-008.3 keep their live checks over the pi agent login.
+  - The manual pages and their `about-the-intern` copies: inspection, and S-008 REQ-017's unit test comparing the
+    copies. The line in `release/release_notes.md`: inspection.
+
 ## Rejected approaches
 
 Implementation approaches weighed and rejected. ADR-001, Alternatives Considered, gives the full reasoning for the ones
