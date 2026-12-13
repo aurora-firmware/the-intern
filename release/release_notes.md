@@ -18,6 +18,21 @@ To check a bundle by hand, download it with its `.sha256` file and run `sha256su
 macOS on Apple silicon is released like Linux, but it isn't yet verified on a real Mac. Its behaviour is covered by
 unit tests only.
 
+## In 0.22.0
+
+The `gp` role is retired: `bob` now also carries out the parts of a job that another agent invokes it for, with the
+`carry-out-a-part` skill among its defaults. The shipped roles are `bob`, `desk` and `triage`. Read
+"Upgrading from 0.21.0 or earlier" below before you upgrade: a `[roles.gp]` table left in `config.toml` stops the
+service from starting.
+
+The front desk knows what you see: "this conversation" is the front desk, and it checks the manual before it describes
+a page. The Front desk's send hint reads "Shift+Enter for new line".
+
+The shipped instructions and skills agree with the tools agents have, and the user manual is corrected where it
+disagreed with the product. The command reference is shorter, so an agent reads it whole.
+
+`bob jobs follow` no longer prints status changes it missed while the service restarted; it prints the job's end once.
+
 ## In 0.21.0
 
 The Front desk, the Board and the Job page have a new layout. Every other page opens with a banner that says whether
