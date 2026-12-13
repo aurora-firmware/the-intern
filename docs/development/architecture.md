@@ -2306,8 +2306,9 @@ command-line design above (Command line) and the command-line rules in
   The group's usage lists its commands, not their options; `bob schedules create --help` and
   `bob schedules change --help` list `--thinking`.
 - **No shared option table.** Each group keeps its own option entries, because each describes the thinking level in
-  its own words. The first check below keeps the spelling the same in every group.
-- **Checks.**
+  its own words. `--thinking` is a contract option name (S-005 REQ-001 as CR-009 amends it); the first check below
+  keeps the spelling the same in every group.
+- **Checks.** Both tests below verify S-005 AC-001.4, at unit scope; the product exposes nothing new for them.
   - One spelling: a unit test over `COMMANDS` (`src/cli/commands.ts`) that `jobs create`, `conversations seat`,
     `roles create`, `roles change`, `schedules create` and `schedules change` each declare `thinking`, none declares
     `thinking-level`, and the `--help` of each lists `--thinking <value>`.
