@@ -1,6 +1,6 @@
 ---
 title: Agent roles and conversations
-version: '0.22'
+version: '0.23'
 status: approved  # draft | review | approved | superseded
 created: '2026-10-15'
 author: planner
@@ -1013,7 +1013,9 @@ running model turn picks up after its current tool round. The message can be que
 - A message sent to a conversation parked for reports waits until it continues, whatever its busy mode: a message
   sent with the mode that refuses input while a run is active (reject, S-002 REQ-012) is held like any other message,
   not refused, and the conversation takes it as a follow-up when it continues. A message sent to a job's lead
-  conversation parked because its job is Blocked continues it with that message (REQ-014; S-004 REQ-006).
+  conversation parked because its job is Blocked continues it with that message (REQ-014; S-004 REQ-006), unless the
+  job is held for a removed account (S-009 REQ-003): then a submit is refused `conflict` and the `steer` tool returns
+  an error result, naming the held mail, and neither delivers anything (CR-011).
 - A closed conversation takes no message (REQ-026): a submit to it is refused `conflict`, and the `steer` tool or
   the front-desk steering tool aimed at it returns an error result and the run goes on; neither delivers anything.
 - The transcript records who steered.
@@ -1187,7 +1189,8 @@ REQ-012 states (S-007 REQ-008).
 No conversation SHALL wait for a human, except a job's lead conversation while its job is blocked, and a
 conversation waiting for a model (REQ-027), which is idle, not parked. While its job is blocked, the lead
 conversation is parked: it holds no worker thread, and the answer to the job's question arrives as a new input that
-makes it ready again. Handoffs and agent invocations have no confirmation step. Parking for reports waits for agents,
+makes it ready again, except for a job held for a removed account, which a team member resumes by naming an account
+(S-004 REQ-006). Handoffs and agent invocations have no confirmation step. Parking for reports waits for agents,
 not for a human.
 
 #### AC-014.1 — A blocked job holds no worker thread
@@ -1367,7 +1370,9 @@ conversations. They are:
   matching operation (S-007 REQ-013).
 - **Steering:** send input to a conversation of a job, which acts as `conversations.submit` does: a steer or a
   follow-up for a running conversation, a held message for one parked for reports, and the input that continues a lead
-  parked because its job is Blocked (REQ-020; S-004 REQ-006). A call repeated after a crash delivers the
+  parked because its job is Blocked (REQ-020; S-004 REQ-006), except for a job held for a removed account (S-009
+  REQ-003), where the tool returns an error result naming the held mail and the front desk's run goes on (CR-011). A
+  call repeated after a crash delivers the
   input once, as for the `steer` tool. Stop a conversation of a job, which acts as `conversations.abort` does, with its
   cascade (REQ-008).
 
@@ -2055,3 +2060,4 @@ answers:
 | 2026-12-03 | v0.21. Interfaces, REQ-027, AC-027.3, AC-027.7, Success Criterion 8 and Open Questions: the daemon notices a default model that appears or disappears at its next reading of the pi agent folder, in place of "within 30 seconds"; the reading period of 10 seconds is a value the daemon is started with. New AC-027.8 holds the period with a unit test on an injected timer. No behaviour changes. | Product owner, 2026-12-03, after the test review of 2026-12-02: a requirement that names a duration says whether it is a period the product keeps, an order of events or a speed budget, so that no test measures or waits out wall-clock time. | The test rewrite on `chore/testable-timing-requirements` |
 | 2026-12-04 | spec-truth reconciliation — PASS | S-001 v0.21 checked after CR-004's reconciliation against ed00f06d and 00b87523: the pi agent folder is read every reading period, 10 s by default, a value the daemon is started with and only a test shortens (REQ-027, AC-027.8 unit test on an injected timer); no drift | none |
 | 2026-12-12 | v0.22. The shipped roles are `bob`, `desk` and `triage`: `gp` is retired. `bob` also carries out parts of a job when another agent invokes it, with the `carry-out-a-part` skill among its default skills (REQ-001, AC-001.1, REQ-002, AC-002.1, Success Criteria 1 to 3). Acceptance scenarios that seated or invoked `gp` as a second role with the full tool set now use a team role `helper` that the scenario creates (AC-004.1, AC-004.3, AC-022.6 and the live acceptance tests, Success Criteria 2 and 3). An instance that upgrades does no mapping of `gp`: an unedited `gp.md` is removed by S-008's upgrade rule, and anything still naming `gp` is refused as an unknown role; the release notes say what a team member changes before upgrading. | Product owner decision, 2026-12-12, outside the ai-team process: two shipped roles that both lead and do work were one role too many; `gp`'s method lives on as `bob`'s `carry-out-a-part` skill. | none |
+| 2026-12-13 | v0.23. A removed mail account holds the mail its jobs owe (CR-011). REQ-020 changed: a message sent to a job's lead conversation parked because its job is Blocked continues it, unless the job is held for a removed account (S-009 REQ-003): then a submit is refused `conflict` and the `steer` tool returns an error result, naming the held mail, and neither delivers anything. REQ-022 changed: the Steering bullet gains the same exception; the tool returns an error result and the front desk's run goes on. REQ-014 changed: the answer to the job's question makes the lead ready again, except for a job held for a removed account, which a team member resumes by naming an account (S-004 REQ-006). S-009 AC-003.7 verifies all three; no identifier added or retired. | CR-011, approved by the product owner on 2026-12-13: "Until an account is named, every other input to the lead of a held job is refused, naming the held mail and the removed account, and the job stays Blocked: a team member's message (`conversations.submit`, `bob jobs answer` without `--mail-account`) and `jobs.resume` without `mailAccount` are refused `conflict`; an agent's `steer` tool and the front desk's steering tool return an error result, and the caller's run goes on." | CR-011's tasks |
