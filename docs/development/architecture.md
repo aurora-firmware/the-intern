@@ -2416,8 +2416,9 @@ the rest. A requirement number with no spec named is S-009's.
   the stop tool's, so no stop mark is set; the job is already Blocked, so the abort keeps its reason (S-004 REQ-008).
 - **A held lead never runs.** At startup, beside rule 4, the repair aborts the unfinished run of a held job's lead,
   marked before `host.resume()` as rule 4's aborts are. It covers a crash between a held `jobs.complete` and its
-  abort, and between a held tool call's write and the end of its run. It needs the S-004 REQ-018 amendment routed to
-  the Planner (architecture consistency review of CR-011, second pass).
+  abort, and between a held tool call's write and the end of its run (S-004 REQ-018 as CR-011 amends it). A held
+  complete's commit passes the `job-blocked` write point, before the park and the abort, so the crash tests stop the
+  daemon there.
 - **Holding at a turn end.** The jobs component offers a turn-end hook, `jobs.onTurnEnd`, asked by
   `src/jobs/turn_end_rule.ts` after a live stop mark and before REQ-008's rule, for an In progress lead that waits for
   nothing. A hook that answers a line makes the daemon block the job with it, held. The startup check of the rule asks
@@ -2441,8 +2442,10 @@ the rest. A requirement number with no spec named is S-009's.
 - **The mail policy** (`src/mail/outbox.ts`). A job with a removed-account record or a `held` row is the case:
   - a lead's block whose question would go to the sender: the mail text is required as today, the `question:` row is
     written `held` to the sender with the job thread's headers, and the hook answers a hold;
-  - a lead's complete that owes a result reply, or of a job with a `held` row: the `result:` row, if owed, is written
-    `held`, and the hook answers a hold;
+  - a lead's block of a job with a `held` row, with no question to the sender: nothing is written, and the hook
+    answers a hold;
+  - a complete, the lead's or a team member's `jobs.complete`, that owes a result reply, or of a job with a `held`
+    row: the `result:` row, if owed, is written `held`, and the hook answers a hold;
   - a resume naming an account: refused unless the account is in the file, `owned`, with an SMTP host and not
     removed; the work turns the job's `held` rows `owed` with that account, deletes the record, and wakes the senders
     after the commit. The sender composes each row at step 2 from the named account and checks its allowlist again
@@ -2473,9 +2476,10 @@ the rest. A requirement number with no spec named is S-009's.
   - S-006 AC-004.5: a browser test of the Job page.
   - S-009 AC-003.9, the migrations: a service test that opens a file at the earlier versions and finds its jobs
     unheld and its `account_removed` rows unchanged.
-  - The held lead's abort at startup: a service test that holds a `jobs.complete` of a running lead, stops the daemon
-    before the abort through the crash points the REQ-018 tests use, and finds the lead's run aborted and the job
-    held after the start.
+  - S-009 AC-003.10, the held lead's abort at startup: a crash-point service test that holds a `jobs.complete` of a
+    running lead, kills the daemon at the `job-blocked` write point through `daemon_child.ts`'s `afterWrite` switch,
+    as the REQ-018 tests do, and finds the lead's run aborted, the job held and no further fake model request for the
+    lead after the start.
   - The manual pages the CR lists and their `about-the-intern` copies: inspection, and S-008 REQ-017's unit test
     comparing the copies.
 
