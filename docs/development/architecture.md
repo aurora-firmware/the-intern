@@ -2509,7 +2509,10 @@ the rest. A requirement number with no spec named is S-009's.
 
 This is how CR-008 is built. It binds once CR-008 is approved, and changes nothing for other work before then. ADR-009,
 amended for CR-008 (The job-lifecycle instructions), holds the durable part; the Skills and instructions design above
-covers the rest. A requirement number with no spec named is S-008's.
+covers the rest. A requirement number with no spec named is S-008's. Where an earlier section says otherwise, this one
+wins: `LEAD_DUTY` at the end of the first input (Schedules, "What the lead is told"), the `intern-lead-duty` row's
+text `LEAD_DUTY` (Skills and instructions, "The system prompt"), and `skills/carry-out-a-part/` in the Shipped text row
+(Skills and instructions, "Modules").
 
 - **The files.** `src/shipped/instructions/job-lifecycle/lead.md` and `part.md` are shipped files: the start rule
   seeds, upgrades and records them with no change to `src/skills/internal_folder.ts`'s rule, which walks the whole
