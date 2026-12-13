@@ -2292,6 +2292,33 @@ decision 4). It is given an `invoke` and the entries shown, and returns the noti
 - **Tests.** AC-003.2's clipboard check clicks Copy path on `intern.test`, focuses a field the test adds and presses
   `ControlOrMeta+V`, then reads the field. The download check compares the saved file with the file at completion.
 
+## One spelling of the thinking option (CR-009)
+
+This is how CR-009 is built. It binds once CR-009 is approved, and changes nothing for other work before then. The
+command-line design above (Command line) and the command-line rules in
+[coding_guidelines.md](coding_guidelines.md) cover it; it needs no ADR.
+
+- **The option.** `ENTRY_OPTIONS` in `src/cli/schedules_commands.ts` declares `thinking`, and `INPUT_OF_OPTION` maps
+  it to `thinkingLevel`, the input of `schedules.create` and `schedules.change`. `jobs_commands.ts`,
+  `roles_commands.ts` and `conversations_commands.ts` already use that spelling and that mapping.
+- **No alias.** `thinking-level` leaves both maps. `parseCommandLine` parses in strict mode, so `--thinking-level` is
+  an unknown option: the `schedules` group's usage on standard error, exit 2, and no operation called (S-005 REQ-001).
+  The group's usage lists its commands, not their options; `bob schedules create --help` and
+  `bob schedules change --help` list `--thinking`.
+- **No shared option table.** Each group keeps its own option entries, because each describes the thinking level in
+  its own words. The first check below keeps the spelling the same in every group.
+- **Checks.**
+  - One spelling: a unit test over `COMMANDS` (`src/cli/commands.ts`) that `jobs create`, `conversations seat`,
+    `roles create`, `roles change`, `schedules create` and `schedules change` each declare `thinking`, none declares
+    `thinking-level`, and the `--help` of each lists `--thinking <value>`.
+  - The mapping and the refusal: a unit test of the `bob schedules` commands that runs `main` against the fake daemon
+    socket (`test/support/fake_daemon_socket.ts`), as `test/unit/jobs_commands.test.ts` does. `create` and `change`
+    with `--thinking low` send `thinkingLevel: "low"`; with `--thinking-level low` each exits 2 with the group's usage
+    on standard error, nothing on standard output and no recorded call.
+  - The manual: S-005 AC-017.1's inspection of `docs/manual/commands.md`, and S-008 REQ-017's unit test, which
+    compares the copies in `src/shipped/skills/about-the-intern/manual/` with `docs/manual/`. The line in
+    `release/release_notes.md`: inspection.
+
 ## Rejected approaches
 
 Implementation approaches weighed and rejected. ADR-001, Alternatives Considered, gives the full reasoning for the ones
