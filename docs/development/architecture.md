@@ -2499,7 +2499,8 @@ covers the rest. A requirement number with no spec named is S-008's.
   the prompt byte-identical from one request to the next (REQ-015). `LEAD_DUTY` goes from `src/prompt/role_prompt.ts`.
   A handoff keeps the conversation and its `isLead`, so the new lead's first request holds the section in every
   context mode, and a compaction, which never touches the system prompt, keeps it (S-001 REQ-006 and S-004 REQ-008
-  as CR-008 amends them).
+  as CR-008 amends them). A handoff inside an invoked conversation needs no code: its `isLead` is false, so the new
+  agent gets no section, and the handoff path never reads `part.md`; the new agent has what its context mode gives.
 - **The lead's first input.** `leadStartFor` in `src/service/job_operations.ts` builds the job's number and its
   request, and for a scheduled run a blank line and the scheduled run notice, with nothing after it. Repair rule 1
   builds the same text, so a start cut short by an upgrade gets the new one.
@@ -2524,7 +2525,20 @@ covers the rest. A requirement number with no spec named is S-008's.
   `internal_folder.ts`: one step of the file store's queue copies each file atomically, then writes the manifest once,
   then announces each path. `files_changed` gives the kind `job-lifecycle` for a file of that folder, in place of
   `instructions`. The name `job-lifecycle` is checked after `common` and before the shipped role names; no shipped
-  role has that name. `bob instructions restore job-lifecycle` prints each restored file as the command prints one.
+  role has that name. Every `instructions.restore` returns `{ files: InstructionFile[] }`, one entry for `common` or a
+  role and two for `job-lifecycle`, each built by the `internalFile` helper `instructions.list` uses, with the kind
+  `job-lifecycle` for both lifecycle files. `bob instructions restore` prints one line per entry, as it prints the
+  one file today, and `--json` prints the result as returned.
+- **The Roles page.** `readSkillsData` in `web/ui/pages/roles_skills.ts` already takes the common prompt's path from
+  `instructions.list` for a shipped role. It derives the two lifecycle paths from it: the folder of `common.md` with
+  `job-lifecycle/lead.md` and `job-lifecycle/part.md` appended, the layout S-008's internal folder contract fixes. The
+  Skills and instructions section shows the two files beside the common prompt, each with an Open button for the
+  existing `FileEditor`, and one Restore button that calls `instructions.restore` with `job-lifecycle`. `files.read`
+  and `files.write` already accept any file under the internal folder's `instructions` folder (REQ-010), and the page
+  already reads again on `files_changed`. A deleted file opens as the common prompt's does: the editor shows the
+  `not_found` refusal, and Restore brings the file back. A new operation or a lifecycle entry in `instructions.list`
+  for a role was rejected: either changes an interface S-008 REQ-009, as CR-008 amends it, fixes, and the contract
+  path already gives the page what it needs.
 - **The reminder.** `REMINDER_TEXT` in `src/jobs/turn_end_rule.ts` names the lead's duty in the instructions and
   names no file. CR-011 also changes `turn_end_rule.ts` (its turn-end hook), so the two breakdowns order their tasks
   on that file.
@@ -2549,8 +2563,16 @@ covers the rest. A requirement number with no spec named is S-008's.
     `part.md`.
   - S-008 AC-001.1 and S-001 AC-002.1's unit check: the existing tests with the new defaults. AC-002.1, AC-004.1,
     AC-008.2, AC-011.1 and AC-012.1: the existing tests with `bob-command-line` as the fixture skill.
-  - S-008 AC-009.1 and the restore: `test/service/skill_operations.test.ts`, for a lead conversation and for
-    `instructions.restore` of `job-lifecycle`.
+  - S-008 AC-009.1: `test/service/skill_operations.test.ts`, for a conversation that leads a job.
+  - S-008 AC-003.5: a service test in `test/service/skill_operations.test.ts`, beside AC-003.3, that edits `lead.md`
+    and deletes `part.md` by hand, runs `bob instructions restore job-lifecycle --json` and `bob instructions restore
+    common --json` through the command runner the file already uses, and reads the exit codes, the `files` lists (two
+    entries, then one, each not edited) and both files' text against the shipped root. The product exposes nothing
+    new.
+  - S-008 AC-013.4: a web test in `test/web/roles.test.ts` that opens `lead.md` from the Skills and instructions
+    section, saves an edit, reads the file on disk, clicks the lifecycle Restore and reads the file again against the
+    shipped root; "not edited" is read with `shippedFileStates` from `src/skills/internal_folder.ts` on the test
+    instance's data folder, the function `instructions.list` reads its marks with. The product exposes nothing new.
   - S-008 AC-001.2, S-001 AC-002.1 and S-009 AC-019.1: inspection of the shipped text. S-009 AC-016.2 and S-008
     AC-008.3 keep their live checks over the pi agent login.
   - The manual pages and their `about-the-intern` copies: inspection, and S-008 REQ-017's unit test comparing the
