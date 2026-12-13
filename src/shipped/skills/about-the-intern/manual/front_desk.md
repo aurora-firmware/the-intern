@@ -35,11 +35,12 @@ The front desk is seated as the shipped `desk` role (see
 
 ## What it doesn't do
 
-The front desk never does the work itself. The `desk` role has no `read`, `write`, `edit` or `bash` tool, so it
-changes no file and runs no command. It edits no schedule file either: it works on schedule entries only with its
-schedule tools. It can't hand off, invoke agents, or block, complete or cancel a job. To cancel a job, use the Job
-page or [`bob jobs cancel`](commands.md#jobs). When you ask it for work, it creates a job and the job's agents do the
-work.
+As shipped, the front desk never does the work itself. The `desk` role has no `read`, `write`, `edit` or `bash` tool, so
+it changes no file and runs no command. If you give `desk` more tools, or seat the front desk with another role, it has
+those tools; the `mail` tools are never offered to it. It edits no schedule file either: it works on schedule entries
+only with its schedule tools. It can't hand off, invoke agents, or block, complete or cancel a job. To cancel a job, use
+the Job page or [`bob jobs cancel`](commands.md#jobs). When you ask it for work, it creates a job and the job's agents
+do the work.
 
 ## How it knows The Intern
 
@@ -74,7 +75,8 @@ command put it among the front desk's lines at that time.
 - **A Blocked notice** names the job and gives its Blocked reason, which is its question. Every block gets one, the
   ones The Intern sets itself too.
 
-A job you created directly, and a run a schedule started, get no notice. Their answers stay with the job.
+A job you created directly, and a run a schedule started, get no notice, even a run you asked the front desk to start.
+Their answers stay with the job: follow a run on its Job page or with [`bob jobs follow`](commands.md#jobs).
 
 The front desk doesn't see a notice. It isn't in the front desk's history, and the front desk takes no turn for it. To
 answer a Blocked job's question, ask the front desk to pass your answer on to the job's lead, as

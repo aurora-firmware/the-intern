@@ -58,9 +58,9 @@ In a job, every role is also offered `handoff`, `invoke` and `steer` (see [Shari
 tools `read_job`, `read_schedule_runs`, `update_job`, `add_worklog`, `create_job`, `relate_jobs`, `block_job` and
 `complete_job`. `read_job` reads the agent's own job, or another job when you name it. `read_schedule_runs` reads the
 history of a schedule entry. A tool list can't leave them out, so you don't list them. Only a job's lead can use
-`block_job` and `complete_job`: an agent it invoked gets an error result from either, and its run goes on.
-`complete_job` must be the only tool call of its turn. An agent seated before the job tools existed keeps its tools
-until its seat changes.
+`block_job` and `complete_job`: an agent it invoked gets an error result from either, and its run goes on. `block_job`
+and `complete_job` must each be the only tool call of its turn. An agent seated before the job tools existed keeps its
+tools until its seat changes.
 
 A table has no `instructions` key. A role's instructions are the text of its file, `instructions/roles/<role>.md` in
 the internal folder under the data directory. You write them when you create the role, and edit the file afterwards.

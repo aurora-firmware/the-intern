@@ -62,7 +62,8 @@ The data directory holds more than workspaces:
 - **`shipped-files.json`.** The service's record of the shipped files it last copied. It decides which files you edited.
   Don't edit, move or delete it. See [The record of shipped files](skills_and_instructions.md#the-record-of-shipped-files).
 
-The state directory holds two more things besides the database:
+The state directory holds the database and other files The Intern keeps for itself, which change between versions.
+Two of them are yours to know about:
 
 - **The secrets store.** The `secrets` folder holds the passwords, client secrets and sign-in tokens that team members
   give the instance for its [mail accounts](email.md). Only the service account can read it, like the database. No
@@ -77,6 +78,9 @@ The state directory holds two more things besides the database:
 The runtime directory holds `bin/bob`, a launcher that the service writes at every start. An agent's `bash` tool finds
 it first on `PATH`, so the `bob` an agent runs is the version of the running service and reaches this instance. Only
 the service account can use it.
+
+Don't move or delete anything else in the state, data or runtime directory while the service runs. Before you delete a
+file there, find out what it is: this page and [Installing](installing.md) say what the service keeps where.
 
 The service creates a missing directory that only its account can use. If a directory exists but isn't a directory,
 belongs to another account, or is open to the group or others, the service refuses to start and names the path and the
@@ -145,21 +149,28 @@ another computer running the same version, or to restore a backup. Run it with
 
 The file is `config.toml` in the config directory. It is optional: without it, The Intern uses its built-in defaults.
 
-- The mail sections, `[mail]` and `[[mail_account]]`, are described in [Email](email.md). They hold no secret: a
-  password or a client secret goes into the [secrets store](#where-the-intern-keeps-its-files), never into the file.
+- Its sections and the pages that describe them:
+  - `[roles.<name>]`: [The `[roles.<name>]` tables](roles_and_agents.md#the-roles-name-tables).
+  - `[workspaces]`: [The `[workspaces]` table](roles_and_agents.md#the-workspaces-table).
+  - `[skills]`: [Where skills come from](skills_and_instructions.md#where-skills-come-from).
+  - `[[schedule]]`: [The `[[schedule]]` section](schedules.md#the-schedule-section).
+  - `[network]`: [Reach The Intern over the network](#reach-the-intern-over-the-network).
+  - `[mail]` and `[[mail_account]]`: [Email](email.md).
+- The file holds no secret: a password or a client secret goes into the
+  [secrets store](#where-the-intern-keeps-its-files), never into the file.
 - The service reads the file at start. When you edit it by hand, the edit applies at the next restart.
 - If the file can't be parsed, has a key The Intern doesn't know or holds an invalid value, the service refuses to start
   and names the file, the key and the reason.
 - A change you make through The Intern is checked first, then written to the file, and it applies at once. It survives
-  a restart.
+  a restart. The Intern writes the whole file again, so comments and the order of a hand edit are lost.
 - After you edit the file by hand, The Intern refuses a change made through it until you restart the service, because
   it hasn't read your edit and would overwrite it. Restart, then make the change again.
 
 ## Models and the pi login
 
 Models and their logins come from the service account's pi login. The Intern uses it in place: it doesn't copy the
-credentials. Log in with pi as the service account: run `pi`, sign in with `/login`, and choose a default model with
-`/model` when pi asks for one.
+credentials. Sign in with pi as the service account, and choose a default model there; pi's own documentation says
+how. pi's command line isn't part of The Intern: install it on its own.
 
 Every other credential The Intern acts with, such as for a wiki, a repository or another host, is the service
 account's, in that account's usual places. The one exception is the mail account secrets in the

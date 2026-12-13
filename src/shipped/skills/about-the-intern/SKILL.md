@@ -36,3 +36,6 @@ cut; read the rest with `read` when you have it, and otherwise say that the page
 
 Pick the page by the question. A question about doing something at the command line usually needs `manual/commands.md`
 as well as the page on the topic.
+
+Before you delete or move a file in one of The Intern's directories, or tell someone to, find out from the pages what
+it is. A file the pages don't name belongs to The Intern: leave it.

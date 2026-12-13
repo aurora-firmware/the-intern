@@ -7,7 +7,8 @@ set one up, how to sign in with Google or Microsoft, and what The Intern does wi
 ## The two kinds of account
 
 Each account has a kind. You choose it when you create the account, and you can't change it. To change the kind,
-remove the account and add it again.
+remove the account and add it again; mail the account still owes is then never sent (see
+[Change, test and remove an account](#change-test-and-remove-an-account)).
 
 | Kind        | Whose mailbox | What The Intern does with it |
 | ----------- | ------------- | ---------------------------- |
@@ -80,7 +81,7 @@ service doesn't start. See [The configuration file](running_the_intern.md#the-co
 | `bob mail show <name>`     | Show one account's settings, allowlist, triage role, status and last error. |
 | `bob mail change <name>`   | Change an account. `--allow` adds an entry, `--disallow` removes one, and `--new-secret` reads a new password or client secret. |
 | `bob mail test <name>`     | Log in to the account's IMAP server and, when it has one, its SMTP server. It sends nothing. |
-| `bob mail remove <name>`   | Remove the account, its secrets and its intake. Its jobs and their saved mail stay. |
+| `bob mail remove <name>`   | Remove the account, its secrets and its intake. Its jobs and their saved mail stay. Mail it still owes, such as a reply with a job's answer or a question, is never sent, even if you add the account again. |
 
 The [Command reference](commands.md#mail) lists every option and what each command prints. A change applies at once and
 is written to `config.toml` first. A change of `address`, `imap_host` or `login` starts the account afresh: mail
