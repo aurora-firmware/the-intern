@@ -146,9 +146,11 @@ then each delta.
 ### `bob chat`
 
 Talk to the front desk. [The front desk and `bob chat`](front_desk.md) says what the front desk does; its behaviour
-here depends on where your input comes from. Both ways print a notice for each job the front desk created that is
-Blocked or Done; [Notices of the jobs it created](front_desk.md#notices-of-the-jobs-it-created) says which jobs get
-one. A Blocked notice reads `C-3 blocked: <reason>`, one for every block. A Done notice reads `C-3 completed` or
+here depends on where your input comes from. Both ways print a notice for each job the front desk created and each
+scheduled run it started that is Blocked or Done;
+[Notices of the jobs it created](front_desk.md#notices-of-the-jobs-it-created) says which jobs get one. A run's
+notice reads as any notice, with its short number `S-n`. A Blocked notice reads `C-3 blocked: <reason>`, one for
+every block. A Done notice reads `C-3 completed` or
 `C-3 cancelled`, then, when the job has an answer, an `Answer:` line and a `File:` line with the original path and
 size of each attached file. Nothing a notice shows reaches the front desk's history.
 
