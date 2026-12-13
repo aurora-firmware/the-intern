@@ -1,7 +1,7 @@
 ---
 id: S-009
 title: Email
-version: '0.9'
+version: '0.10'
 status: approved  # draft | review | approved | superseded
 created: '2026-11-17'
 author: planner
@@ -65,7 +65,8 @@ Journeys, in priority order:
    the sender gets one reply in their thread saying what was done, with the files the lead attached to the job's
    answer, if any. Delivered by REQ-006 to REQ-009, REQ-015, REQ-016.
 3. **Answer a blocked job by email.** When a job blocks, its question goes to the sender in the job's thread, or to the
-   notice address. A reply in the thread resumes the job. Delivered by REQ-009, REQ-013, REQ-014.
+   notice address. A reply in the thread resumes the job, unless its account was removed and its mail is held
+   (REQ-003). Delivered by REQ-009, REQ-013, REQ-014.
 4. **Mail that needs no answer.** Notifications, newsletters, auto-replies and delivery failures become triage jobs
    that the agent records, relates or discards. Nothing is sent back. Delivered by REQ-008, REQ-015.
 5. **Use a monitored mailbox.** A job or a schedule asks an agent to summarise, sort or draft replies in a monitored
@@ -176,7 +177,7 @@ secret.
 | `mail.accounts.get` | read | `name` | the account; `not_found` | REQ-005 |
 | `mail.accounts.create` | control | the keys of a `[[mail_account]]` section, and `password` or `clientSecret` where its `auth` needs one | the account; `invalid_input`, `conflict` | REQ-001, REQ-003 |
 | `mail.accounts.change` | control | `name` and the values to change, a new `password` or `clientSecret` included | the account; `not_found`, `invalid_input`, `conflict` | REQ-001, REQ-003 |
-| `mail.accounts.remove` | control | `name` | nothing; `not_found`, `conflict` | REQ-003 |
+| `mail.accounts.remove` | control | `name` | the short numbers of the Done jobs whose result reply it held; `not_found`, `conflict` | REQ-003 |
 | `mail.accounts.signin` | control | `name` | for `microsoft`, the code and the address to enter it at; for `google`, the address to open; `not_found`, `invalid_input` | REQ-004 |
 | `mail.accounts.test` | control | `name` | whether IMAP, and SMTP for an owned account, connected and logged in, with the server's message on failure; `not_found` | REQ-003 |
 | `mail.notices.get` | read | none | the notice address and its sending account | REQ-013 |
@@ -200,7 +201,7 @@ The instance scope of the observation feed (S-002 REQ-014) carries:
 The job scope carries a `mail` entry in the job's history for each email received into the job, each email sent from it,
 each email held back by the allowlist, each email that may not have gone out, each result reply not sent for lack of an
 answer, each email the mail server permanently refused, each result reply the daemon refused as too large to store, and
-each owed email not sent because its account was removed (REQ-003, REQ-009, REQ-012, REQ-015, REQ-022; the kinds are
+each email held, or never sent, because its account was removed (REQ-003, REQ-009, REQ-012, REQ-015, REQ-022; the kinds are
 listed in S-004's history entry Contract).
 
 ### Exposed: the `bob mail` commands
@@ -229,6 +230,7 @@ contents. The page calls only these:
 | Page | Reads and feed | Actions |
 |---|---|---|
 | Mail | `mail.accounts.list`, `mail.accounts.get`, `mail.notices.get`, `roles.list`, the instance feed | `mail.accounts.create`, `mail.accounts.change`, `mail.accounts.remove`, `mail.accounts.signin`, `mail.accounts.test`, `mail.notices.set` |
+| Job page | `mail.accounts.list`, for a job held for a removed account (REQ-003) | `jobs.resume` with `mailAccount` (S-004 REQ-006) |
 
 The Job page of a job that came by email shows the account, the sender, the subject, the saved message, the name and
 size of each attachment, the job thread and the request mark (REQ-018). No attachment is sent to the browser.
@@ -297,6 +299,7 @@ First successful connection → mail already in the inbox is left alone         
 New email in an owned inbox                                                              REQ-006, REQ-023
   (reply in an open job's thread → input to that job's lead; Blocked → resumes)          REQ-009
   (reply in a Done job's thread → new triage job related to the old one)                 REQ-009
+  (reply in a held job's thread → new triage job related to it)                          REQ-003, REQ-009
 Message and attachments saved; triage job E-n created with the account's triage role     REQ-007, REQ-008
   (triage seat has no model → created all the same; its lead waits for a model)          REQ-007
   (crash and restart → still one job for that email)                                     REQ-021
@@ -403,9 +406,79 @@ read it, the call SHALL be refused `conflict`, naming the file, and nothing chan
 A change to `imap_host`, `login` or `address` SHALL start the account afresh: mail in its inbox at the next successful
 connection is left alone (REQ-006). Removing an account SHALL stop its intake and tools, leave its jobs, their saved
 mail and their history in place, and leave running jobs to carry on; mail tools that name it are refused from then on.
-Mail the account still owes SHALL never be sent, even if an account with the same name is added later, and each such
-email SHALL get the history entry "not sent: account removed".
+When a job that came by the account's mail needs to send mail through it, a result reply (REQ-015), a question
+(REQ-014) or an owed email, the daemon SHALL hold the mail as written, with the history entry "not sent: account
+removed", and block the job with a hold (S-004 Interfaces) whose line names the account and the mail the job owes. A
+lead's complete or block, or a team member's `jobs.complete`, of a job that already holds mail SHALL be held too.
+Adding an account SHALL NOT resume a held job. It SHALL stay Blocked until a team member names, through `jobs.resume`,
+an owned account that can send; the daemon SHALL then send each held mail, once, as written, from that account, and
+the job's mail account SHALL become it. Mail the account owed at removal SHALL be held at once; a Blocked job's reason
+SHALL then gain the account line, an In progress job SHALL block at its lead's next turn end, and a Done job SHALL stay
+Done, its reply never sent and named in the removal's result. Mail the account owes for a job that didn't come by its
+mail SHALL never be sent, with the history entry "not sent: account removed". The same rules SHALL apply to a removal
+the daemon finds at startup, before work resumes, which SHALL log a warning naming each Done job whose reply it held.
 Removing the account the notice settings name SHALL be refused `conflict`.
+
+A removal and the jobs that came by the account's mail (product owner, 2026-12-13, CR-011):
+
+- **Nothing blocks at once.** Jobs that came by the account's mail and are To do, In progress or Blocked keep their
+  status and their work: a running lead goes on, and a To do job starts as usual. The daemon records on each such job,
+  outside the model's context, that its mail account was removed. A job that never needs to send through the account
+  is never blocked by its removal: it completes, blocks and is cancelled as any job. The mail tools that name the
+  removed account stay refused; the agent sees the error result and decides what to do.
+- **Owed mail at removal.** An owed email is one the job owed through the account when it was removed and that wasn't
+  sent yet. Of a Blocked job, such as its mailed question, the job's Blocked reason gains the account line at once,
+  since it already waits on a team member. Of an In progress job, such as the mailed question of a block it was
+  resumed from before the question went out, the job blocks at its lead's next turn end, before the reminder rule
+  (S-004 REQ-008), so the running work isn't stopped. Of a Done job, a result reply owed at completion: Done is final
+  (S-004 REQ-005), so the job doesn't block; the reply stays held and is never sent, with the history entry, and the
+  removal's result names the job, so the team member knows the reply went unsent.
+- **The Blocked reason.** It names the account and what the job owes, written for the team, for example: "The mail
+  account intern was removed. This job owes the result reply to ana@example.com. Tell it which owned account to send
+  from, or cancel the job." A held question is the lead's own block: the lead is its author, and the Blocked reason is
+  the lead's reason, a blank line, and the account line, so a team member reads both. A held completion is a block by
+  the daemon, with the account line as its reason. So are the block at a lead's turn end for a held owed email, and
+  the account line a removal adds to a Blocked job's reason.
+- **A held completion has the block's guard.** While an invoked conversation of the job still runs or is awaited, the
+  lead's complete job tool returns an error result naming the running invocation, as S-004 AC-006.3 states for a
+  block, and the job stays In progress; a team member's `jobs.complete` is refused `invalid_input` the same way.
+  Otherwise the complete tool still ends the lead's run at that call, and the lead parks as after a block; a held
+  `jobs.complete` parks the lead the same way and ends its run if it runs. The job's answer and justification are kept
+  to complete the job later; the job has no `answer` until it is Done.
+- **Naming an account.** `jobs.get` and `jobs.list` show the hold on the job (S-004 Interfaces, `hold`), so the Job
+  page and `bob` know to ask for an account. Adding the account again doesn't resume the job, whatever its name and
+  address: the team member names the account. A job whose account was removed and then added again under the same
+  name, before the job needed to send, still blocks when it needs to send and asks which account to use. The account
+  named may be the same account added again, or any other owned account that can send. Naming a `monitored` account
+  (REQ-010), or an account that is removed, unknown or can't send, SHALL be refused `invalid_input`, and the job stays
+  Blocked. A team member names it with `bob jobs answer --mail-account` (S-005 REQ-005) or the Job page's answer form
+  (S-006 REQ-004); `jobs.resume`'s checks are S-004 REQ-006's.
+- **The release.** The daemon sends each held mail once (REQ-022) from the named account, as a reply in the job
+  thread, and records it in the history. The named account's allowlist applies as to any mail it sends (REQ-012): a
+  sender it doesn't allow is held back, with its notice. The job's mail account becomes the named one, so the sender's
+  reply reaches the job (REQ-009) and later mail goes from it. The job then goes on according to what was held:
+  - a held completion: the job completes with the answer and justification given when the job was completed, with no
+    model turn, as if the reply had been sent then. The history holds the team member's resume and then the complete,
+    with the author of the held completion;
+  - a held question, a lead's block held with an owed email, or a Blocked job held at removal: the job stays Blocked
+    with the reason it had before the hold, waiting for the sender's reply in the job thread (REQ-009), or a team
+    member's answer, as after any block;
+  - an owed email held at a turn end: the job resumes and the lead continues, with the team member's text if they
+    gave one.
+- **No other input while held.** Until an account is named, every other input to the lead of a held job is refused,
+  naming the held mail and the removed account, and the job stays Blocked: a team member's message
+  (`conversations.submit`, `bob jobs answer` without `--mail-account`) and `jobs.resume` without `mailAccount` are
+  refused `conflict`; an agent's `steer` tool and the front desk's steering tool return an error result, and the
+  caller's run goes on (S-001 REQ-020, REQ-022). An email in the job thread doesn't reach its lead (REQ-009).
+  `jobs.cancel` ends a held job as any Blocked job; its held mail is never sent.
+- **Changing an account's kind.** Removing an `owned` account changes nothing for its jobs until one needs to send, as
+  above; adding it again as `monitored` doesn't unblock them, because a monitored account can't send (REQ-010).
+
+Mail the removed account owes for a job that didn't come by its mail keeps the rule above: it is never sent, gets the
+history entry "not sent: account removed", and blocks nothing. That covers an email another job sent through the
+account, and a question or notice it owed as the notice account when a team member cleared the notice settings and
+then removed it. Mail an earlier version already marked "not sent: account removed" stays unsent for good, and its
+jobs aren't held.
 
 `mail.accounts.test` SHALL connect and log in to IMAP, and to SMTP for an owned account with an SMTP host, send
 nothing, change nothing, and report each result with the server's message on failure.
@@ -427,6 +500,106 @@ nothing, change nothing, and report each result with the server's message on fai
 - **Then:** the call is refused `conflict` naming the file, and the file keeps the hand edit
 
 **Verification:** test — a service test of the account operations.
+
+#### AC-003.3 — Jobs go on until they need to send
+
+- **Given:** account `intern` removed, with a running request job, a job without the request mark, a To do job and
+  another request job of `intern`
+- **When:** the running request job goes on and its lead calls `complete_job`; the job without the request mark is
+  completed; the To do job starts; a team member calls `jobs.complete` with an answer on the other request job
+- **Then:** the running request job is Blocked with the account's line as its reason, the daemon as author and no
+  `answer`; the job without the request mark completes and sends nothing; the To do job starts and runs; the team
+  member's `jobs.complete` is held the same way as the lead's
+
+**Verification:** test — a service test on the fake model against the fake mail server, in
+`test/service/mail_account_removal.test.ts`.
+
+#### AC-003.4 — Naming an account sends the held reply
+
+- **Given:** the job of AC-003.3 Blocked by its lead's held `complete_job`
+- **When:** `intern` is added again; `jobs.resume` names a `monitored` account; `jobs.resume` names `intern` with a
+  `text`; `jobs.resume` names `intern`, or another owned account
+- **Then:** the job stays Blocked after `intern` is added again; naming the `monitored` account, and naming `intern`
+  with a `text`, are refused `invalid_input` and the job stays Blocked; naming `intern`, or the other owned account,
+  sends the held reply once from it, as written, and the job completes with the lead's answer and justification; the
+  fake model gets no further request after the resume
+
+**Verification:** test — a service test on the fake model against the fake mail server, in
+`test/service/mail_account_removal.test.ts`.
+
+#### AC-003.5 — A removal found at startup
+
+- **Given:** a Blocked job of `intern` whose question was owed, a Done job whose result reply was owed, and a running
+  request job of `intern`
+- **When:** the daemon is stopped, `intern` is removed from the configuration file by hand, and the daemon starts
+- **Then:** the Blocked job has the account line in its reason; the Done job stays Done with the history entry and
+  the daemon's log names it; the running request job blocks when its lead first completes it
+
+**Verification:** test — a service test that stops the daemon, removes the account from `config.toml`, starts it
+again, and runs on the fake model against the fake mail server.
+
+#### AC-003.6 — Owed mail is held at removal
+
+- **Given:** account `intern` with a Blocked job's question, an In progress job's owed question and a Done job's result
+  reply owed
+- **When:** a team member removes `intern`
+- **Then:** all three are held; the Blocked job's reason gains the account line; the In progress job blocks at its
+  lead's turn end with no reminder; the Done job stays Done; and `mail.accounts.remove` returns the Done job's short
+  number
+
+**Verification:** test — a service test on the fake model against the fake mail server, in
+`test/service/mail_account_removal.test.ts`.
+
+#### AC-003.7 — A held job takes no other input
+
+- **Given:** a job held for the removed account `intern`, and another job of `intern` whose account is removed and
+  added again under the same name before it needs to send
+- **When:** a team member calls `conversations.submit` to the held job's lead and `jobs.resume` without an account; an
+  agent's `steer` and the front desk's steering tool are aimed at its lead; a team member then cancels it; the other
+  job's lead completes it
+- **Then:** the submit and the resume are refused `conflict`; the `steer` and the steering tool return an error result
+  and their runs go on; the job stays Blocked and its lead's transcript gains nothing; `jobs.cancel` ends it and its
+  held mail is never sent; the other job is held when it needs to send
+
+**Verification:** test — a service test on the fake model against the fake mail server, in
+`test/service/mail_account_removal.test.ts`.
+
+#### AC-003.8 — A held completion has the block's guard, and a held job holds the rest
+
+- **Given:** `intern` removed
+- **When:** a request job's lead calls `complete_job` while an invoked agent still runs; an In progress job holding
+  an owed email has its lead call `block_job`, and a team member names an account; a second such job, without the
+  request mark, has its lead call `complete_job`, and a team member names an account; a team member calls
+  `jobs.complete` with an answer on a request job of `intern` while an invoked agent still runs, and again once the
+  invoked agent has ended
+- **Then:** the first lead gets an error result naming the invocation and the job stays In progress; the `block_job`
+  is held with the lead's reason and the account line, and naming an account sends the owed email and the question and
+  leaves the job Blocked with the lead's reason; the second job's `complete_job` is held, and naming an account sends
+  the owed email and completes the job; the first `jobs.complete` is refused `invalid_input` and the job stays In
+  progress; the second is held, the lead's run ends, and the fake model gets no further request
+
+**Verification:** test — a service test on the fake model against the fake mail server, in
+`test/service/mail_account_removal.test.ts`.
+
+#### AC-003.9 — An earlier version's removals stay
+
+- **Given:** a database file from the release before this change, with a job whose mail is marked "not sent: account
+  removed"
+- **When:** the daemon opens it
+- **Then:** the job is not held and the mail is still unsent
+
+**Verification:** test — a service test that opens a file prepared at the earlier job and Email schema versions.
+
+#### AC-003.10 — A held lead's run is aborted at startup
+
+- **Given:** a running request job of the removed account `intern`
+- **When:** a team member's `jobs.complete` with an answer is held, and the daemon stops at the crash point between
+  the held `jobs.complete` and the abort of the lead's run, then starts again
+- **Then:** the lead's unfinished run is aborted before work resumes, the job is still Blocked with its hold, and the
+  fake model gets no further request for the lead
+
+**Verification:** test — a crash-point service test, through the crash points the S-004 REQ-018 tests use, on the
+fake model against the fake mail server.
 
 ### REQ-004 — Sign-in
 
@@ -624,6 +797,8 @@ REQ-007 and then:
 - when the job isn't Done, reach the job's lead conversation as a follow-up from the sender, with way in `email`
   (S-001 REQ-020, ADR-004), which resumes a Blocked job (S-004 REQ-006)
 - when the job is Done, become a new triage job related to it (S-004 REQ-009)
+- when the job is held for a removed account (REQ-003), become a new triage job related to it, as for a Done job
+  (product owner, 2026-12-13, CR-011); once the job is no longer held, replies reach its lead again
 
 An email that names no recorded `Message-ID` SHALL become a new triage job. Linking SHALL use only these headers and
 the daemon's own record, never anything visible in the subject or body (REQ-016).
@@ -642,6 +817,15 @@ the daemon's own record, never anything visible in the subject or body (REQ-016)
 - **When:** a reply in its thread arrives, then an email that quotes it but has no `In-Reply-To` or `References`
 - **Then:** the first becomes a new triage job related to `E-6`, the second a new triage job related to nothing, and
   `E-6` is unchanged
+
+**Verification:** test — a service test against the fake mail server.
+
+#### AC-009.3 — A reply to a held job
+
+- **Given:** job `E-7`, held for the removed account `intern`
+- **When:** a reply in its thread arrives in another owned account
+- **Then:** the reply becomes a new triage job related to `E-7`, and `E-7` stays Blocked with its lead's transcript
+  unchanged
 
 **Verification:** test — a service test against the fake mail server.
 
@@ -778,10 +962,11 @@ text, and the daemon SHALL send that mail text:
   the account can send, and the allowlist allows the sender
 - otherwise, to the notice address, from the notice account, in a thread of its own for the job, when one is set
 
-The question can be mailed when one of these two destinations exists. A mail text equal to the last one mailed for the
+When the job came by email through a removed account, the question SHALL be held as REQ-003 states, in place of going
+to the notice address (CR-011). The question can be mailed when one of these two destinations exists. A mail text equal to the last one mailed for the
 job SHALL NOT be mailed again, so an auto-reply that resumes the job can't start a loop. A block the daemon makes itself
 (S-004 REQ-008) SHALL NOT be mailed. The subject SHALL be the subject of the email that started the job, or, for a job
-that didn't come by email, the first line of the mail text, never the job's title. A reply resumes the job (REQ-009).
+that didn't come by email, the first line of the mail text, never the job's title. A reply resumes the job (REQ-009), unless the job is held (REQ-003).
 The Blocked reason SHALL wait on the Job page and in `bob` whether or not a question was mailed.
 
 #### AC-014.1 — To the sender
@@ -814,7 +999,9 @@ The Blocked reason SHALL wait on the Job page and in `bob` whether or not a ques
 
 When a job that came by email, with the request mark set, is completed (resolution `completed`), the daemon SHALL send
 the job's answer (S-004 REQ-025) to the job's sender as a reply in the job thread, from the account the job came
-through, when that account can send and the allowlist allows the sender. The reply SHALL attach the kept copy of each
+through, when that account can send and the allowlist allows the sender; when the account was removed, the reply is
+held and the job blocked as REQ-003 states, also for a team member's `jobs.complete` with an answer (CR-011). The reply
+SHALL attach the kept copy of each
 file the answer attaches, each under its file name only, never its original path (REQ-016). So a request that asks for
 a file gets one email, the result reply, and not the agent's own send and then the result reply (product owner,
 2026-12-01, CR-004). The complete job tool requires an answer for every job (S-004 REQ-013). A team member's
@@ -899,7 +1086,8 @@ The `mail` group SHALL leave S-005's reserved groups and hold the commands of In
 each account's name, address, kind, status and last check; `bob mail show` its settings, allowlist, triage role, status
 and last error, never a secret; `bob mail signin` SHALL print the code and address, or the address to open, and wait
 until the account is `ready` or the sign-in fails. A secret SHALL be read without echo or from standard input, never
-from a flag or the environment. `bob jobs list --mail` SHALL filter by account.
+from a flag or the environment. `bob jobs list --mail` SHALL filter by account. `bob mail remove` SHALL print the short
+numbers of the Done jobs whose result reply the removal held (REQ-003; CR-011).
 
 #### AC-017.1 — The commands
 
@@ -911,6 +1099,14 @@ from a flag or the environment. `bob jobs list --mail` SHALL filter by account.
 
 **Verification:** test — a command-line service test.
 
+#### AC-017.2 — The numbers a removal held
+
+- **Given:** account `intern` with a Done job's result reply owed
+- **When:** a team member runs `bob mail remove intern`
+- **Then:** the command prints that job's number, and `--json` gives the same data
+
+**Verification:** test — a command-line service test.
+
 ### REQ-018 — The Mail page and email on the Job page
 
 The Mail page SHALL list the accounts with their status, update it from the feed, and let a team member do what the `bob
@@ -918,7 +1114,9 @@ mail` commands do: create, change, test, sign in, remove, and set the notice set
 code and address, or a link to Google's sign-in. A secret field SHALL never be filled from the service. The Job page of
 a job that came by email SHALL show the account, sender, subject, saved message, the name and size of each attachment,
 the job thread and the request mark. It SHALL offer no download of an attachment: only the job's agents read
-attachments, as files (REQ-007).
+attachments, as files (REQ-007). After a removal, the Mail page SHALL show the short numbers of the Done jobs whose
+result reply it held (REQ-003); the Job page's answer form of a held job asks for an owned account, as S-006 REQ-004
+states (CR-011).
 
 #### AC-018.1 — The page
 
@@ -927,6 +1125,14 @@ attachments, as files (REQ-007).
   and opens a triage job's Job page
 - **Then:** the account appears `ready` without a reload, the code and address show during sign-in, and the Job page
   shows the email, each attachment's name and size with no download link, and the request mark
+
+**Verification:** test — a web test.
+
+#### AC-018.2 — The numbers a removal held, on the Mail page
+
+- **Given:** a browser on the Mail page, and account `intern` with a Done job's result reply owed
+- **When:** a team member removes `intern` on the page
+- **Then:** the page shows that job's number
 
 **Verification:** test — a web test.
 
@@ -1140,7 +1346,8 @@ The command reference SHALL match `bob mail --help`.
   - S-004: the job fields (the request mark and the email details) and REQ-003 (the email origin names the account);
     the job tools table and REQ-013 (mark request; `mailText` on block job and complete job); `jobs.complete`'s
     `mailText`; the History definition and history entries (email received, sent, held back, may not have gone out,
-    result reply not sent: no mail text, refused by the server, not sent: account removed);
+    result reply not sent: no mail text, refused by the server, not sent: account removed (held until a team member
+    names an account, CR-011));
     `jobs.list`'s account filter; REQ-016 and REQ-017 (the export and import carry saved mail); REQ-018 (owed mail and
     the intake record).
   - S-005: `mail` leaves the reserved groups (Definitions, Users, Exclusions "Commands for later components", the
@@ -1215,3 +1422,4 @@ and the request id of an email follow-up in ADR-004 decisions 3 and 5.
 | 2026-12-04 | spec-truth reconciliation — PASS | S-009 v0.8 checked after CR-004's reconciliation against ed00f06d (REQ-023 and AC-023.1: announced mail is taken in on the announcement; AC-007.2 restated), 00b87523 (the mail connection timeout is 30 s by default and only a test shortens it, AC-005.1), B-076 and B-080 (test support only) and B-079 (a secret is read without echo, REQ-017); no drift | none |
 | 2026-12-11 | spec-truth reconciliation — PASS | S-009 v0.8 checked after B-092 (test only), B-096 (account headings' font, S-006 REQ-016) and B-098 (8a4e5c24: the Mail page's number fields send non-number text, so the daemon refuses it under REQ-001 as `bob mail` does, REQ-018); no drift | none |
 | 2026-12-12 | v0.9. AC-008.1: the invoked agent is a team role `helper` that the scenario creates; AC-011.1: the role whose tool set doesn't name `mail` is `bob`; Amendment Log: S-001's amended text is named without quoting the retired role `gp` (S-001 v0.22). No behaviour changes. | Product owner decision, 2026-12-12, outside the ai-team process: `gp` is retired (S-001 v0.22). | none |
+| 2026-12-13 | v0.10. A removed mail account holds the mail its jobs owe (CR-011). REQ-003 changed: when a job that came by the account's mail needs to send through it, a result reply, a question or an owed email, the daemon holds the mail as written, with the history entry "not sent: account removed", and blocks the job with a hold whose line names the account and the mail; a complete or block of a job that already holds mail is held too; adding an account doesn't resume a held job; a team member names an owned account that can send through `jobs.resume`, and the held mail is sent once, as written, from it, and the job goes on as the hold says; mail owed at removal is held at once (a Blocked job's reason gains the line, an In progress job blocks at its lead's next turn end, a Done job stays Done and is named in the removal's result); other input to a held lead is refused; the same at a removal found at startup, which logs each Done job whose reply it held. Added: AC-003.3 to AC-003.10. REQ-009 changed: a reply in a held job's thread becomes a new triage job related to it; added AC-009.3. REQ-014 changed: a question of a job that came through a removed account is held, not sent to the notice address, and a reply resumes the job unless it is held. REQ-015 changed: a result reply through a removed account is held, also for a team member's `jobs.complete` with an answer. REQ-017 changed: `bob mail remove` prints the numbers of the Done jobs whose reply it held; added AC-017.2. REQ-018 changed: the Mail page shows them, and the Job page's answer form of a held job asks for an account; added AC-018.2. Interfaces (the `mail.accounts.remove` result, a Job page row, the feed events' `mail` entries), Workflow, journey 3 and Assumptions follow. No identifier retired. | CR-011, approved by the product owner on 2026-12-13: "removing a mail address makes the pending jobs that depended on it blocked. we dont delete them. If you add the account again, the job stays blocked asking for the user [team member] to confirm." … "Removing an owned account blocks nothing at once." … "A job blocks when it needs to send mail through the removed account, at that moment." … "The job stays Blocked until a team member tells it which account to use." … "The held mail is sent as written from the named account." | CR-011's tasks |
