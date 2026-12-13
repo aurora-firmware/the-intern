@@ -1239,14 +1239,13 @@ anywhere else.
     folder is written only as REQ-018 states (REQ-018). Tests always point it at an isolated folder.
   - **Missing:** a missing login, or settings that name no default model, doesn't stop the daemon. A role with no
     configured model then has no model, its work waits for one with the no-model notice, and the status operation says
-    that there is no default model and how to sign in through The Intern, or, for an external folder, that it is
-    managed with pi (REQ-003; S-001 REQ-003, REQ-027). Once the folder names a
-    default model, the running daemon notices it at its next reading of the folder, without a restart (S-001 REQ-027).
-    When it stops naming one while the daemon runs, the daemon notices that at its next reading too: a role with no
-    configured model has no model again, and the status operation reports that there is no default model again. A
-    model configured for a role
-    that can't be resolved still stops startup at step 5 (S-001 Configuration Requirements). With a login that names a
-    model but fails, model requests fail with an error the agent run shows.
+    that there is no default model and how to sign in through The Intern, or, for an external folder, that it is managed
+    with pi (REQ-003; S-001 REQ-003, REQ-027). Once the folder names a default model, the running daemon notices it at
+    its next reading of the folder, without a restart (S-001 REQ-027). When it stops naming one while the daemon runs,
+    the daemon notices that at its next reading too: a role with no configured model has no model again, and the status
+    operation reports that there is no default model again. A model configured for a role that can't be resolved still
+    stops startup at step 5 (S-001 Configuration Requirements). With a login that names a model but fails, model
+    requests fail with an error the agent run shows.
 - **Fake model (test only).**
   - **What:** runs the daemon on the fake model with no network, for deterministic tests. A second test-only switch
     sets a smaller worker-thread count, so tests can fill every worker thread.
@@ -1256,8 +1255,8 @@ anywhere else.
 
 Built-in constants, not configurable: 32 worker threads and an invocation depth cap of 10 (REQ-009), the 10-second stop
 bound for shutdown and storage failures (REQ-005, REQ-007), a submission wait of at most 5 minutes (REQ-012), and a
-sign-in wait of at most 5 minutes, like the submission wait (REQ-023). S-001
-records the two capacity constants by amendment.
+sign-in wait of at most 5 minutes, like the submission wait (REQ-023). S-001 records the two capacity constants by
+amendment.
 
 ## Assumptions and Dependencies
 
