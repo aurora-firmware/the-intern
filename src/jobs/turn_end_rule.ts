@@ -13,12 +13,40 @@ import { leadConversationOf } from "../service/job_operations.ts";
 import { allEntries, STORE_PAGE_SIZE } from "../service/job_record_operations.ts";
 import { blockJob, type JobActionDeps } from "./job_actions.ts";
 import { blockResumeCount, reminderRequestId, turnEndDecision } from "./job_model.ts";
-import { JobNotFoundError } from "./job_store.ts";
+import { type Job, JobNotFoundError, type JobStore } from "./job_store.ts";
 
 /** What the reminder asks of the lead. */
 export const REMINDER_TEXT =
     "Your turn ended, but the job is still In progress. Continue the work, block the job with block_job if you " +
     "cannot go on, or complete it with complete_job.";
+
+/**
+ * A component's turn-end hook: asked for an In progress job whose lead waits for nothing and was not stopped by a team
+ * member. A line makes the daemon block the job held, with that line as its reason and no reminder (CR-011).
+ */
+export type JobTurnEndHook = (job: Job) => Promise<{ line: string } | undefined>;
+
+// The hooks of each daemon, by its job store, so daemons of one process keep their own.
+const turnEndHooks = new WeakMap<JobStore, Set<JobTurnEndHook>>();
+
+/** Registers a hook for the daemon whose job store this is; the returned function removes it. */
+export function addTurnEndHook(jobStore: JobStore, hook: JobTurnEndHook): () => void {
+    const hooks = turnEndHooks.get(jobStore) ?? new Set<JobTurnEndHook>();
+    turnEndHooks.set(jobStore, hooks);
+    hooks.add(hook);
+    return () => {
+        hooks.delete(hook);
+    };
+}
+
+// The first line a hook answers, asking the hooks in the order they were registered.
+async function heldLine(jobStore: JobStore, job: Job): Promise<string | undefined> {
+    for (const hook of [...(turnEndHooks.get(jobStore) ?? [])]) {
+        const answer = await hook(job);
+        if (answer !== undefined) return answer.line;
+    }
+    return undefined;
+}
 
 // The lead waits for something while it is parked, awaits invoked conversations, runs, has input queued, or waits for a
 // model (ADR-014 decision 2); an invoked conversation of the job that runs is work the lead is waiting on too. A queued
@@ -76,6 +104,17 @@ export async function evaluateTurnEnd(
     const leadId = knownLeadId ?? (await leadConversationOf(ctx.host, job.id));
     if (leadId === undefined || (await isLeadWaiting(deps, job.id, leadId))) return undefined;
 
+    const isStopped = await isLeadStopped(ctx.host, leadId);
+    if (!isStopped) {
+        const line = await heldLine(ctx.jobStore, job);
+        if (line !== undefined) {
+            // biome-ignore lint/suspicious/noThenProperty: `then` is the field name the specification gives the hold
+            const hold = { line, then: "resume" } as const;
+            await blockJob(deps, job.id, line, { kind: "daemon" }, undefined, hold);
+            return undefined;
+        }
+    }
+
     const history = await allEntries((cursor) =>
         ctx.jobStore.listHistory(job.id, { limit: STORE_PAGE_SIZE, ...(cursor && { cursor }) }),
     );
@@ -83,7 +122,7 @@ export async function evaluateTurnEnd(
     const decision = turnEndDecision({
         definitionOfDone: job.definitionOfDone,
         isReminderSpent: await hasSubmissionWithRequestId(ctx.host, leadId, requestId),
-        isStopped: await isLeadStopped(ctx.host, leadId),
+        isStopped,
     });
     if (decision.kind === "block") {
         await blockJob(deps, job.id, decision.reason, { kind: "daemon" });
