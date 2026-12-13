@@ -2392,7 +2392,12 @@ the rest. A requirement number with no spec named is S-009's.
   - Input: the check beside the closed check in `src/host/job_section.ts`, inside the job's serial section, refuses
     input to the lead of a held job with `JobHeldError`, `conflict`, naming the hold's line. `conversations.submit`,
     the `steer` tool, the front desk's steering tool and the component API's `conversations.steer` all pass through
-    it, so nothing reaches a held lead and repair rule 3 never resumes a held job.
+    it, so nothing reaches a held lead and repair rule 3 never resumes a held job. The check guards the paths that
+    place a team member's or an agent's input: the three paths of `src/host/steering.ts` (the steer, the held message
+    and the continue of a parked lead) and the reject branch of `conversations.submit`, which calls `submitInput`
+    directly and must pass the check in the section too. It is not part of every `inOpenConversation` call: an abort,
+    a compaction or a model wait on a held lead goes on, as the abort of a held lead's run needs. It admits no input at
+    all, `jobs.resume`'s included: the release clears the hold before `jobs.resume` delivers anything (below).
   - `jobs.resume`, checked in this order after the status check (a job that isn't Blocked stays `conflict`, as
     S-004 REQ-005 states) and before the hooks, so nothing is sent: with `mailAccount` on a Blocked job that isn't
     held, `invalid_input`; on a held job, without `mailAccount`, `conflict`, whatever its `text`; then, with a `text`
@@ -2402,8 +2407,17 @@ the rest. A requirement number with no spec named is S-009's.
   - The release transaction: the hooks' work, `mail_account` set to the named account, the hold cleared, and then, as
     `then` says: `complete`, the resume (the team member) and the complete (the hold's author, its justification, the
     answer already written), with the conversations closed after the commit as any complete; `block`, the Blocked
-    reason set back to `reason`, whoever wrote it, and the job left Blocked and parked; `resume`, the resume, with the
-    team member's text or note as `jobs.resume` delivers it today.
+    reason set back to `reason`, whoever wrote it, and the job left Blocked and parked; `resume`, nothing more: the job
+    is left Blocked, no longer held, its reason still the hold's line.
+  - Release first, input after (Gate 2 ruling, 2026-12-13). Today `jobs.resume` delivers its text to the parked lead
+    before it writes the resume. On a held job it delivers nothing before the release has committed: the hooks refuse
+    an account inside the release, and a text that reached the lead of a job that stays held would break "no input
+    reaches a held lead". For `then` `resume`, once the release has committed, `jobs.resume` goes on exactly as for a
+    Blocked job that isn't held: it delivers the team member's text, or the note, with the resume's request id, then
+    writes the resume by the team member. For `complete` and `block` nothing is delivered. A crash between the release
+    and the delivery leaves an ordinary Blocked job, not held, its mail owed from the named account; a team member
+    answers it as any Blocked job, and a repeated `jobs.resume` with `mailAccount` is refused `invalid_input`, as for
+    any job that isn't held. A crash between the delivery and the resume is the case repair rule 3 already resumes.
   - `jobs.cancel` ends a held job as any Blocked job, and clears the hold.
 - **Holding a change.** A status-change hook's answer may carry `hold: { line }`. For a lead's block, the core writes
   the block with the reason the lead gave, a blank line and the hold's line, `then` `block` and `reason` the lead's.
@@ -2440,7 +2454,9 @@ the rest. A requirement number with no spec named is S-009's.
 
   Each gets the `account_removed` history entry. At startup step 7, `settleMailRows` in
   `src/mail/mail_component.ts` does the same for each account that a job not Done, or an `owed` row, names and the
-  file no longer holds, and logs a warning naming each Done job whose reply it held.
+  file no longer holds, and logs a warning naming each Done job whose reply it held. Because a job that isn't Done
+  still names the removed account, that step runs again at every later start, so the removal is idempotent: a job
+  that already has a removed-account record gets no second one, and a rerun turns no row and logs no warning.
 - **The mail policy** (`src/mail/outbox.ts`). A job with a removed-account record or a `held` row is the case:
   - a lead's block whose question would go to the sender: the mail text is required as today, the `question:` row is
     written `held` to the sender with the job thread's headers, and the hook answers a hold;
@@ -2453,14 +2469,18 @@ the rest. A requirement number with no spec named is S-009's.
     after the commit. The sender composes each row at step 2 from the named account and checks its allowlist again
     (REQ-012), so a sender the named account doesn't allow is held back with its notice.
 
-  `mail_model.ts` writes the line from the account's name and the mail the job owes, as the CR's example reads.
+  `mail_model.ts` writes the line from the account's name and the mail the job owes, as the CR's example reads
+  (`heldMailLine`): its middle sentence names each held mail in the order held, "the result reply to …", "the
+  question to …" or "an email to …"; the recipients of one mail are joined with ", ", and the mails as an English
+  list, "A and B", "A, B and C".
 - **Email replies.** Intake's `input` route treats `JobHeldError` as it treats `ConversationClosedError`: the route
   turns `related` and the email becomes a new triage job related to the held job, as the product owner decided
   (CR-011, Resolved 11). Once the hold is cleared, a reply reaches the lead again.
 - **Surfaces.** `bob jobs answer --mail-account <name>` calls `jobs.resume` with the account and the text, if any.
   The Job page's answer form of a held job reads `mail.accounts.list`, offers the owned accounts with an SMTP host,
-  shows the text box only when the hold's `then` is `resume`, and calls `jobs.resume`. `mail.accounts.remove` returns the numbers of the Done jobs whose reply it held; `bob mail
-  remove` prints them and the Mail page shows them.
+  shows the text box only when the hold's `then` is `resume`, and calls `jobs.resume`. `mail.accounts.remove` returns
+  `{ heldResultReplies: [<short number>, …] }`, the numbers of the Done jobs whose reply it held, empty when none;
+  `bob mail remove` prints them and the Mail page shows them.
 - **Volatility.** Which mail a removal holds, and what a release does, rest on product owner answers of the same day
   (CR-011, Resolved 1 to 13). The hold is generic in the core and every mail rule sits in the mail policy and
   `markAccountRemoved`, so a change there leaves the core alone.
