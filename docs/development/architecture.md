@@ -2319,6 +2319,52 @@ command-line design above (Command line) and the command-line rules in
     compares the copies in `src/shipped/skills/about-the-intern/manual/` with `docs/manual/`. The line in
     `release/release_notes.md`: inspection.
 
+## Notices of the runs the front desk started (CR-012)
+
+This is how CR-012 is built. It binds once CR-012 is approved, and changes nothing for other work before then. ADR-016
+decision 6, amended for CR-012, and the design of A job's answer (CR-004) above, Front desk notices, cover it; the
+notice model, its rebuild, its placing and its catch-up stay as they are.
+
+- **Which jobs.** A job is the front desk's when its origin names the front desk: a request with `frontDesk`, which the
+  create job tool writes, or a scheduled run whose `onDemand` has `frontDesk`, which `schedules.run` writes for the
+  front desk's run tool (The origin, under Schedules). A run a team member starts has `onDemand` without `frontDesk`,
+  and a fired run has no `onDemand`, so neither is the front desk's.
+- **The filter.** `jobs.list`'s `frontDesk` condition in `src/jobs/job_store.ts` becomes
+  `coalesce(json_extract(j.origin, '$.frontDesk'), json_extract(j.origin, '$.onDemand.frontDesk')) IS NOT NULL`, with
+  no check of the origin's kind. A follow-up origin has neither field.
+- **The index.** The partial index `intern_jobs_by_front_desk` covers `$.frontDesk` only, and SQLite uses a partial
+  index only for a query whose conditions imply the index's own. A new core migration, job schema version 10, drops it
+  and creates it again on `created_at` with the filter's condition as its `WHERE`, so the filter reads the index as
+  before and the S-006 speed budgets (AC-018.2, AC-019.4) keep their cost. The migration writes no data: stored runs
+  the front desk started already carry it in their origin. A release from before CR-012 then refuses the file by its
+  newer version (S-004 REQ-001); the pre-upgrade copy covers a rollback (ADR-013).
+- **One condition.** The filter's condition is one exported constant of the job store, and migration 10 writes the
+  same text. A service test reads `EXPLAIN QUERY PLAN` of the filter's query and checks that it names
+  `intern_jobs_by_front_desk`, so a change of either text that stops the index from serving fails a test.
+- **Watching.** `src/client/desk_notices.ts` gains one exported function, `isFrontDeskOrigin(origin)`, true for the two
+  origins above. The `job_created` delta tracks a job when it holds, in place of the check for a request with
+  `frontDesk`. Everything else in the model reads `jobs.list` with `frontDesk` `true`, so it gets the runs through the
+  filter.
+- **The notice.** A run's notice is built as any notice: its short number `S-n`, its Blocked reason, or how it ended
+  with its answer and files. The front desk agent gets nothing, as before (S-001 REQ-020).
+- **Volatility.** Which jobs get a notice has changed twice by product owner decision (CR-004 left the runs out,
+  CR-012 brings them in). The two places that decide it, the job store's constant and `isFrontDeskOrigin`, are the
+  only ones to change next time; no other code tests an origin for the front desk.
+- **Checks.**
+  - S-004's new filter criterion: a service test of `jobs.list` with `frontDesk` `true`, extending
+    `test/service/job_front_desk_filter.test.ts`, over a job the front desk created, a run its run tool started on the
+    fake model, a run started with `schedules.run` and a job a team member created; with the query plan check above.
+  - The migration: a service test that opens a database at job schema version 9 holding a run the front desk started,
+    and finds it in the filter after the daemon migrates the file to version 10.
+  - The delta: a unit test of `createNoticeWatcher` in `test/unit/desk_notices_watch.test.ts`, whose `job_created`
+    delta of a scheduled run with `onDemand.frontDesk` is tracked and gives its Blocked and Done notices, and one with
+    `onDemand` without `frontDesk` gives none.
+  - S-006 AC-008.4 and AC-008.5: browser tests, with the fake model calling the front desk's run tool on an entry of
+    the test clock's schedules, as `test/web/schedules.test.ts` sets them up. The product exposes nothing new.
+  - S-005 AC-009.5 and AC-009.6: service tests driving `bob chat` on a pseudo-terminal on the fake model, as today.
+  - The manual (`docs/manual/front_desk.md` and its `about-the-intern` copy): inspection, and S-008 REQ-017's unit
+    test comparing the copies.
+
 ## Rejected approaches
 
 Implementation approaches weighed and rejected. ADR-001, Alternatives Considered, gives the full reasoning for the ones
