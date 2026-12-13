@@ -2331,17 +2331,18 @@ notice model, its rebuild, its placing and its catch-up stay as they are.
   front desk's run tool (The origin, under Schedules). A run a team member starts has `onDemand` without `frontDesk`,
   and a fired run has no `onDemand`, so neither is the front desk's.
 - **The filter.** `jobs.list`'s `frontDesk` condition in `src/jobs/job_store.ts` becomes
-  `coalesce(json_extract(j.origin, '$.frontDesk'), json_extract(j.origin, '$.onDemand.frontDesk')) IS NOT NULL`, with
-  no check of the origin's kind. A follow-up origin has neither field.
+  `coalesce(json_extract(origin, '$.frontDesk'), json_extract(origin, '$.onDemand.frontDesk')) IS NOT NULL`, with no
+  check of the origin's kind. A follow-up origin has neither field. The column is unqualified: a partial index's
+  `WHERE` cannot name the list query's alias `j`, and that query reads `intern_jobs` alone, so the one text serves both.
 - **The index.** The partial index `intern_jobs_by_front_desk` covers `$.frontDesk` only, and SQLite uses a partial
   index only for a query whose conditions imply the index's own. A new core migration, job schema version 10, drops it
   and creates it again on `created_at` with the filter's condition as its `WHERE`, so the filter reads the index as
   before and the S-006 speed budgets (AC-018.2, AC-019.4) keep their cost. The migration writes no data: stored runs
   the front desk started already carry it in their origin. A release from before CR-012 then refuses the file by its
   newer version (S-004 REQ-001); the pre-upgrade copy covers a rollback (ADR-013).
-- **One condition.** The filter's condition is one exported constant of the job store, and migration 10 writes the
-  same text. A service test reads `EXPLAIN QUERY PLAN` of the filter's query and checks that it names
-  `intern_jobs_by_front_desk`, so a change of either text that stops the index from serving fails a test.
+- **One condition.** The filter's condition is one exported constant of the job store, `FRONT_DESK_ORIGIN_SQL`, and
+  migration 10 writes the same text. A service test reads `EXPLAIN QUERY PLAN` of the filter's query and checks that
+  it names `intern_jobs_by_front_desk`, so a change of either text that stops the index from serving fails a test.
 - **Watching.** `src/client/desk_notices.ts` gains one exported function, `isFrontDeskOrigin(origin)`, true for the two
   origins above. The `job_created` delta tracks a job when it holds, in place of the check for a request with
   `frontDesk`. Everything else in the model reads `jobs.list` with `frontDesk` `true`, so it gets the runs through the
