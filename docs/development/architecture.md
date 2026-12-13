@@ -2590,8 +2590,8 @@ This is how CR-010 is built. It binds once CR-010 is approved, and changes nothi
 holds the durable part, with the CR-010 amendments of ADR-002 decision 5, ADR-010 decision 2, ADR-012 decision 1 and
 ADR-014 decision 6. Once CR-010 is approved, this section replaces what the Model runtime row, "Work without a model"
 (the diagram's folder box, the model runtime and Status bullets), "Service registration" (`bob service install`) and
-"`bob uninstall`" say about the pi agent folder. Six behaviours are marked **pending** (F4a to F4f): CR-010
-doesn't state them yet, and the design below follows the recommendation given to the product owner for each.
+"`bob uninstall`" say about the pi agent folder. The names below are the ones CR-010's Interfaces fix; the sign-in's
+rules are the product owner's decisions of 2026-12-13 (CR-010, Resolved 8 to 12).
 
 ```
  bob models signin ─┐                       ┌─► ModelRuntime.login / logout (pi's store, pi's lock)
@@ -2606,10 +2606,14 @@ doesn't state them yet, and the design below follows the recommendation given to
 
 - **The folder in use.** `resolvePiAgentFolder(env, stateDir)` in `src/models/model_runtime.ts` replaces
   `resolvePiAgentDir` and returns `{ path, isOwn }`: the variable's value resolved, or `<state dir>/pi-agent`, with
-  `isOwn` true when the path is `<state dir>/pi-agent` (ADR-018 decision 1). `InstanceDirs` in
-  `src/daemon/state_layout.ts` gains `piAgentDir`, and `ensureInstanceDirs` creates and checks it after the secrets
-  directory, owner-only, whichever folder is in use. The daemon passes the result to `createModelRuntime` and to the
-  status sources. No code reads pi's own default folder any more (`getAgentDir` goes from the import).
+  `isOwn` true when the path is `<state dir>/pi-agent` (ADR-018 decision 1). The comparison is of `path.resolve`d
+  paths, so a trailing slash or a `.` segment names the own folder too (S-002 AC-021.2); a symbolic link to it counts
+  as external, which only refuses the writes. `InstanceDirs` in `src/daemon/state_layout.ts` gains `piAgentDir`, the
+  own folder, and `ensureInstanceDirs` creates and checks it after the secrets directory, owner-only, like the secrets
+  directory (S-002 REQ-006, AC-006.2): it is part of the state directory whether or not it is the folder in use. An
+  external folder is never created, checked or changed by the daemon: it is only read, and a missing one reads as no
+  login (S-002 AC-002.3). The daemon passes the result to `createModelRuntime` and to the status sources. No code
+  reads pi's own default folder any more (`getAgentDir` goes from the import).
 - **The runtime.** `openRuntime` gives the own folder pi's file credential store always, so `login` on the current
   `ModelRuntime` can create `auth.json`; an external folder keeps the no-login store until `auth.json` exists, as
   today. `InternModels` gains `folder` (the path and `isOwn`), `readNow()`, which runs `reread` now, and
@@ -2620,41 +2624,53 @@ doesn't state them yet, and the design below follows the recommendation given to
   for an external folder.
 - **The sign-in session.** `src/models/signin.ts` is the only module that calls `login` or `logout` or knows pi's
   `AuthInteraction` (the seam below). A session holds an id from `randomUUID()`, the provider and method, a numbered
-  list of steps, the open prompt and the outcome. `notify` appends an event step (`auth_url`, `device_code`, `info`,
-  `progress`, with pi's fields); `prompt` appends a prompt step (`text`, `secret`, `select`, `manual_code`, with its
-  message, options and placeholder) and returns a promise the answer resolves. A prompt whose `signal` aborts (the
-  loopback answer won the race) is marked closed. Once `login` resolves, the session runs `readNow()`, then asks two
-  `select` prompts of its own: the default model, from `current().getAvailable(provider)`, and the thinking level,
-  from `getSupportedThinkingLevels` of that model. **Pending (finding F4a):** the first option is "keep the current
-  default" when one is set. It then calls `writeDefault` and `readNow()` again, and ends `signed_in`. A refusal or an
-  error of pi's ends it `failed` with pi's message; a cancel ends it `cancelled`. Either way `auth.json` and
-  `settings.json` are left as pi left them, which for a refused flow is unchanged. The session's `AbortController` is
-  passed to pi as the interaction's `signal`, and aborts on cancel, on the idle limit, on a replacing start and on
-  the daemon's stop hook. **Pending (F4d, F4e):** a new start replaces a running session, as a second mail sign-in
-  replaces the first; a session with no answer for 10 minutes ends `cancelled`. The idle limit is a start value,
-  `signInIdleMs` in `DEFAULT_TIMINGS` (Daemon internals, Start values for tests). An ended session stays readable
-  until the next start or the idle limit, so the last `wait` reads its outcome.
+  list of steps, the open prompt and the outcome. `notify` appends an event step and `prompt` appends a prompt step and
+  returns a promise the answer resolves. Each step has `step` (its number from 1) and `kind`, and pi's fields map to
+  CR-010's names: `auth_url` (`url`, and pi's `instructions` as `message`), `device_code` (pi's `userCode` as `code`,
+  `verificationUri` as `url`), `info` (`message`, and pi's `links` as `links`, each `{ url, label }`) and `progress`
+  (`message`); the prompts `text`, `secret` and `manual_code` (`message`, `placeholder`, `open`) and `select`
+  (`message`, `options`, each `{ id, label }`, and `open`), whose answer is the chosen option's `id`. The `links` of
+  `info` and the shape of an option are pending (CR-010 second pass, finding F4). A prompt whose
+  `signal` aborts (the loopback answer won the race) gets `open: false`. Once `login` resolves, the session runs
+  `readNow()`, then asks two `select` prompts of its own: the default model, options `provider/id` from
+  `current().getAvailable(provider)`, with "keep the current default" (id `keep`) first when a default is set; and,
+  unless `keep` was chosen, the thinking level, from `getSupportedThinkingLevels` of that model. It then calls
+  `writeDefault` (nothing for `keep`) and `readNow()` again, and ends `signed_in`. A refusal or an error of pi's ends
+  it `failed` with pi's message; a cancel ends it `cancelled`. An end before `login` resolves leaves `auth.json` and
+  `settings.json` as pi left them, which for a refused or cancelled flow is unchanged. **Pending (CR-010 second pass,
+  finding F1):** an end at the default-model or thinking-level prompt keeps the credential pi already stored and
+  leaves `settings.json` as it was; The Intern never removes or rewrites `auth.json` to undo it (ADR-018 decision 2).
+  The session's `AbortController` is passed to pi as the interaction's `signal`, and aborts on cancel, on the idle
+  limit, on a replacing start and on the daemon's stop hook. A new start ends a running session `cancelled` and
+  replaces it, as a second mail sign-in replaces the first. The idle timer restarts at each step and each answer, so a
+  device-code flow that polls the provider and reports progress isn't cut short; a session with neither for 10
+  minutes ends `cancelled`. The idle limit is a start value, `signInIdleMs` in `DEFAULT_TIMINGS` (Daemon internals,
+  Start values for tests). An ended session stays readable until the next start or the idle limit, so the last
+  `wait` reads its outcome.
 - **Operations.** A new `src/service/model_signin_operations.ts`, registered with the core's operations as
-  `models.list` in `src/service/runtime_read_operations.ts` is. Proposed names and shapes, which CR-010 must fix
-  (finding F3):
+  `models.list` in `src/service/runtime_read_operations.ts` is. The names and shapes are CR-010's Interfaces:
   - `models.providers.list` (read): `{ folder: { path, own }, defaultModel, providers }`, each provider with its `id`,
     `name`, `methods` (`oauth` with pi's flow name, `api_key`) and `signedIn`, from `current().getProviders()` and
     `listCredentials()`. The list is pi-ai's, read at run time: The Intern names no provider in its code.
-  - `models.signin.start` (control): `provider`, `method`; returns the session's state. Refused `invalid_input` for an
-    unknown provider or method, and for an external folder, with the reason that the folder is external and managed
-    with pi.
+  - `models.signin.start` (control): `provider`, `method`; returns the session's state
+    `{ session, provider, method, state, error, steps }`, `state` one of `running`, `signed_in`, `failed` and
+    `cancelled`. Refused `invalid_input` for an unknown provider or method, and for an external folder, with the
+    reason that the folder is external and managed with pi; the refusals come before pi is called and before a running
+    session is replaced.
   - `models.signin.wait` (read): `session`, `after` (the last step number read), `timeoutMs` up to 5 minutes; returns
     once a step after `after` exists or the session ended, else at the timeout, as `submissions.wait` does. The
     listeners' timeouts already exceed 5 minutes (S-003 REQ-012).
   - `models.signin.answer` (control): `session`, `prompt` (its step number), `value`; `not_found` for a session that
-    is gone, `conflict` for a prompt that isn't open.
+    is gone, `conflict` for a prompt that isn't open, `invalid_input` for a `select` value that is no option's `id`.
   - `models.signin.cancel` (control): `session`.
   - `models.signout` (control): `provider`; refused `invalid_input` for an external folder, `not_found` when the own
-    folder holds no credential for it. It runs `logout`, then `readNow()`. **Pending (F4c):** when the default model's
-    provider is signed out, it also removes the default with `writeDefault(null)`, so work waits with the no-model
-    notice instead of failing on the provider's refusal.
-  - **Pending (F4b):** `models.default.set` (control): `model`, `thinkingLevel`; checked with `checkModelChoice`
-    against the providers the own folder holds a credential for, then `writeDefault` and `readNow()`.
+    folder holds no credential for it. It runs `logout`; when the default model's provider is the one signed out, it
+    also removes the default with `writeDefault(null)`; then `readNow()`. It returns
+    `{ provider, defaultModelRemoved }`.
+  - `models.default.set` (control): `model` (`provider/id`), `thinkingLevel`; refused `invalid_input` for an external
+    folder, then checked with `checkModelChoice` against the providers the own folder holds a credential for and the
+    model's supported thinking levels, then `writeDefault` and `readNow()`. It returns the new `defaultModel`, in the
+    shape `daemon.status` gives it.
 - **Secrets.** The value of a `secret` prompt goes from `models.signin.answer`'s input to pi's promise and nowhere
   else: no step holds it, an operation's error never echoes its input, the listeners log no input, and nothing of the
   session reaches the feed or the database (ADR-018 decision 3). pi writes the credential to `auth.json` only. The
@@ -2663,26 +2679,36 @@ doesn't state them yet, and the design below follows the recommendation given to
   `src/service/status_operation.ts` names The Intern's sign-in for the own folder, and for an external folder says
   that it is managed with pi and links to pi's documentation. `bob status`, the Status page, the banner and
   `bob service install` print the message they get, as today. The exact words are the spec's.
-- **Command line.** `bob models signin <provider>` and `bob models signout <provider>` (names pending F3) join
-  `bob models list` in the `models` group, in a new `src/cli/model_signin_commands.ts`, which imports only the client
-  library and the path layout (ADR-005). `signin` calls `start`, then loops on `wait`: it prints each event (an
-  address, a code and where to enter it, a message), and answers each prompt from the terminal: a line for `text` and
-  `manual_code`, a numbered choice for `select` (a typed model id is accepted too), and `readSecret` of
-  `src/cli/secret_prompt.ts`, without echo, for `secret`. **Pending (F4f):** without a terminal it answers a `secret`
-  prompt from standard input with `--secret-stdin`, the model prompts from `--model` and `--thinking`, and exits 1
-  naming any other prompt. Ctrl-C calls `cancel`.
-- **Web interface.** A new page module, `web/ui/pages/models.ts` (name and place pending F3), shows the folder in use,
-  the providers with Sign in and Sign out, and the default model. A sign-in opens a panel whose first line is the
-  warning that the credentials entered are sent over the network to the daemon; it is in the panel from the start, so
-  it is shown before any prompt of every method. The panel renders each step: an address as a link, a device code
-  with its address, a text field for `text` and `manual_code`, a `type="password"` field with `autocomplete="off"`
-  for `secret`, which the page clears after the answer and never renders back, and a choice list for `select`. It
-  loops on `models.signin.wait` through the page client and calls `cancel` when it closes. For an external folder the
-  page shows the folder and the link to pi's documentation, with no sign-in.
+- **Command line.** `bob models providers`, `bob models signin <provider>`, `bob models signout <provider>` and
+  `bob models default <provider/id> --thinking <level>` join `bob models list` in the `models` group, in a new
+  `src/cli/model_signin_commands.ts`, which imports only the client library and the path layout (ADR-005).
+  `--thinking` is the contract spelling of the thinking option (CR-009); on `bob models default` it is required, and
+  a missing one is a usage error (exit 2). `signin` without `--method` reads `models.providers.list`: a provider with
+  one method uses it; with several, a terminal asks with a numbered choice, and without a terminal the command exits 1
+  naming the methods, before any sign-in starts. It then calls `start` and loops on `wait`: it prints each event on
+  standard error (an address, a code and where to enter it, a message and its links), and answers each prompt.
+  `--secret-stdin` answers a `secret` prompt from standard input, and `--model` and `--thinking` answer the
+  default-model and thinking-level prompts, with or without a terminal; a prompt no option answers is asked on a
+  terminal (a line for `text` and `manual_code`, a numbered choice or an option's `id` for `select`, and `readSecret`
+  of `src/cli/secret_prompt.ts`, without echo, for `secret`), and without one ends the sign-in with `cancel` and exits
+  1 naming the prompt. Ctrl-C calls `cancel` and exits 1, as for any sign-in that ends `cancelled`. `signin` takes no
+  `--json`; `providers`, `signout` and `default` print the operation's answer unchanged with `--json`.
+- **Web interface.** A new page module, `web/ui/pages/models.ts`, at `/ui/#/models`, shows the folder in use and
+  whether it is the own one, the providers with Sign in and Sign out, and the default model with Change, which calls
+  `models.default.set`. Its sidebar link sits between Mail and Status; that place is design direction, not contract
+  (S-006 Exclusions, CR-003). A sign-in opens a panel whose first line is the warning that the credentials entered are
+  sent over the network to the daemon; it is in the panel from the start, so it is shown before any prompt of every
+  method. The panel renders each step: an address as a link, a device code with its address, a text field for `text`
+  and `manual_code`, a `type="password"` field with `autocomplete="off"` for `secret`, which the page clears after the
+  answer and never renders back, and a choice list for `select`. It loops on `models.signin.wait` through the page
+  client and calls `cancel` when it closes. After a sign-in, a sign-out or a change of the default, the page and the
+  Status page read again from `models.providers.list` and `daemon.status`. For an external folder the page shows the
+  folder and the link to pi's documentation, with no sign-in, sign-out or change of the default.
 - **Installation.** `newRecord` in `src/install/service_commands.ts` records `PI_CODING_AGENT_DIR` when set, and
   `<state dir>/pi-agent` otherwise; the unit and the plist set the variable from the record as today, and an earlier
   record is kept as today (ADR-012 decision 1 as amended). `bob service status` shows the folder and whether it is
-  the own one, computed from the record's state directory (the field name is pending F3). `bob uninstall` and the
+  the own one, and `--json` gives it as `piAgentDirOwn`: `true` when `piAgentDir` resolves to the record's
+  `<state dir>/pi-agent`, `false` otherwise, `null` when the service isn't registered. `bob uninstall` and the
   pre-upgrade copy need no change: the copy takes named parts only (`takeCopy` in `src/install/state_copy.ts`), and
   `--remove-data` removes the state directory with the own folder in it.
 - **Upgrade of an instance.** No code (product owner, 2026-12-13). A service registered by 0.22.0 or earlier keeps
@@ -2697,31 +2723,34 @@ doesn't state them yet, and the design below follows the recommendation given to
   tests, `ModelRuntimeOptions.providers` (and `DaemonOptions.testProviders`) registers extra pi-ai providers with
   `registerNativeProvider` on every runtime the model runtime opens; `bob serve` never sets it. A new
   `test/support/fake_sign_in_provider.ts` offers an OAuth flow with a device code, one with an address and a
-  `manual_code` prompt, and an API key, and records nothing of the key but the stored credential.
-- **Checks.** The acceptance criteria are CR-010's to write; each topic is checked this way:
-  - The folder rule (S-002 REQ-021, AC-021.2): a unit test of `resolvePiAgentFolder` in
-    `test/unit/model_runtime.test.ts`; the owner-only folder (REQ-006): `test/unit/state_layout.test.ts`.
-  - An external folder untouched (AC-018.1) and a sign-in, sign-out and default write refused for it: a service test
-    in `test/service/credentials.test.ts` comparing the folder's bytes before and after.
-  - A sign-in writes only the own folder (new AC-018.2): a service test on the fake provider that signs in with an
-    API key, then searches the database file, the daemon's captured log, the captured instance feed, an export and
-    every file of the instance directories outside the own folder and the secrets store for the key, and reads
-    `auth.json`'s mode.
-  - The sign-in flows, the sign-out, a cancelled and a refused sign-in, the refusal for an external folder, and the
-    waiting work that runs after a sign-in: service tests in a new `test/service/model_signin.test.ts` on the fake
-    provider and the fake model, driving the operations; the waiting work runs once `models.signin.wait` reports
-    `signed_in`, with no wait on the reading period. The idle limit with a short `signInIdleMs`.
-  - The provider list: a service test that `models.providers.list` names every provider of a `ModelRuntime` opened
-    on an empty folder, with its methods. A real provider's sign-in is not a loop test; at most a live check.
-  - The commands: a service test in `test/service/models_commands.test.ts` that runs `bob models signin` in a
-    pseudo-terminal (`test/support/pty.ts`) against the fake provider, reading that the key is not echoed, and
-    without a terminal with `--secret-stdin`; usage errors in a unit test.
-  - The page: a web test in `test/web/models.test.ts` for each method: the warning is visible before the first
-    prompt, the key field is a password field and the key is not in the page after the answer, the device code and
-    the pasted address flows end signed in, and a sign-out.
-  - The status texts (S-002 AC-003.3, S-005 AC-008.2, S-006 AC-011.2 and AC-023.1): the existing tests with the new
-    text, for an own and an external folder.
-  - Installation (S-010 AC-004.4, AC-004.5, AC-010.2): the installation cycle test, with unit tests of `newRecord`.
+  `manual_code` prompt, one pi refuses, and an API key, and records nothing of the key but the stored credential.
+  The idle limit is the start value `signInIdleMs`. These are the testability seams; nothing else is exposed.
+- **Checks.** Each acceptance criterion of CR-010 is checked this way:
+  - S-002 AC-021.2: a unit test of `resolvePiAgentFolder` in `test/unit/model_runtime.test.ts`. AC-006.2, for the
+    own folder: `test/unit/state_layout.test.ts`, and a startup with an external folder that is group-readable,
+    which starts.
+  - S-002 AC-018.1: a service test in `test/service/credentials.test.ts` on an external folder: a sign-in, a sign-out
+    and a default write are refused and the folder's bytes are unchanged.
+  - S-002 AC-018.2: a service test on the fake provider that signs in with an API key, then searches the database
+    file, the daemon's captured log, the captured instance feed, an export and every file of the instance directories
+    outside the own folder and the secrets store for the key, and reads `auth.json`'s mode.
+  - S-002 AC-023.1 to AC-023.7: service tests in a new `test/service/model_signin.test.ts` on the fake provider and
+    the fake model, driving the operations; AC-023.5's idle case with a short `signInIdleMs`, its stop case through
+    the daemon's stop, and each case reading `auth.json` and `settings.json` against their bytes before.
+  - S-002 AC-023.8: a service test that `models.providers.list` names the providers, with their methods, of a
+    `ModelRuntime` opened on an empty folder with the same test providers. A real provider's sign-in is not a loop
+    test; at most a live check.
+  - S-001 AC-027.9: in `test/service/model_signin.test.ts`, a conversation waiting for a model, on a daemon started
+    with a `piAgentReadPeriodMs` of an hour, runs once `models.signin.wait` reports `signed_in`: only the reading at
+    once can have started it.
+  - S-002 AC-003.3, S-005 AC-008.2, S-006 AC-011.2 and AC-023.1: the existing tests with the new text, for an own and
+    an external folder.
+  - S-005 AC-018.1 to AC-018.4: service tests in `test/service/models_commands.test.ts` that run `bob` as a child
+    process against the fake provider, on a pseudo-terminal (`test/support/pty.ts`) for the key without echo and for
+    Ctrl-C, and without a terminal for `--secret-stdin`, `--model` and `--thinking`; usage errors in a unit test.
+  - S-006 AC-028.1 to AC-028.3: web tests in `test/web/models.test.ts` on the fake provider.
+  - S-010 AC-004.4, AC-004.5 and AC-010.2: the installation cycle test, with unit tests of `newRecord` and of the
+    `piAgentDirOwn` value.
   - The manual pages, the `about-the-intern` copies and the release notes: inspection, and S-008 REQ-017's unit test
     comparing the copies.
 
