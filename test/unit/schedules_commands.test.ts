@@ -54,7 +54,17 @@ describe("bob schedules --thinking", () => {
         fake.answer("schedules.create", ANSWER);
 
         const result = await runMain(
-            ["schedules", "create", "nightly", "--cron", "0 3 * * *", "--request", "Check the build", "--thinking", "low"],
+            [
+                "schedules",
+                "create",
+                "nightly",
+                "--cron",
+                "0 3 * * *",
+                "--request",
+                "Check the build",
+                "--thinking",
+                "low",
+            ],
             fake,
         );
 
