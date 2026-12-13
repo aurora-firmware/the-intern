@@ -83,7 +83,7 @@ async function start(
             },
         },
     });
-    const env = sameEnvAs ?? (await createHermeticEnv());
+    const env = sameEnvAs ?? (await createHermeticEnv({ helperRole: true }));
     const fake = registerFauxProvider({ models: [{ id: "model-one", reasoning: true }] });
     deferCleanup(() => fake.unregister());
     const results: Record<string, ToolResultSeen[]> = {};
@@ -179,7 +179,7 @@ async function start(
 
 const invokeSteerable = (jobPrompt: string): Step =>
     call("invoke", {
-        agents: [{ role: "gp", contextMode: "clean", jobPrompt }],
+        agents: [{ role: "helper", contextMode: "clean", jobPrompt }],
         // biome-ignore lint/suspicious/noThenProperty: `then` is the parameter name the specification gives the tool
         then: "steerable",
     });

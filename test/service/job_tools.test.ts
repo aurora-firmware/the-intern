@@ -128,7 +128,7 @@ async function start() {
         frontDesk: () => ensureFrontDesk(ctx.host, agents.runtime().catalog),
         // Seats a conversation of the job whose seat lists the job tools, as T-123 will for every role.
         async seat(jobId: string, tools: string[] = JOB_TOOLS): Promise<string> {
-            const seat = { ...agents.runtime().catalog.seatFor("gp"), tools };
+            const seat = { ...agents.runtime().catalog.seatFor("bob"), tools };
             const { conversationId } = await createSeatedConversation(ctx.host, {
                 scope: "job-tools-test",
                 key: `${jobId}:${tools.join()}`,
@@ -293,7 +293,7 @@ describe("add_worklog and update_job", () => {
             entries.map((entry) => entry.text),
             [lead, member],
         );
-        assert.deepEqual(entries[0]?.author, { kind: "agent", conversationId: conversation, role: "gp" });
+        assert.deepEqual(entries[0]?.author, { kind: "agent", conversationId: conversation, role: "bob" });
         assert.deepEqual(entries[1]?.author, { kind: "team_member", wayIn: "command line" });
     });
 
@@ -312,7 +312,7 @@ describe("add_worklog and update_job", () => {
         assert.equal(stored.definitionOfDone, "the cert is valid");
         const { entries } = await started.ctx.jobStore.listHistory(job.id, {});
         const edit = entries.find((entry) => entry.field === "title");
-        assert.deepEqual(edit?.author, { kind: "agent", conversationId: conversation, role: "gp" });
+        assert.deepEqual(edit?.author, { kind: "agent", conversationId: conversation, role: "bob" });
     });
 });
 

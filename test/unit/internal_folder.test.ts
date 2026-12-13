@@ -21,7 +21,7 @@ import {
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
 
 const COMMON = "instructions/common.md";
-const ROLE = "instructions/roles/gp.md";
+const ROLE = "instructions/roles/desk.md";
 const SKILL = "skills/alpha/SKILL.md";
 const SKILL_EXTRA = "skills/alpha/notes/more.md";
 
@@ -68,7 +68,7 @@ describe("the internal folder", () => {
         it("names the folders and files under the data directory", () => {
             assert.equal(instructionsFolderPath("/d"), "/d/instructions");
             assert.equal(commonPromptPath("/d"), "/d/instructions/common.md");
-            assert.equal(roleInstructionPath("/d", "gp"), "/d/instructions/roles/gp.md");
+            assert.equal(roleInstructionPath("/d", "desk"), "/d/instructions/roles/desk.md");
             assert.equal(skillsFolderPath("/d"), "/d/skills");
             assert.equal(manifestPath("/d"), "/d/shipped-files.json");
         });

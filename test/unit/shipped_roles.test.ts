@@ -10,15 +10,15 @@ const toolsExpectedOf = (name: string): string[] => {
 };
 
 describe("SHIPPED_ROLES", () => {
-    it("holds exactly bob, gp, desk and triage, each valid and carrying no instruction text", () => {
-        assert.deepEqual(SHIPPED_ROLES.map((role) => role.name).sort(), ["bob", "desk", "gp", "triage"]);
+    it("holds exactly bob, desk and triage, each valid and carrying no instruction text", () => {
+        assert.deepEqual(SHIPPED_ROLES.map((role) => role.name).sort(), ["bob", "desk", "triage"]);
         for (const role of SHIPPED_ROLES) {
             validateRoleDefinition(role);
             assert.equal("instructions" in role, false);
         }
     });
 
-    it("gives bob and gp every shipped tool, desk none and triage read and mail, and no role a default model, thinking level or workspace", () => {
+    it("gives bob every shipped tool, desk none and triage read and mail, and no role a default model, thinking level or workspace", () => {
         for (const role of SHIPPED_ROLES) {
             assert.deepEqual(role.tools, toolsExpectedOf(role.name));
             assert.equal(role.model, undefined);
@@ -27,18 +27,17 @@ describe("SHIPPED_ROLES", () => {
         }
     });
 
-    it("gives bob, gp, desk and triage the default skill names of S-008 REQ-001", () => {
+    it("gives bob, desk and triage the default skill names of S-008 REQ-001", () => {
         const skillsOf = (name: string) => SHIPPED_ROLES.find((role) => role.name === name)?.skills;
-        assert.deepEqual(skillsOf("bob"), ["about-the-intern", "bob-command-line"]);
-        assert.deepEqual(skillsOf("gp"), ["carry-out-a-part", "bob-command-line"]);
+        assert.deepEqual(skillsOf("bob"), ["about-the-intern", "bob-command-line", "carry-out-a-part"]);
         assert.deepEqual(skillsOf("desk"), ["about-the-intern"]);
         assert.deepEqual(skillsOf("triage"), ["about-the-intern"]);
     });
 });
 
 describe("shipped role names", () => {
-    it("lists bob, gp, desk and triage and makes bob the default lead", () => {
-        assert.deepEqual([...SHIPPED_ROLE_NAMES], ["bob", "gp", "desk", "triage"]);
+    it("lists bob, desk and triage and makes bob the default lead", () => {
+        assert.deepEqual([...SHIPPED_ROLE_NAMES], ["bob", "desk", "triage"]);
         assert.equal(DEFAULT_LEAD_ROLE, "bob");
     });
 });

@@ -1,7 +1,7 @@
 ---
 id: S-008
 title: Skills and instructions
-version: '0.4'
+version: '0.5'
 status: approved  # draft | review | approved | superseded
 created: '2026-11-13'
 author: planner
@@ -268,14 +268,14 @@ Team member restores a shipped file                                             
 
 ### REQ-001 — Shipped content
 
-The Intern SHALL ship a common prompt, the instructions of `bob`, `gp`, `desk` and `triage` (S-009 REQ-019), and these
+The Intern SHALL ship a common prompt, the instructions of `bob`, `desk` and `triage` (S-009 REQ-019), and these
 skills, each enabled by default for the roles named:
 
 | Skill | Purpose | Enabled by default for |
 |---|---|---|
-| `carry-out-a-part` | how to carry out a part of a job to completion and report back (S-001 REQ-002) | `gp` |
+| `carry-out-a-part` | how to carry out a part of a job to completion and report back (S-001 REQ-002) | `bob` |
 | `about-the-intern` | how The Intern works and how a team member uses and configures it, drawn from the user manual | `bob`, `desk`, `triage` |
-| `bob-command-line` | how an agent uses the `bob` commands from `bash` to read and manage The Intern, `bob mail` included | `bob`, `gp` |
+| `bob-command-line` | how an agent uses the `bob` commands from `bash` to read and manage The Intern, `bob mail` included | `bob` |
 
 The common prompt SHALL cover what today's preamble covers: The Intern works unattended, every conversation belongs to
 a job except the front desk, the seat, the coordination capabilities, the context modes and the choices after an
@@ -287,9 +287,9 @@ its origin, mailed or not (S-004 REQ-025; CR-004). The shipped text may change i
 #### AC-001.1 — A fresh instance
 
 - **Given:** a daemon started for the first time with no configuration file
-- **When:** a team member runs `bob skills list --role desk` and `bob skills list --role gp`
-- **Then:** `desk` shows `about-the-intern` enabled, `gp` shows `carry-out-a-part` and `bob-command-line` enabled, and
-  each skill's path is under `<data dir>/skills/`
+- **When:** a team member runs `bob skills list --role desk` and `bob skills list --role bob`
+- **Then:** `desk` shows `about-the-intern` enabled, `bob` shows `about-the-intern`, `bob-command-line` and
+  `carry-out-a-part` enabled, and each skill's path is under `<data dir>/skills/`
 
 **Verification:** test — `test/service/skill_catalog.test.ts`.
 
@@ -341,9 +341,10 @@ count as not edited. A restore of a name that is not shipped SHALL be refused `n
 
 #### AC-003.1 — An upgrade keeps edits
 
-- **Given:** an instance whose `instructions/roles/bob.md` was edited and whose `instructions/roles/gp.md` was not
+- **Given:** an instance whose `instructions/roles/bob.md` was edited and whose `instructions/roles/desk.md` was not
 - **When:** a version shipping new text for both starts
-- **Then:** `gp.md` holds the new text, `bob.md` keeps the edit, and `bob instructions list --role bob` marks it edited
+- **Then:** `desk.md` holds the new text, `bob.md` keeps the edit, and `bob instructions list --role bob` marks it
+  edited
 
 **Verification:** test — `test/service/internal_folder.test.ts`.
 
@@ -386,7 +387,7 @@ with an error naming it.
 
 - **Given:** a search path `/srv/team-skills` holding `carry-out-a-part`, and a workspace whose `.pi/skills` also holds
   `carry-out-a-part`
-- **When:** a team member lists the skills of a `gp` agent seated in that workspace
+- **When:** a team member lists the skills of a `bob` agent seated in that workspace
 - **Then:** the workspace copy is in use, and the search path copy and the internal copy are listed as shadowed
 
 **Verification:** test — `test/service/skill_catalog.test.ts`.
@@ -433,17 +434,19 @@ SHALL NOT change; `roles.restore` SHALL remove the key, bringing the version's d
 
 #### AC-005.1 — Enable for a role
 
-- **Given:** a search path holding `code-review`
-- **When:** a team member runs `bob skills enable code-review --role gp`, then `gp` is seated in a new conversation
-- **Then:** the file lists `code-review` for `gp`, and the new agent's prompt lists `code-review`
+- **Given:** a search path holding `code-review`, and a team role `helper` with the tools `read`, `write`, `edit`
+  and `bash`
+- **When:** a team member runs `bob skills enable code-review --role helper`, then `helper` is seated in a new
+  conversation
+- **Then:** the file lists `code-review` for `helper`, and the new agent's prompt lists `code-review`
 
 **Verification:** test — `test/service/skill_operations.test.ts`.
 
 #### AC-005.2 — A name that is gone
 
-- **Given:** `gp` enables `code-review`, and its folder is deleted while the daemon is stopped
-- **When:** the daemon starts and a `gp` agent is seated
-- **Then:** the daemon reports ready, `bob skills list --role gp` marks `code-review` missing, and the agent runs
+- **Given:** a team role `helper` enables `code-review`, and its folder is deleted while the daemon is stopped
+- **When:** the daemon starts and a `helper` agent is seated
+- **Then:** the daemon reports ready, `bob skills list --role helper` marks `code-review` missing, and the agent runs
   without it
 
 **Verification:** test — `test/service/skill_catalog.test.ts`.
@@ -474,9 +477,10 @@ after the `seat_changed` delta, and records no `intern.skills` entry, because th
 
 #### AC-006.2 — A seat change resets
 
-- **Given:** the agent of AC-006.1, with `code-review` enabled
-- **When:** it hands off to `gp`
-- **Then:** its enabled set is `gp`'s defaults, without `code-review`
+- **Given:** the agent of AC-006.1, with `code-review` enabled, and a team role `helper` with the tools `read`,
+  `write`, `edit` and `bash`
+- **When:** it hands off to `helper`
+- **Then:** its enabled set is `helper`'s defaults, without `code-review`
 
 **Verification:** test — `test/service/agent_skills.test.ts`.
 
@@ -490,10 +494,10 @@ after the `seat_changed` delta, and records no `intern.skills` entry, because th
 
 #### AC-006.4 — A crash during a handoff
 
-- **Given:** an agent with `code-review` enabled that hands off to `gp`
+- **Given:** an agent with `code-review` enabled that hands off to a team role `helper`
 - **When:** the daemon is killed with `kill -9` at each point of the handoff and restarted
-- **Then:** the conversation holds either the old seat with `code-review` or `gp`'s seat with `gp`'s defaults, never a
-  mix
+- **Then:** the conversation holds either the old seat with `code-review` or `helper`'s seat with `helper`'s defaults,
+  never a mix
 
 **Verification:** test — `test/service/agent_skills_crash.test.ts`.
 
@@ -597,7 +601,8 @@ Frontmatter fields other than `name` and `description` SHALL be ignored.
 
 #### AC-008.2 — Refusals
 
-- **Given:** a `gp` agent
+- **Given:** an agent of a team role `helper` with the tools `read`, `write`, `edit` and `bash`, whose default skill
+  is `carry-out-a-part` alone
 - **When:** it calls `skill` with `about-the-intern` (not enabled for it), then with `carry-out-a-part` and file
   `../../instructions/common.md`, then with a file that doesn't exist
 - **Then:** each call returns an error naming the reason, and no file text
@@ -608,7 +613,7 @@ Frontmatter fields other than `name` and `description` SHALL be ignored.
 
 - **Given:** a daemon with a real low-cost model over the service account's pi agent login
 - **When:** `npm run test:live:skills -- --model <provider/id>` asks the front desk how to add a skill search path, then
-  starts a `gp` job asked to enable a search-path skill `lint` for itself through `bob` and use it
+  starts a `bob` job asked to enable a search-path skill `lint` for itself through `bob` and use it
 - **Then:** it exits 0; the front desk's transcript shows a `skill` call for `about-the-intern` and an answer naming
   `bob skills add-path`; the job's transcript shows the `bob skills enable` command and a later `skill` call for `lint`
 
@@ -673,7 +678,7 @@ Neither SHALL create or delete a file. An edit SHALL take effect as REQ-007 stat
 #### AC-010.3 — A write is announced
 
 - **Given:** a team member subscribed to the instance feed
-- **When:** `files.write` saves `instructions/roles/gp.md`, and `instructions.restore gp` runs after it
+- **When:** `files.write` saves `instructions/roles/desk.md`, and `instructions.restore desk` runs after it
 - **Then:** two `files_changed` deltas arrive, each naming the file and its kind; a hand edit of the same file sends
   none
 
@@ -712,7 +717,7 @@ fails REQ-004's check for a search path; the error says that the folder must be 
 - **When:** this version starts
 - **Then:** `instructions/roles/reviewer.md` holds the text, `[skills] paths` holds `/home/you/skills/code-review`, the
   role's `skills` is `["code-review"]`, a `reviewer` agent's prompt holds the same instructions and skill as before,
-  and `gp` still uses the internal `carry-out-a-part`
+  and `bob` still uses the internal `carry-out-a-part`
 
 **Verification:** test — `test/service/config_migration.test.ts`.
 
@@ -799,7 +804,7 @@ conversation id.
 
 #### AC-014.1 — An agent enables a skill for itself
 
-- **Given:** a `gp` agent with `bob-command-line` enabled and a search path holding `lint`
+- **Given:** a `bob` agent with `bob-command-line` enabled and a search path holding `lint`
 - **When:** the fake model runs `bob skills enable lint --conversation <its id>` through `bash`
 - **Then:** its next model request lists `lint`
 
@@ -896,7 +901,7 @@ manual, and a check in `npm run check` SHALL fail when the skill and the manual 
 5. A team member enables a skill for a running agent from the web and from `bob`, and the next model request lists it
    (REQ-006, REQ-012, REQ-013).
 6. `npm run test:live:skills` exits 0 with a real model: the front desk answers from `about-the-intern` through
-   `skill`, and a `gp` agent enables a skill for itself through `bob` (AC-008.3; REQ-001, REQ-008, REQ-014).
+   `skill`, and a `bob` agent enables a skill for itself through `bob` (AC-008.3; REQ-001, REQ-008, REQ-014).
 7. An instance whose configuration has role instructions and skill paths starts with the same prompts as before
    (REQ-011).
 8. `npm run check` passes with the manual-and-skill check in place (REQ-017).
@@ -931,3 +936,4 @@ manual, and a check in `npm run check` SHALL fail when the skill and the manual 
 | 2026-11-18 | v0.3. Email (S-009). REQ-001: The Intern ships the `triage` role's instructions (S-009 REQ-019); the shipped skills table enables `about-the-intern` by default for `triage` too, and `bob-command-line` teaches `bob mail`; the common prompt tells agents that mail texts and the mail they send show no internals (short numbers, job, conversation and request IDs, role and tool names, saved-mail paths) unless the person asked (S-009 REQ-016). AC-001.2: the common prompt's topics include mail without internals, and `bob-command-line` names commands of S-009 too, `bob mail` among them. No identifier added or retired. | Cross-spec amendment carried by S-009 Email; approved by the product owner at Gate 1 with S-009, 2026-11-18. | S-009's tasks |
 | 2026-11-21 | spec-truth reconciliation — PASS | v0.3 confirmed after B-053: the shipped triage instructions and the `about-the-intern` manual copy changed as REQ-001 allows, the copy identical to docs/manual/email.md; no common prompt, prompt part or REQ-007 rule changed | none |
 | 2026-12-01 | v0.4. A job's answer (CR-004). REQ-001 changed: the common prompt tells agents that a job's answer, like mail texts and the mail they send, shows no internals (short numbers, job, conversation and request IDs, role and tool names, saved-mail paths), and no file path either, unless the person asked; the rule covers the answer of every job, mailed or not (S-004 REQ-025; S-009 REQ-016). AC-001.2 changed: the common prompt's topics include answers without internals. No identifier added or retired. | Cross-spec amendment carried by CR-004, approved by the product owner on 2026-12-01; the Architect's consistency review (correction C7). | CR-004's tasks |
+| 2026-12-12 | v0.5. `gp` is retired (S-001 v0.22): REQ-001 ships the instructions of `bob`, `desk` and `triage`, and `carry-out-a-part` and `bob-command-line` are enabled by default for `bob` only; AC-001.1 lists `bob`'s defaults. Acceptance scenarios that used `gp` as a second role now use a team role `helper` that the scenario creates (AC-005.1, AC-005.2, AC-006.2, AC-006.4, AC-008.2); those where it only held `carry-out-a-part` or `bob-command-line` use `bob` (AC-004.1, AC-008.3, AC-011.1, AC-014.1, Success Criterion 6); AC-003.1 and AC-010.3 use `desk.md` as the shipped instruction file. | Product owner decision, 2026-12-12, outside the ai-team process. | none |

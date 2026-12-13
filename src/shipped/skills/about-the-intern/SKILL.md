@@ -12,9 +12,9 @@ page doesn't cover the question.
 ## Load a page
 
 Load a page with the `skill` tool: give it the name `about-the-intern` and the path of the page, for example
-`manual/jobs.md`. With no path, `skill` returns this file. When you have the `file` tool, you can read the same pages
-by their path in the skill's folder. A long page comes back in parts, so ask for the next part when the answer isn't
-in the first.
+`manual/jobs.md`. With no path, `skill` returns this file. When you have the `read` tool, you can read the same pages
+by their path in the skill's folder. `skill` returns at most the first 2000 lines or 50 KB of a page and says where it
+cut; read the rest with `read` when you have it, and otherwise say that the page was cut.
 
 ## The pages
 
@@ -36,3 +36,6 @@ in the first.
 
 Pick the page by the question. A question about doing something at the command line usually needs `manual/commands.md`
 as well as the page on the topic.
+
+Before you delete or move a file in one of The Intern's directories, or tell someone to, find out from the pages what
+it is. A file the pages don't name belongs to The Intern: leave it.

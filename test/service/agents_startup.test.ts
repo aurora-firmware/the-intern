@@ -84,7 +84,7 @@ async function startReady(env: HermeticEnv) {
 }
 
 describe("the agents component at startup", () => {
-    it("becomes ready with the roles bob, gp, desk and triage when there is no configuration file", async () => {
+    it("becomes ready with the roles bob, desk and triage when there is no configuration file", async () => {
         const env = await hermetic();
 
         const agents = await startReady(env);
@@ -94,15 +94,15 @@ describe("the agents component at startup", () => {
                 .runtime()
                 .catalog.list()
                 .map((role) => role.name),
-            ["bob", "gp", "desk", "triage"],
+            ["bob", "desk", "triage"],
         );
     });
 
-    it("creates the default workspaces of bob, gp, desk and triage with mode 0700", async () => {
+    it("creates the default workspaces of bob, desk and triage with mode 0700", async () => {
         const env = await hermetic();
         await startReady(env);
 
-        for (const role of ["bob", "gp", "desk", "triage"]) {
+        for (const role of ["bob", "desk", "triage"]) {
             const info = await stat(join(env.dataDir, "workspaces", role));
             assert.equal(info.mode & 0o777, OWNER_ONLY_MODE, role);
         }
@@ -137,7 +137,8 @@ describe("the agents component at startup", () => {
 
     it("stops at step 5 naming the role and the thinking level when the model does not support the level", async () => {
         const env = await hermetic(
-            () => '[roles.gp]\nmodel = "amazon-bedrock/amazon.nova-lite-v1:0"\nthinking_level = "unsupported-level"\n',
+            () =>
+                '[roles.triage]\nmodel = "amazon-bedrock/amazon.nova-lite-v1:0"\nthinking_level = "unsupported-level"\n',
         );
         const serving = serve(env);
 
@@ -145,7 +146,7 @@ describe("the agents component at startup", () => {
 
         assert.notEqual(status, 0);
         assert.match(serving.stderr(), /startup failed step=5/);
-        assert.match(serving.stderr(), /gp/);
+        assert.match(serving.stderr(), /triage/);
         assert.match(serving.stderr(), /unsupported-level/);
     });
 
@@ -165,7 +166,7 @@ describe("the agents component at startup", () => {
     });
 
     it("stops at step 6 naming the path and the role when a role names an unregistered workspace", async () => {
-        const env = await hermetic((e) => `[roles.gp]\nworkspace = "${join(e.root, "elsewhere")}"\n`, true);
+        const env = await hermetic((e) => `[roles.triage]\nworkspace = "${join(e.root, "elsewhere")}"\n`, true);
         const serving = serve(env);
 
         const status = await serving.exit;
@@ -173,7 +174,7 @@ describe("the agents component at startup", () => {
         assert.notEqual(status, 0);
         assert.match(serving.stderr(), /startup failed step=6/);
         assert.match(serving.stderr(), /elsewhere/);
-        assert.match(serving.stderr(), /gp/);
+        assert.match(serving.stderr(), /triage/);
         assert.match(serving.stderr(), /not registered/);
     });
 

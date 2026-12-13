@@ -55,7 +55,7 @@ async function folder(env: HermeticEnv, name: string, mode = 0o700): Promise<str
 // The hermetic pi agent folder names no default model, so a seat needs one that resolves.
 const SEAT_MODEL = "amazon-bedrock/amazon.nova-lite-v1:0";
 const seatWorkspace = (started: Started, path: string) =>
-    started.agents.runtime().catalog.seatFor("gp", { model: SEAT_MODEL, workspace: path }).workspace;
+    started.agents.runtime().catalog.seatFor("bob", { model: SEAT_MODEL, workspace: path }).workspace;
 
 const configFile = (env: HermeticEnv) => join(env.configDir, "config.toml");
 const fileText = (env: HermeticEnv) => readFile(configFile(env), "utf8").catch(() => "");
@@ -75,7 +75,7 @@ describe("the workspace operations", () => {
         const { listed } = await start(await hermetic());
 
         const roles = (await listed()).filter((entry) => entry.kind === "role_default").map((entry) => entry.role);
-        assert.deepEqual(roles.sort(), ["bob", "desk", "gp", "triage"]);
+        assert.deepEqual(roles.sort(), ["bob", "desk", "triage"]);
     });
 
     it("writes a registered folder to the file, lists it and lets a seat name it at once", async () => {

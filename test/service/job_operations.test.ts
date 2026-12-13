@@ -61,7 +61,7 @@ type Started = {
 };
 
 async function start(afterWrite?: (started: Started) => AfterWrite): Promise<Started> {
-    const env = await createHermeticEnv();
+    const env = await createHermeticEnv({ helperRole: true });
     const fake = registerFauxProvider({
         models: [
             { id: "model-one", reasoning: true },
@@ -141,7 +141,7 @@ async function start(afterWrite?: (started: Started) => AfterWrite): Promise<Sta
             const { conversationId } = await createSeatedConversation(ctx.host, {
                 ...slot,
                 job: { jobId: "other-job", isLead: true, origin: requestOrigin, depth: 0 },
-                seat: agents.runtime().catalog.seatFor("gp"),
+                seat: agents.runtime().catalog.seatFor("helper"),
                 actor: caller.actor as never,
             });
             return conversationId;
@@ -239,12 +239,12 @@ describe("startLeadConversation", () => {
         const { conversationId } = await started.startLead({
             jobId: "job-2",
             firstInput: "go",
-            role: "gp",
+            role: "helper",
             overrides: { model: `${started.provider}/model-two`, thinkingLevel: "low", workspace },
         });
 
         const meta = await readConversationMeta(started.ctx.host, conversationId);
-        assert.equal(meta?.seat.role, "gp");
+        assert.equal(meta?.seat.role, "helper");
         assert.equal(meta?.seat.model, `${started.provider}/model-two`);
         assert.equal(meta?.seat.thinkingLevel, "low");
         assert.equal(meta?.seat.workspace, workspace);
@@ -254,7 +254,7 @@ describe("startLeadConversation", () => {
         const started = await start();
         const own = await started.seatConversation();
         const origin = { kind: "follow_up", conversationId: own } as const;
-        const actor = { kind: "agent", conversationId: own, role: "gp" } as const;
+        const actor = { kind: "agent", conversationId: own, role: "helper" } as const;
 
         const { conversationId } = await started.startLead({ jobId: "follow-up", firstInput: "go", origin, actor });
 
@@ -266,7 +266,7 @@ describe("startLeadConversation", () => {
 
     it("records the origin of each job source kind, seats the role it names with its defaults, and the job source as the seat actor", async () => {
         const started = await start();
-        const gpDefaults = await readConversationMeta(started.ctx.host, await started.seatConversation());
+        const helperDefaults = await readConversationMeta(started.ctx.host, await started.seatConversation());
         const origins = [{ kind: "schedule", entry: "nightly", fireTime: "2026-10-31T02:00:00Z" }];
         const actor = { kind: "job_source", source: "schedule" } as const;
 
@@ -275,12 +275,12 @@ describe("startLeadConversation", () => {
                 jobId: `source-${index}`,
                 firstInput: "go",
                 origin: origin as LeadStart["origin"],
-                role: "gp",
+                role: "helper",
                 actor,
             });
             const meta = await readConversationMeta(started.ctx.host, conversationId);
             assert.deepEqual(meta?.origin, origin);
-            assert.deepEqual(meta?.seat, gpDefaults?.seat);
+            assert.deepEqual(meta?.seat, helperDefaults?.seat);
             const [record] = (await started.seatRecords(conversationId)) as { actor: unknown }[];
             assert.deepEqual(record?.actor, actor);
         }
@@ -433,10 +433,10 @@ describe("jobs.create", () => {
         const source: Caller = { actor: { kind: "job_source", source: "s" } };
         const overrides = { model: `${started.provider}/model-two`, thinkingLevel: "low", workspace };
 
-        const job = await started.create({ text, role: "gp", ...overrides, origin: scheduleOrigin }, source);
+        const job = await started.create({ text, role: "helper", ...overrides, origin: scheduleOrigin }, source);
 
         const meta = await readConversationMeta(started.ctx.host, job.leadConversation as string);
-        assert.equal(meta?.seat.role, "gp");
+        assert.equal(meta?.seat.role, "helper");
         assert.equal(meta?.seat.thinkingLevel, "low");
         assert.equal(meta?.seat.workspace, workspace);
         const [record] = (await started.seatRecords(job.leadConversation as string)) as { actor: unknown }[];

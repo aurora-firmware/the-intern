@@ -64,7 +64,7 @@ type StartOptions = {
 };
 
 async function start(options: StartOptions): Promise<Started & { release(): void }> {
-    const env = await createHermeticEnv();
+    const env = await createHermeticEnv({ helperRole: true });
     const fake = registerFauxProvider({ models: [{ id: "model-one", reasoning: true }] });
     deferCleanup(() => fake.unregister());
     const requests: Request[] = [];
@@ -161,13 +161,13 @@ const startAndWaitForNewAgent = async (started: Started) => {
 
 describe("the handoff tool", () => {
     it("runs the next turn in the same conversation with the new seat, the full context and no new input", async () => {
-        const started = await start({ handoff: { role: "gp", contextMode: "full" } });
+        const started = await start({ handoff: { role: "helper", contextMode: "full" } });
 
         const conversationId = await startAndWaitForNewAgent(started);
         await until("the new agent's request", () => started.requests.length >= 2, { timeoutMs: WAIT_MS });
 
         const request = started.requests[1] as Request;
-        assert.match(systemText(request), /You are `gp`/);
+        assert.match(systemText(request), /You are `helper`/);
         assert.deepEqual(userTexts(request).length, 1);
         assert.match(userTexts(request)[0] ?? "", /first input/);
         const inputs = (await started.entries(conversationId)).filter((entry) => entry.kind === "pi.user");
@@ -176,19 +176,23 @@ describe("the handoff tool", () => {
         const last = records.at(-1)?.data as { actor: unknown; contextMode: string; next: { role: string } };
         assert.deepEqual(last.actor, { kind: "agent", conversationId, role: "bob" });
         assert.equal(last.contextMode, "full");
-        assert.equal(last.next.role, "gp");
+        assert.equal(last.next.role, "helper");
     });
 
     it("compacts the context guided by the note before the new seat's first request", async () => {
-        const started = await start({ handoff: { role: "gp", contextMode: "compact", note: "KEEP-THE-PLAN" } });
+        const started = await start({ handoff: { role: "helper", contextMode: "compact", note: "KEEP-THE-PLAN" } });
 
         const conversationId = await startAndWaitForNewAgent(started);
-        await until("the new seat", () => started.requests.some((request) => systemText(request).includes("`gp`")), {
-            timeoutMs: WAIT_MS,
-        });
+        await until(
+            "the new seat",
+            () => started.requests.some((request) => systemText(request).includes("`helper`")),
+            {
+                timeoutMs: WAIT_MS,
+            },
+        );
 
         const summaryIndex = started.requests.findIndex(isSummarization);
-        const newSeatIndex = started.requests.findIndex((request) => systemText(request).includes("`gp`"));
+        const newSeatIndex = started.requests.findIndex((request) => systemText(request).includes("`helper`"));
         assert.ok(summaryIndex >= 0, "a summarization request was made");
         assert.ok(summaryIndex < newSeatIndex, "the compaction finished before the new seat's first request");
         assert.match(userTexts(started.requests[summaryIndex] as Request).join("\n"), /KEEP-THE-PLAN/);
@@ -200,13 +204,13 @@ describe("the handoff tool", () => {
     });
 
     it("continues a clean handoff with only the note as input and keeps every earlier entry", async () => {
-        const started = await start({ handoff: { role: "gp", contextMode: "clean", note: "CLEAN-NOTE" } });
+        const started = await start({ handoff: { role: "helper", contextMode: "clean", note: "CLEAN-NOTE" } });
 
         const conversationId = await startAndWaitForNewAgent(started);
         await until("the new agent's request", () => started.requests.length >= 2, { timeoutMs: WAIT_MS });
 
         const request = started.requests[1] as Request;
-        assert.match(systemText(request), /You are `gp`/);
+        assert.match(systemText(request), /You are `helper`/);
         assert.deepEqual(userTexts(request), ["CLEAN-NOTE"]);
         await until(
             "answer",
@@ -224,7 +228,7 @@ describe("the handoff tool", () => {
 
     it("runs the clean handoff's new agent before a waiting conversation and keeps the depth", async () => {
         const started = await start({
-            handoff: { role: "gp", contextMode: "clean", note: "CLEAN-NOTE" },
+            handoff: { role: "helper", contextMode: "clean", note: "CLEAN-NOTE" },
             workerThreadCount: 1,
         });
         const first = await started.createLead("first input held");
@@ -250,10 +254,10 @@ describe("the handoff tool", () => {
 
     for (const [title, handoff] of [
         ["an unknown role", { role: "nobody", contextMode: "full" }],
-        ["a model that does not resolve", { role: "gp", model: "nope/none", contextMode: "full" }],
-        ["a workspace that is not registered", { role: "gp", workspace: "/not/registered", contextMode: "full" }],
-        ["a compact handoff without a note", { role: "gp", contextMode: "compact" }],
-        ["a clean handoff without a note", { role: "gp", contextMode: "clean" }],
+        ["a model that does not resolve", { role: "helper", model: "nope/none", contextMode: "full" }],
+        ["a workspace that is not registered", { role: "helper", workspace: "/not/registered", contextMode: "full" }],
+        ["a compact handoff without a note", { role: "helper", contextMode: "compact" }],
+        ["a clean handoff without a note", { role: "helper", contextMode: "clean" }],
     ] as const) {
         it(`returns an error result and leaves the seat unchanged for ${title}`, async () => {
             const started = await start({ handoff });
@@ -268,7 +272,7 @@ describe("the handoff tool", () => {
             assert.match(textOf(result), /The handoff was refused/);
             if (title === "an unknown role") {
                 assert.match(textOf(result), /"nobody"/);
-                assert.match(textOf(result), /The roles are: .*\bbob\b.*\bgp\b/);
+                assert.match(textOf(result), /The roles are: .*\bbob\b.*\bhelper\b/);
             }
             assert.equal((await readConversationMeta(started.ctx.host, conversationId))?.seat.role, "bob");
             const records = (await started.entries(conversationId)).filter((entry) => entry.kind === SEAT_RECORD_KIND);

@@ -43,7 +43,7 @@ type Started = {
 };
 
 async function start(): Promise<Started> {
-    const env = await createHermeticEnv();
+    const env = await createHermeticEnv({ helperRole: true });
     const fake = registerFauxProvider({ models: [{ id: "model-one", reasoning: true }] });
     deferCleanup(() => fake.unregister());
     const answer = async () => {
@@ -120,7 +120,7 @@ function assertBetween(data: unknown, before: number, after: number): void {
 describe("the time on a seat change and on the no-model notice", () => {
     it("writes the seat entry of a seat change with the time of the change", async () => {
         const started = await start();
-        const conversationId = await started.seatConversation("gp");
+        const conversationId = await started.seatConversation("helper");
         const before = Date.now();
         await started.invoke("conversations.seat", { conversationId, role: "bob" });
         const after = Date.now();
@@ -132,7 +132,7 @@ describe("the time on a seat change and on the no-model notice", () => {
 
     it("writes the notice entry with the time of the input that caused it", async () => {
         const started = await start();
-        const conversationId = await started.seatConversation("gp", true);
+        const conversationId = await started.seatConversation("helper", true);
         const before = Date.now();
         const { submissionId } = await submitInput(started.ctx.host, conversationId, {
             content: "hello",

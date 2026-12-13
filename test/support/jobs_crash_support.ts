@@ -28,7 +28,8 @@ export type JobView = { id: string; status: string; blockedReason?: string; lead
 export type HistoryEntry = { field: string; old: unknown; new: unknown; author: unknown };
 
 export async function hermetic(): Promise<HermeticEnv> {
-    const env = await createHermeticEnv();
+    // The scripts that invoke or hand off name `helper`.
+    const env = await createHermeticEnv({ helperRole: true });
     await writeFile(
         join(env.piAgentDir, "settings.json"),
         JSON.stringify({ defaultProvider: FAKE_PROVIDER, defaultModel: FAKE_MODEL }),

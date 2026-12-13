@@ -5,6 +5,7 @@ import { describe, it } from "node:test";
 import type { Page } from "playwright-core";
 import { launchBrowser, pageUrl } from "../support/browser.ts";
 import { type DaemonProcess, freeLoopbackPort, startDaemon } from "../support/daemon_process.ts";
+import { declareHelperRole, HELPER_ROLE } from "../support/helper_role.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { holdNextRead, refuseOperations, trackOperations } from "../support/hold_read.ts";
 import { pastTimeText } from "../support/local_time_text.ts";
@@ -34,13 +35,17 @@ const SKIPS = `${entryCard} .schedule-skip`;
 const NEW_SCHEDULE = "main .schedule-new";
 const editOf = (card: string) => `${card} .schedule-edit`;
 
-/** A daemon whose schedules run on the test clock, with the entry `nightly` due at 02:00 each day. */
+/**
+ * A daemon whose schedules run on the test clock, with the entry `nightly` due at 02:00 each day, and the team role
+ * `helper`.
+ */
 async function startServer(): Promise<{ daemon: DaemonProcess; port: number }> {
     const env = await createHermeticEnv();
     await writeFile(
         join(env.configDir, "config.toml"),
         `[[schedule]]\nname = "${ENTRY}"\ncron = "0 2 * * *"\nrequest = "${REQUEST_TEXT}"\n`,
     );
+    await declareHelperRole(env);
     const daemon = startDaemon({
         hermetic: env,
         script: "echo",
@@ -390,14 +395,19 @@ describe("the Schedules page in chrome", () => {
 
     it("clears an optional value when the form is saved with it unset", { timeout: TEST_TIMEOUT_MS }, async (t) => {
         const { daemon, port } = await startServer();
-        await daemon.invoke("schedules.create", { name: "seated", cron: "0 3 * * *", request: "Go.", role: "gp" });
+        await daemon.invoke("schedules.create", {
+            name: "seated",
+            cron: "0 3 * * *",
+            request: "Go.",
+            role: HELPER_ROLE,
+        });
         const browser = await launchBrowser(t, "chrome");
         if (browser === undefined) return;
         const page = await browser.newPage();
         await page.goto(pageUrl(port, "/ui/#/schedules"));
         const card = cardOf("seated");
         await page.click(editOf(card));
-        await pageUntil(page, `document.querySelector('${card} select[name="role"]')?.value === "gp"`);
+        await pageUntil(page, `document.querySelector('${card} select[name="role"]')?.value === "${HELPER_ROLE}"`);
 
         await page.selectOption(`${card} select[name="role"]`, "");
         await page.click(`${card} .schedule-save`);
@@ -456,13 +466,12 @@ describe("the Skills panel of a schedule entry in chrome", () => {
             ]),
         );
 
-    /** A skill both roles have enabled, then disabled for `gp` alone, so that the two roles' panels differ. */
+    /** A skill bob has enabled and `helper` has not, so that the two roles' panels differ. */
     async function skillOnlyBobHas(daemon: DaemonProcess): Promise<string> {
-        const gp = await enabledSet(daemon, "gp");
+        const helper = await enabledSet(daemon, HELPER_ROLE);
         const bob = await enabledSet(daemon, "bob");
-        const name = [...gp].find(([skill, isEnabled]) => isEnabled && bob.get(skill) === true)?.[0];
-        if (name === undefined) throw new Error("gp and bob share no enabled skill");
-        await daemon.invoke("skills.disable", { role: "gp", name });
+        const name = [...bob].find(([skill, isEnabled]) => isEnabled && helper.get(skill) === false)?.[0];
+        if (name === undefined) throw new Error("bob has no enabled skill that helper has disabled");
         return name;
     }
 
@@ -471,7 +480,12 @@ describe("the Skills panel of a schedule entry in chrome", () => {
 
     it("shows the skills of the role the entry names", { timeout: TEST_TIMEOUT_MS }, async (t) => {
         const { daemon, port } = await startServer();
-        await daemon.invoke("schedules.create", { name: "seated", cron: "0 3 * * *", request: "Go.", role: "gp" });
+        await daemon.invoke("schedules.create", {
+            name: "seated",
+            cron: "0 3 * * *",
+            request: "Go.",
+            role: HELPER_ROLE,
+        });
         const skill = await skillOnlyBobHas(daemon);
         const browser = await launchBrowser(t, "chrome");
         if (browser === undefined) return;

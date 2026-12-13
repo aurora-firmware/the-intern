@@ -29,7 +29,7 @@ type Tree = { id: string; status: string; invoked: Tree[] };
 type Rig = { daemon: DaemonProcess; port: number; job: Job; lead: string };
 
 async function startRig(script: FakeScript, options: { delayMs?: number; turnEndRule?: boolean } = {}): Promise<Rig> {
-    const env = await createHermeticEnv();
+    const env = await createHermeticEnv({ helperRole: true });
     const daemon = startDaemon({ hermetic: env, script, turnEndRule: true, networkListener: true, ...options });
     await daemon.ready;
     const job = (await daemon.invoke("jobs.create", { text: "job one" })) as Job;

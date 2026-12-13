@@ -138,12 +138,12 @@ const tokenOf = async (roles: () => Promise<{ name: string; instructionsVersion?
 const reviewer = { name: "reviewer", instructions: "Review the work.", tools: ["read"], skills: [] };
 
 describe("the role operations", () => {
-    it("lists the shipped roles bob, gp, desk and triage through roles.list", async () => {
+    it("lists the shipped roles bob, desk and triage through roles.list", async () => {
         const { roles } = await start(await hermetic());
 
         assert.deepEqual(
             (await roles()).map((role) => role.name),
-            ["bob", "gp", "desk", "triage"],
+            ["bob", "desk", "triage"],
         );
     });
 
@@ -319,22 +319,22 @@ describe("the role operations", () => {
     it("removes the change from the file and lists the shipped values when a changed shipped role is restored", async () => {
         const env = await hermetic();
         const { invoke, roles } = await start(env);
-        const shippedInstructions = (await roles()).find((role) => role.name === "gp")?.instructions;
+        const shippedInstructions = (await roles()).find((role) => role.name === "desk")?.instructions;
         await invoke("roles.change", {
-            name: "gp",
+            name: "desk",
             instructions: "Something else.",
             tools: ["read"],
-            instructionsVersion: await tokenOf(roles, "gp"),
+            instructionsVersion: await tokenOf(roles, "desk"),
         });
-        assert.equal((await roles()).find((role) => role.name === "gp")?.instructions, "Something else.");
-        assert.match(await fileText(env), /\[roles\.gp\]/);
+        assert.equal((await roles()).find((role) => role.name === "desk")?.instructions, "Something else.");
+        assert.match(await fileText(env), /\[roles\.desk\]/);
 
-        await invoke("roles.restore", { name: "gp" });
+        await invoke("roles.restore", { name: "desk" });
 
-        const gp = (await roles()).find((role) => role.name === "gp");
-        assert.equal(gp?.instructions, shippedInstructions);
-        assert.equal(gp?.changed, false);
-        assert.doesNotMatch(await fileText(env), /\[roles\.gp\]/);
+        const desk = (await roles()).find((role) => role.name === "desk");
+        assert.equal(desk?.instructions, shippedInstructions);
+        assert.equal(desk?.changed, false);
+        assert.doesNotMatch(await fileText(env), /\[roles\.desk\]/);
     });
 
     it("applies a changed tool set of triage and restores the shipped one", async () => {
@@ -506,14 +506,14 @@ describe("the role operations", () => {
     it("refuses invalid_input naming the file and bob instructions restore, and creates no file, for instructions on a shipped role whose file is missing", async () => {
         const env = await hermetic();
         const { invoke } = await start(env);
-        const file = roleInstructionPath(env.dataDir, "gp");
+        const file = roleInstructionPath(env.dataDir, "desk");
         await rm(file, { force: true });
 
-        const error = await refusal(invoke("roles.change", { name: "gp", instructions: "Something else." }));
+        const error = await refusal(invoke("roles.change", { name: "desk", instructions: "Something else." }));
 
         assert.equal(error.code, "invalid_input");
         assert.ok(error.message.includes(file));
-        assert.match(error.message, /bob instructions restore gp/);
+        assert.match(error.message, /bob instructions restore desk/);
         await assert.rejects(readFile(file, "utf8"), { code: "ENOENT" });
     });
 
@@ -537,17 +537,17 @@ describe("the role operations", () => {
     it("refuses conflict naming the file and bob instructions restore, and creates no file, when the token came before a shipped role's file was deleted", async () => {
         const env = await hermetic();
         const { invoke, roles } = await start(env);
-        const file = roleInstructionPath(env.dataDir, "gp");
-        const token = await tokenOf(roles, "gp");
+        const file = roleInstructionPath(env.dataDir, "desk");
+        const token = await tokenOf(roles, "desk");
         await rm(file);
 
         const error = await refusal(
-            invoke("roles.change", { name: "gp", instructions: "Something else.", instructionsVersion: token }),
+            invoke("roles.change", { name: "desk", instructions: "Something else.", instructionsVersion: token }),
         );
 
         assert.equal(error.code, "conflict");
         assert.ok(error.message.includes(file));
-        assert.match(error.message, /bob instructions restore gp/);
+        assert.match(error.message, /bob instructions restore desk/);
         await assert.rejects(readFile(file, "utf8"), { code: "ENOENT" });
     });
 
@@ -597,15 +597,15 @@ describe("the role operations", () => {
         const env = await hermetic();
         const { invoke, roles, announced } = await start(env);
         await invoke("roles.change", {
-            name: "gp",
+            name: "desk",
             instructions: "Something else.",
-            instructionsVersion: await tokenOf(roles, "gp"),
+            instructionsVersion: await tokenOf(roles, "desk"),
         });
         announced.length = 0;
 
-        await invoke("roles.restore", { name: "gp" });
+        await invoke("roles.restore", { name: "desk" });
 
-        assert.deepEqual(announced, [{ path: roleInstructionPath(env.dataDir, "gp"), kind: "role" }]);
+        assert.deepEqual(announced, [{ path: roleInstructionPath(env.dataDir, "desk"), kind: "role" }]);
     });
 
     it("refuses conflict naming the conversation and keeps the role and its file while an open conversation is seated with it", async () => {
@@ -640,7 +640,7 @@ describe("the role operations", () => {
         const env = await hermetic();
         const { invoke, roles, seatConversation } = await start(env);
         await invoke("roles.create", reviewer);
-        await seatConversation("gp", "job-1");
+        await seatConversation("bob", "job-1");
 
         await invoke("roles.remove", { name: "reviewer" });
 

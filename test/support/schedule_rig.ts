@@ -19,6 +19,7 @@ import {
 } from "../../src/schedules/schedules_component.ts";
 import type { Caller } from "../../src/service/operations.ts";
 import { createFakeModel } from "./fake_model.ts";
+import { HELPER_ROLE, HELPER_ROLE_TOML, writeHelperInstructions } from "./helper_role.ts";
 import { createHermeticEnv, type HermeticEnv } from "./hermetic_env.ts";
 import { runTestDaemon, stopTestDaemon } from "./in_process_daemon.ts";
 import { scaled } from "./time_scale.ts";
@@ -71,6 +72,8 @@ export type ScheduleRigOptions = {
     startTime?: Date;
     /** Durations the daemon is started with in place of the built-in ones, at each start. */
     timings?: Partial<Timings>;
+    /** Declares the team role `helper` (`helper_role.ts`): its instruction file, and its section in each `config.toml`. */
+    helperRole?: boolean;
 };
 
 export type ScheduleRig = {
@@ -115,8 +118,13 @@ export async function startScheduleRig(options: ScheduleRigOptions): Promise<Sch
     let exit: Promise<number> | undefined;
     let currentSchedules: SchedulesComponent | undefined;
 
-    const writeConfig = (configToml: string | ((env: HermeticEnv) => string)) =>
-        writeFile(join(env.configDir, "config.toml"), typeof configToml === "string" ? configToml : configToml(env));
+    if (options.helperRole) await writeHelperInstructions(env.dataDir);
+    // A text that already declares `helper`, such as the file the daemon rewrote, is written as it is.
+    const writeConfig = (configToml: string | ((env: HermeticEnv) => string)) => {
+        const text = typeof configToml === "string" ? configToml : configToml(env);
+        const declares = !options.helperRole || text.includes(`[roles.${HELPER_ROLE}]`);
+        return writeFile(join(env.configDir, "config.toml"), declares ? text : `${text}\n${HELPER_ROLE_TOML}`);
+    };
 
     const launch = async (): Promise<void> => {
         const agents = await createAgentsComponent({ logger });

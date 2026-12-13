@@ -16,9 +16,9 @@ import { createWorkspaceRegistry } from "../../src/workspaces/workspace_registry
 
 const SHIPPED: RoleDefinition[] = [
     { name: "bob", tools: ["read", "bash"], skills: [] },
-    { name: "gp", tools: ["read"], skills: ["part"] },
+    { name: "triage", tools: ["read"], skills: ["part"] },
 ];
-const SHIPPED_TEXT: Record<string, string> = { bob: "Lead the team.", gp: "Carry out a part." };
+const SHIPPED_TEXT: Record<string, string> = { bob: "Lead the team.", triage: "Triage the mail." };
 const REVIEW_TEXT = "Review the work.";
 const KNOWN_LEVELS = ["low", "high"];
 
@@ -155,7 +155,7 @@ describe("createRoleCatalog", () => {
             catalog.list().map((role) => [role.name, role.shipped, role.changed]),
             [
                 ["bob", true, false],
-                ["gp", true, false],
+                ["triage", true, false],
             ],
         );
         assert.equal(catalog.get("nobody"), undefined);
@@ -225,22 +225,24 @@ describe("createRoleCatalog", () => {
 
     it("refuses a change whose role fields are invalid before writing the file", async () => {
         events = [];
-        const error = await refusalOf(() => catalog.change("gp", { tools: ["teleport"] }, { instructions: "New." }));
+        const error = await refusalOf(() =>
+            catalog.change("triage", { tools: ["teleport"] }, { instructions: "New." }),
+        );
         assert.equal(error.field, "tools");
         assert.deepEqual(events, []);
-        assert.equal(await instructionText("gp"), SHIPPED_TEXT.gp);
+        assert.equal(await instructionText("triage"), SHIPPED_TEXT.triage);
     });
 
     it("refuses a change with blank instructions before writing anything", async () => {
         events = [];
-        const error = await refusalOf(() => catalog.change("gp", {}, { instructions: "" }));
+        const error = await refusalOf(() => catalog.change("triage", {}, { instructions: "" }));
         assert.deepEqual([error.kind, error.field], ["invalid", "instructions"]);
         assert.deepEqual(events, []);
     });
 
     it("writes a shipped role's changed instructions to its file and records no table for them", async () => {
-        await catalog.change("gp", {}, { instructions: "Carry out a part, slowly." });
-        assert.equal(await instructionText("gp"), "Carry out a part, slowly.");
+        await catalog.change("triage", {}, { instructions: "Triage the mail, slowly." });
+        assert.equal(await instructionText("triage"), "Triage the mail, slowly.");
         assert.equal(await fileText(), initialText);
     });
 
@@ -267,41 +269,41 @@ describe("createRoleCatalog", () => {
     });
 
     it("lists a changed shipped role with the new values and then with the shipped values after a restore", async () => {
-        await catalog.change("gp", { model: "p/m" });
+        await catalog.change("triage", { model: "p/m" });
         assert.deepEqual(
-            [catalog.get("gp")?.changed, catalog.get("gp")?.shipped, catalog.get("gp")?.model],
+            [catalog.get("triage")?.changed, catalog.get("triage")?.shipped, catalog.get("triage")?.model],
             [true, true, "p/m"],
         );
-        assert.match(await fileText(), /\[roles\.gp\]/);
+        assert.match(await fileText(), /\[roles\.triage\]/);
 
-        await catalog.restore("gp");
-        assert.deepEqual({ ...catalog.get("gp") }, { ...SHIPPED[1], shipped: true, changed: false });
-        assert.doesNotMatch(await fileText(), /\[roles\.gp\]/);
+        await catalog.restore("triage");
+        assert.deepEqual({ ...catalog.get("triage") }, { ...SHIPPED[1], shipped: true, changed: false });
+        assert.doesNotMatch(await fileText(), /\[roles\.triage\]/);
     });
 
     it("writes the shipped text back to an edited shipped role's file after removing its table's changes", async () => {
-        await catalog.change("gp", { model: "p/m" }, { instructions: "Edited." });
+        await catalog.change("triage", { model: "p/m" }, { instructions: "Edited." });
         events = [];
-        await catalog.restore("gp");
+        await catalog.restore("triage");
         assert.deepEqual(events, ["table"]);
-        assert.equal(await instructionText("gp"), SHIPPED_TEXT.gp);
-        assert.equal(catalog.get("gp")?.changed, false);
+        assert.equal(await instructionText("triage"), SHIPPED_TEXT.triage);
+        assert.equal(catalog.get("triage")?.changed, false);
     });
 
     it("keeps a restored shipped role listed as changed until its shipped text is stored", async () => {
-        await catalog.change("gp", { model: "p/m" }, { instructions: "Edited." });
+        await catalog.change("triage", { model: "p/m" }, { instructions: "Edited." });
         const seenAtFileRestore: boolean[] = [];
         beforeQueuedJob = () => {
-            seenAtFileRestore.push(catalog.get("gp")?.changed === true);
+            seenAtFileRestore.push(catalog.get("triage")?.changed === true);
         };
-        await catalog.restore("gp");
+        await catalog.restore("triage");
         assert.deepEqual(seenAtFileRestore, [true]);
-        assert.equal(await instructionText("gp"), SHIPPED_TEXT.gp);
-        assert.equal(catalog.get("gp")?.changed, false);
+        assert.equal(await instructionText("triage"), SHIPPED_TEXT.triage);
+        assert.equal(catalog.get("triage")?.changed, false);
     });
 
     it("drops the older instructions key of a restored shipped role with its table", async () => {
-        await writeFile(file, '[roles.gp]\ninstructions = "Old text."\nmodel = "p/m"\n');
+        await writeFile(file, '[roles.triage]\ninstructions = "Old text."\nmodel = "p/m"\n');
         const config = createConfigStore(file, [rolesSection], await loadConfig(file, [rolesSection]));
         const older = createRoleCatalog({
             config,
@@ -313,8 +315,8 @@ describe("createRoleCatalog", () => {
             shippedRoot,
             models: { checkModelChoice: () => ({ ok: true }), defaultChoice: () => defaultChoice },
         });
-        assert.equal(config.current(rolesSection).older.gp?.instructions, "Old text.");
-        await older.restore("gp");
+        assert.equal(config.current(rolesSection).older.triage?.instructions, "Old text.");
+        await older.restore("triage");
         assert.deepEqual(config.current(rolesSection).older, {});
         assert.doesNotMatch(await fileText(), /Old text/);
     });
@@ -369,11 +371,11 @@ describe("createRoleCatalog", () => {
             [created.kind, created.role, created.field, created.value],
             ["invalid", "reviewer", "tools", "teleport"],
         );
-        const changed = await refusalOf(() => catalog.change("gp", { tools: ["teleport"] }));
-        assert.deepEqual([changed.role, changed.field, changed.value], ["gp", "tools", "teleport"]);
+        const changed = await refusalOf(() => catalog.change("triage", { tools: ["teleport"] }));
+        assert.deepEqual([changed.role, changed.field, changed.value], ["triage", "tools", "teleport"]);
         assert.equal(await fileText(), initialText);
         assert.equal(catalog.get("reviewer"), undefined);
-        assert.equal(catalog.get("gp")?.changed, false);
+        assert.equal(catalog.get("triage")?.changed, false);
     });
 
     it("accepts a create that names a job tool", async () => {
@@ -387,10 +389,10 @@ describe("createRoleCatalog", () => {
             [model.kind, model.role, model.field, model.value],
             ["invalid", "reviewer", "model", "p/missing"],
         );
-        const level = await refusalOf(() => catalog.change("gp", { model: "p/m", thinkingLevel: "extreme" }));
-        assert.deepEqual([level.role, level.field, level.value], ["gp", "thinkingLevel", "extreme"]);
+        const level = await refusalOf(() => catalog.change("triage", { model: "p/m", thinkingLevel: "extreme" }));
+        assert.deepEqual([level.role, level.field, level.value], ["triage", "thinkingLevel", "extreme"]);
         assert.equal(await fileText(), initialText);
-        assert.equal(catalog.get("gp")?.changed, false);
+        assert.equal(catalog.get("triage")?.changed, false);
     });
 
     it("refuses a create or change that names an unregistered workspace", async () => {
@@ -421,10 +423,10 @@ describe("createRoleCatalog", () => {
 
     it("seats a role with no model of its own and no default model with no model and its per-role default workspace", () => {
         defaultChoice = undefined;
-        const seat = catalog.seatFor("gp");
+        const seat = catalog.seatFor("triage");
         assert.equal(seat.model, null);
-        assert.equal(seat.workspace, join(dataDir, "workspaces", "gp"));
-        assert.equal(seat.role, "gp");
+        assert.equal(seat.workspace, join(dataDir, "workspaces", "triage"));
+        assert.equal(seat.role, "triage");
     });
 
     it("passes the startup check for every shipped role when no default model is set", () => {
@@ -433,11 +435,11 @@ describe("createRoleCatalog", () => {
     });
 
     it("seats a role without defaults on pi agent's default model, thinking level and its per-role default workspace", async () => {
-        const seat = catalog.seatFor("gp");
+        const seat = catalog.seatFor("triage");
         assert.equal(seat.model, "p/default");
         assert.equal(seat.thinkingLevel, "medium");
-        assert.equal(seat.workspace, join(dataDir, "workspaces", "gp"));
-        assert.equal(seat.role, "gp");
+        assert.equal(seat.workspace, join(dataDir, "workspaces", "triage"));
+        assert.equal(seat.role, "triage");
     });
 
     it("seats a role with its own defaults and the overrides over them", async () => {

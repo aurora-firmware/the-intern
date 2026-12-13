@@ -2,14 +2,14 @@
 
 The front desk is the one standing conversation of an instance. You ask it what is being worked on, and you give it
 requests for work. It turns each request into a job. This page explains what it does and doesn't do, and how you talk
-to it with `bob chat`.
+to it on the Front desk web page and with `bob chat`.
 
 ## What the front desk is
 
 Every instance has exactly one front desk. The daemon creates it the first time it starts, and it stays the same
-conversation after every restart, with its history. Every team member shares it, by every way in: the command line and,
-when it is released, the web interface. Everything anyone writes goes into one history, in the order it arrived, and the
-history records the way in of each line. The front desk doesn't tell team members apart.
+conversation after every restart, with its history. Every team member shares it, by every way in: the command line and
+the web interface. Everything anyone writes goes into one history, in the order it arrived, and the history records the
+way in of each line. The front desk doesn't tell team members apart.
 
 The front desk belongs to no job, and it never closes. Completing or cancelling a job doesn't touch it.
 
@@ -35,10 +35,12 @@ The front desk is seated as the shipped `desk` role (see
 
 ## What it doesn't do
 
-The front desk never does the work itself. The `desk` role has no `read`, `write`, `edit` or `bash` tool, so it
-changes no file and runs no command. It edits no schedule file either: it works on schedule entries only with its
-schedule tools. It can't hand off, invoke agents, or block or complete a job. When you ask it for work, it creates a
-job and the job's agents do the work.
+As shipped, the front desk never does the work itself. The `desk` role has no `read`, `write`, `edit` or `bash` tool, so
+it changes no file and runs no command. If you give `desk` more tools, or seat the front desk with another role, it has
+those tools; the `mail` tools are never offered to it. It edits no schedule file either: it works on schedule entries
+only with its schedule tools. It can't hand off, invoke agents, or block, complete or cancel a job. To cancel a job, use
+the Job page or [`bob jobs cancel`](commands.md#jobs). When you ask it for work, it creates a job and the job's agents
+do the work.
 
 ## How it knows The Intern
 
@@ -73,7 +75,8 @@ command put it among the front desk's lines at that time.
 - **A Blocked notice** names the job and gives its Blocked reason, which is its question. Every block gets one, the
   ones The Intern sets itself too.
 
-A job you created directly, and a run a schedule started, get no notice. Their answers stay with the job.
+A job you created directly, and a run a schedule started, get no notice, even a run you asked the front desk to start.
+Their answers stay with the job: follow a run on its Job page or with [`bob jobs follow`](commands.md#jobs).
 
 The front desk doesn't see a notice. It isn't in the front desk's history, and the front desk takes no turn for it. To
 answer a Blocked job's question, ask the front desk to pass your answer on to the job's lead, as
@@ -90,6 +93,16 @@ A notice isn't kept as a line of its own. The page and the command rebuild each 
   standard error, in the lines a terminal shows. It rebuilds none at start, and standard output keeps only the front
   desk's answers. See [Chat without a terminal](#chat-without-a-terminal).
 
+## On the web
+
+The [Front desk](web_interface.md#front-desk) page of the web interface shows the recent conversation with the front
+desk, with a message box at its foot: Enter or **Send** sends a message, Shift+Enter starts a new line, and **Stop**
+ends the current answer and drops the messages still queued. The page shows the notices of the jobs the front desk
+created. A side panel shows the Blocked jobs, whether an agent is running, the next schedule fires and
+**+ Create a job directly**. The page has no conversation settings, no Redirect and no Skills panel: to compact the
+front desk's context now, run `bob conversations compact <id>` with the ID `bob conversations list` marks
+`front desk`, and to start it clean, see [Start with an empty context](#start-with-an-empty-context).
+
 ## Chat on a terminal
 
 Run:
@@ -99,22 +112,13 @@ bob chat
 ```
 
 On a terminal, `bob chat` shows the last lines of the front desk's history and a prompt. Type a line and press Enter to
-send it. The answer prints as it streams, and what you type stays on the last line, below it. A line of the answer
-that is still being written shows as one row, its last part, above the prompt. When the line ends it is written whole,
-so a very long line, such as a URL or a command, appears in full only then, and copying it gives one line.
-
-- **Queueing.** A line you type while the front desk is busy queues, and the front desk answers it after the current
-  line. A line sent to the front desk survives a restart of the daemon and is answered after it.
-- **Ctrl-C** stops the front desk's current turn and drops the lines still queued. `bob chat` prints each dropped line
-  on standard error, so you can send it again. The chat stays open. Pressed while Ctrl-D waits, it stops the turn and
-  names the dropped lines, and the chat then exits 0.
-- **Ctrl-D** leaves the chat and exits with status 0. It first waits for the answers to the lines the front desk has
-  taken, so a long turn keeps the command open without a prompt. If the daemon is away when you press Ctrl-D, or goes
-  away while it waits, the chat exits 0 and says on standard error that the daemon went away, naming each line that was
-  not sent and each that was not answered.
-- **A restart of the daemon.** `bob chat` prints a notice on standard error and tries again until the daemon answers. It
-  then prints what the front desk wrote while it was away, and the chat goes on. A line you type meanwhile is sent when
-  the daemon answers. The chat doesn't exit on its own.
+send it. The answer prints as it streams. A line you type while the front desk is busy queues, and the front desk
+answers it after the current line, even after a restart of the daemon. Ctrl-C stops the current turn and drops the
+queued lines; the chat stays open. Ctrl-D waits for the answers to the lines the front desk has taken, then leaves. If
+the daemon restarts, the chat reconnects on its own. While pi's settings name no default model, and the `desk` role
+has no `model` of its own, your lines wait and the front desk answers them once a model is available (see
+[Models and the pi login](running_the_intern.md#models-and-the-pi-login)). [`bob chat`](commands.md#bob-chat) gives the
+exact behaviour, the messages and the exit codes.
 
 ### Start with an empty context
 
@@ -133,17 +137,13 @@ itself.
 
 When standard input or standard output isn't a terminal, `bob chat` shows no prompt, history or colour. This includes
 `bob chat > answers.txt`. It sends each line of standard
-input in turn, waits for the answer, prints it on standard output, and exits with status 0 at the end of input. A
-script can use it:
+input in turn, waits for the answer and prints it on standard output. A script can use it:
 
 ```
 echo "what's blocked?" | bob chat
 ```
 
-The output holds the front desk's answer and nothing else. A long answer can take several minutes; `bob chat` waits for
-it. If the daemon isn't running when the command starts, it prints a message on standard error and exits with status
-3, as every command does (see the [Command reference](commands.md#text-json-and-exit-codes)). If the daemon goes away
-later, the command prints a notice on standard error, waits for the daemon and goes on.
-
-With `--json`, `bob chat` prints JSON instead of text. See [`bob chat`](commands.md#bob-chat) for the options and the
-JSON.
+The output holds the front desk's answers and nothing else. A long answer can take several minutes; `bob chat` waits for
+it. It exits 0 at the end of input, 3 when the daemon isn't running at the start, and 1 when the front desk has no
+model: the lines then wait in the front desk and nothing is printed on standard output. [`bob
+chat`](commands.md#bob-chat) gives the exact behaviour, the options and the JSON.

@@ -2,8 +2,9 @@
 
 The web interface is The Intern's page for your browser. From any computer that reaches the service you see every job,
 answer a Blocked job, follow an agent while it works, stop or redirect it, talk to the front desk, shape roles and
-workspaces, manage mail accounts, and download a backup. It adds nothing the service doesn't already do: every action
-calls the same operation the command line does.
+workspaces, manage mail accounts, and download a backup. It adds nothing the service doesn't already do. Most actions
+have a [`bob` command](commands.md) too, but not all: editing a skill or instruction file, for example, is on these
+pages only.
 
 ::: warning Anyone who can reach the page can act and download everything
 The web interface has no login, and nobody enters a name. Anyone who can reach the page is a team member and can give,
@@ -109,7 +110,7 @@ jobs**, the lead conversation's **Skills** and its **Lead conversation settings*
 A Done job's answer comes first, before the justification, the worklog and the history. A job you created on these pages
 shows the way in and the network address, and one created from the command line shows the way in. A job the front desk
 created for you shows the way in and "through the front desk". A scheduled run shows the schedule entry and its fire
-time, as in "Schedule nightly-backups, fire time 2026-11-07T02:00:00.000+01:00". A run started with run now adds "on
+time, as in "Schedule nightly-backups, fire time Nov 7, 2:00 AM". A run started with run now adds "on
 demand by" and the way in, with the network address for a run from these pages, or "through the front desk". A follow-up
 job shows the short number of the job it came from. The page stays current without a reload.
 
@@ -172,61 +173,64 @@ sets it when the email asks The Intern for something. See [Triage](email.md#tria
 The page offers no download of an attachment, and it sends none to the browser. Only the job's agents read attachments,
 as files. The section stays current without a reload.
 
-### Work sent with no default model
+### Work sent with no default model on the Job page
 
-While pi's settings name no default model, a role without a model of its own doesn't run. Work you send to such an
-agent, such as an answer or a redirect, is accepted and waits. The conversation shows a **Notice**
+While pi's settings name no default model, a role without a model of its own doesn't run. Work you send on the Job page
+to such an agent, such as an answer or a redirect, is accepted and waits. The conversation shows a **Notice**
 entry: "There is no default model: pi agent's settings name none. This conversation waits and runs once a model is
 available." The agent answers once a model is available, and you send nothing again. A conversation seated with no
 model shows "no model" in the **Seat changed** entry, in place of "on" and the model. See
 [Models and the pi login](running_the_intern.md#models-and-the-pi-login).
 
-### Follow an agent
+### Follow an agent on the Job page
 
-The **Activity** tab shows the live activity of the job's lead conversation and of every conversation its agents
-invoke, as it happens: messages, tool calls and tool results, each labelled with the agent it belongs to. The entries
-already stored come first. Each conversation reads as a chat: what the agent is told is on the right, what it answers is
-on the left, drawn as Markdown, and seat changes, skill changes, compactions and resets are short lines between them.
-Each entry shows its time in the browser's local time.
+The **Activity** tab of the Job page shows the live activity of the job's lead conversation and of every conversation
+its agents invoke, as it happens: messages, tool calls and tool results, each labelled with the agent it belongs to. The
+entries already stored come first. Each conversation reads as a chat: what the agent is told is on the right, what it
+answers is on the left, drawn as Markdown, and seat changes, skill changes, compactions and resets are short lines
+between them. Each entry shows its time in the browser's local time.
 
 Each tool call is one line in the answer that made it: the tool's name, a preview of its arguments, such as the command
 or the path, whether it succeeded or failed, and the time the result came. Select the line to see its full arguments
 and its result. Long output is collapsed; select **Show more** to expand it.
 
-### Stop and Redirect
+### Stop and Redirect on the Job page
 
-While an agent of the job is running, or waiting for the reports of the agents it invoked, its conversation offers two
-actions:
+On the Job page, while an agent of the job is running, waiting for a worker thread or waiting for the reports of the
+agents it invoked, its conversation offers two actions:
 
 - **Stop** asks for one confirmation, then ends the agent's work and that of the agents it invoked. Stopping the lead
   agent does not remind it to go on. The job becomes Blocked with the reason "stopped by a team member", and an answer
   resumes it. If the agent has already finished, the page says so. The lead of a To do job, which waits for a worker
-  thread, has no Stop; Stop appears once the job is In progress. Cancel stays offered.
+  thread, has no Stop; Stop appears once the job is In progress. Cancel stays offered. See
+  [A Blocked job](jobs.md#a-blocked-job).
 - **Redirect** sends your words to the running agent, which takes them into account after its current tool round. The
   activity shows them as coming from a team member by the web interface. If the agent is waiting for reports, the page
   says "held until it continues": the service keeps your words and delivers them when the agent goes on.
 
-### Skills of a conversation
+### Skills of a conversation on the Job page
 
-The side column shows the **Skills** of the lead's conversation, open. Each conversation the lead invokes has a
-collapsed **Skills** control under its activity. Each shows the skills of that agent and the instruction files that
-build its prompt. [The Skills panel](#the-skills-panel) describes what the panel shows and does. It is offered for
-every conversation of the job, including those of a To do job. A check box you change for a running agent takes effect
-from its next model request.
+The Job page's side column shows the **Skills** of the lead's conversation, open. Each conversation the lead invokes has
+a collapsed **Skills** control under its activity. Each shows the skills of that agent and the instruction files that
+build its prompt. [The Skills panel](#the-skills-panel) describes what the panel shows and does. It is offered for every
+conversation of the job, including those of a To do job. A check box you change for a running agent takes effect from
+its next model request.
 
 The activity shows each change of a skill, in order with the other entries, as a **Skill changed** entry such as
 "code-review enabled by team member by web interface". It names who made the change: a team member and the way in,
 an agent and its role, or a job source, as in "job source schedule".
 A change made with `bob skills enable` shows the same way, at once.
 
-### Conversation controls
+### Conversation settings on the Job page
 
-The lead's conversation has a folded **Lead conversation settings** area in the side column. Each conversation the lead
-invokes has a collapsed **Settings** area under Stop and Redirect. Both hold three controls:
+On the Job page, the lead's conversation has a folded **Lead conversation settings** area in the side column. Each
+conversation the lead invokes has a collapsed **Settings** area under Stop and Redirect. Both hold three controls:
 
 - **Compact** shortens what the model sees of the conversation.
 - **Reset** clears what the model sees. It asks for one confirmation. The conversation and its entries stay.
 - **Change seat** seats another role, model or workspace in the conversation.
+
+The Front desk page has none of these settings. See [Front desk](#front-desk).
 
 ## Front desk
 
@@ -235,26 +239,27 @@ the message box at the foot of the chat. Its answers appear as it writes them. A
 its turn. In the message box, Enter sends the message and Shift+Enter starts a new line; **Send** does the same as
 Enter.
 
+The Front desk page has no conversation settings: no **Compact**, **Reset** or **Change seat**. It has no **Redirect**
+and no **Skills** panel either. Those are on the [Job page](#conversation-settings-on-the-job-page), for a job's
+conversations only. The front desk compacts a long context by itself. To compact it now, run
+[`bob conversations compact <id>`](commands.md#bob-conversations-stop-id-reset-id-and-compact-id), with the ID that
+[`bob conversations list`](commands.md#bob-conversations-list) prints on the line marked `front desk`. To start it
+clean, run `bob chat --reset`. See [The front desk](front_desk.md).
+
 While pi's settings name no default model, the front desk can't answer, unless you set a `model` for the `desk` role
-in `config.toml`. Then it keeps running. With no model, a message you send is accepted and waits, and the chat shows a
-**Notice** entry: "There is no default model: pi agent's settings name none. This conversation waits and runs once a
-model is available." The front desk answers once a model is available, and you send nothing again. The
-[no-model banner](#the-no-model-banner) is shown above the chat.
+in `config.toml`. Then it keeps running. With no model, a message you send is accepted and waits, and the chat shows the
+same **Notice** entry as a [Job page](#work-sent-with-no-default-model-on-the-job-page). The front desk answers once a
+model is available, and you send nothing again. The [no-model banner](#the-no-model-banner) is shown above the chat.
 
 The page also shows a notice for each job the front desk created, when the job is Done or Blocked, so you don't have to
-ask. See [Notices of the jobs it created](front_desk.md#notices-of-the-jobs-it-created). A notice is a card in the chat,
-at the time the job was Done or Blocked, among the front desk's entries by time. The front desk doesn't see it.
+ask. [Notices of the jobs it created](front_desk.md#notices-of-the-jobs-it-created) says which jobs get one and how
+they come back after a reload or a reconnect. A notice is a card in the chat, among the front desk's entries by time.
 
 - A **Done** notice names the job by its short number and says whether it was completed or cancelled. When the job has
   an answer, the notice shows it and each attached file with its original path, its size, **Download** and
   **Copy path**, as on the Job page.
-- A **Blocked** notice names the job and gives its Blocked reason, which is its question. Every block gets one. To
-  answer it, ask the front desk to pass your answer on, or answer on the Job page.
-
-A job you created directly and a run a schedule started get no notice. The page keeps no notices of its own: after a
-reload it rebuilds them from the jobs and puts each in its place, so none is lost. After the page reconnects, it shows
-once the notices of the jobs that were Done or Blocked while it was away, and none it already showed. See
-[The connection banner](#the-connection-banner).
+- A **Blocked** notice names the job and gives its Blocked reason, which is its question. To answer it, ask the front
+  desk to pass your answer on, or answer on the Job page.
 
 **Stop** ends the front desk's current answer, with no confirmation, because it ends only a chat turn. Messages still
 queued are dropped, and the page lists the ones you sent from this page.
@@ -266,7 +271,7 @@ Beside the chat, a side panel shows, from the top:
 - **Next schedule fires**: the next five due schedule entries, soonest first, each with its due time and a link to the
   Schedules page. Select **More fires** to see more, or **All schedules** to open the Schedules page.
 - **+ Create a job directly**, folded. Open it to give a job directly: type what should be done and, if you want, a
-  title, then select **Create job**. The job appears on the Board with a number starting with `W`.
+  title, then select **Create job**. The job gets a number starting with `W`, and its Job page opens.
 
 The side panel stays current without a reload. On a narrow window it moves under the chat.
 
@@ -415,8 +420,8 @@ card has these actions:
 - **Edit** shows the fields you can change: the secret (**Password** or **Client secret**, as its authentication needs),
   the check interval, the triage role and the allowlist, one address per line. **Save** changes the account with the
   fields as they stand and shows the card to read again; **Cancel** drops what you typed. There is no field for the
-  name, kind, address, servers, security, login, password command, client ID or tenant. To change those, remove the
-  account and add it again, or use `bob mail change`.
+  name, kind, address, servers, security, login, password command, client ID or tenant. Use `bob mail change` for
+  all but the name and the kind; to change those, remove the account and add it again.
 - **Test** logs in to the account's IMAP server and, when it has one, its SMTP server, and shows `IMAP: ok` or
   `IMAP: failed` with the reason, and the same for SMTP. It sends nothing.
 - **Sign in** starts the sign-in of a `google` or `microsoft` account. For Microsoft the page shows the address and the
@@ -492,13 +497,9 @@ Only a finished download is a good backup; if your browser reports it as failed 
 
 The page cannot import a file. To use the download on another computer or to restore it:
 
-1. Stop the instance's daemon.
-2. Make sure the state directory holds no database file.
-3. Run [`bob import <file>`](commands.md#bob-import-file) with the downloaded file.
-4. Start the service.
-
-[Restore a copy as the database](running_the_intern.md#restore-a-copy-as-the-database) lists the checks the step makes.
-Back up `config.toml` on its own.
+[Restore a copy as the database](running_the_intern.md#restore-a-copy-as-the-database) gives the steps: stop the
+daemon, then run [`bob import <file>`](commands.md#bob-import-file) with the downloaded file. Back up `config.toml` on
+its own.
 
 ## The Usage report
 

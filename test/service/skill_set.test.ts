@@ -97,7 +97,7 @@ async function start() {
             scope: "closed-seat",
             key: `conversation-${count}`,
             job: { jobId, isLead: jobId !== null, origin, depth: 0 },
-            seat: agents.runtime().catalog.seatFor("gp", {}, place),
+            seat: agents.runtime().catalog.seatFor("bob", {}, place),
             actor: teamMember,
         });
         return conversationId;

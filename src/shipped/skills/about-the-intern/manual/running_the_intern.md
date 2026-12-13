@@ -6,13 +6,18 @@ resumes where it left off, and nothing that was queued is lost.
 
 ## Start the service
 
+The usual way to run The Intern is as a registered service, which the machine starts at boot and restarts after a
+failure. Install the program and run `bob service install`, as [Installing and upgrading](installing.md) describes.
+
+`bob serve` runs the daemon by hand, for development or under a supervisor of your own. A daemon you start by hand
+owns the instance while it runs: `bob upgrade` refuses, and a second daemon on the same instance refuses to start.
 Run:
 
 ```
 bob serve
 ```
 
-The service runs in the foreground, writes its log lines to standard error and keeps running until you stop it with
+The daemon runs in the foreground, writes its log lines to standard error and keeps running until you stop it with
 `SIGTERM` or `SIGINT` (Ctrl+C). It exits with status 0 only after a requested stop. Any other exit has a non-zero
 status, so a supervisor such as systemd or launchd can restart it.
 
@@ -20,14 +25,9 @@ When the database refuses a write to a job, the service fails that call with `in
 history as they were, logs "job store write failed; the daemon exits", and stops within 10 seconds with a non-zero
 status. It doesn't reopen the database; your supervisor restarts it.
 
-Until a release provides `bob`, run it from a checkout of the project:
-
-```
-node src/cli/bob.ts serve
-```
-
-The other commands, such as `bob status`, `bob jobs create` and `bob chat`, are listed in the
-[Command reference](commands.md). `bob serve` takes these flags, all optional:
+From a checkout of the project, run `node src/cli/bob.ts serve` instead. The other commands, such as `bob status`, `bob
+jobs create` and `bob chat`, are listed in the [Command reference](commands.md). `bob serve` takes these flags, all
+optional:
 
 | Flag                  | Effect                                                                  |
 | --------------------- | ----------------------------------------------------------------------- |
@@ -50,7 +50,9 @@ The Intern uses four directories, each in a folder named `the-intern`:
 | data      | the default workspaces of your roles, the internal folder and `shipped-files.json` | `$XDG_DATA_HOME/the-intern`, else `~/.local/share/the-intern` |
 | runtime   | the socket's directory and the `bob` launcher in `bin` | `$XDG_RUNTIME_DIR/the-intern`, else the `run` folder inside the state directory |
 
-The runtime fallback matters on macOS and under launchd, which don't set `XDG_RUNTIME_DIR`.
+The runtime fallback matters on macOS and under launchd, which don't set `XDG_RUNTIME_DIR`. A registered service uses
+the directories its registration fixed, whatever its environment holds later; see
+[Which directories the service uses](installing.md#which-directories-the-service-uses).
 
 The data directory holds more than workspaces:
 
@@ -60,7 +62,8 @@ The data directory holds more than workspaces:
 - **`shipped-files.json`.** The service's record of the shipped files it last copied. It decides which files you edited.
   Don't edit, move or delete it. See [The record of shipped files](skills_and_instructions.md#the-record-of-shipped-files).
 
-The state directory holds two more things besides the database:
+The state directory holds the database and other files The Intern keeps for itself, which change between versions.
+Two of them are yours to know about:
 
 - **The secrets store.** The `secrets` folder holds the passwords, client secrets and sign-in tokens that team members
   give the instance for its [mail accounts](email.md). Only the service account can read it, like the database. No
@@ -75,6 +78,9 @@ The state directory holds two more things besides the database:
 The runtime directory holds `bin/bob`, a launcher that the service writes at every start. An agent's `bash` tool finds
 it first on `PATH`, so the `bob` an agent runs is the version of the running service and reaches this instance. Only
 the service account can use it.
+
+Don't move or delete anything else in the state, data or runtime directory while the service runs. Before you delete a
+file there, find out what it is: this page and [Installing](installing.md) say what the service keeps where.
 
 The service creates a missing directory that only its account can use. If a directory exists but isn't a directory,
 belongs to another account, or is open to the group or others, the service refuses to start and names the path and the
@@ -96,12 +102,15 @@ The network listener also serves the same copy as a download: `GET /export` answ
 - The service account's owner-only protection covers the copy while it is on the service's machine. The file a client
   saves is on the client's machine, and it isn't owner-only there.
 
-- The copy holds the jobs, their worklogs and histories, and the conversations and queued work, as committed when the
-  copy started. It doesn't hold `config.toml`, so back that up on its own. That includes the `[skills]` search paths,
-  the roles and the registered workspaces, which live in the file. It doesn't hold the internal folder either: the
-  common prompt, the role instruction files, the shipped skills and `shipped-files.json` stay in the data directory.
-  Back up the data directory's `instructions` and `skills` folders and `shipped-files.json` together, if you want to
-  keep your edits.
+- The copy holds, as committed when the copy started: the jobs with their worklogs, histories and related links; the
+  answers with their kept files; the saved mail with its attachments and the mail still owed; the scheduled runs and
+  skipped fires; and the conversations and queued work.
+- It doesn't hold `config.toml`, so back that up on its own. That file holds the roles, the registered workspaces, the
+  skill search paths, the schedule entries, the mail accounts, the notice address and `[network]`. It doesn't hold the
+  [secrets store](#where-the-intern-keeps-its-files) either.
+- It doesn't hold the internal folder: the common prompt, the role instruction files, the shipped skills and
+  `shipped-files.json` stay in the data directory. Back up the data directory's `instructions` and `skills` folders and
+  `shipped-files.json` together, if you want to keep your edits.
 - The copy is readable only by the service account, and it never exists under its final name with wider access, not
   even while it is written.
 - Running agents carry on. A write that arrives during the copy waits for it to finish.
@@ -119,7 +128,11 @@ another computer running the same version, or to restore a backup. Run it with
 [`bob import <file>`](commands.md#bob-import-file).
 
 - Stop the instance's daemon first. The step takes the instance's single-owner lock while it runs, so it can't replace
-  the database of a running daemon, and a daemon you start meanwhile refuses to start.
+  the database of a running daemon, and a daemon you start meanwhile refuses to start. For a registered service, note
+  the directories `bob service status` shows, run `bob service remove` to stop it, move the old database away (next
+  point), run `bob import` with those directories as its flags, then run `bob service install` from a shell whose
+  environment chooses the same directories
+  ([Which directories the service uses](installing.md#which-directories-the-service-uses)).
 - The state directory must hold no database file and no `-wal` or `-shm` file. Move the old database and those files
   away yourself if you mean to replace it.
 - The file's job schema and its pi-durable schema must not be newer than the version you run. The refusal names the
@@ -136,27 +149,32 @@ another computer running the same version, or to restore a backup. Run it with
 
 The file is `config.toml` in the config directory. It is optional: without it, The Intern uses its built-in defaults.
 
-- The mail sections, `[mail]` and `[[mail_account]]`, are described in [Email](email.md). They hold no secret: a
-  password or a client secret never goes into the file. The instance keeps it in the secrets store in the state
-  directory.
+- Its sections and the pages that describe them:
+  - `[roles.<name>]`: [The `[roles.<name>]` tables](roles_and_agents.md#the-roles-name-tables).
+  - `[workspaces]`: [The `[workspaces]` table](roles_and_agents.md#the-workspaces-table).
+  - `[skills]`: [Where skills come from](skills_and_instructions.md#where-skills-come-from).
+  - `[[schedule]]`: [The `[[schedule]]` section](schedules.md#the-schedule-section).
+  - `[network]`: [Reach The Intern over the network](#reach-the-intern-over-the-network).
+  - `[mail]` and `[[mail_account]]`: [Email](email.md).
+- The file holds no secret: a password or a client secret goes into the
+  [secrets store](#where-the-intern-keeps-its-files), never into the file.
 - The service reads the file at start. When you edit it by hand, the edit applies at the next restart.
 - If the file can't be parsed, has a key The Intern doesn't know or holds an invalid value, the service refuses to start
   and names the file, the key and the reason.
 - A change you make through The Intern is checked first, then written to the file, and it applies at once. It survives
-  a restart.
+  a restart. The Intern writes the whole file again, so comments and the order of a hand edit are lost.
 - After you edit the file by hand, The Intern refuses a change made through it until you restart the service, because
   it hasn't read your edit and would overwrite it. Restart, then make the change again.
 
 ## Models and the pi login
 
 Models and their logins come from the service account's pi login. The Intern uses it in place: it doesn't copy the
-credentials. Log in with pi as the service account: run `pi`, sign in with `/login`, and choose a default model with
-`/model` when pi asks for one.
+credentials. Sign in with pi as the service account, and choose a default model there; pi's own documentation says
+how. pi's command line isn't part of The Intern: install it on its own.
 
 Every other credential The Intern acts with, such as for a wiki, a repository or another host, is the service
-account's, in that account's usual places. The one exception is the account secrets a team member gives The Intern:
-it keeps those, and only those, in the secrets store in the state directory. It copies no other credential into its
-directories.
+account's, in that account's usual places. The one exception is the mail account secrets in the
+[secrets store](#where-the-intern-keeps-its-files). The Intern copies no other credential into its directories.
 
 The service starts and is reachable without a pi login. Until pi's settings name a default model, no agent of a role
 without its own model runs. That includes the [front desk](front_desk.md), which runs as the `desk` role with that
@@ -168,13 +186,20 @@ default model.
 Sign in to fix it. The service notices the sign-in within 10 seconds, with no restart, and the waiting work runs in
 the order the service accepted it.
 
-The service reads the pi agent folder, `~/.pi/agent` by default. Set `PI_CODING_AGENT_DIR` in the service's environment
-to use another folder.
+The service reads the pi agent folder, `~/.pi/agent` by default, or the folder `PI_CODING_AGENT_DIR` names. For
+`bob serve`, set the variable in the daemon's environment. A registered service takes the folder from its registration:
+to change it, set the variable, then run `bob service remove` and `bob service install`. See
+[Which directories the service uses](installing.md#which-directories-the-service-uses).
 
 ## Pi agent settings that take effect
 
-The Intern reads `settings.json` in the pi agent folder, but only the settings in this table take effect. Every other
-pi agent setting has no effect. A value of the wrong type is left out, and the default applies.
+The Intern reads `settings.json` in the pi agent folder. `defaultProvider` and `defaultModel`, which pi's `/model`
+writes, choose the default model, and `defaultThinkingLevel` its thinking level. The service reads these three again
+every 10 seconds.
+
+Of the other settings, only those in the table below take effect, and the service reads them only at start: a change
+applies at the next restart. Every other pi agent setting has no effect. A value of the wrong type is left out, and the
+default applies. A `settings.json` that isn't valid JSON stops the service from starting.
 
 | Setting                        | Value                                              |
 | ------------------------------ | -------------------------------------------------- |
@@ -191,6 +216,12 @@ pi agent setting has no effect. A value of the wrong type is left out, and the d
 | `compaction.enabled`           | `true` or `false`                                  |
 | `compaction.reserveTokens`     | a whole number, 0 or more                          |
 | `compaction.keepRecentTokens`  | a whole number, 0 or more                          |
+
+Compaction is automatic and on by default. When a conversation's context nears the model's context window, The Intern
+summarises the older messages and keeps the most recent ones, about 20,000 tokens (`keepRecentTokens`), as they are. It
+starts the summary while the agent works once fewer than about 49,000 tokens of the window are left (`reserveTokens`,
+16,384 by default, plus 32,768), and makes the agent wait for it once fewer than 16,384 are left. Retry is on by
+default too, with 3 retries.
 
 ## Limits you can't change
 

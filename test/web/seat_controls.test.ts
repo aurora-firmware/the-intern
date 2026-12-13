@@ -2,6 +2,7 @@ import { describe, it, type TestContext } from "node:test";
 import type { Page } from "playwright-core";
 import { launchBrowser, pageUrl } from "../support/browser.ts";
 import { type DaemonProcess, type FakeScript, startDaemon } from "../support/daemon_process.ts";
+import { HELPER_ROLE } from "../support/helper_role.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
 import { until } from "../support/wait.ts";
@@ -11,7 +12,7 @@ const WAIT_MS = scaled(30_000);
 const ATTEMPT_MS = scaled(5_000);
 const POLL_MS = 100;
 const TEST_TIMEOUT_MS = scaled(120_000);
-const NEW_ROLE = "gp";
+const NEW_ROLE = HELPER_ROLE;
 const BANNER = ".connection-banner";
 
 type Job = { id: string; number: string };
@@ -23,7 +24,7 @@ const entriesOf = async (daemon: DaemonProcess, conversationId: string): Promise
 
 /** A job whose lead has answered once and is idle, so the conversation has something to compact and reset. */
 async function startRig(script: FakeScript): Promise<Rig> {
-    const env = await createHermeticEnv();
+    const env = await createHermeticEnv({ helperRole: true });
     const daemon = startDaemon({ hermetic: env, script, turnEndRule: false, networkListener: true });
     await daemon.ready;
     const job = (await daemon.invoke("jobs.create", { text: "job one" })) as Job;

@@ -45,12 +45,12 @@ const invokeCall = (spec: { agents: readonly unknown[]; mode: "steerable" | "par
     then: spec.mode,
 });
 
-const invokedAgent = (jobPrompt: string, role = "gp") => ({ role, contextMode: "clean", jobPrompt });
+const invokedAgent = (jobPrompt: string, role = "helper") => ({ role, contextMode: "clean", jobPrompt });
 
 const requestTextOf = (input: string | undefined): string | undefined => input?.split("\n\n")[1] ?? input;
 
 async function start(options: StartOptions) {
-    const env = await createHermeticEnv();
+    const env = await createHermeticEnv({ helperRole: true });
     const fake = registerFauxProvider({ models: [{ id: "model-one", reasoning: true }] });
     deferCleanup(() => fake.unregister());
     const toolResults: string[] = [];
@@ -242,7 +242,7 @@ describe("the invoke tool", () => {
 
         await until("the lead to continue", () => started.leadRequests.length >= 2, { timeoutMs: WAIT_MS });
         assert.match(started.toolResults.join("\n"), /nobody/);
-        assert.match(started.toolResults.join("\n"), /The roles are: .*\bbob\b.*\bgp\b/);
+        assert.match(started.toolResults.join("\n"), /The roles are: .*\bbob\b.*\bhelper\b/);
         assert.deepEqual(await conversationIds(started.ctx), [conversationId]);
     });
 

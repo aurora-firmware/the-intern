@@ -49,18 +49,18 @@ const named = (listing: Listing, name: string): Listed => {
 };
 
 describe("the skills catalog of a role", () => {
-    it("lists the default skills of the desk and gp roles on a fresh instance (AC-001.1)", async () => {
+    it("lists the default skills of the desk and bob roles on a fresh instance (AC-001.1)", async () => {
         const rig = await start();
         const skillsFolder = join(rig.dirs.dataDir, "skills");
 
         const desk = await listRole(rig, "desk");
-        const gp = await listRole(rig, "gp");
+        const bob = await listRole(rig, "bob");
 
         const about = named(desk, "about-the-intern");
         assert.equal(about.enabled, true);
         assert.equal(about.path, join(skillsFolder, "about-the-intern"));
-        for (const name of ["carry-out-a-part", "bob-command-line"]) {
-            const skill = named(gp, name);
+        for (const name of ["about-the-intern", "bob-command-line", "carry-out-a-part"]) {
+            const skill = named(bob, name);
             assert.equal(skill.enabled, true);
             assert.equal(skill.path, join(skillsFolder, name));
         }
@@ -69,11 +69,11 @@ describe("the skills catalog of a role", () => {
     it("lists the workspace copy in use and the search path and internal copies as shadowed", async () => {
         const rig = await start({ configToml: searchPathsToml(["team-skills"]) });
         const teamSkills = join(rig.dirs.root, "team-skills");
-        const workspace = join(rig.dirs.dataDir, "workspaces", "gp");
+        const workspace = join(rig.dirs.dataDir, "workspaces", "bob");
         const pathCopy = await rig.writeSkill(teamSkills, "carry-out-a-part", "The team's copy.");
         const workspaceCopy = await rig.writeSkill(join(workspace, ".pi", "skills"), "carry-out-a-part", "Mine.");
 
-        const skill = named(await listRole(rig, "gp"), "carry-out-a-part");
+        const skill = named(await listRole(rig, "bob"), "carry-out-a-part");
 
         assert.equal(skill.path, workspaceCopy);
         assert.deepEqual(skill.source, { kind: "workspace", path: join(workspace, ".pi", "skills") });
@@ -92,7 +92,7 @@ describe("the skills catalog of a role", () => {
         await mkdir(join(teamSkills, "bare"));
         await writeFile(join(teamSkills, "bare", "SKILL.md"), "---\nname: bare\n---\n\nNo description.\n");
 
-        const listing = await listRole(rig, "gp");
+        const listing = await listRole(rig, "bob");
 
         assert.equal(named(listing, "valid-one").description, "A valid skill.");
         assert.equal(
@@ -108,16 +108,16 @@ describe("the skills catalog of a role", () => {
         const rig = await start({
             configToml: searchPathsToml(
                 ["team-skills"],
-                '\n[roles.gp]\nskills = ["carry-out-a-part", "code-review"]\n',
+                '\n[roles.bob]\nskills = ["carry-out-a-part", "code-review"]\n',
             ),
         });
         const folder = await rig.writeSkill(join(rig.dirs.root, "team-skills"), "code-review", "Review code.");
-        assert.deepEqual((await listRole(rig, "gp")).missing, []);
+        assert.deepEqual((await listRole(rig, "bob")).missing, []);
         await rm(folder, { recursive: true });
 
         await rig.restart();
 
-        const listing = await listRole(rig, "gp");
+        const listing = await listRole(rig, "bob");
         assert.deepEqual(listing.missing, ["code-review"]);
         assert.equal(named(listing, "carry-out-a-part").enabled, true);
     });
@@ -129,7 +129,7 @@ describe("the skills catalog of a role", () => {
 
         await rig.restart();
 
-        const skill = named(await listRole(rig, "gp"), "carry-out-a-part");
+        const skill = named(await listRole(rig, "bob"), "carry-out-a-part");
         assert.equal(skill.deleted, true);
         assert.equal(skill.edited, true);
         assert.equal(skill.shipped, true);

@@ -67,7 +67,7 @@ describe("bob skills commands", () => {
     it("disables a skill for a role and lists the search paths", async () => {
         const fixture = await readyDaemon();
 
-        const disabled = await bob(fixture, ["skills", "disable", SHIPPED, "--role", "gp"]);
+        const disabled = await bob(fixture, ["skills", "disable", SHIPPED, "--role", "bob"]);
         const paths = await bob(fixture, ["skills", "paths", "--json"]);
 
         assert.equal(disabled.status, 0, disabled.stderr);

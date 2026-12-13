@@ -1,6 +1,6 @@
 ---
 title: Agent roles and conversations
-version: '0.21'
+version: '0.22'
 status: approved  # draft | review | approved | superseded
 created: '2026-10-15'
 author: planner
@@ -362,32 +362,32 @@ the transcript.
 
 ### REQ-001 — Shipped roles
 
-The-intern SHALL ship four roles, `bob`, `gp`, `desk` and `triage`, and `bob` SHALL be the default lead role. `desk`
+The-intern SHALL ship three roles, `bob`, `desk` and `triage`, and `bob` SHALL be the default lead role. `desk`
 is the role the front desk is created with (REQ-021), and `triage` is the default triage role of an owned mail account
 (S-009 REQ-008, REQ-019). Every role, shipped or created by a team member, MUST have a name,
 instructions, a tool set (possibly empty), default skills (possibly none, S-008 REQ-005), a default model, a default
 thinking level and a default workspace.
 
-#### AC-001.1 — The shipped roles are bob, gp, desk and triage
+#### AC-001.1 — The shipped roles are bob, desk and triage
 
 - **Given:** a daemon with no configuration file
 - **When:** the roles are listed
-- **Then:** exactly `bob`, `gp`, `desk` and `triage` are listed, each valid with non-empty instructions, and `bob` is
-  the default lead
+- **Then:** exactly `bob`, `desk` and `triage` are listed, each valid with non-empty instructions, and `bob` is the
+  default lead
 
 **Verification:** test — `test/unit/shipped_roles.test.ts`, `test/service/agents_startup.test.ts`,
-`test/service/role_operations.test.ts` ("lists the shipped roles bob, gp, desk and triage through roles.list").
+`test/service/role_operations.test.ts` ("lists the shipped roles bob, desk and triage through roles.list").
 
 ### REQ-002 — What the shipped roles are for
 
 The shipped roles' instructions MUST satisfy these descriptions:
 
-- **`bob`** leads jobs. Its instructions direct the agent to define the job (goal, needs, plan and definition of
-  done), ask for what is missing, then do the work itself, hand it to a better-suited role or invoke other agents
-  for parts of it, and finally verify the result against the definition of done.
-- **`gp`** is a general-purpose executor. Its instructions and shipped skills describe how to carry out a part of a
-  job to completion and report back.
-- Both roles are offered the coordination capabilities (REQ-006 to REQ-008, REQ-019).
+- **`bob`** leads jobs and carries out parts of them. Its instructions direct the agent, as a lead, to define the job
+  (goal, needs, plan and definition of done), ask for what is missing, then do the work itself, hand it to a
+  better-suited role or invoke other agents for parts of it, and finally verify the result against the definition of
+  done. When another agent invokes it for a part, its instructions and the `carry-out-a-part` skill direct it to carry
+  out the part to completion and report back. It is offered the coordination capabilities (REQ-006 to REQ-008,
+  REQ-019).
 - **`desk`** assists team members in the front desk. Its instructions direct the agent to answer questions about the
   work from jobs, conversations, status and usage, to turn every request for real work into a job instead of doing
   it, to report the new job's short number, to set up and run schedules when a team member asks, and to pass answers and
@@ -408,17 +408,17 @@ enable each by default.
 
 #### AC-002.1 — The shipped instructions match the descriptions
 
-- **Given:** the shipped `bob`, `gp`, `desk` and `triage` instruction files and the `carry-out-a-part` skill
+- **Given:** the shipped `bob`, `desk` and `triage` instruction files and the `carry-out-a-part` skill
 - **When:** a reviewer reads them against this requirement
-- **Then:** `bob`'s text covers defining, asking, doing, delegating and verifying; `gp`'s text and `carry-out-a-part`
-  cover carrying out a part to completion and reporting back; and `desk`'s text covers answering about the work,
+- **Then:** `bob`'s text covers defining, asking, doing, delegating and verifying, and, with `carry-out-a-part`,
+  carrying out a part to completion and reporting back; and `desk`'s text covers answering about the work,
   turning requests for work into jobs with their number, setting up and running schedules, and passing answers and
   steering on; and `triage`'s text covers what S-009 AC-019.1 lists
 
 **Verification:** inspection — the shipped instruction files and skills as the package carries them (S-008 REQ-001);
 `test/unit/shipped_roles.test.ts` checks that each shipped role's default skills are those S-008 REQ-001 names
-(`bob`: `about-the-intern` and `bob-command-line`; `gp`: `carry-out-a-part` and `bob-command-line`; `desk` and
-`triage`: `about-the-intern`), that `desk`'s tool set is empty, and that `triage`'s tool set is `read` and `mail`.
+(`bob`: `about-the-intern`, `bob-command-line` and `carry-out-a-part`; `desk` and `triage`: `about-the-intern`), that
+`desk`'s tool set is empty, and that `triage`'s tool set is `read` and `mail`.
 
 ### REQ-003 — Role settings
 
@@ -597,9 +597,10 @@ The-intern SHALL let a team member change the seat of any conversation at any ti
 
 #### AC-004.1 — The next turn runs with the new seat
 
-- **Given:** a conversation seated as `bob`
-- **When:** a team member seats `gp`, with or without a model, thinking level and workspace override
-- **Then:** the next turn runs as `gp` with the named values, and a turn already running finishes with the old seat
+- **Given:** a conversation seated as `bob`, and a team role `helper` with the tools `read`, `write`, `edit` and `bash`
+- **When:** a team member seats `helper`, with or without a model, thinking level and workspace override
+- **Then:** the next turn runs as `helper` with the named values, and a turn already running finishes with the old
+  seat
 
 **Verification:** test — `test/service/seat_operations.test.ts`, `test/service/seating.test.ts` ("lets a running
 model turn finish with the old seat and runs the next turn with the new one").
@@ -614,9 +615,9 @@ model turn finish with the old seat and runs the next turn with the new one").
 
 #### AC-004.3 — Reseating a lead conversation changes the job's lead
 
-- **Given:** a job's lead conversation seated as `bob`
-- **When:** a team member seats `gp`
-- **Then:** the conversation stays the job's lead conversation, and its agent, now `gp`, is the job's lead
+- **Given:** a job's lead conversation seated as `bob`, and a team role `helper`
+- **When:** a team member seats `helper`
+- **Then:** the conversation stays the job's lead conversation, and its agent, now `helper`, is the job's lead
 
 **Verification:** test — `test/service/seat_operations.test.ts` ("keeps the lead conversation the job").
 
@@ -1425,9 +1426,10 @@ its schedule tools act as the operations do, and `skill` only reads the text of 
 
 #### AC-022.6 — Reseating the front desk
 
-- **Given:** the front desk seated as `desk`
-- **When:** a team member seats `gp` in it, and the agent in it calls a steering tool on the front desk itself
-- **Then:** the next turn runs as `gp`, offered `gp`'s tools, the front-desk tools and `skill` and none of the
+- **Given:** the front desk seated as `desk`, and a team role `helper` with the tools `read`, `write`, `edit` and
+  `bash`
+- **When:** a team member seats `helper` in it, and the agent in it calls a steering tool on the front desk itself
+- **Then:** the next turn runs as `helper`, offered `helper`'s tools, the front-desk tools and `skill` and none of the
   coordination tools, and the steering call returns an error result while the run goes on
 
 **Verification:** test — a service test on the fake model.
@@ -1944,14 +1946,15 @@ the file stops the daemon at startup, an invalid runtime change is refused with 
 
 ## Success Criteria
 
-1. With no configuration file, the daemon starts with exactly the roles `bob`, `gp`, `desk` and `triage`, and a team
+1. With no configuration file, the daemon starts with exactly the roles `bob`, `desk` and `triage`, and a team
    member can create, change, restore and remove roles and register and unregister workspaces through the service
    operations, each change surviving a restart (REQ-001, REQ-003, REQ-018). Measured by `npm test`.
-2. Live acceptance test 2: through `conversations.seat`, the seat of a job's lead conversation changes from `bob` to
-   `gp`; the next answer is attributed to `gp`, and `gp`'s tools run in `gp`'s workspace (REQ-004, REQ-005, REQ-007).
+2. Live acceptance test 2: with a team role `helper` created, through `conversations.seat` the seat of a job's lead
+   conversation changes from `bob` to `helper`; the next answer is attributed to `helper`, and `helper`'s tools run in
+   `helper`'s workspace (REQ-004, REQ-005, REQ-007).
    Measured by `npm run test:live:agents` (`test/live/live_agents.ts`) against a real model.
-3. Live acceptance test 3: a `gp` agent invokes two `bob` agents and parks; both reports arrive as new input, and the
-   `gp` agent continues (REQ-008, REQ-019). Measured by `npm run test:live:agents`.
+3. Live acceptance test 3: a `helper` agent invokes two `bob` agents and parks; both reports arrive as new input, and
+   the `helper` agent continues (REQ-008, REQ-019). Measured by `npm run test:live:agents`.
 4. Every requirement's acceptance scenarios pass in `npm test` on the fake model, with no network, including the
    kill-and-restart scenarios of REQ-017.
 5. Every conversation the daemon lists shows its job and lead flag, or the front-desk mark for the front desk, and
@@ -2051,3 +2054,4 @@ answers:
 | 2026-11-24 | v0.20, same version, revised on the planning branch with CR-002's Feature Architecture (ADR-014; Spec findings SF1 to SF5) and the product owner's acceptance of its rule the same day. REQ-005, REQ-007 and REQ-027: once pi agent's settings name a default model, the daemon gives every open seat with no model that model by an ordinary seat change recorded with the daemon as actor, a new actor in REQ-007; a seat that took up the default keeps it when the default disappears, and only seats resolved afterwards have no model. REQ-007, REQ-016: a seat with no model shows its model as `null`. Interfaces: the notice is the entry `intern.notice`. REQ-027: waiting input settles `unanswered` with reason `no_model`, stays in the transcript and is answered once a model is available, the conversation briefly listing as running; the folder is read every 10 seconds and waiting input is held in the transcript. REQ-008 and REQ-026: an abort or a close ends the wait instead of withdrawing input; waiting input keeps reason `no_model`. AC-027.3: the seat records of the take-up. Open Questions: the four CR-002 questions are resolved. No identifier added or retired. | CR-002 Feature Architecture, ADR-014 and the ADR-001 decision 4 amendment, 2026-11-24; product owner's acceptance of ADR-014 decision 5. | CR-002's tasks |
 | 2026-12-03 | v0.21. Interfaces, REQ-027, AC-027.3, AC-027.7, Success Criterion 8 and Open Questions: the daemon notices a default model that appears or disappears at its next reading of the pi agent folder, in place of "within 30 seconds"; the reading period of 10 seconds is a value the daemon is started with. New AC-027.8 holds the period with a unit test on an injected timer. No behaviour changes. | Product owner, 2026-12-03, after the test review of 2026-12-02: a requirement that names a duration says whether it is a period the product keeps, an order of events or a speed budget, so that no test measures or waits out wall-clock time. | The test rewrite on `chore/testable-timing-requirements` |
 | 2026-12-04 | spec-truth reconciliation — PASS | S-001 v0.21 checked after CR-004's reconciliation against ed00f06d and 00b87523: the pi agent folder is read every reading period, 10 s by default, a value the daemon is started with and only a test shortens (REQ-027, AC-027.8 unit test on an injected timer); no drift | none |
+| 2026-12-12 | v0.22. The shipped roles are `bob`, `desk` and `triage`: `gp` is retired. `bob` also carries out parts of a job when another agent invokes it, with the `carry-out-a-part` skill among its default skills (REQ-001, AC-001.1, REQ-002, AC-002.1, Success Criteria 1 to 3). Acceptance scenarios that seated or invoked `gp` as a second role with the full tool set now use a team role `helper` that the scenario creates (AC-004.1, AC-004.3, AC-022.6 and the live acceptance tests, Success Criteria 2 and 3). An instance that upgrades does no mapping of `gp`: an unedited `gp.md` is removed by S-008's upgrade rule, and anything still naming `gp` is refused as an unknown role; the release notes say what a team member changes before upgrading. | Product owner decision, 2026-12-12, outside the ai-team process: two shipped roles that both lead and do work were one role too many; `gp`'s method lives on as `bob`'s `carry-out-a-part` skill. | none |

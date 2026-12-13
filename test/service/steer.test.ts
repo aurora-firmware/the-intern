@@ -60,7 +60,7 @@ function toolNamesOf(messages: Message[]): string[] {
 }
 
 async function start(script: Script) {
-    const env = await createHermeticEnv();
+    const env = await createHermeticEnv({ helperRole: true });
     const fake = registerFauxProvider({ models: [{ id: "model-one", reasoning: true }] });
     deferCleanup(() => fake.unregister());
     const calls: ModelCall[] = [];
@@ -228,7 +228,7 @@ describe("the steer tool and steering a conversation", () => {
             timeoutMs: WAIT_MS,
         });
 
-        const steererId = await started.createLead("steerer work", "gp");
+        const steererId = await started.createLead("steerer work", "helper");
         await until("the steerer to get the tool result", () => started.callsOf("steerer work").length === 2, {
             timeoutMs: WAIT_MS,
         });
@@ -243,7 +243,7 @@ describe("the steer tool and steering a conversation", () => {
             "the steer is in the context after the round",
         );
         assert.deepEqual(await steerEntriesOf(started.ctx, ids.target), [
-            { actor: { kind: "agent", conversationId: steererId, role: "gp" }, mode: "steer" },
+            { actor: { kind: "agent", conversationId: steererId, role: "helper" }, mode: "steer" },
         ]);
         await assertPlacedAsSteerEntry(started.ctx, ids.target, "change course");
     });
@@ -268,7 +268,7 @@ describe("the steer tool and steering a conversation", () => {
         await until("the target's first request", () => started.callsOf("target work").length === 1, {
             timeoutMs: WAIT_MS,
         });
-        await started.createLead("steerer work", "gp");
+        await started.createLead("steerer work", "helper");
         await until("the steerer to get the tool result", () => started.callsOf("steerer work").length === 2, {
             timeoutMs: WAIT_MS,
         });
@@ -286,7 +286,7 @@ describe("the steer tool and steering a conversation", () => {
     it("offers steer, handoff and invoke to an agent of a role that lists none of them", async () => {
         const started = await start(() => undefined);
 
-        const steererId = await started.createLead("steerer work", "gp");
+        const steererId = await started.createLead("steerer work", "helper");
 
         await until("the steerer's request", () => started.callsOf("steerer work").length === 1, {
             timeoutMs: WAIT_MS,
@@ -306,7 +306,7 @@ describe("the steer tool and steering a conversation", () => {
             call.first === "steerer work" && call.nth === 0 ? steerCall(UNKNOWN_ID, "hello", "steer") : undefined,
         );
 
-        await started.createLead("steerer work", "gp");
+        await started.createLead("steerer work", "helper");
 
         await until("the steerer to continue", () => started.callsOf("steerer work").length === 2, {
             timeoutMs: WAIT_MS,
@@ -339,7 +339,7 @@ describe("the steer tool and steering a conversation", () => {
         const parkedInvoke = fauxAssistantMessage(
             [
                 fauxToolCall("invoke", {
-                    agents: [{ role: "gp", contextMode: "clean", jobPrompt: "job A" }],
+                    agents: [{ role: "helper", contextMode: "clean", jobPrompt: "job A" }],
                     // biome-ignore lint/suspicious/noThenProperty: `then` is the invoke tool's parameter name
                     then: "parked",
                 } as JsonObject),
@@ -377,7 +377,7 @@ describe("the steer tool and steering a conversation", () => {
             const { started, leadId, release } = await startParkedLead();
 
             await started.submit(leadId, "from the team member", "member-1", "steer");
-            await started.createLead("steerer work", "gp");
+            await started.createLead("steerer work", "helper");
             await until("the steerer to get the tool result", () => started.callsOf("steerer work").length === 2, {
                 timeoutMs: WAIT_MS,
             });
@@ -412,7 +412,7 @@ describe("the steer tool and steering a conversation", () => {
         it("delivers each held message as its own intern.steer entry with its sender", async () => {
             const { started, leadId, release } = await startParkedLead();
             await started.submit(leadId, "from the team member", "member-1", "steer");
-            await started.createLead("steerer work", "gp");
+            await started.createLead("steerer work", "helper");
             await until("the steerer to get the tool result", () => started.callsOf("steerer work").length === 2, {
                 timeoutMs: WAIT_MS,
             });
@@ -538,7 +538,7 @@ describe("the steer tool and steering a conversation", () => {
 
         it("continues with an agent's steer, naming the agent", async () => {
             const { started, leadId } = await startAnswerParked();
-            const agentActor: SeatActor = { kind: "agent", conversationId: "7", role: "gp" };
+            const agentActor: SeatActor = { kind: "agent", conversationId: "7", role: "helper" };
 
             const result = await steerConversation(started.ctx.host, leadId, {
                 content: "from the agent",

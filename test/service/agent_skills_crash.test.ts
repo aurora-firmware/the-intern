@@ -27,7 +27,7 @@ type SeatPoint = NonNullable<StartDaemonOptions["killAtSeatChange"]>;
 
 /** A data folder whose internal skills folder also holds `code-review`, and a pi agent folder defaulting to the fake model. */
 async function hermetic(): Promise<HermeticEnv> {
-    const env = await createHermeticEnv();
+    const env = await createHermeticEnv({ helperRole: true });
     await writeFile(
         join(env.piAgentDir, "settings.json"),
         JSON.stringify({ defaultProvider: FAKE_PROVIDER, defaultModel: FAKE_MODEL }),
@@ -93,10 +93,10 @@ describe("kill -9 after a skill is enabled", () => {
     });
 });
 
-describe("kill -9 at each point of a handoff from an agent with code-review to gp", () => {
+describe("kill -9 at each point of a handoff from an agent with code-review to helper", () => {
     const points: { point: SeatPoint; role: string; records: number }[] = [
         { point: "before", role: "bob", records: 1 },
-        { point: "after", role: "gp", records: 2 },
+        { point: "after", role: "helper", records: 2 },
     ];
     for (const { point, role, records } of points) {
         it(`holds one whole seat when killed ${point} the commit`, { timeout: TEST_TIMEOUT_MS }, async () => {
@@ -106,7 +106,7 @@ describe("kill -9 at each point of a handoff from an agent with code-review to g
             const leadId = await idleLead(first, "lead work");
             await first.invoke("skills.enable", { name: CODE_REVIEW, conversation: leadId });
             const handoff = first
-                .invoke("conversations.seat", { conversationId: leadId, role: "gp", reset: { note: "NOTE" } })
+                .invoke("conversations.seat", { conversationId: leadId, role: "helper", reset: { note: "NOTE" } })
                 .catch(() => undefined);
             await first.exited;
             await handoff;
@@ -115,13 +115,14 @@ describe("kill -9 at each point of a handoff from an agent with code-review to g
             await second.ready;
 
             const listing = await listingOf(second, leadId);
-            const gpDefaults = (await listingOf(second, await idleLead(second, "gp work", "gp"))).enabledSkills;
+            const helperDefaults = (await listingOf(second, await idleLead(second, "helper work", "helper")))
+                .enabledSkills;
             assert.equal(listing.seat?.role, role);
             assert.equal(await seatRecordCount(second, leadId), records);
             if (role === "bob")
                 assert.ok(listing.enabledSkills.includes(CODE_REVIEW), "the old seat keeps code-review");
-            else assert.deepEqual(listing.enabledSkills, gpDefaults, "gp's seat holds gp's defaults");
-            assert.equal(gpDefaults.includes(CODE_REVIEW), false, "gp's defaults hold no code-review");
+            else assert.deepEqual(listing.enabledSkills, helperDefaults, "helper's seat holds helper's defaults");
+            assert.equal(helperDefaults.includes(CODE_REVIEW), false, "helper's defaults hold no code-review");
         });
     }
 });

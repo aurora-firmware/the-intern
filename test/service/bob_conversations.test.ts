@@ -30,7 +30,7 @@ type Listing = { id: string; jobId: string | null; isFrontDesk: boolean; status:
 type Fixture = { env: HermeticEnv; daemon: DaemonProcess };
 
 async function readyDaemon(script: FakeScript = "echo"): Promise<Fixture> {
-    const env = await createHermeticEnv();
+    const env = await createHermeticEnv({ helperRole: true });
     await writeFile(join(env.piAgentDir, "settings.json"), JSON.stringify(COMPACTING_SETTINGS));
     const daemon = startDaemon({ hermetic: env, script, turnEndRule: false });
     await daemon.ready;
@@ -141,7 +141,7 @@ describe("bob conversations", () => {
         const fixture = await readyDaemon();
         const { id } = await idleLead(fixture);
 
-        const seated = await bob(fixture, ["conversations", "seat", id, "--role", "gp"]);
+        const seated = await bob(fixture, ["conversations", "seat", id, "--role", "helper"]);
         const compacted = await bob(fixture, ["conversations", "compact", id, "--instructions", "keep the plan"]);
         const reset = await bob(fixture, ["conversations", "reset", id]);
 
@@ -150,11 +150,11 @@ describe("bob conversations", () => {
             kind: string;
             data: { next?: { role: string }; actor?: { wayIn: string } };
         }[];
-        const seatRecord = records.find((entry) => entry.kind === "intern.seat" && entry.data.next?.role === "gp");
+        const seatRecord = records.find((entry) => entry.kind === "intern.seat" && entry.data.next?.role === "helper");
         assert.equal(seatRecord?.data.actor?.wayIn, "command line");
         assert.ok(records.some((entry) => entry.kind === "pi.compaction"));
         assert.ok(records.some((entry) => entry.kind === "pi.reset"));
-        assert.match(seated.stdout, new RegExp(`^${id} seated as gp `));
+        assert.match(seated.stdout, new RegExp(`^${id} seated as helper `));
     });
 
     it("exits 1 with the service's refusal and leaves the seat unchanged for an unknown role", async () => {
@@ -179,7 +179,7 @@ describe("bob conversations", () => {
             bob(fixture, ["conversations", "send", id, STEER_TEXT]),
             bob(fixture, ["conversations", "stop", id]),
             bob(fixture, ["conversations", "reset", id]),
-            bob(fixture, ["conversations", "seat", id, "--role", "gp"]),
+            bob(fixture, ["conversations", "seat", id, "--role", "helper"]),
             bob(fixture, ["conversations", "compact", id]),
         ]);
 

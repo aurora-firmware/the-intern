@@ -3,7 +3,7 @@
  * answers over the local socket and the network listener as it answers in-process.
  */
 import assert from "node:assert/strict";
-import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
+import { appendFile, chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { type IncomingHttpHeaders, type OutgoingHttpHeaders, request } from "node:http";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -158,7 +158,7 @@ type Fixture = {
 type FixtureOptions = { lastComponents?: readonly DaemonComponent[] };
 
 async function startFixture(options: FixtureOptions = {}): Promise<Fixture> {
-    const env = await createHermeticEnv();
+    const env = await createHermeticEnv({ helperRole: true });
     const fake = createFakeModel(() => "ok", {
         delayMs: (transcript) => (isHeld(lastUserText(transcript)) ? HOLD_DELAY_MS : 0),
     });
@@ -168,7 +168,7 @@ async function startFixture(options: FixtureOptions = {}): Promise<Fixture> {
         join(env.piAgentDir, "settings.json"),
         JSON.stringify({ defaultProvider: provider, defaultModel: fake.getModel().id }),
     );
-    await writeFile(
+    await appendFile(
         join(env.configDir, "config.toml"),
         `[network]\naddress = "${LOOPBACK}"\nport = 8080\n\n${SEEDED_SCHEDULE_TOML}`,
     );
@@ -358,8 +358,8 @@ const INPUT_BUILDERS: Record<string, InputBuilder> = {
     "models.list": async () => ({ input: {} }),
     "roles.list": async () => ({ input: {} }),
     "workspaces.list": async () => ({ input: {} }),
-    "skills.list": async () => ({ input: { role: "gp" } }),
-    "instructions.list": async () => ({ input: { role: "gp" } }),
+    "skills.list": async () => ({ input: { role: "bob" } }),
+    "instructions.list": async () => ({ input: { role: "bob" } }),
     "skills.enable": async (fixture, _seed, way) => {
         const name = `enabling-${label(way)}`;
         await fixture.invoke("roles.create", { name, instructions: "Before.", tools: ["read"], skills: [] });
@@ -391,8 +391,8 @@ const INPUT_BUILDERS: Record<string, InputBuilder> = {
         return { input: { name: "carry-out-a-part" } };
     },
     "instructions.restore": async (fixture) => {
-        await writeFile(join(fixture.env.dataDir, "instructions/roles/gp.md"), "Edited for the test.\n");
-        return { input: { name: "gp" } };
+        await writeFile(join(fixture.env.dataDir, "instructions/roles/desk.md"), "Edited for the test.\n");
+        return { input: { name: "desk" } };
     },
     "files.read": async (fixture) => ({ input: { path: join(fixture.env.dataDir, "instructions/common.md") } }),
     "files.write": async (fixture, _seed, way) => {
@@ -415,7 +415,7 @@ const INPUT_BUILDERS: Record<string, InputBuilder> = {
         input: { conversationId: await fixture.settledConversation(`compact-${label(way)}`) },
     }),
     "conversations.seat": async (fixture, _seed, way) => ({
-        input: { conversationId: await fixture.settledConversation(`seat-${label(way)}`), role: "gp" },
+        input: { conversationId: await fixture.settledConversation(`seat-${label(way)}`), role: "helper" },
     }),
     "jobs.create": async () => ({ input: { text: "make the report" } }),
     "jobs.get": async (_f, seed) => ({ input: { job: seed.jobNumber } }),
@@ -500,13 +500,13 @@ const INPUT_BUILDERS: Record<string, InputBuilder> = {
         const { roles } = (await fixture.invoke("roles.list", {})) as {
             roles: { name: string; instructionsVersion?: string }[];
         };
-        const instructionsVersion = roles.find((role) => role.name === "gp")?.instructionsVersion;
+        const instructionsVersion = roles.find((role) => role.name === "desk")?.instructionsVersion;
         await fixture.invoke("roles.change", {
-            name: "gp",
+            name: "desk",
             instructions: "Changed for the test.",
             instructionsVersion,
         });
-        return { input: { name: "gp" } };
+        return { input: { name: "desk" } };
     },
     "roles.remove": async (fixture, _seed, way) => {
         const name = `removed-${label(way)}`;
@@ -671,7 +671,8 @@ describe("attribution of S-008 control operations through both listeners", () =>
         for (const way of LISTENERS) {
             const conversationId = await fixture.settledConversation(`attribution-${label(way)}`);
             const change = { name: "carry-out-a-part", conversation: conversationId };
-            for (const name of ["skills.enable", "skills.disable"]) {
+            // `bob`'s defaults hold `carry-out-a-part`, so it is disabled first and enabled again.
+            for (const name of ["skills.disable", "skills.enable"]) {
                 const outcome = await fixture.call(way, name, change);
                 assert.equal(outcome.status, 200, `${name} over the ${way}: ${JSON.stringify(outcome.body)}`);
             }
@@ -682,7 +683,7 @@ describe("attribution of S-008 control operations through both listeners", () =>
             const recorded = entries.filter((entry) => entry.kind === "intern.skills");
             assert.deepEqual(
                 recorded.map((entry) => entry.data.change),
-                ["enabled", "disabled"],
+                ["disabled", "enabled"],
                 `the changes over the ${way}`,
             );
             for (const { data } of recorded) {
@@ -746,7 +747,7 @@ describe("error outcomes through both listeners", () => {
             busyMode: "reject",
         });
         await assertErrorThroughListeners(callEach("conversations.submit", rejectIfBusy), "busy");
-        const sameName = () => ({ name: "gp", instructions: "Another gp.", tools: [], skills: [] });
+        const sameName = () => ({ name: "bob", instructions: "Another bob.", tools: [], skills: [] });
         await assertErrorThroughListeners(callEach("roles.create", sameName), "conflict");
     });
 
@@ -754,12 +755,12 @@ describe("error outcomes through both listeners", () => {
         const fixture = await startFixture();
         const invalidInputs: [string, unknown][] = [
             ["skills.list", {}],
-            ["skills.list", { role: "gp", conversation: "1" }],
+            ["skills.list", { role: "bob", conversation: "1" }],
             ["instructions.list", {}],
             ["skills.enable", {}],
             ["skills.enable", { name: "carry-out-a-part" }],
-            ["skills.disable", { role: "gp" }],
-            ["skills.disable", { name: "carry-out-a-part", role: "gp", conversation: "1" }],
+            ["skills.disable", { role: "bob" }],
+            ["skills.disable", { name: "carry-out-a-part", role: "bob", conversation: "1" }],
             ["skills.paths.add", {}],
             ["skills.paths.remove", { path: "" }],
             ["skills.restore", {}],

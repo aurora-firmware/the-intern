@@ -39,7 +39,7 @@ afterEach(async () => {
 });
 
 async function newEnv(): Promise<HermeticEnv> {
-    const env = await createHermeticEnv();
+    const env = await createHermeticEnv({ helperRole: true });
     await writeFile(
         join(env.piAgentDir, "settings.json"),
         JSON.stringify({ defaultProvider: FAKE_PROVIDER, defaultModel: FAKE_MODEL }),
@@ -67,6 +67,12 @@ async function createJob(daemon: DaemonProcess): Promise<JobView> {
         timeoutMs: WAIT_BOUND_MS,
     });
     return created;
+}
+
+async function leadEntryKinds(daemon: DaemonProcess, job: JobView): Promise<string[]> {
+    const conversationId = (await jobOf(daemon, job.id)).leadConversation;
+    const page = (await daemon.invoke("conversations.entries", { conversationId })) as { entries: { kind: string }[] };
+    return page.entries.map(({ kind }) => kind);
 }
 
 function positionsOf(text: string, markers: readonly string[]): number[] {
@@ -100,7 +106,7 @@ function leadAttachingFile(filePath: string): (transcript: FakeTranscript) => Fa
         if (lastText.startsWith(INVOKED_PROMPT)) return `echo: ${lastText}`;
         const hasResult = transcript.some((turn) => turn.role === "toolResult");
         if (hasResult) {
-            const agents = [{ role: "gp", contextMode: "clean", jobPrompt: INVOKED_PROMPT }];
+            const agents = [{ role: "helper", contextMode: "clean", jobPrompt: INVOKED_PROMPT }];
             // biome-ignore lint/suspicious/noThenProperty: `then` is the invoke tool's parameter name
             return { toolCall: { name: "invoke", arguments: { agents, then: "parked" } } };
         }
@@ -159,42 +165,37 @@ async function startAnsweringDaemon(): Promise<AnswerFixture> {
 }
 
 describe("bob jobs follow", () => {
-    it("prints the activity of the lead and the invoked agent in order and exits 0 when the job is Done", {
+    it("after a restart, prints the entries written meanwhile, not the status changes, and ends at Done", {
         timeout: TEST_TIMEOUT_MS,
     }, async () => {
         const env = await newEnv();
-        // The first daemon holds the lead's answer, so the follow starts while the job is In progress; the second one
-        // resumes the lead and the job runs to its end while the follow catches up after the restart.
         const held = await readyDaemon(env, "gated");
         const job = await createJob(held);
         const child = jobsFollow(env, job.number);
-        await child.waitFor("stdout", job.number);
         await child.waitFor("stdout", "input:");
-
+        // A stopped follow can't subscribe again, so what follows happens while it is away, whatever the load.
+        child.signal("SIGSTOP");
         held.kill9();
         await held.exited;
-        await readyDaemon(env, "invoke-and-complete");
+        const daemon = await readyDaemon(env, "gated");
+        // Blocked while the lead's run is held: once it ends, the turn-end check acts on the job (S-004 REQ-008).
+        await daemon.invoke("test.blockJob", { job: job.id, reason: "which build?" });
+        daemon.releaseRuns();
+        await until("the lead to answer", async () => (await leadEntryKinds(daemon, job)).includes("pi.assistant"), {
+            timeoutMs: WAIT_BOUND_MS,
+        });
+
+        child.signal("SIGCONT");
+        await daemon.invoke("jobs.cancel", { job: job.id, justification: JUSTIFICATION });
 
         assert.equal(await child.exited, EXIT_OK);
         const output = child.stdout();
-        const markers = [
-            "calls update_job",
-            "calls invoke",
-            "report from conversation",
-            "calls complete_job",
-            `${job.number} In progress -> Done`,
-            `${job.number} done (completed)`,
-        ];
-        const positions = positionsOf(output, markers);
-        assert.deepEqual(
-            positions,
-            [...positions].sort((a, b) => a - b),
-            `in order; got ${output}`,
-        );
-        assert.ok(output.includes("assistant: echo: job A"), "the invoked agent's activity");
+        assert.ok(output.includes("assistant: echo:"), `the lead's answer written while away; got ${output}`);
+        assert.ok(!output.includes(`${job.number} blocked`), `the missed status change is not printed; got ${output}`);
+        assert.equal(output.split(`${job.number} done (cancelled): ${JUSTIFICATION}`).length, 2, output);
     });
 
-    it("prints the resolution, then the answer with the file's path and size, when the job is Done", {
+    it("prints the activity of the lead and the invoked agent in order, then the resolution and the answer", {
         timeout: TEST_TIMEOUT_MS,
     }, async () => {
         const { env, filePath, release, jobNumber } = await startAnsweringDaemon();
@@ -205,11 +206,13 @@ describe("bob jobs follow", () => {
 
         assert.equal(await child.exited, EXIT_OK);
         const output = child.stdout();
+        // No restart: everything arrives live. A change to Done is published as "job done" (S-004 Interfaces), so it
+        // reads as the resolution line, not as a status change.
         const markers = [
+            "calls update_job",
             "calls invoke",
             "report from conversation",
             "calls complete_job",
-            `${jobNumber} In progress -> Done`,
             `${jobNumber} done (completed)`,
             `Answer: ${ANSWER_TEXT}`,
             `  File: ${filePath} (${ANSWER_FILE_CONTENT.length} bytes)`,
@@ -220,6 +223,7 @@ describe("bob jobs follow", () => {
             [...positions].sort((a, b) => a - b),
             `in order; got ${output}`,
         );
+        assert.ok(output.includes(`assistant: echo: ${INVOKED_PROMPT}`), "the invoked agent's activity");
     });
 
     it("prints the answer of a job that is already Done", { timeout: TEST_TIMEOUT_MS }, async () => {
@@ -259,7 +263,8 @@ describe("bob jobs follow", () => {
 
         assert.equal(await child.exited, EXIT_OK);
         assert.ok(child.stdout().includes(`${job.number} done (cancelled): ${JUSTIFICATION}`), child.stdout());
-        assert.equal(child.stdout().split(`${job.number} In progress -> Done`).length, 2, "each change once");
+        assert.equal(child.stdout().split(`${job.number} blocked: which build?`).length, 2, "the block once");
+        assert.equal(child.stdout().split(`${job.number} resumed`).length, 2, "the resume once");
         assert.ok(!child.stdout().includes("other reason"), "the other job's change is not printed");
         assert.ok(!child.stdout().includes("Answer:"), "a cancelled job has no answer");
     });

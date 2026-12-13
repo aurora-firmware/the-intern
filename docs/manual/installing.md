@@ -45,7 +45,7 @@ service account.
 
 The service starts and answers without a pi login, so you can register it first and sign in afterwards. Sign in with
 pi as the account that runs the service, as [Models and the pi login](running_the_intern.md#models-and-the-pi-login)
-describes. Run `pi`, sign in with `/login`, and choose a default model with `/model` when pi asks for one. To add mail
+describes: pi's command line is installed on its own, and its documentation says how to sign in. To add mail
 accounts afterwards, see [Email](email.md).
 
 Until pi's settings name a default model, the service runs with no default model:
@@ -79,16 +79,19 @@ lingering, which lets your account's service run at boot; if it is on already, n
 a launchd service needs `sudo`. When you refuse or the machine doesn't allow it, the command stops with nothing
 registered and says why.
 
-When the daemon isn't ready in time, the command exits 1. It names the reason the daemon logged and the command that
-shows the service's log. On Linux that command is `journalctl --user -u the-intern.service`. On a Mac it is `tail` on
-`service.log` in the state directory.
+When the daemon doesn't report ready, the command stops waiting and exits 1. The service stays registered and its
+supervisor keeps starting it, so nothing is left half-installed. The command names the reason the daemon logged and the
+command that shows the service's log; fix what the log names, and `bob service status` says when the service is ready.
+On Linux that command is `journalctl --user -u the-intern.service`. On a Mac it is `tail` on `service.log` in the state
+directory.
 
 ### Which directories the service uses
 
-The registration fixes the instance directories and the pi login folder that `bob service install` finds in its
-environment: the default folders, or the ones your environment variables and `PI_CODING_AGENT_DIR` choose. The service
-runs with them whatever its supervisor's environment holds. `bob upgrade`, `bob rollback` and `bob uninstall` act on
-them too, not on those of the shell you run them from.
+The registration fixes the instance directories, the pi login folder and the `PATH` that `bob service install` finds in
+its environment: the default folders, or the ones your environment variables and `PI_CODING_AGENT_DIR` choose. The
+service runs with them whatever its supervisor's environment holds. Agents' `bash` finds commands on that `PATH`, so a
+tool you install later in a folder that isn't on it isn't found. `bob upgrade`, `bob rollback` and `bob uninstall` act
+on them too, not on those of the shell you run them from.
 
 To change them, set the new environment, then run `bob service remove` and `bob service install` again. Run on its
 own, `bob service install` again only points the registration at the current version and changes nothing else.
@@ -96,9 +99,8 @@ own, `bob service install` again only points the registration at the current ver
 ### Check the service
 
 Run `bob service status` to see whether the service is registered, whether it starts at boot, whether it runs, which
-version it runs and which directories and pi login folder it uses. It exits 0 in every state. `--json` prints the same
-as one JSON object with the fields `registered`, `startsAtBoot`, `running`, `version`, `configDir`, `stateDir`,
-`dataDir`, `runtimeDir` and `piAgentDir`.
+version it runs and which directories and pi login folder it uses. It exits 0 in every state.
+[Install, upgrade and remove](commands.md#install-upgrade-and-remove) lists the fields of its `--json` output.
 
 ### Remove the service
 

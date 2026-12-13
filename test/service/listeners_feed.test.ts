@@ -170,7 +170,7 @@ describe("the instance feed through each listener", { timeout: TEST_TIMEOUT_MS }
         const snapshots = await Promise.all(opened.map(nextEvent));
 
         const gamma = await fixture.idleConversation("gamma");
-        await fixture.invoke("conversations.seat", { conversationId: alpha, role: "gp" });
+        await fixture.invoke("conversations.seat", { conversationId: alpha, role: "helper" });
         await fixture.invoke("roles.create", { name: "watched", instructions: "Watch.", tools: ["read"], skills: [] });
         const [overSocket, overNetwork] = await Promise.all(
             opened.map((stream) => readInstanceDeltasUntil(stream, "settings_changed")),
@@ -212,7 +212,7 @@ function assertInstanceDeltas(events: readonly FeedEvent[], ids: { gamma: string
     assert.ok(indexOf("run_started", ids.gamma) < indexOf("run_finished", ids.gamma));
     assert.ok(indexOf("admission_changed") >= 0, "admission changes are reported");
     assert.ok(indexOf("run_finished", ids.gamma) < indexOf("seat_changed", ids.alpha));
-    assert.equal(deltas[indexOf("seat_changed", ids.alpha)]?.seat?.role, "gp");
+    assert.equal(deltas[indexOf("seat_changed", ids.alpha)]?.seat?.role, "helper");
     assert.equal(indexOf("settings_changed"), deltas.length - 1);
 }
 

@@ -24,7 +24,7 @@ type Listing = { id: string; status: string };
 type Fixture = { env: HermeticEnv; daemon: DaemonProcess };
 
 async function readyDaemon(): Promise<Fixture> {
-    const env = await createHermeticEnv();
+    const env = await createHermeticEnv({ helperRole: true });
     const daemon = startDaemon({ hermetic: env, script: "echo", turnEndRule: false });
     await daemon.ready;
     return { env, daemon };
@@ -171,13 +171,15 @@ describe("bob conversations with --json", () => {
         const job = await startedJob(fixture.daemon);
         const conversationId = job.leadConversation as string;
 
-        const seated = jsonOf(await bob(fixture, ["conversations", "seat", conversationId, "--role", "gp", "--json"]));
+        const seated = jsonOf(
+            await bob(fixture, ["conversations", "seat", conversationId, "--role", "helper", "--json"]),
+        );
 
-        assert.deepEqual(seated, await fixture.daemon.invoke("conversations.seat", { conversationId, role: "gp" }));
+        assert.deepEqual(seated, await fixture.daemon.invoke("conversations.seat", { conversationId, role: "helper" }));
         const read = (await fixture.daemon.invoke("conversations.get", { conversationId })) as {
             seat: { role: string };
         };
-        assert.equal(read.seat.role, "gp");
+        assert.equal(read.seat.role, "helper");
     });
 
     it("exits 1 with nothing on standard output for an unknown id, an unknown role and a closed conversation", async () => {

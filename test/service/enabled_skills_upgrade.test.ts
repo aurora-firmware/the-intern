@@ -94,9 +94,9 @@ async function writeAsBeforeS008(host: HarnessHost, conversationId: string): Pro
     }, context);
 }
 
-async function seatOlder(booted: Booted, role = "gp"): Promise<string> {
+async function seatOlder(booted: Booted, role = "bob"): Promise<string> {
     const { agents, host } = booted;
-    const base = agents.runtime().catalog.seatFor("gp", {}, "job");
+    const base = agents.runtime().catalog.seatFor("bob", {}, "job");
     const { conversationId } = await createSeatedConversation(host, {
         scope: "upgrade",
         key: `${role}-${Math.random()}`,
@@ -125,7 +125,7 @@ describe("upgradeEnabledSkills", () => {
         const booted = await boot(env, fake);
         const id = await seatOlder(booted);
         await resetUpgradeRecord(booted.host);
-        const defaults = booted.agents.runtime().catalog.get("gp")?.skills ?? [];
+        const defaults = booted.agents.runtime().catalog.get("bob")?.skills ?? [];
 
         await upgradeEnabledSkills(booted.host, () => defaults);
 
@@ -192,7 +192,7 @@ describe("the daemon start", () => {
         const id = await seatOlder(first);
         const gone = await seatOlder(first, GONE_ROLE);
         await resetUpgradeRecord(first.host);
-        const defaults = first.agents.runtime().catalog.get("gp")?.skills ?? [];
+        const defaults = first.agents.runtime().catalog.get("bob")?.skills ?? [];
         await first.daemon.stop();
 
         const second = await boot(env, fake);

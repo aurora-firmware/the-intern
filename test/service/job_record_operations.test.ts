@@ -364,12 +364,12 @@ describe("job record operations", () => {
             scope: "test",
             key: "agent",
             job: { jobId: job.id, isLead: true, origin: { kind: "request", wayIn: "command line" }, depth: 0 },
-            seat: started.agents.runtime().catalog.seatFor("gp"),
+            seat: started.agents.runtime().catalog.seatFor("bob"),
             actor: webCaller.actor as never,
         });
         const agent: Caller = { actor: { kind: "agent", conversationId } };
         const entry = await started.invoke<Entry>("jobs.worklog.add", { job: job.number, text: "from agent" }, agent);
-        assert.deepEqual(entry.author, { kind: "agent", conversationId, role: "gp" });
+        assert.deepEqual(entry.author, { kind: "agent", conversationId, role: "bob" });
         const source: Caller = { actor: { kind: "job_source", source: "schedule" } };
         const add = started.invoke("jobs.worklog.add", { job: job.number, text: "x" }, source);
         assert.equal(await refusalCode(add), "invalid_input");
