@@ -100,7 +100,7 @@ the job calls for it.
 
 - `bob schedules list` and `bob schedules show <name>` read the entries and their recent runs.
 - `bob schedules create <name>` and `bob schedules change <name>` write an entry with `--cron`, `--request`, `--role`,
-  `--model`, `--thinking-level` and `--workspace`. `create` needs `--cron` and `--request`.
+  `--model`, `--thinking` and `--workspace`. `create` needs `--cron` and `--request`.
 - `bob schedules remove <name>` removes an entry, and `bob schedules run <name>` starts its scheduled run now.
 
 ## Mail
