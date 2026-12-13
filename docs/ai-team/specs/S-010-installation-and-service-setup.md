@@ -1,7 +1,7 @@
 ---
 id: S-010
 title: Installation and service setup
-version: '0.5'
+version: '0.6'
 status: approved  # draft | review | approved | superseded
 created: '2026-11-22'
 author: planner
@@ -37,7 +37,7 @@ daemon, ready, supervisor, export, import step, internal folder, secrets store) 
 | Current version | The installed version `bob` and the service run. |
 | Previous version | The version that was current before the last upgrade, kept so `bob rollback` can return to it. At most one exists (REQ-006, REQ-009). |
 | Service | The registration with the operating system's supervisor that runs `bob serve` for the instance as the service account. It fixes the instance directories and the pi agent folder the service runs with (REQ-004). |
-| Pre-upgrade copy | The copy of the instance's saved state that `bob upgrade` takes after it stops the service and before the new version first starts: the database in the export format, the configuration file, and the internal folder with its record of shipped files. It never holds the secrets store (REQ-006). |
+| Pre-upgrade copy | The copy of the instance's saved state that `bob upgrade` takes after it stops the service and before the new version first starts: the database in the export format, the configuration file, and the internal folder with its record of shipped files. It never holds the secrets store or the instance's own pi agent folder (REQ-006). |
 | Set-aside database | A database moved out of the state directory and kept, never deleted: one the new version couldn't read (REQ-008), one a failed new version may have changed (REQ-007), or the one a rollback replaces (REQ-009). |
 | Unreadable database | A database the new version's startup refuses at S-002 REQ-002 step 4 because it can neither read nor migrate it: a newer job schema, or conversation data its pi-durable can't read (REQ-008). |
 | Upgrades folder | The folder `upgrades` in the instance's state directory that holds pre-upgrade copies and set-aside databases. |
@@ -86,8 +86,9 @@ What this specification explicitly does NOT cover:
 - **Linux x64 without glibc or without systemd.** S-000 supports Linux on x64; this spec narrows it to systems with
   glibc and systemd, which the bundle and the supervisor contract (S-002 REQ-004) need. The install script refuses
   others.
-- **Copying the secrets store.** Upgrade, switch-back and rollback never copy or restore it: secrets live only in the
-  secrets store (S-002 REQ-018; S-009 REQ-002, REQ-020). Product owner decision, 2026-11-22.
+- **Copying the secrets store.** Upgrade, switch-back and rollback never copy or restore it, nor the instance's own pi
+  agent folder: secrets live only in the secrets store, and model credentials only in the own folder (S-002 REQ-018;
+  S-009 REQ-002, REQ-020). Product owner decision, 2026-11-22; the own folder, CR-010.
 - **Migrating a database the new version can't read.** S-000 excludes converting saved state between versions. A
   failed upgrade asks to switch back instead (REQ-008). Migrating databases from earlier versions is a later direction.
 - **Going back more than one version.** Only the previous version is kept, and `bob rollback` reaches only it.
@@ -95,8 +96,8 @@ What this specification explicitly does NOT cover:
   download location. The developer override exists for tests (Configuration Requirements), not as an offline install.
 - **System-wide installs.** The program lives under the installing person's home; only the service registration may
   need admin rights.
-- **Setting up the pi login and accounts.** Installation doesn't sign in to pi or add mail accounts; the manual points
-  to the existing steps.
+- **Setting up the pi login and accounts.** Installation doesn't sign in to a model provider or add mail accounts; the
+  manual points at The Intern's sign-in (S-002 REQ-023) and the existing mail account steps.
 - **Downgrading with `bob upgrade`.** An older version is refused; `bob rollback` is the way back.
 - **Unchanged from S-000:** Windows, Linux on ARM and Intel Macs, and the team's network setup that decides who can
   reach The Intern.
@@ -156,7 +157,7 @@ curl -fsSL https://github.com/aurora-firmware/the-intern/releases/latest/downloa
 
 | Outcome | Message and exit |
 |---|---|
-| Installed | The version, the program folder, the `bob` path, and the next step: sign in to pi if needed, then `bob service install`. If the folder holding the `bob` link isn't on the `PATH`, the line to add it. Exit 0 |
+| Installed | The version, the program folder, the `bob` path, and the next step: `bob service install`, then signing in through The Intern. If the folder holding the `bob` link isn't on the `PATH`, the line to add it. Exit 0 |
 | Unsupported platform (Linux on ARM, an Intel Mac, a musl libc, Linux without systemd, any other system) or run as root | Names the reason; nothing changes. Exit 1 |
 | Already installed | Names the installed version and points to `bob upgrade`; nothing changes. Exit 1 |
 | Download fails, the checksum doesn't match, the version doesn't exist | Names the reason; nothing is left behind. Exit 1 |
@@ -174,7 +175,7 @@ holds (REQ-004), not on those of its own environment.
 
 | Command | Behaviour | Exit |
 |---|---|---|
-| `bob service install` | Registers and starts the service, asking for admin rights when the machine needs them, and waits for ready (REQ-004). With no pi login it prints a notice that there is no default model, pointing at signing in to pi. Run again, it points the registration at the current version | 0 ready, with or without a model; 1 not registered or not ready, naming the reason and the command that shows the service's log |
+| `bob service install` | Registers and starts the service, asking for admin rights when the machine needs them, and waits for ready (REQ-004). With no default model it prints a notice that there is no default model, pointing at The Intern's sign-in, or, for an external pi agent folder, saying that it is managed with pi. Run again, it points the registration at the current version | 0 ready, with or without a model; 1 not registered or not ready, naming the reason and the command that shows the service's log |
 | `bob service remove` | Stops the service and removes its registration. Program and data stay (REQ-005) | 0; 1 on failure |
 | `bob service status [--json]` | Whether the service is registered, starts at boot and is running, the version it runs, and the directories it runs with (REQ-005) | 0 |
 | `bob upgrade [<version>] [--yes]` | Upgrades to the latest release, or to `<version>` (REQ-006 to REQ-008). Asks before stopping the service unless `--yes` | 0 upgraded, or upgraded with a fresh database by the team member's choice, or already on that version; 1 failed and switched back, refused, or declined |
@@ -191,6 +192,7 @@ holds (REQ-004), not on those of its own environment.
 | `version` | the version the running daemon reports, or `null` when it isn't running |
 | `configDir`, `stateDir`, `dataDir`, `runtimeDir` | the instance directories the registration holds, or `null` when not registered |
 | `piAgentDir` | the pi agent folder the registration holds, or `null` when not registered |
+| `piAgentDirOwn` | `true` when `piAgentDir` is the instance's own folder (`<state dir>/pi-agent/` of the registration's state directory), `false` when it is external, `null` when not registered |
 
 ### Files
 
@@ -229,7 +231,7 @@ bob service install                                                             
   → admin rights needed and refused → stop, nothing registered
   → register (start at boot, no login, restart on non-zero exit, as the service account) → start → ready?
   → not ready in time → exit 1 naming the reason and the log command
-  → ready with no pi login → notice: no default model, sign in to pi → exit 0
+  → ready with no default model → notice: no default model, sign in through The Intern → exit 0
 
 bob upgrade [version]                                                                                    REQ-006
   → no service / another daemon owns the instance / another upgrade runs → refuse
@@ -348,13 +350,15 @@ doesn't allow the service account's own service to run at boot. It SHALL start t
 reports ready. When it isn't ready within the bound of REQ-015, it SHALL exit 1 naming the reason the daemon logged and
 the command that shows the service's log. A missing pi login is not such a reason: the daemon reaches ready without one
 (S-002 REQ-002), and `bob service install` SHALL then exit 0 and print, on standard error, a notice that there is no
-default model, pointing at signing in to pi (product owner, 2026-11-24, CR-002 and its settled details). It learns
+default model, pointing at The Intern's sign-in (S-002 REQ-023), or, for an external pi agent folder, saying that it is
+managed with pi (product owner, 2026-11-24, CR-002 and its settled details; CR-010). It learns
 that there is no default model from the daemon's ready startup report (ADR-013 decision 6). Run again, it SHALL point
 the registration at the current version and leave everything else as it was.
 
-The registration SHALL fix the instance directories and the pi agent folder that `bob service install` resolves from
-its environment (S-002 REQ-006; S-002 Configuration Requirements, `PI_CODING_AGENT_DIR`), so the service runs with them
-whatever the supervisor's environment holds. `bob service status` SHALL show them, and `bob upgrade`, `bob rollback`
+The registration SHALL fix the instance directories that `bob service install` resolves from its environment (S-002
+REQ-006), and the pi agent folder by S-002 REQ-021's rule: `PI_CODING_AGENT_DIR` from the environment of
+`bob service install`, else `<state dir>/pi-agent/`, so the service runs with them whatever the supervisor's
+environment holds. `bob service status` SHALL show them, and `bob upgrade`, `bob rollback`
 and `bob uninstall` SHALL act on them.
 
 #### AC-004.1 — Registered, started and ready
@@ -393,17 +397,18 @@ two, on both platforms' registration.
   folders
 - **When:** the service starts at the next boot, and `bob service status --json` and `bob upgrade --yes` run later in a
   shell where neither variable is set
-- **Then:** the daemon runs with those folders, the status shows them, and the upgrade's copy is taken from that state
-  directory
+- **Then:** the daemon runs with those folders, the status shows them with `piAgentDirOwn` `false`, and the upgrade's
+  copy is taken from that state directory; with `PI_CODING_AGENT_DIR` unset when `bob service install` runs, the
+  status shows `<state dir>/pi-agent/` and `piAgentDirOwn` `true`
 
 **Verification:** test — the installation cycle test.
 
 #### AC-004.5 — No pi login
 
-- **Given:** an installed release and no pi agent folder for the service account
+- **Given:** an installed release, and an own pi agent folder with no credential
 - **When:** the team member runs `bob service install`
 - **Then:** it exits 0 once the daemon is ready, standard error holds a notice that there is no default model, pointing
-  at signing in to pi; `bob service status` shows registered and running, and `bob status` and the web interface's
+  at The Intern's sign-in; `bob service status` shows registered and running, and `bob status` and the web interface's
   `/ui/` answer
 
 **Verification:** test — the installation cycle test.
@@ -440,14 +445,15 @@ the pre-upgrade copy, install the new version as current while keeping the versi
 start the service and wait until the daemon reports ready. The pre-upgrade copy SHALL hold the database with everything
 committed before the service stopped, in the format `bob import` reads (S-004 REQ-016), and the configuration file and
 the internal folder with its record of shipped files (S-008 REQ-002, REQ-003) as they were at that moment. It SHALL NOT
-hold the secrets store (S-002 REQ-018). From stopping the service until it starts a version again, `bob upgrade` SHALL
-hold single ownership of the instance (S-002 REQ-001), as the import step does, so no daemon opens the database while it
-is copied, switched, set aside or restored; REQ-007 to REQ-009 hold it the same way. It SHALL replace the older
-pre-upgrade copy only after the upgrade succeeds, and never a copy kept by REQ-008's "no" (REQ-012). It SHALL print each
-step as it runs. It SHALL refuse, changing nothing, when the service isn't registered, when a daemon the service didn't
-start owns the instance, when another upgrade or rollback is running, and when `<version>` is older than the current
-version, pointing to `bob rollback`. When the current version is the one asked for, it SHALL say so and exit 0. Past
-these checks, it SHALL also refuse, changing nothing, when standard input isn't a terminal and `--yes` isn't given.
+hold the secrets store or the instance's own pi agent folder (S-002 REQ-018). From stopping the service until it starts
+a version again, `bob upgrade` SHALL hold single ownership of the instance (S-002 REQ-001), as the import step does, so
+no daemon opens the database while it is copied, switched, set aside or restored; REQ-007 to REQ-009 hold it the same
+way. It SHALL replace the older pre-upgrade copy only after the upgrade succeeds, and never a copy kept by REQ-008's
+"no" (REQ-012). It SHALL print each step as it runs. It SHALL refuse, changing nothing, when the service isn't
+registered, when a daemon the service didn't start owns the instance, when another upgrade or rollback is running, and
+when `<version>` is older than the current version, pointing to `bob rollback`. When the current version is the one
+asked for, it SHALL say so and exit 0. Past these checks, it SHALL also refuse, changing nothing, when standard input
+isn't a terminal and `--yes` isn't given.
 
 #### AC-006.1 — An upgrade with work running
 
@@ -489,12 +495,12 @@ these checks, it SHALL also refuse, changing nothing, when standard input isn't 
 
 When the new version doesn't report ready within the bound of REQ-015 for any reason other than an unreadable database,
 `bob upgrade` SHALL name the reason the daemon logged, make the previous version current again, and put back the
-configuration file and the internal folder from the pre-upgrade copy, because the new version's startup may have
-changed them before it failed (S-002 REQ-002 steps 1 and 3). When the new version's startup got as far as opening the
-database (step 4), `bob upgrade` SHALL also set that database aside and restore the database from the copy with the
-previous version's import step (S-004 REQ-017), because the new version may have migrated it or resumed work in it. It
-SHALL then start the previous version, wait until it reports ready, remove the version that failed, and exit 1. It
-SHALL NOT ask, and SHALL leave the secrets store as it is.
+configuration file and the internal folder from the pre-upgrade copy, because the new version's startup may have changed
+them before it failed (S-002 REQ-002 steps 1 and 3). When the new version's startup got as far as opening the database
+(step 4), `bob upgrade` SHALL also set that database aside and restore the database from the copy with the previous
+version's import step (S-004 REQ-017), because the new version may have migrated it or resumed work in it. It SHALL then
+start the previous version, wait until it reports ready, remove the version that failed, and exit 1. It SHALL NOT ask,
+and SHALL leave the secrets store and the instance's own pi agent folder as they are.
 
 #### AC-007.1 — The new version crashes at startup
 
@@ -556,10 +562,10 @@ be sent again (S-009 REQ-021, REQ-022, as clarified on this branch). It SHALL as
 given. On confirmation it SHALL stop the service, set the current database aside in the upgrades folder, make the
 previous version current, restore the database from the pre-upgrade copy with the previous version's import step (S-004
 REQ-017), put back the configuration file and the internal folder from the copy, start the service and wait until it
-reports ready. It SHALL leave the secrets store as it is; the secrets of accounts the restored configuration no longer
-holds go at the next start (S-002 REQ-002 step 8). The version it leaves SHALL be removed, so no previous version
-remains. It SHALL refuse, changing nothing, when there is no previous version or no pre-upgrade copy for it, and when
-standard input isn't a terminal and `--yes` isn't given.
+reports ready. It SHALL leave the secrets store and the instance's own pi agent folder as they are; the secrets of
+accounts the restored configuration no longer holds go at the next start (S-002 REQ-002 step 8). The version it leaves
+SHALL be removed, so no previous version remains. It SHALL refuse, changing nothing, when there is no previous version
+or no pre-upgrade copy for it, and when standard input isn't a terminal and `--yes` isn't given.
 
 #### AC-009.1 — Back to the previous version
 
@@ -587,7 +593,8 @@ standard input isn't a terminal and `--yes` isn't given.
 `bob service install` changed on the machine. It SHALL ask whether to keep the instance's data, with keep as the
 default, and print the paths of the instance directories it keeps. When the team member chooses to remove the data,
 or passes `--remove-data`, it SHALL remove the instance directories, the upgrades folder with them. With no terminal to
-ask on, it SHALL keep the data unless `--remove-data` is given. It SHALL never touch the pi login.
+ask on, it SHALL keep the data unless `--remove-data` is given. It SHALL never touch an external pi agent folder; the
+instance's own pi agent folder is part of the state directory, kept or removed with it.
 
 #### AC-010.1 — Keep the data
 
@@ -600,9 +607,10 @@ ask on, it SHALL keep the data unless `--remove-data` is given. It SHALL never t
 
 #### AC-010.2 — Remove the data
 
-- **Given:** the same
+- **Given:** the same, with the service registered on an external pi agent folder
 - **When:** `bob uninstall --yes --remove-data` runs without a terminal
-- **Then:** the service, the program and the instance directories are gone, and the pi login folder is unchanged
+- **Then:** the service, the program and the instance directories, with the own pi agent folder in the state
+  directory, are gone, and the external pi agent folder is unchanged
 
 **Verification:** test — the installation cycle test.
 
@@ -701,15 +709,16 @@ installation commands or the release workflow to finish.
 ### REQ-016 — Documentation
 
 The user manual SHALL have an "Installing and upgrading" page that covers the install script, `bob service install`, the
-pi login: that the service starts and is reachable without one; that until a team member signs in to pi, no agent of a
-role without its own model runs, messages and jobs wait, and schedule fires with no model are skipped (S-001 REQ-027;
-S-007 REQ-006); and that signing in includes choosing a default model with pi's `/model` when pi asks for one (S-001
-Assumptions), then `bob service status` and `remove`, `bob upgrade` and its two failure paths, `bob rollback` with what
-it loses and may repeat, that it leaves the secrets store as it is and that a mail account it brings back without its
-secrets needs signing in again, `bob uninstall`, the upgrades folder, which instance directories and pi login the
-service uses, and that macOS hasn't yet been verified on a real Mac. `docs/manual/commands.md` SHALL lose its "Until
-installation puts `bob` on your `PATH`" note and list the new commands. The developer docs SHALL say how to cut a
-release and how to run the installation cycle test against local bundles.
+sign-in to a model provider: that the service starts and is reachable without one; that until a team member signs in
+through The Intern, no agent of a role without its own model runs, messages and jobs wait, and schedule fires with no
+model are skipped (S-001 REQ-027; S-007 REQ-006); The Intern's sign-in, which includes choosing a default model and
+thinking level (S-002 REQ-023), in place of pi's `/login` and `/model`; which pi agent folder the service uses, and how
+to use an external one, with a link to pi's documentation; then `bob service status` and `remove`, `bob upgrade` and its
+two failure paths, `bob rollback` with what it loses and may repeat, that it leaves the secrets store as it is and that
+a mail account it brings back without its secrets needs signing in again, `bob uninstall`, the upgrades folder, which
+instance directories the service uses, and that macOS hasn't yet been verified on a real Mac. `docs/manual/commands.md`
+SHALL lose its "Until installation puts `bob` on your `PATH`" note and list the new commands. The developer docs SHALL
+say how to cut a release and how to run the installation cycle test against local bundles.
 
 #### AC-016.1 — The manual and the developer docs
 
@@ -768,7 +777,8 @@ No setting is added to `config.toml`.
 - **The machine.** Linux x64 with glibc and systemd, or macOS on Apple silicon; `curl`, `tar` and a SHA-256 tool
   (`sha256sum` on Linux, `shasum` on macOS), network access to GitHub, and an installing person who can get admin rights
   once. Not confirmed per distribution; the install script and REQ-004 refuse with a reason when one is missing.
-- **The pi login** stays in the service account's home and is used in place (S-002 REQ-018).
+- **An external pi agent folder** stays where the team keeps it and is used in place, read only (S-002 REQ-018,
+  REQ-021).
 - **Upgrade relies on existing guarantees.** Running work survives a stop (S-002 REQ-005, REQ-008); a version refuses a
   database it can't read before changing it (S-002 REQ-002 step 4; S-004 REQ-001, REQ-017); the import step refuses an
   existing database (S-004 REQ-017), which is why rollback sets the current database aside first.
@@ -825,6 +835,7 @@ No setting is added to `config.toml`.
 | 3 | `bob upgrade` with both failure paths, `bob rollback`, the single-command lock and the cut-off cases | Phase 2 |
 | 4 | `bob uninstall`, the manual and developer docs, the live check on a real Linux machine | Phase 3 |
 | 5 | `bob service install` with no pi login: ready, exit 0 and the no-default-model notice; the manual's pi login section (CR-002) | Phase 4, S-002 phase 6 |
+| 6 | The registration's pi agent folder by S-002 REQ-021's rule and `piAgentDirOwn`; the notice and the installer's next step pointing at The Intern's sign-in; the manual's sign-in section (CR-010) | Phase 5, S-002 phase 8 |
 
 ## Open Questions
 
@@ -853,3 +864,4 @@ No setting is added to `config.toml`.
 | 2026-11-27 | Reconciliation record: spec-truth reconciliation — PASS. S-010 v0.4 re-checked after the FAIL of 2026-11-26 against T-533, B-064 and B-065: a second `bob service install` keeps the record's `PATH` (REQ-004, T-533); the ready wait's `daemon.status` call and the no-terminal refusal of `bob upgrade` match v0.4, S-005 v0.12, S-000 v0.11 and the manual; the systemd unit carries `StartLimitIntervalSec=0` under `[Unit]`, as ADR-012 means (B-064); B-065 is outside S-010. Success Criteria 3 met through the product owner's substitute (T-504, privileged systemd container); Success Criteria 5 pending until a Mac is available. | Completion mode of the architecture consistency review | none |
 | 2026-11-30 | v0.5. Definitions (Release), Interfaces (the Release assets Contract), Workflow, REQ-001, AC-001.1 and AC-001.2: a release's tag is its version number `X.Y.Z`, with no `v`, in place of `vX.Y.Z`. No identifier added or retired. Recorded on 2026-12-04 by spec-truth reconciliation: c6cef6c1 made the change on 2026-11-30 without a version bump or an Amendment Log row. | Source c6cef6c1, 2026-11-30. The product owner merged PR #156, "Release 0.17.0: CR-003 web interface information and release tags without v", into `main` on 2026-11-30, and `docs/development/releasing.md` ("Release tags before 0.17.0") records the switch. The product owner confirms it at the Gate 5 sign-off of 0.18.0. | none (built and released as amended) |
 | 2026-12-04 | spec-truth reconciliation — PASS | S-010 v0.5 checked after the reconciliation of 2026-11-27 against c6cef6c1 (release tags `X.Y.Z` with no `v`, recorded as v0.5 by this reconciliation), B-077 (test support only) and B-078 (the ready wait keeps the last startup report that has a reason, REQ-004 and AC-004.3; ADR-013 decision 6 unchanged); no drift. Success Criteria 5 still pending until a Mac is available | none |
+| 2026-12-13 | v0.6. Signing in to model providers through The Intern (CR-010). Changed: REQ-004 (the notice of `bob service install` points at The Intern's sign-in; the registration fixes the pi agent folder by S-002 REQ-021's rule: `PI_CODING_AGENT_DIR` from the environment of `bob service install`, else `<state dir>/pi-agent/`), AC-004.4 (`piAgentDirOwn` `false` with the variable set; `<state dir>/pi-agent/` and `true` with it unset) and AC-004.5 (an own folder with no credential; the notice points at The Intern's sign-in); Interfaces (the `piAgentDir` row and the new `piAgentDirOwn` field of `bob service status --json`; the `bob service install` row's notice; the installer's next step: `bob service install`, then signing in through The Intern); Workflow; REQ-010 and AC-010.2 (`bob uninstall` never touches an external folder; the own folder is kept or removed with the state directory); Definitions (Pre-upgrade copy), Exclusions ("Copying the secrets store", "Setting up the pi login and accounts"), REQ-006, REQ-007 and REQ-009 (the own folder named beside the secrets store); REQ-016 (the manual covers The Intern's sign-in in place of pi's `/login` and `/model`, which folder the service uses, and how to use an external one, with a link to pi's documentation); Assumptions (an external folder only); Implementation Order phase 6. No identifier added or retired. | CR-010, approved by the product owner on 2026-12-13: "we should sign in through the intern. We give the option to use an existing pi installation credentials, but the-intern shall not explain how to login there." and "the-intern does not modify the existing pi folder. It shall keep its own pi folder if it needs to. … The authentication of pi is kept internally but giving the option for the user to use an existing pi folder external to the-intern." No migration: "don't write anything in the code to migrate a previous version instance. … We only notify what the user shall expect to be broken in the release." | CR-010's tasks |
