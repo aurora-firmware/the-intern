@@ -1,7 +1,7 @@
 ---
 id: S-006
 title: Web interface
-version: '0.18'
+version: '0.19'
 status: approved  # draft | review | approved | superseded
 created: '2026-11-06'
 author: planner
@@ -183,7 +183,7 @@ and this table names.
 |---|---|---|
 | Every page | `daemon.status`, to check the connection and the version (ADR-007 decisions 6 and 9), and whether a default model is available, for the no-model banner (REQ-023); the instance feed (`GET /feed?scope=instance`), for the count of Blocked jobs and whether an agent is running (REQ-024); `conversations.get`, to learn a new conversation's job, lead flag and seat for the instance view the pages share (ADR-007 decision 11) | — |
 | Board | `jobs.list`, instance feed (`GET /feed?scope=instance`) | — |
-| Job page | `jobs.get`, `jobs.history.list`, `jobs.worklog.list`, `conversations.get`, `conversations.entries`, `conversations.invocations`, `models.list`, `roles.list`, `workspaces.list`, instance feed, the job's conversations on the shared stream (`GET /feed?scope=conversations`, S-003 REQ-006; ADR-007); for the Skills panel, `skills.list`, `instructions.list` and `files.read` (S-008 REQ-013) | `jobs.update`, `jobs.complete`, `jobs.cancel`, `jobs.resume`, `jobs.relate`, `jobs.unrelate`, `conversations.submit`, `conversations.abort`, `conversations.compact`, `conversations.reset`, `conversations.seat`; for the Skills panel, `skills.enable`, `skills.disable` and `files.write` (S-008 REQ-013); Download of a file of the job's answer through the answer file route (S-003 REQ-017) |
+| Job page | `jobs.get`, `jobs.history.list`, `jobs.worklog.list`, `conversations.get`, `conversations.entries`, `conversations.invocations`, `models.list`, `roles.list`, `workspaces.list`, `mail.accounts.list` for a job held for a removed account (S-009 REQ-003), instance feed, the job's conversations on the shared stream (`GET /feed?scope=conversations`, S-003 REQ-006; ADR-007); for the Skills panel, `skills.list`, `instructions.list` and `files.read` (S-008 REQ-013) | `jobs.update`, `jobs.complete`, `jobs.cancel`, `jobs.resume`, `jobs.relate`, `jobs.unrelate`, `conversations.submit`, `conversations.abort`, `conversations.compact`, `conversations.reset`, `conversations.seat`; for the Skills panel, `skills.enable`, `skills.disable` and `files.write` (S-008 REQ-013); Download of a file of the job's answer through the answer file route (S-003 REQ-017) |
 | Front desk | `desk.get`, `conversations.entries`, `submissions.get`, conversation feed, which reaches the page on the shared stream (`GET /feed?scope=conversations`, S-003 REQ-006; ADR-007); for the front desk notices, the instance feed (S-004 REQ-015), `jobs.list` with `frontDesk` `true` and `jobs.get` (S-004 REQ-014, REQ-025); for the next schedule fires, `schedules.list` (S-007 REQ-009) | `conversations.submit`, `conversations.abort`, `jobs.create`; Download of a file of a job's answer through the answer file route (S-003 REQ-017) |
 | Roles | `roles.list`, `models.list`, `workspaces.list`, instance feed; for the Skills panel and the Skills and instructions section, `skills.list`, `skills.paths.list`, `instructions.list` and `files.read` (S-008 REQ-013) | `roles.create`, `roles.change`, `roles.remove`, `roles.restore`; for the Skills panel and the Skills and instructions section, `skills.enable`, `skills.disable`, `skills.paths.add`, `skills.paths.remove`, `skills.restore`, `instructions.restore` and `files.write` (S-008 REQ-013) |
 | Workspaces | `workspaces.list`, instance feed | `workspaces.register`, `workspaces.unregister` |
@@ -199,7 +199,8 @@ and is `"ascending"` by default, as S-002 AC-012.4 states. With `"descending"`, 
 and its `next` leads to older entries. Pages use `"descending"`.
 
 **Contract** (answers and Redirect on the Job page): an answer is `jobs.resume` with `text`, and a second answer, once
-the job is no longer Blocked, is refused `conflict`. `conversations.submit` is for Redirect only, with busy mode
+the job is no longer Blocked, is refused `conflict`. The answer of a job held for a removed account (S-009 REQ-003) is
+`jobs.resume` with `mailAccount`, the owned account chosen, and `text` only when the hold's `then` is `resume`. `conversations.submit` is for Redirect only, with busy mode
 `steer`, and answers `{ held: true }` for a conversation parked for reports (S-002 REQ-012).
 
 ### The export route
@@ -454,6 +455,9 @@ The Job page SHALL let a team member answer a Blocked job (S-004 REQ-006), edit 
 of done (S-004 REQ-004), complete it or cancel it with a justification (S-004 REQ-005), and relate it to another job or
 remove a relation (S-004 REQ-009). The Job page SHALL show the job's related jobs, with links. An answer SHALL go
 through `jobs.resume` with its text, so a second answer, once the job is no longer Blocked, is refused `conflict`.
+The answer of a job held for a removed account (S-009 REQ-003) SHALL take an owned account, chosen from those that can
+send, as `jobs.resume`'s `mailAccount`, required before the answer is sent, with a text box only when the hold's
+`then` is `resume` (CR-011).
 The complete action SHALL take an optional job's answer, text with no files, passed as `jobs.complete`'s `answer`
 (S-004 REQ-025), which the daemon sends as the result reply for a job with the request mark (S-009 REQ-015).
 
@@ -503,6 +507,15 @@ sessions judge this (REQ-026), not a browser test.
   the box, and the lead agent doesn't receive that text
 
 **Verification:** test — a browser test with two browser contexts.
+
+#### AC-004.5 — Answering a held job
+
+- **Given:** the Job page of a job held for the removed account `intern` with its result reply
+- **When:** a team member opens the answer form, chooses `helpdesk` and sends
+- **Then:** the form lists the owned accounts that can send and no monitored one, offers no text box, and the page
+  shows the job Done without a reload
+
+**Verification:** test — a browser test.
 
 ### REQ-005 — Following live
 
@@ -1500,3 +1513,4 @@ Both were for the Architect, and Feature Architecture resolved them. Neither cha
 | 2026-12-11 | v0.16. REQ-016, Contract, colours: Success Green's use adds "nothing needs a team member", as Orange's added warnings in v0.15. The Status page draws the "Everything is up" lamp and each OK check in Success Green. No requirement or acceptance criterion changed; no identifier added, changed or retired. | Spec-truth reconciliation of S-006 v0.15 after CR-006 (2026-12-11, FAIL): the spec was stale, the work right. CR-006's presentation decisions (product owner, 2026-12-10, `docs/development/architecture.md`, "The Status page and the Usage report (CR-006)") give the lamp Success Green when nothing needs a team member; v0.15 added only warnings to Orange. | None |
 | 2026-12-11 | v0.17. Front desk next schedule fires and Board job search (CR-007). REQ-002 changed: the Board lets a team member narrow the jobs it shows by short number, title or lead's role; new AC-002.5. REQ-008 changed: the Front desk page also shows the next schedule fires as the overview gives them (REQ-025); new AC-008.6. Interfaces, Service calls consumed, the Front desk row adds `schedules.list`. No identifier retired. The restyle of the Front desk, the Board and the Job page reviewed with it is layout, which the requirements leave open. | CR-007, approved by the product owner on 2026-12-11 after the mock-up review of that day; the Architect's pass was skipped at the product owner's direction, who reviews the whole change on `dev-pi-durable`. | None: built directly, at the product owner's request |
 | 2026-12-13 | v0.18. The front desk notices of the scheduled runs it started (CR-012). REQ-008 changed: the page shows a front desk notice for each job the front desk created with its create job tool and for each scheduled run the front desk started with its run tool (S-007 REQ-013); a job a team member created directly, and a scheduled run a team member started or the schedule fired, get none. AC-008.4 changed: the front desk also starts a scheduled run, which completes, and the page shows its Done notice; a run started with `schedules.run` shows none. AC-008.5 changed: one of the jobs is a scheduled run the front desk started, whose notice is rebuilt after a reload. Definitions (Front desk notice), journey 10, Workflow (Front desk notices) and Success Criterion 8 follow. No identifier added or retired. | CR-012, approved by the product owner on 2026-12-13: "A scheduled run the front desk starts with its run tool (S-007 REQ-013) gets the front desk notices that a job the front desk created with `create_job` gets today (S-006 REQ-008, S-005 REQ-009) … A run a team member starts with `bob schedules run` or the Schedules page, and a run the schedule fires itself, get no notice." | CR-012's tasks |
+| 2026-12-13 | v0.19. Answering a job held for a removed mail account (CR-011). REQ-004 changed: the answer of a held job takes an owned account, chosen from those that can send, as `jobs.resume`'s `mailAccount`, with a text box only when the hold's `then` is `resume`. Interfaces: the answers Contract follows, and the Job page's reads gain `mail.accounts.list`. Added: AC-004.5. No identifier retired. | CR-011, approved by the product owner on 2026-12-13: "the web interface: the Job page's answer form of a held job shows a choice of the owned accounts that can send, required before the answer is sent, and a text box only when the job's lead continues." | CR-011's tasks |
