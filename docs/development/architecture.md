@@ -2709,10 +2709,15 @@ rules are the product owner's decisions of 2026-12-13 (CR-010, Resolved 8 to 13)
   else: no step holds it, an operation's error never echoes its input, the listeners log no input, and nothing of the
   session reaches the feed or the database (ADR-018 decision 3). pi writes the credential to `auth.json` only. The
   one log line a session writes names the provider, the method and the outcome.
-- **Status.** `noDefaultModel` in `daemon.status` and the ready startup report gains `own`, and the message in
-  `src/service/status_operation.ts` names The Intern's sign-in for the own folder, and for an external folder says
-  that it is managed with pi and links to pi's documentation. `bob status`, the Status page, the banner and
-  `bob service install` print the message they get, as today. The exact words are the spec's.
+- **Status.** `noDefaultModel` in `daemon.status` gains `own`, and the message in `src/service/status_operation.ts`
+  names The Intern's sign-in for the own folder, and for an external folder says that it is managed with pi and links
+  to pi's documentation. `bob status`, the Status page and the banner print the message they get, as today. The
+  ready startup report keeps its `noDefaultModel` boolean: `bob service install` prints its own notice, as today, and
+  chooses the own folder's or the external folder's text from its registration record, the way `piAgentDirOwn` is
+  decided, since the record names the folder the service runs on. The exact words are the spec's. pi's documentation
+  is `https://docs.pi.dev`, the address pi's own site links as its documentation (it leads to the latest version);
+  `PI_DOCUMENTATION_URL` in `status_operation.ts` holds it, and the Models page, the install notice and the manual
+  give the same address.
 - **Command line.** `bob models providers`, `bob models signin <provider>`, `bob models signout <provider>` and
   `bob models default <provider/id> --thinking <level>` join `bob models list` in the `models` group, in a new
   `src/cli/model_signin_commands.ts`, which imports only the client library and the path layout (ADR-005).
@@ -2751,7 +2756,10 @@ rules are the product owner's decisions of 2026-12-13 (CR-010, Resolved 8 to 13)
   Intern's sign-in is refused for it; `bob service remove` then `bob service install` without the variable moves it
   to its own folder. An instance started by hand without the variable, such as the development instance of
   `AGENTS.md`, moves to its own, empty folder. The release notes say both. `docs/development/local_runs.md` says to
-  set `PI_CODING_AGENT_DIR` to use your own pi login; the live checks already set it.
+  set `PI_CODING_AGENT_DIR` to use your own pi login; the live checks already set it. They find that login in test
+  code: `resolvePiAgentDir` leaves `src/models/model_runtime.ts` and becomes a helper of `test/live/` (the variable's
+  value, else pi's `getAgentDir()`), which the seven live check files import, so pi's default folder is read by the
+  live checks only and never by the product.
 - **Seams.** pi's interaction API is new in 1.4.0 and may change with the next pi release: `src/models/signin.ts` is
   the seam, and everything after it, the operations, the command line and the page, sees The Intern's step shape
   only. The provider list is pi-ai's at run time, so a pi upgrade that adds a provider adds it with no change. For
