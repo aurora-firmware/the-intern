@@ -1,7 +1,7 @@
 ---
 id: S-004
 title: Jobs
-version: '0.22'
+version: '0.23'
 status: approved  # draft | review | approved | superseded
 created: '2026-11-02'
 author: planner
@@ -194,7 +194,7 @@ job accepts its job ID or its short number in any letter case (REQ-002).
 |---|---|---|---|---|
 | `jobs.create` | control | `text` (required), `title`, `statedBy`, `idempotencyKey` (S-002 REQ-013), the role, model, thinking level and registered workspace a team member or schedule entry may name (S-001 REQ-012), and `origin`: job sources only (a schedule's entry and fire time, and for a run on demand what REQ-003 lists); refused from any other caller (S-002 AC-012.5) | the new job | REQ-003, REQ-007 |
 | `jobs.get` | read | job | the job with its worklog and history, newest last, its answer when it has one, and, for a job that came by email, its email details and request mark | REQ-014, REQ-025 |
-| `jobs.list` | read | optional `status`, `letter`, `relatedTo`, `schedule` (a schedule entry's name, S-007 REQ-009), `mailAccount` (a mail account's name, S-009), `frontDesk` (`true` only: the jobs the front desk created with its create job tool, REQ-021), `limit`, `cursor` | jobs without worklog and history, newest first, and a cursor | REQ-014 |
+| `jobs.list` | read | optional `status`, `letter`, `relatedTo`, `schedule` (a schedule entry's name, S-007 REQ-009), `mailAccount` (a mail account's name, S-009), `frontDesk` (`true` only: the jobs the front desk created with its create job tool, REQ-021, and the scheduled runs it started, S-007 REQ-013), `limit`, `cursor` | jobs without worklog and history, newest first, and a cursor | REQ-014 |
 | `jobs.update` | control | job and any of `title`, `description`, `definitionOfDone` | the job | REQ-004 |
 | `jobs.worklog.add` | control | job, `text` | the entry | REQ-010 |
 | `jobs.worklog.list`, `jobs.history.list` | read | job, `limit`, `cursor` | entries, oldest first, and a cursor | REQ-010, REQ-011 |
@@ -944,13 +944,24 @@ came by email, its email details and request mark (S-009 REQ-007 to REQ-009). `j
 first, filtered by status, origin letter, Related job, schedule entry and mail account when given, in pages of at most
 `limit` (default 50, at most 500) with a cursor for the next page. An unknown status or letter is refused
 `invalid_input`. With `frontDesk` `true`, `jobs.list` SHALL keep only the jobs the front desk created with its create
-job tool (REQ-021); a schedule run the front desk started isn't one (product owner, 2026-12-01, CR-004).
+job tool (REQ-021) and the scheduled runs it started (S-007 REQ-013) (product owner, 2026-12-01, CR-004; 2026-12-13,
+CR-012).
 
 #### AC-014.1 — Filtering and paging
 
 - **Given:** 120 jobs, 30 of them Blocked, 12 of those with letter `E`
 - **When:** `jobs.list` asks for status Blocked and letter `E` with limit 5, and follows the cursor
 - **Then:** it returns the 12 jobs newest first in three pages, and the last page has no cursor
+
+**Verification:** test — a service test.
+
+#### AC-014.2 — The front desk's jobs
+
+- **Given:** a job the front desk created, a scheduled run the front desk started, a run of a schedule entry started
+  with `schedules.run`, and a job a team member created
+- **When:** `jobs.list` asks with `frontDesk` `true`
+- **Then:** it returns the job the front desk created and the run it started, and neither the run started with
+  `schedules.run` nor the job a team member created
 
 **Verification:** test — a service test.
 
@@ -1234,9 +1245,10 @@ email had.
   and every way in SHALL show such a Done job as they show any Done job, with no answer.
 - **Where it goes.** `jobs.get` returns the answer (REQ-014) and the "job done" delta carries it (REQ-015). The result
   reply of an email job with the request mark sends it with its kept files (S-009 REQ-015). The front desk's chat shows
-  it for the jobs the front desk created (S-005 REQ-009, S-006 REQ-008). The Job page, `bob jobs show` and
-  `bob jobs follow` show it (S-006 REQ-003, S-005 REQ-004, REQ-006). The answer of a schedule run or a follow-up job
-  goes nowhere beyond the job itself and the read tools a later run or agent uses (REQ-013; S-007).
+  it for the jobs the front desk created and the scheduled runs it started (S-005 REQ-009, S-006 REQ-008). The Job
+  page, `bob jobs show` and `bob jobs follow` show it (S-006 REQ-003, S-005 REQ-004, REQ-006). The answer of a
+  scheduled run a team member started or the schedule fired, or of a follow-up job, goes nowhere beyond the job itself
+  and the read tools a later run or agent uses (REQ-013; S-007).
 - **The kept files.** The read operation `jobs.answer.read` SHALL return the kept copy of one file of a job's answer,
   named by its position in the answer from 1, with its name and size, as a stream, for the network listener's answer
   file route (S-003 REQ-017). It SHALL refuse an unknown job, or a position the job's answer doesn't hold, with
@@ -1513,3 +1525,4 @@ None. CR-004's Feature Architecture (ADR-016) resolved both of its questions:
 | 2026-12-01 | v0.21, same version, revised on the planning branch with CR-004's Feature Architecture (ADR-016). Interfaces and REQ-025: the answer file read is `jobs.answer.read`, a read whose result is a stream, with input `job` and `file`, the file's position from 1, and result `name`, `size` and `content`; AC-025.1 names it. REQ-014 and the `jobs.list` row: a `frontDesk` filter, `true` only, keeps the jobs the front desk created with its create job tool. The history entry Contract, `refused`: a result reply too large for the daemon to store, over 1,000,000,000 bytes, is refused by the daemon with its own reason and never sent (S-009 REQ-015). Open Questions: both resolved. Implementation Order phase 9 names both. No identifier added or retired. | CR-004 Feature Architecture, ADR-016 decisions 5 and 6, Spec findings 1 and 4, 2026-12-01. | CR-004's tasks |
 | 2026-12-03 | v0.22. AC-023.1: the job goes In progress at the daemon's next reading of the pi agent folder (S-001 REQ-027), in place of "within 30 seconds of the change". No behaviour changes. | Product owner, 2026-12-03, after the test review of 2026-12-02: a requirement that names a duration says whether it is a period the product keeps, an order of events or a speed budget, so that no test measures or waits out wall-clock time. | The test rewrite on `chore/testable-timing-requirements` |
 | 2026-12-04 | spec-truth reconciliation — PASS | S-004 v0.22 checked after CR-004's reconciliation against ed00f06d: AC-023.1 restated as the daemon's next reading of the pi agent folder, no behaviour change; no drift | none |
+| 2026-12-13 | v0.23. The front desk notices of the scheduled runs it started (CR-012). REQ-014 changed: with `frontDesk` `true`, `jobs.list` keeps the jobs the front desk created with its create job tool and the scheduled runs it started (S-007 REQ-013), in place of "a schedule run the front desk started isn't one". New AC-014.2: the filter returns a job the front desk created and a run it started, and neither a run started with `schedules.run` nor a job a team member created. REQ-025 changed, "Where it goes": the front desk's chat shows the answer for the jobs the front desk created and the scheduled runs it started; the answer of a scheduled run a team member started or the schedule fired, or of a follow-up job, goes nowhere beyond the job itself. Interfaces, the `jobs.list` row: the `frontDesk` description follows. No identifier retired. | CR-012, approved by the product owner on 2026-12-13: "A scheduled run the front desk starts with its run tool (S-007 REQ-013) gets the front desk notices that a job the front desk created with `create_job` gets today (S-006 REQ-008, S-005 REQ-009) … A run a team member starts with `bob schedules run` or the Schedules page, and a run the schedule fires itself, get no notice." | CR-012's tasks |
