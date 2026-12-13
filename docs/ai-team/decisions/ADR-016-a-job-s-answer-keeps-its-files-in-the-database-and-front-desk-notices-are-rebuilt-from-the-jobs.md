@@ -56,8 +56,10 @@ ends the daemon (ADR-001 decision 5). Pages run outside a secure context (ADR-00
    entry and the refused-mail notice, as for a server's permanent refusal, so the owed row can't end the daemon at every
    start.
 6. **The notices come from the jobs, through one shared model.** `jobs.list` gains a `frontDesk` filter: `true` keeps
-   the jobs whose origin is a request naming the front desk, which only its create job tool writes, and leaves out a
-   schedule run it started. A pure module, `src/client/desk_notices.ts`, builds the notices for the Front desk page and
+   the jobs whose origin names the front desk: a request, which only its create job tool writes, and a scheduled run
+   its run tool started, whose on-demand origin names it (amended 2026-12-13 for CR-012; until the product owner
+   approves CR-012, the filter keeps the requests only and leaves out a scheduled run the front desk started, as
+   before). A pure module, `src/client/desk_notices.ts`, builds the notices for the Front desk page and
    `bob chat` from `jobs.list` and `jobs.get`: a Blocked notice per `status` history entry to `blocked`, with the
    `blockedReason` entry of the same write, and a Done notice at the `status` entry to `done`, with the resolution and
    the answer. A notice's time is its history entry's `at`, and its key is the job's number, the kind and that time.
