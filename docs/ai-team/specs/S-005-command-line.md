@@ -1,7 +1,7 @@
 ---
 id: S-005
 title: Command line
-version: '0.17'
+version: '0.18'
 status: approved  # draft | review | approved | superseded
 created: '2026-11-03'
 author: planner
@@ -122,7 +122,7 @@ resolved by the service, S-004 REQ-002):
 | `bob jobs update <job>` | `jobs.update`: title, description, definition of done (S-004 REQ-004) | REQ-004 |
 | `bob jobs relate <job> <job>`, `bob jobs unrelate <job> <job>` | `jobs.relate`, `jobs.unrelate` (S-004 REQ-009) | REQ-004 |
 | `bob jobs complete <job> <justification>`, `bob jobs cancel <job> <justification>` | `jobs.complete`, `jobs.cancel` (S-004 REQ-005, REQ-007); `bob jobs complete --answer <text>` passes `jobs.complete`'s `answer`, the job's answer (S-004 REQ-025; S-009 REQ-015) | REQ-004 |
-| `bob jobs answer <job> <text>` | `jobs.get` for the lead conversation, then `conversations.submit` to it (S-001 REQ-020; S-004 REQ-006) | REQ-005 |
+| `bob jobs answer <job> <text>`, `bob jobs answer <job> [<text>] --mail-account <name>` | `jobs.get` for the lead conversation, then `conversations.submit` to it (S-001 REQ-020; S-004 REQ-006); with `--mail-account`, `jobs.resume` with `mailAccount` and the text, if any, in place of `conversations.submit` (S-009 REQ-003) | REQ-005 |
 | `bob jobs follow <job>` | `jobs.get`, `conversations.list` and `conversations.get` for the job's conversations, the instance feed filtered to the job, and the conversation feed and `conversations.entries` of each of its conversations (S-002 REQ-014; S-004 REQ-015); `jobs.get` and the "job done" delta carry the answer (S-004 REQ-025) | REQ-006 |
 | `bob follow` | the instance feed (S-002 REQ-014) | REQ-007 |
 | `bob status` | `daemon.status` (S-002 REQ-003) | REQ-008 |
@@ -406,6 +406,11 @@ conversation is closed, so the service refuses the input `conflict` (S-001 REQ-0
 `not_found`. Either way the command exits 1 and prints the service's error. When `jobs.get` returns no
 `leadConversation`, the command submits nothing, prints that the job has no lead conversation and exits 1.
 
+`bob jobs answer <job> [<text>] --mail-account <name>` SHALL call `jobs.resume` with the account and the text, if any,
+in place of `conversations.submit`, and print that the job was resumed (S-009 REQ-003; CR-011). Without
+`--mail-account`, `<text>` stays required: a missing one is a usage error, exit 2, as REQ-001 states; with a text, a
+held job's refusal is printed and the command exits 1, as for any refusal.
+
 #### AC-005.1 — An answer resumes a Blocked job
 
 - **Given:** job `W-3` Blocked, its lead conversation parked
@@ -423,6 +428,18 @@ conversation is closed, so the service refuses the input `conflict` (S-001 REQ-0
   lead conversation, and the unknown one with `not_found`; no input is submitted
 
 **Verification:** test — a service test running `bob` as a child process on the fake model.
+
+#### AC-005.3 — Answering a held job
+
+- **Given:** job `E-7`, held for the removed account `intern` with its result reply, and job `E-8`, held for it at a
+  turn end
+- **When:** a team member runs `bob jobs answer E-7 "any news?"`, then `bob jobs answer E-7 --mail-account helpdesk`,
+  then `bob jobs answer E-8 "go on" --mail-account helpdesk`
+- **Then:** the first exits 1 with `conflict`; the second exits 0, the held reply is sent from `helpdesk`, and `E-7` is
+  Done; the third exits 0 and `E-8`'s lead's transcript holds "go on"
+
+**Verification:** test — a service test running `bob` as a child process on the fake model against the fake mail
+server.
 
 ### REQ-006 — Following a job
 
@@ -962,3 +979,4 @@ whose seat's model is `null` (Interfaces, the `bob chat` row).
 | 2026-12-12 | v0.15, same version. Interfaces: `bob jobs follow` no longer reads `jobs.history.list`. The command had printed, at the job's end, the status changes it missed while the daemon was away, read from the history; REQ-015 says missed instance-feed events are not replayed, and the command now follows it. No requirement changed. | Product owner decision, 2026-12-12: the code follows the spec. | none |
 | 2026-12-13 | v0.16. One spelling of the thinking option (CR-009). Interfaces, the closing paragraph of "Exposed: the `bob` commands": `--thinking` joins `--json`, `--runtime-dir` and `--help` as a contract option name. Interfaces, "Exposed: conventions every group follows": new bullet, `--thinking <value>` on every command that takes a thinking level. REQ-001 changed: a command that takes a thinking level (a seat's, a role's default or a schedule entry's) takes it as `--thinking`, in every group. Added: AC-001.4. No identifier retired. | CR-009, approved by the product owner on 2026-12-13: "The product owner decided in a review that the command line spells the thinking level option one way: `--thinking`. … After the change, `bob schedules create` and `bob schedules change` take `--thinking <value>`, with the same meaning: the thinking level of the run's lead. … `--thinking-level` is dropped, with no alias … `--thinking` becomes a contract option name of the command line, like `--json`, `--runtime-dir` and `--help`." | CR-009's tasks |
 | 2026-12-13 | v0.17. The front desk notices of the scheduled runs it started (CR-012). REQ-009 changed: `bob chat` shows a front desk notice for each job the front desk created with its create job tool and for each scheduled run the front desk started with its run tool (S-007 REQ-013); a job a team member created directly, and a scheduled run a team member started or the schedule fired, get none. AC-009.5 and AC-009.6 changed: they gain the run case, a Done notice for a run the front desk started, live and rebuilt at start, and none for a run started with `bob schedules run`. REQ-010 changed: without a terminal, `bob chat` writes to standard error the notice of each job the front desk created, and of each scheduled run it started, that is Done or Blocked while it runs. AC-010.5 unchanged. Definitions (Front desk notice), journey 1, Workflow (the chat line) and Success Criterion 6 follow. No identifier added or retired. | CR-012, approved by the product owner on 2026-12-13: "A scheduled run the front desk starts with its run tool (S-007 REQ-013) gets the front desk notices that a job the front desk created with `create_job` gets today (S-006 REQ-008, S-005 REQ-009) … A run a team member starts with `bob schedules run` or the Schedules page, and a run the schedule fires itself, get no notice." | CR-012's tasks |
+| 2026-12-13 | v0.18. Answering a job held for a removed mail account (CR-011). REQ-005 changed: `bob jobs answer <job> [<text>] --mail-account <name>` calls `jobs.resume` with the account and the text, if any, in place of `conversations.submit`, and prints that the job was resumed; without `--mail-account`, `<text>` stays required, a missing one a usage error (exit 2), and a held job's refusal is printed with exit 1. Interfaces, the `bob jobs answer` row follows. Added: AC-005.3. No identifier retired. | CR-011, approved by the product owner on 2026-12-13: "the command line: `bob jobs answer <job> [<text>] --mail-account <name>` calls `jobs.resume` with the account and the text, if any, in place of `conversations.submit`" | CR-011's tasks |
