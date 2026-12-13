@@ -41,7 +41,15 @@ export type ActionInput = ModelActionInput & {
 /** The text the lead wrote for the person who asked, and the files it kept with it (S-004 REQ-025). */
 export type JobAnswer = { text: string; files: { path: string; size: number }[] };
 
-export const JOB_SCHEMA_VERSION = 9;
+export const JOB_SCHEMA_VERSION = 10;
+
+/**
+ * The jobs the front desk started: its request origin names the front desk, or its scheduled run's `onDemand` does. The
+ * partial index `intern_jobs_by_front_desk` has this text as its `WHERE`, and the list query reads it as a condition,
+ * so the index serves the query. It names the column unqualified, which is valid in both places.
+ */
+export const FRONT_DESK_ORIGIN_SQL =
+    "coalesce(json_extract(origin, '$.frontDesk'), json_extract(origin, '$.onDemand.frontDesk')) IS NOT NULL";
 
 const DEFAULT_LIST_LIMIT = 50;
 const MAX_LIST_LIMIT = 500;
@@ -427,6 +435,12 @@ export const JOB_MIGRATIONS: readonly string[] = [
         version INTEGER NOT NULL
     );
     `,
+    // The front desk's jobs include the scheduled runs it started with its run tool (CR-012). The index is written
+    // again with the new condition; the stored origins already carry what it reads.
+    `
+    DROP INDEX intern_jobs_by_front_desk;
+    CREATE INDEX intern_jobs_by_front_desk ON intern_jobs (created_at) WHERE ${FRONT_DESK_ORIGIN_SQL};
+    `,
 ];
 
 if (JOB_MIGRATIONS.length !== JOB_SCHEMA_VERSION) throw new Error("JOB_SCHEMA_VERSION and MIGRATIONS are out of step");
@@ -668,10 +682,7 @@ async function listConditions(
         params.push(filter.mailAccount);
     }
     if (filter.frontDesk === true) {
-        // The first condition is the partial index's own, so the index serves the query.
-        where.push(
-            "json_extract(j.origin, '$.frontDesk') IS NOT NULL AND json_extract(j.origin, '$.kind') = 'request'",
-        );
+        where.push(FRONT_DESK_ORIGIN_SQL);
     }
     if (filter.cursor !== undefined) {
         const cursor = decodeCursor(filter.cursor);
