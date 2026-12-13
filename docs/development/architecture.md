@@ -2386,15 +2386,17 @@ the rest. A requirement number with no spec named is S-009's.
   `{ line, then }`, the shape S-004 names, and only for a Blocked job: the core sets the column only with a block, or
   on a job already Blocked, and clears it at the release and at a cancel. A Done job whose reply is held, and an In
   progress job holding an owed email before its turn end, have none.
-- **The delta of a hold (Gate 2 ruling, 2026-12-13).** A hold set with a block, a release that completes the job and
-  a cancel publish the status deltas they publish today. Two writes change a job that stays Blocked: a removal's hold
-  on a Blocked job (`holdBlocked`) and the release of a `then` `block` hold. Each changes the Blocked reason with no
-  status change, and publishes "job changed" with the short number and the field `blockedReason`, the new reason, as
-  the request mark's change already publishes a field the team doesn't edit (`JobChange`'s `fields` gain
-  `blockedReason`). The Board sets the card's reason from it, an open Job page reads the job again (its `hold`, mail
-  account and history, S-006 REQ-003), and `bob watch` prints it as any edit. The release of a `then` `resume` hold
-  leaves the reason as it is and publishes nothing of its own: the resume `jobs.resume` writes next publishes the
-  status change.
+- **The delta of a hold (Gate 2 ruling, 2026-12-13).** It follows S-004 v0.26: REQ-015 and the "job changed" row of
+  Interfaces, Exposed: feed events. A hold set with a block, a release that completes the job and a cancel publish the
+  status deltas they publish today. Two writes change a job that stays Blocked: a removal's hold on a Blocked job
+  (`holdBlocked`) and the release of a `then` `block` hold. Each changes the Blocked reason with no status change, and
+  publishes "job changed" with the short number and the field `blockedReason`, the new reason, as the request mark's
+  change already publishes a field the team doesn't edit (`JobChange`'s `fields` gain `blockedReason`). The Board sets
+  the card's reason from it, an open Job page reads the job again (its `hold`, mail account and history, S-006
+  REQ-003), and `bob jobs follow` prints it as any edit, `<n> edited: blockedReason`; `bob follow` prints no line for
+  "job changed", as today (S-005 REQ-007), and the front desk notices ignore it, so a hold on a Blocked job is not
+  told to the requester as a new block. The release of a `then` `resume` hold leaves the reason as it is and
+  publishes nothing of its own: the resume `jobs.resume` writes next publishes the status change.
 - **What the core does with it.**
   - Input: the check beside the closed check in `src/host/job_section.ts`, inside the job's serial section, refuses
     input to the lead of a held job with `JobHeldError`, `conflict`, naming the hold's line. `conversations.submit`,
