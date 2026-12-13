@@ -2366,8 +2366,9 @@ notice model, its rebuild, its placing and its catch-up stay as they are.
   - The manual: every page that says which jobs get a notice or what the `frontDesk` filter keeps, today
     `docs/manual/front_desk.md` (Notices of the jobs it created, and On the web), `jobs.md` (the answer, and
     `jobs.list`'s `frontDesk`), `web_interface.md` (Front desk) and `commands.md` (`bob chat`), each with its
-    `about-the-intern` copy: inspection, and S-008 REQ-017's unit test comparing the copies. The pages link to the
-    anchor `#notices-of-the-jobs-it-created`, so a new heading for that section changes the links with it.
+    `about-the-intern` copy, and `index.md` (Talking to the front desk), which has none: inspection, and S-008
+    REQ-017's unit test comparing the copies. The pages link to the anchor `#notices-of-the-jobs-it-created`, so a
+    new heading for that section changes the links with it.
 
 ## Rejected approaches
 
