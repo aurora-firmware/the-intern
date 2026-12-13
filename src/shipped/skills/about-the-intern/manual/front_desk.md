@@ -63,9 +63,9 @@ tells you what the answer says.
 
 ## Notices of the jobs it created
 
-When a job the front desk created is Done or Blocked, `bob chat` and the Front desk page show a notice of it in the
-chat, so you don't have to ask. A notice shows when The Intern reports the job Done or Blocked, and the page and the
-command put it among the front desk's lines at that time.
+When a job the front desk created, or a scheduled run you asked it to start, is Done or Blocked, `bob chat` and the
+Front desk page show a notice of it in the chat, so you don't have to ask. A notice shows when The Intern reports the
+job Done or Blocked, and the page and the command put it among the front desk's lines at that time.
 
 - **A Done notice** names the job by its short number and says how it ended, completed or cancelled. When the job has
   an answer, the notice shows the answer and the original path and size of each file attached to it. On the Front desk
@@ -75,8 +75,9 @@ command put it among the front desk's lines at that time.
 - **A Blocked notice** names the job and gives its Blocked reason, which is its question. Every block gets one, the
   ones The Intern sets itself too.
 
-A job you created directly, and a run a schedule started, get no notice, even a run you asked the front desk to start.
-Their answers stay with the job: follow a run on its Job page or with [`bob jobs follow`](commands.md#jobs).
+A job you created directly, and a run you started yourself (with `bob schedules run` or on the Schedules page) or that
+the schedule started, get no notice. Their answers stay with the job: follow such a run on its Job page or with
+[`bob jobs follow`](commands.md#jobs).
 
 The front desk doesn't see a notice. It isn't in the front desk's history, and the front desk takes no turn for it. To
 answer a Blocked job's question, ask the front desk to pass your answer on to the job's lead, as
@@ -98,10 +99,11 @@ A notice isn't kept as a line of its own. The page and the command rebuild each 
 The [Front desk](web_interface.md#front-desk) page of the web interface shows the recent conversation with the front
 desk, with a message box at its foot: Enter or **Send** sends a message, Shift+Enter starts a new line, and **Stop**
 ends the current answer and drops the messages still queued. The page shows the notices of the jobs the front desk
-created. A side panel shows the Blocked jobs, whether an agent is running, the next schedule fires and
-**+ Create a job directly**. The page has no conversation settings, no Redirect and no Skills panel: to compact the
-front desk's context now, run `bob conversations compact <id>` with the ID `bob conversations list` marks
-`front desk`, and to start it clean, see [Start with an empty context](#start-with-an-empty-context).
+created and the scheduled runs it started. A side panel shows the Blocked jobs, whether an agent is running, the next
+schedule fires and **+ Create a job directly**. The page has no conversation settings, no Redirect and no Skills
+panel: to compact the front desk's context now, run `bob conversations compact <id>` with the ID
+`bob conversations list` marks `front desk`, and to start it clean, see
+[Start with an empty context](#start-with-an-empty-context).
 
 ## Chat on a terminal
 
