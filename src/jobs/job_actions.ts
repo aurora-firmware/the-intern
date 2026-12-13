@@ -229,12 +229,21 @@ async function finishJob(
     ownConversationId?: string,
     answer?: JobAnswerInput,
 ): Promise<Job> {
-    const { ctx } = deps;
     const done = await writeFinish(deps, action, jobId, justification, author, answer);
     if (done.status === "blocked") return holdCompletion(deps, done, ownConversationId);
-    // The job is Done, so a failure after the write must still abort what it can. A lead's own tool call does not
-    // fail on it: that would drop `terminate` and start another model turn. A team member's call fails `internal`
-    // with the original error. Repair rule 4 finishes what failed at the next start.
+    return closeDoneJob(deps, action, done, ownConversationId);
+}
+
+// The job is Done, so a failure after the write must still abort what it can. A lead's own tool call does not
+// fail on it: that would drop `terminate` and start another model turn. A team member's call fails `internal`
+// with the original error. Repair rule 4 finishes what failed at the next start.
+async function closeDoneJob(
+    deps: JobActionDeps,
+    action: "complete" | "cancel",
+    done: Job,
+    ownConversationId?: string,
+): Promise<Job> {
+    const { ctx } = deps;
     const failures: CloseFailures = { hook: [], aborts: [] };
     try {
         await closeAfterFinish(deps, action, done.id, failures, ownConversationId);
@@ -248,6 +257,20 @@ async function finishJob(
     }
     if (ownConversationId === undefined && failures.aborts.length > 0) throw failures.aborts[0];
     return done;
+}
+
+/**
+ * Releases a held job by a team member naming a mail account (S-009 REQ-003). A held completion is then Done, and its
+ * conversations are closed after the commit as any complete's are; a job held with `block` or `resume` stays Blocked.
+ */
+export async function releaseJob(
+    deps: JobActionDeps,
+    jobId: string,
+    mailAccount: string,
+    author: JobAuthor,
+): Promise<Job> {
+    const released = await deps.ctx.jobStore.releaseHold(jobId, mailAccount, author);
+    return released.status === "done" ? closeDoneJob(deps, "complete", released) : released;
 }
 
 /**
