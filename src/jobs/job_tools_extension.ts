@@ -345,6 +345,7 @@ const completeJobTool = (options: JobToolsOptions) =>
                     text: answer,
                     stagedFiles,
                 });
+                if (done.status === "blocked") return textResult(`${done.number} is blocked: ${done.blockedReason}`);
                 return textResult(`${done.number} is Done.`);
             });
             return result.isError === true ? result : { ...result, control: { terminate: true } };

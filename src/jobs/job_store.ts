@@ -627,7 +627,7 @@ async function toJob(executor: HostSqlExecutor, row: JobRow): Promise<Job> {
     if (row.resolution_kind !== null) {
         job.resolution = { kind: row.resolution_kind, justification: row.resolution_justification ?? "" };
     }
-    if (row.answer_text !== null) {
+    if (row.answer_text !== null && row.status === "done") {
         const files = await executor.all<{ path: string; size: number }>(
             "SELECT path, size FROM intern_answer_files WHERE job = ? AND position IS NOT NULL ORDER BY position",
             row.id,
@@ -1201,6 +1201,17 @@ function heldBlockOf(
     return { hold, blockedReason: `${reason}\n\n${line}` };
 }
 
+/** The hold a held complete writes, and the line as the Blocked reason: the completion waits in the hold. */
+function heldCompleteOf(line: string, input: ActionInput, author: JobAuthor): { hold: JobHold; blockedReason: string } {
+    const hold: JobHold = {
+        line,
+        // biome-ignore lint/suspicious/noThenProperty: `then` is the field name S-004 gives the job's hold
+        then: "complete",
+        completion: { justification: input.justification as string, author },
+    };
+    return { hold, blockedReason: line };
+}
+
 async function applyActionIn(
     tx: HostSqlExecutor,
     ref: string,
@@ -1216,12 +1227,31 @@ async function applyActionIn(
         definitionOfDone: input.definitionOfDone ?? row.definition_of_done,
     });
     if (!check.ok) refuse(check);
+    const heldComplete = action === "complete" ? works.find((work) => work.hold !== undefined)?.hold : undefined;
+    if (heldComplete !== undefined && input.activeInvocation !== undefined) {
+        refuse({
+            code: "invalid_input",
+            field: "activeInvocation",
+            message: `complete refused: invocation ${input.activeInvocation} is still running or awaited`,
+        });
+    }
     const at = new Date().toISOString();
     const number = formatNumber(row.letter, row.n);
-    await tx.run("UPDATE intern_jobs SET status = ?, updated_at = ? WHERE id = ?", check.to, at, row.id);
-    await addHistory(tx, row.id, { at, author, field: "status", old: row.status, new: check.to });
-    const hook = action === "block" ? heldBlockOf(input, works) : undefined;
-    const reason = action === "block" ? (hook?.blockedReason ?? (input.blockedReason as string)) : null;
+    // A held complete is the daemon's block in place of Done, with the completion kept in the hold.
+    const to = heldComplete === undefined ? check.to : "blocked";
+    const statusAuthor = heldComplete === undefined ? author : DAEMON;
+    await tx.run("UPDATE intern_jobs SET status = ?, updated_at = ? WHERE id = ?", to, at, row.id);
+    await addHistory(tx, row.id, { at, author: statusAuthor, field: "status", old: row.status, new: to });
+    const hook =
+        heldComplete === undefined
+            ? action === "block"
+                ? heldBlockOf(input, works)
+                : undefined
+            : heldCompleteOf(heldComplete.line, input, author);
+    const reason =
+        action === "block" || heldComplete !== undefined
+            ? (hook?.blockedReason ?? (input.blockedReason as string))
+            : null;
     if (hook !== undefined || row.hold !== null) {
         await tx.run(
             "UPDATE intern_jobs SET hold = ? WHERE id = ?",
@@ -1231,21 +1261,27 @@ async function applyActionIn(
     }
     if (reason !== row.blocked_reason) {
         await tx.run("UPDATE intern_jobs SET blocked_reason = ? WHERE id = ?", reason, row.id);
-        await addHistory(tx, row.id, { at, author, field: "blockedReason", old: row.blocked_reason, new: reason });
+        await addHistory(tx, row.id, {
+            at,
+            author: statusAuthor,
+            field: "blockedReason",
+            old: row.blocked_reason,
+            new: reason,
+        });
     }
     // Neither a history entry nor a change: the entry is the daemon's own record for rule 3 (S-004 Interfaces).
-    if (action === "block" || action === "resume") {
-        const entry = action === "block" ? (input.blockedAfterEntry ?? null) : null;
+    if (action === "block" || action === "resume" || heldComplete !== undefined) {
+        const entry = action === "resume" ? null : (input.blockedAfterEntry ?? null);
         await tx.run("UPDATE intern_jobs SET blocked_after_entry = ? WHERE id = ?", entry, row.id);
     }
     const hookChanges: JobChange[] = [];
     await writeHookWork(tx, row, works, hookChanges);
-    const kind = ACTION_RESOLUTIONS[action];
-    const changeKind = changeKindOf(row.status, check.to, kind);
+    const kind = heldComplete === undefined ? ACTION_RESOLUTIONS[action] : undefined;
+    const changeKind = changeKindOf(row.status, to, kind);
     if (changeKind !== undefined) await writeChange(tx, row.id, at, changeKind);
     let change: JobChange;
     if (kind === undefined) {
-        change = { type: "status_changed", number, old: row.status, new: check.to };
+        change = { type: "status_changed", number, old: row.status, new: to };
         if (reason !== null) change.blockedReason = reason;
     } else {
         const resolution: Resolution = { kind, justification: input.justification as string };
@@ -1258,10 +1294,10 @@ async function applyActionIn(
         );
         await addHistory(tx, row.id, { at, author, field: "resolution", old: null, new: resolution });
         change = { type: "job_done", number, resolution };
-        if (action === "complete" && input.answer !== undefined) {
-            await tx.run("UPDATE intern_jobs SET answer_text = ? WHERE id = ?", input.answer.text, row.id);
-            await linkStagedFiles(tx, row.id, input.answer.stagedFiles ?? []);
-        }
+    }
+    if (action === "complete" && input.answer !== undefined) {
+        await tx.run("UPDATE intern_jobs SET answer_text = ? WHERE id = ?", input.answer.text, row.id);
+        await linkStagedFiles(tx, row.id, input.answer.stagedFiles ?? []);
     }
     const value = await toJob(tx, await findRow(tx, row.id));
     if (change.type === "job_done" && value.answer !== undefined) change.answer = value.answer;
@@ -1468,6 +1504,8 @@ export function createJobStore(db: HostDatabase, options: JobStoreOptions = {}):
         },
         async readAnswerFile(jobRef, position) {
             const row = await findRow(db, jobRef);
+            // A held completion's files are kept but not readable until the job is Done (S-004 REQ-025).
+            if (row.status !== "done") throw new AnswerFileNotFoundError(jobRef, position);
             const file = await db.get<{ id: string; path: string; size: number }>(
                 "SELECT id, path, size FROM intern_answer_files WHERE job = ? AND position = ?",
                 row.id,
