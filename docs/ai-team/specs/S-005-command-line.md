@@ -1,7 +1,7 @@
 ---
 id: S-005
 title: Command line
-version: '0.15'
+version: '0.16'
 status: approved  # draft | review | approved | superseded
 created: '2026-11-03'
 author: planner
@@ -147,8 +147,8 @@ resolved by the service, S-004 REQ-002):
 | `bob serve` | none: runs the daemon (S-002 Interfaces, the `bob serve` command) | REQ-014 |
 | `bob service install`, `remove`, `status`; `bob upgrade`, `bob rollback`, `bob uninstall` | none, apart from `daemon.status`: `bob service status` reads the running version with it, and the ready wait of `bob service install`, `bob upgrade` and `bob rollback` reads the phase and the version with it. S-010 Interfaces and REQ-004 to REQ-011 own them | S-010 |
 
-The names of the options other than `--json`, `--runtime-dir` and `--help`, and the layout of text output, are not
-contract; the tasks fix them and the manual's command reference records them (REQ-017). Every option a command takes
+The names of the options other than `--json`, `--runtime-dir`, `--thinking` and `--help`, and the layout of text
+output, are not contract; the tasks fix them and the manual's command reference records them (REQ-017). Every option a command takes
 maps to the input of the same meaning in the operation it calls.
 
 ### Exposed: conventions every group follows
@@ -158,6 +158,7 @@ maps to the input of the same meaning in the operation it calls.
 - `bob <group> <verb> [arguments] [options]`; the verbs `list`, `show`, `create`, `change` and `remove` where they
   apply.
 - `--json` on every data command; `--help` on `bob`, every group and every command.
+- `--thinking <value>` on every command that takes a thinking level.
 - `--runtime-dir <dir>`, else the environment variable `BOB_RUNTIME_DIR`, else the runtime directory S-002 REQ-006
   resolves, names the directory of the daemon's `bob.sock` (REQ-002).
 - Data on standard output; errors, notices and hints on standard error.
@@ -236,6 +237,8 @@ Interfaces. `bob --help`, `bob <group> --help` and
 `bob <group> <verb> --help` SHALL print the usage of that level on standard output and exit 0. An unknown command or
 flag, or a missing argument, SHALL print the usage of the group concerned on standard error and exit 2. The reserved
 groups SHALL NOT appear in help; a command in one of them SHALL print that the group isn't available yet and exit 2.
+A command that takes a thinking level (a seat's, a role's default or a schedule entry's) SHALL take it as `--thinking`,
+in every group.
 
 #### AC-001.1 — Help at each level
 
@@ -261,6 +264,19 @@ groups SHALL NOT appear in help; a command in one of them SHALL print that the g
 - **Then:** it prints on standard error that knowledge isn't available yet and exits 2
 
 **Verification:** test — a service test running `bob` as a child process.
+
+#### AC-001.4 — One spelling of the thinking option
+
+- **Given:** `bob`
+- **When:** a team member runs `bob jobs create --help`, `bob conversations seat --help`, `bob roles create --help`,
+  `bob roles change --help`, `bob schedules create --help` and `bob schedules change --help`, then
+  `bob schedules create --thinking-level low` and `bob schedules change --thinking-level low` with the arguments each
+  otherwise needs
+- **Then:** each `--help` lists `--thinking`, and each command accepts it; each `--thinking-level` command prints the
+  `schedules` group's usage on standard error, prints nothing on standard output, calls no operation and exits 2
+
+**Verification:** test — a unit test of argument parsing over the command table, and a unit test of the
+`bob schedules` commands against the fake daemon socket.
 
 ### REQ-002 — Reaching the daemon
 
@@ -939,3 +955,4 @@ whose seat's model is `null` (Interfaces, the `bob chat` row).
 | 2026-12-04 | spec-truth reconciliation — PASS | S-005 v0.14 checked after CR-004's reconciliation against ed00f06d (AC-008.2 restated), B-072 (a created job's origin is read from its request, so live notices show, AC-009.5), B-074 and B-080 (tests only) and B-079 (raw mode before the secret prompt, no interface change); no drift. Fixed waits B-075 deferred remain in bob_chat_notices and bob_restart tests, tracked as B-081 | none |
 | 2026-12-12 | v0.15. AC-011.2 seats a team role `helper` that the scenario creates, in place of the shipped role `gp`, which is retired (S-001 v0.22). No behaviour changes. | Product owner decision, 2026-12-12, outside the ai-team process: `gp` is retired (S-001 v0.22). | none |
 | 2026-12-12 | v0.15, same version. Interfaces: `bob jobs follow` no longer reads `jobs.history.list`. The command had printed, at the job's end, the status changes it missed while the daemon was away, read from the history; REQ-015 says missed instance-feed events are not replayed, and the command now follows it. No requirement changed. | Product owner decision, 2026-12-12: the code follows the spec. | none |
+| 2026-12-13 | v0.16. One spelling of the thinking option (CR-009). Interfaces, the closing paragraph of "Exposed: the `bob` commands": `--thinking` joins `--json`, `--runtime-dir` and `--help` as a contract option name. Interfaces, "Exposed: conventions every group follows": new bullet, `--thinking <value>` on every command that takes a thinking level. REQ-001 changed: a command that takes a thinking level (a seat's, a role's default or a schedule entry's) takes it as `--thinking`, in every group. Added: AC-001.4. No identifier retired. | CR-009, approved by the product owner on 2026-12-13: "The product owner decided in a review that the command line spells the thinking level option one way: `--thinking`. … After the change, `bob schedules create` and `bob schedules change` take `--thinking <value>`, with the same meaning: the thinking level of the run's lead. … `--thinking-level` is dropped, with no alias … `--thinking` becomes a contract option name of the command line, like `--json`, `--runtime-dir` and `--help`." | CR-009's tasks |
