@@ -298,7 +298,7 @@ const textOf = (content: unknown): string =>
  * A daemon with the agents, jobs and mail components over a fake mail server that serves the owned account `intern`.
  * `scripts` maps a key in the first message of a job to the lead's steps, one for each of its model replies.
  */
-async function startDaemonWorld(scripts: Record<string, Step[]>) {
+async function startDaemonWorld(scripts: Record<string, Step[]>, options: { turnEndRule?: boolean } = {}) {
     const env = await createHermeticEnv();
     const server = await startFakeMailServer();
     server.addAccount({ address: OWNED, login: OWNED, password: PASSWORD });
@@ -313,12 +313,15 @@ async function startDaemonWorld(scripts: Record<string, Step[]>) {
     deferCleanup(() => fake.unregister());
     // How many lead requests the `hold` steps have held.
     const holds = { reached: 0 };
+    // How many requests each scripted job's lead has made.
+    const requests: Record<string, number> = {};
     const respond: FauxResponseFactory = async (context, streamOptions) => {
         fake.appendResponses([respond]);
         const first = context.messages.find((message) => message.role === "user");
         const text = first === undefined ? "" : textOf(first.content);
         const key = Object.keys(scripts).find((candidate) => text.includes(candidate));
         if (key === undefined) return fauxAssistantMessage("done");
+        requests[key] = (requests[key] ?? 0) + 1;
         const replies = context.messages.filter((m) => m.role === "assistant").length;
         let step = (scripts[key] as Step[])[replies];
         // A hold waits, then the lead goes on with the step after it.
@@ -344,7 +347,7 @@ async function startDaemonWorld(scripts: Record<string, Step[]>) {
     const log: string[] = [];
     const logger = createLogger({ stream: { write: (line) => log.push(String(line)) > 0 } });
     const agents = await createAgentsComponent({ logger });
-    const jobs = await createJobsComponent({ agents, logger, turnEndRule: false });
+    const jobs = await createJobsComponent({ agents, logger, turnEndRule: options.turnEndRule ?? false });
     const accounts = createAccounts();
     const mail = await createMailComponent({ logger, accounts });
     let captured: ServiceContext | undefined;
@@ -388,6 +391,7 @@ async function startDaemonWorld(scripts: Record<string, Step[]>) {
         server,
         ctx,
         holds,
+        requests,
         invoke,
         jobOptions: jobs.options,
         // The job of an email with the subject, once it is In progress with the lead's request held.
@@ -585,5 +589,95 @@ describe("a removed account's jobs hold the mail they owe", { timeout: TEST_TIME
             [[`question:${job.id}:1`, "held"]],
         );
         assert.deepEqual(world.server.received(), []);
+    });
+});
+
+// The question a job owes, written owed and without a wake, so the sender leaves it until the account is removed.
+const insertOwedQuestion = (world: DaemonWorld, job: string, key: string, kind: "question" | "result" = "question") =>
+    writeMail(world.ctx.jobStore, (tx) =>
+        tx.insertOutbox({
+            key,
+            job,
+            account: "intern",
+            kind,
+            recipients: [ANA],
+            subject: "Owed",
+            mailText: "Owed text",
+            inReplyTo: null,
+            references: null,
+        }),
+    );
+
+describe("an In progress job holds its owed mail at its lead's turn end", { timeout: TEST_TIMEOUT_MS }, () => {
+    it("blocks the job with the account line, the daemon as author and the resume hold, with no reminder (AC-1)", async () => {
+        const { promise: hold, resolve: release } = Promise.withResolvers<void>();
+        const world = await startDaemonWorld({ "Running work": [{ hold }] }, { turnEndRule: true });
+        const job = await world.heldJobOf("Running work");
+        await insertOwedQuestion(world, job.id, `question:${job.id}:1`);
+        await world.invoke("mail.accounts.remove", { name: "intern" });
+
+        release();
+        const blocked = await world.untilBlocked(job.id);
+
+        const line = heldMailLine("intern", [{ kind: "question", recipients: [ANA] }]);
+        assert.equal(blocked.blockedReason, line);
+        // biome-ignore lint/suspicious/noThenProperty: `then` is the field name S-004 gives the job's hold
+        assert.deepEqual(blocked.hold, { line, then: "resume" });
+        assert.deepEqual((await blockEntryOf(world, job.id))?.author, { kind: "daemon" });
+        // The lead's one request is the one the hold released: a reminder would have made a second.
+        assert.equal(world.requests["Running work"], 1);
+    });
+
+    it("holds a Blocked job's question, an In progress job's question and a Done job's result reply at one removal (AC-2)", async () => {
+        const hold = { blocked: Promise.withResolvers<void>(), done: Promise.withResolvers<void>() };
+        const running = Promise.withResolvers<void>();
+        const world = await startDaemonWorld(
+            {
+                "Blocked work": [
+                    { hold: hold.blocked.promise },
+                    calls({ name: "block_job", arguments: { reason: "needs a server", mailText: "Which server?" } }),
+                ],
+                "Done work": [untilAnswerSteps(), { hold: hold.done.promise }, completeWith("All done.")],
+                "Running work": [{ hold: running.promise }],
+            },
+            { turnEndRule: true },
+        );
+        const blockedJob = await world.heldJobOf("Blocked work");
+        hold.blocked.resolve();
+        await world.untilBlocked(blockedJob.id);
+        const doneJob = await world.heldJobOf("Done work");
+        hold.done.resolve();
+        await world.untilDone(doneJob.id);
+        const runningJob = await world.heldJobOf("Running work");
+        await insertOwedQuestion(world, blockedJob.id, "question:owed:blocked");
+        await insertOwedQuestion(world, doneJob.id, "result:owed:done", "result");
+        await insertOwedQuestion(world, runningJob.id, "question:owed:running");
+
+        const result = await world.invoke("mail.accounts.remove", { name: "intern" });
+
+        const doneNumber = (await world.ctx.jobStore.getJob(doneJob.id)).number;
+        assert.deepEqual(result, { heldResultReplies: [doneNumber] });
+        const question = heldMailLine("intern", [{ kind: "question", recipients: [ANA] }]);
+        const blocked = await world.ctx.jobStore.getJob(blockedJob.id);
+        assert.equal(blocked.blockedReason, `needs a server\n\n${question}`);
+        const done = await world.ctx.jobStore.getJob(doneJob.id);
+        assert.equal(done.status, "done");
+        assert.equal(done.hold, undefined);
+        const rowOf = async (id: string, key: string) => (await world.outbox(id)).find((row) => row.key === key)?.state;
+        assert.deepEqual(
+            [
+                await rowOf(blockedJob.id, "question:owed:blocked"),
+                await rowOf(doneJob.id, "result:owed:done"),
+                await rowOf(runningJob.id, "question:owed:running"),
+            ],
+            ["held", "held", "held"],
+        );
+
+        running.resolve();
+        const stopped = await world.untilBlocked(runningJob.id);
+        assert.equal(stopped.blockedReason, question);
+        // biome-ignore lint/suspicious/noThenProperty: `then` is the field name S-004 gives the job's hold
+        assert.deepEqual(stopped.hold, { line: question, then: "resume" });
+        assert.equal(world.requests["Running work"], 1);
     });
 });

@@ -141,10 +141,14 @@ export function createMailPolicy(deps: MailPolicyDeps): MailPolicy {
         );
 
     // The hold of a job of a removed account: the account line over the mail it already holds and the new mail, if any.
-    async function holdOf(removal: Removal, job: Job, row: OwedMail | undefined): Promise<MailDecision> {
+    async function lineOf(removal: Removal, job: Job, row: OwedMail | undefined): Promise<string> {
         const held = await outboxRowsOf(jobStore, job.id, ["held"]);
         const mails = row === undefined ? held : [...held, row];
-        const line = heldMailLine(removal.account, mails.map(heldMailOf));
+        return heldMailLine(removal.account, mails.map(heldMailOf));
+    }
+
+    async function holdOf(removal: Removal, job: Job, row: OwedMail | undefined): Promise<MailDecision> {
+        const line = await lineOf(removal, job, row);
         return { kind: "hold", line, address: removal.address, ...(row !== undefined && { row }) };
     }
 
@@ -197,6 +201,13 @@ export function createMailPolicy(deps: MailPolicyDeps): MailPolicy {
             return sender === undefined ? { kind: "none" } : withoutMailText(author);
         }
         return holdOf(removal, job, row);
+    }
+
+    // The account line over the mail an In progress job holds, once its lead's turn ends.
+    async function forTurnEnd(job: Job): Promise<string | undefined> {
+        const removal = await removalOf(job);
+        if (removal === undefined || !(await hasHeldMail(job))) return undefined;
+        return lineOf(removal, job, undefined);
     }
 
     async function forBlock(ask: MailAsk): Promise<MailDecision> {
@@ -310,7 +321,7 @@ export function createMailPolicy(deps: MailPolicyDeps): MailPolicy {
         };
     }
 
-    return { forBlock, forComplete, emailDetails, committed: () => deps.committed?.() };
+    return { forBlock, forComplete, forTurnEnd, emailDetails, committed: () => deps.committed?.() };
 }
 
 export type OutboxPoint = "mail-sending" | "mail-sent";

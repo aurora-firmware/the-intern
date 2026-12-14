@@ -60,6 +60,11 @@ export type MailPolicy = {
     forBlock(ask: MailAsk): Promise<MailDecision>;
     forComplete(ask: MailAsk): Promise<MailDecision>;
     emailDetails(job: Job): Promise<JobEmail | undefined>;
+    /**
+     * The account line that holds an In progress job at its lead's turn end, when the job holds mail of a removed
+     * account (S-009 REQ-003); undefined when it holds none. A policy without it never holds a job there.
+     */
+    forTurnEnd?(job: Job): Promise<string | undefined>;
     /** Called after the commit of a job write that owes mail, so the sender can take the row. */
     committed(): void;
 };
@@ -124,10 +129,14 @@ function workOf(decision: MailDecision, change: MailAsk, policy: MailPolicy): Jo
 }
 
 /**
- * Registers the policy as the jobs' status-change hook, asked for a block and a completion, and as their read hook,
- * which adds `email` to a job that came by email. Returns the function that removes both.
+ * Registers the policy as the jobs' status-change hook, asked for a block and a completion, as their read hook,
+ * which adds `email` to a job that came by email, and as their turn-end hook, which holds an In progress job that
+ * holds mail of a removed account. Returns the function that removes them.
  */
-export function registerMailPolicy(jobs: Pick<CoreJobs, "onStatusChange" | "onRead">, policy: MailPolicy): () => void {
+export function registerMailPolicy(
+    jobs: Pick<CoreJobs, "onStatusChange" | "onRead"> & Partial<Pick<CoreJobs, "onTurnEnd">>,
+    policy: MailPolicy,
+): () => void {
     const removeStatusHook = jobs.onStatusChange(async ({ action, job, author, text }) => {
         if (action !== "block" && action !== "complete") return undefined;
         const ask: MailAsk = { job, author, mailText: text };
@@ -139,8 +148,13 @@ export function registerMailPolicy(jobs: Pick<CoreJobs, "onStatusChange" | "onRe
         const email = await policy.emailDetails(job);
         return email === undefined ? undefined : { email };
     });
+    const removeTurnEndHook = jobs.onTurnEnd?.(async (job) => {
+        const line = await policy.forTurnEnd?.(job);
+        return line === undefined ? undefined : { line };
+    });
     return () => {
         removeStatusHook();
         removeReadHook();
+        removeTurnEndHook?.();
     };
 }
