@@ -18,12 +18,15 @@ export type StatusSources = {
     /** The fields the components add (ADR-017 decision 1); the daemon's own fields win over one of the same name. */
     components?(): Record<string, unknown>;
     /** `null` until the model runtime opens and while pi agent's settings name a default model. */
-    noDefaultModel?(): { piAgentDir: string } | null;
+    noDefaultModel?(): { piAgentDir: string; own: boolean } | null;
     /** The model pi agent's settings name as the default, with its thinking level; `null` while they name none. */
     defaultModel?(): ModelChoice | null;
 };
 
-export type NoDefaultModelStatus = { piAgentDir: string; message: string };
+export type NoDefaultModelStatus = { piAgentDir: string; own: boolean; message: string };
+
+/** Where pi's documentation says how to manage an external pi agent folder. */
+export const PI_DOCUMENTATION_URL = "https://docs.pi.dev";
 
 export type DaemonStatus = {
     phase: DaemonPhase;
@@ -74,13 +77,14 @@ function componentFields(fields: Record<string, unknown>): Record<string, unknow
     return Object.fromEntries(Object.entries(fields).filter(([name]) => !DAEMON_FIELDS.has(name)));
 }
 
-function noDefaultModelStatusOf(missing: { piAgentDir: string } | null): NoDefaultModelStatus | null {
+function noDefaultModelStatusOf(missing: { piAgentDir: string; own: boolean } | null): NoDefaultModelStatus | null {
     if (!missing) return null;
-    const { piAgentDir } = missing;
-    return {
-        piAgentDir,
-        message:
-            `pi agent names no default model in ${piAgentDir}. Run \`pi\`, sign in with /login, and choose a default ` +
-            "model with /model when pi asks. Roles that have their own model still run.",
-    };
+    const { piAgentDir, own } = missing;
+    const message = own
+        ? `There is no default model in The Intern's pi agent folder ${piAgentDir}. Sign in to a model provider with ` +
+          "`bob models signin <provider>` or on the Models page of the web interface, and choose a default model " +
+          "there. Roles that have their own model still run."
+        : `There is no default model in the pi agent folder ${piAgentDir}. The folder is external to The Intern and ` +
+          `managed with pi: see pi's documentation at ${PI_DOCUMENTATION_URL}. Roles that have their own model still run.`;
+    return { piAgentDir, own, message };
 }

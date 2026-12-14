@@ -193,8 +193,8 @@ async function journeyNine(world: World, shoot: Shoot): Promise<void> {
     await page.getByRole("button", { name: "Send", exact: true }).click();
     await shoot(page, "j9-message-waiting-for-a-model");
     await open(page, port, "status");
-    await page.getByText(/pi agent names no default model in/).waitFor(visible);
-    await shoot(page, "j9-status-says-how-to-sign-in");
+    await page.getByText(/no default model in the pi agent folder/).waitFor(visible);
+    await shoot(page, "j9-status-says-no-default-model");
 }
 
 /** Walks journeys 1 to 9 in order. Journey 8 restarts the daemon, so it comes after the others that use it. */

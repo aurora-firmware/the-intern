@@ -232,7 +232,7 @@ export function runDaemon(options: DaemonOptions): RunningDaemon {
         dirs,
         admission: () => admission?.state() ?? { capacity: workerThreadCount, active: [], waiting: [] },
         components: () => Object.assign({}, ...components.map((component) => component.status?.() ?? {})),
-        noDefaultModel: () => (modelRuntime?.noDefaultModel() ? { piAgentDir: folder.path } : null),
+        noDefaultModel: () => (modelRuntime?.noDefaultModel() ? { piAgentDir: folder.path, own: folder.isOwn } : null),
         defaultModel: () => modelRuntime?.defaultChoice() ?? null,
     };
     // The operations are rejected by phase until ready, so the context is complete by the time any of them runs.
