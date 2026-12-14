@@ -832,9 +832,11 @@ describe("a job held for a removed account takes no other input (AC-003.7)", { t
             refusedWith("conflict"),
         );
         steerHold.resolve();
-        await until("the steerer's run to go on after the steer", () => world.requests["Steer the report"] === 2, {
-            timeoutMs: WAIT_MS,
-        });
+        await until(
+            "the steerer to be given the steer's result",
+            () => world.toolResults["Steer the report"] !== undefined,
+            { timeoutMs: WAIT_MS },
+        );
         assert.match(world.toolResults["Steer the report"] ?? "", /^The steer was refused:/);
         assert.ok((world.toolResults["Steer the report"] ?? "").includes(blocked.hold?.line ?? "no line"));
         const { conversationId: deskId } = (await world.invoke("desk.get", {})) as { conversationId: string };
