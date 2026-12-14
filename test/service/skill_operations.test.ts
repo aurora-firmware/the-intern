@@ -3,6 +3,7 @@ import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeF
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
+import { SHIPPED_ROLES } from "../../src/roles/shipped_roles.ts";
 import { DEFAULT_SHIPPED_ROOT } from "../../src/skills/internal_folder.ts";
 import { runBob } from "../support/bob_process.ts";
 import { deferCleanup } from "../support/cleanup.ts";
@@ -12,6 +13,10 @@ import { type SkillsRig, startSkillsRig } from "../support/skills_rig.ts";
 import { until } from "../support/wait.ts";
 
 const OWNER_ONLY_MODE = 0o700;
+const FIXTURE_SKILL = "bob-command-line";
+
+/** `bob`'s default skills, as the shipped roles define them. */
+const BOB_DEFAULTS: string[] = SHIPPED_ROLES.filter((role) => role.name === "bob").flatMap((role) => role.skills);
 
 /** The `config.toml` text that lists the named owner-only folders under the hermetic root as search paths, lowest first. */
 function searchPathsToml(...names: string[]): (dirs: HermeticEnv) => string {
@@ -93,7 +98,7 @@ describe("skills.list", () => {
 
         assert.equal(listing.seat?.role, HELPER_ROLE);
         assert.equal(listing.seat?.workspace, join(rig.dirs.dataDir, "workspaces", HELPER_ROLE));
-        assert.ok(listing.skills.some((skill) => skill.name === "carry-out-a-part"));
+        assert.ok(listing.skills.some((skill) => skill.name === FIXTURE_SKILL));
     });
 });
 
@@ -132,12 +137,7 @@ describe("skills.enable and skills.disable for a role", () => {
             enabledSkills: string[];
         };
 
-        assert.deepEqual(result.enabledSkills, [
-            "about-the-intern",
-            "bob-command-line",
-            "carry-out-a-part",
-            "code-review",
-        ]);
+        assert.deepEqual(result.enabledSkills, [...BOB_DEFAULTS, "code-review"]);
         assert.match(configText(rig), /\[roles\.bob\]\s+skills = \[[^\]]*"code-review"/);
         const prompt = await firstPrompt(rig, await seatBob(rig));
         assert.match(prompt, /code-review/);
@@ -156,11 +156,11 @@ describe("skills.enable and skills.disable for a role", () => {
         const rig = await start();
 
         await assert.rejects(
-            rig.invoke("skills.enable", { name: "carry-out-a-part", role: "nobody" }),
+            rig.invoke("skills.enable", { name: FIXTURE_SKILL, role: "nobody" }),
             refusal("not_found"),
         );
         await assert.rejects(
-            rig.invoke("skills.disable", { name: "carry-out-a-part", role: "nobody" }),
+            rig.invoke("skills.disable", { name: FIXTURE_SKILL, role: "nobody" }),
             refusal("not_found"),
         );
     });
@@ -168,19 +168,22 @@ describe("skills.enable and skills.disable for a role", () => {
     it("writes a shipped role's full list of defaults with the change", async () => {
         const rig = await start();
 
-        const result = (await rig.invoke("skills.disable", { name: "bob-command-line", role: "bob" })) as {
+        const result = (await rig.invoke("skills.disable", { name: FIXTURE_SKILL, role: "bob" })) as {
             enabledSkills: string[];
         };
 
-        assert.deepEqual(result.enabledSkills, ["about-the-intern", "carry-out-a-part"]);
-        assert.match(configText(rig), /\[roles\.bob\]\s+skills = \[ "about-the-intern", "carry-out-a-part" \]/);
+        const expected = BOB_DEFAULTS.filter((name) => name !== FIXTURE_SKILL);
+        assert.deepEqual(result.enabledSkills, expected);
+        assert.ok(
+            configText(rig).includes(`[roles.bob]\nskills = [ ${expected.map((name) => `"${name}"`).join(", ")} ]`),
+        );
     });
 
     it("succeeds and changes nothing when the disabled name isn't in the list", async () => {
         const rig = await start();
         const before = configText(rig);
 
-        const result = (await rig.invoke("skills.disable", { name: "carry-out-a-part", role: "triage" })) as {
+        const result = (await rig.invoke("skills.disable", { name: FIXTURE_SKILL, role: "triage" })) as {
             enabledSkills: string[];
         };
 
@@ -198,12 +201,7 @@ describe("skills.enable and skills.disable for a role", () => {
             enabledSkills: string[];
         };
 
-        assert.deepEqual(result.enabledSkills, [
-            "about-the-intern",
-            "bob-command-line",
-            "carry-out-a-part",
-            "code-review",
-        ]);
+        assert.deepEqual(result.enabledSkills, [...BOB_DEFAULTS, "code-review"]);
         assert.equal(configText(rig), before);
     });
 
@@ -222,12 +220,12 @@ describe("skills.enable and skills.disable for a role", () => {
         const before = await enabledOf(rig, { conversation });
 
         await rig.invoke("skills.enable", { name: "code-review", role: "bob" });
-        await rig.invoke("skills.disable", { name: "carry-out-a-part", role: "bob" });
+        await rig.invoke("skills.disable", { name: FIXTURE_SKILL, role: "bob" });
 
         assert.deepEqual(await enabledOf(rig, { conversation }), before);
         const forRole = await enabledOf(rig, { role: "bob" });
         assert.ok(forRole.includes("code-review"));
-        assert.ok(!forRole.includes("carry-out-a-part"));
+        assert.ok(!forRole.includes(FIXTURE_SKILL));
     });
 });
 
@@ -358,12 +356,7 @@ describe("skills and instructions of an agent", () => {
         const files = await instructionFilesOf(rig, { conversation });
 
         const enabled = listing.skills.filter((skill) => skill.enabled);
-        assert.deepEqual(enabled.map(({ name }) => name).sort(), [
-            "about-the-intern",
-            "bob-command-line",
-            "carry-out-a-part",
-            "code-review",
-        ]);
+        assert.deepEqual(enabled.map(({ name }) => name).sort(), [...BOB_DEFAULTS, "code-review"].sort());
         assert.equal(enabled.find(({ name }) => name === "code-review")?.path, codeReview);
         const data = rig.dirs.dataDir;
         assert.deepEqual(
