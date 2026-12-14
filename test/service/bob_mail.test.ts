@@ -7,9 +7,8 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import { writeMail } from "../../src/mail/mail_store.ts";
 import { type BobResult, runBob } from "../support/bob_process.ts";
-import { type DaemonWorld, startDaemonWorld } from "../support/held_mail_world.ts";
+import { type DaemonWorld, doneJobOwingResultReply, startDaemonWorld } from "../support/held_mail_world.ts";
 import { type MailRig, startMailRig } from "../support/mail_rig.ts";
 
 const SRC = join(import.meta.dirname, "..", "..", "src");
@@ -215,41 +214,6 @@ describe("bob mail", () => {
         );
     });
 });
-
-const LEAD = { kind: "agent", conversationId: "lead-1", role: "lead" } as const;
-
-// A Done job that came by `intern`, with its result reply still owed.
-async function doneJobOwingResultReply(world: DaemonWorld): Promise<string> {
-    const store = world.ctx.jobStore;
-    const { job } = await store.insertJob({
-        letter: "E",
-        requestText: "a request",
-        origin: { kind: "request", wayIn: "email" },
-        leadStart: { role: "lead" },
-        email: { account: "intern", savedId: "saved-1" },
-    });
-    await store.applyAction(job.id, "start", {}, { kind: "daemon" });
-    await store.applyAction(
-        job.id,
-        "complete",
-        { justification: "done", definitionOfDone: "done when done", answer: { text: "Here." } },
-        LEAD,
-    );
-    await writeMail(store, (tx) =>
-        tx.insertOutbox({
-            key: "result:1",
-            job: job.id,
-            account: "intern",
-            kind: "result",
-            recipients: ["ann@example.org"],
-            subject: "Result",
-            mailText: "Here.",
-            inReplyTo: null,
-            references: null,
-        }),
-    );
-    return job.number;
-}
 
 const bobIn = (world: DaemonWorld, args: string[]) =>
     runBob(args, { runtimeDir: world.env.runtimeDir, env: world.env.env });

@@ -2,12 +2,12 @@
  * The form pieces of the Mail page (S-009 REQ-018): the text and choice fields, the fields each kind and `auth` need,
  * the action buttons, and the hooks that hold a form and one call at a time. A secret field is a password field.
  */
-import { h } from "preact";
+import { type ComponentChildren, h } from "preact";
 import { useState } from "preact/hooks";
 import { fieldsFor, type MailForm } from "../model/mail.ts";
 
 export type Reload = () => Promise<void>;
-export type Report = (text: string) => void;
+export type Report = (result: ComponentChildren) => void;
 export type Setter = (name: keyof MailForm) => (value: string) => void;
 
 const AUTHS = ["password", "password_command", "google", "microsoft", "microsoft_app"];
