@@ -276,7 +276,7 @@ describe("the mail component at startup", () => {
     });
 
     describe("a hand edit of an account's kind (S-009 REQ-001, REQ-002)", () => {
-        const stoppedAfterReady = async (server: FakeMailServer, toml: string): Promise<Rig> => {
+        const stoppedAfterReady = async (toml: string): Promise<Rig> => {
             const first = await startRig(() => toml);
             await first.until("the account to be ready", async () => (await statusOf(first, "work")) === "ready");
             assert.equal(await first.daemon.stop(), 0);
@@ -285,7 +285,7 @@ describe("the mail component at startup", () => {
 
         it("stops the next start naming the file, the account and the key for owned changed to monitored", async () => {
             const server = await mailServer();
-            const first = await stoppedAfterReady(server, accountToml(server));
+            const first = await stoppedAfterReady(accountToml(server));
 
             const second = await startRig(() => monitoredToml(server), undefined, first);
 
@@ -296,7 +296,7 @@ describe("the mail component at startup", () => {
 
         it("stops the next start for monitored changed to owned", async () => {
             const server = await mailServer();
-            const first = await stoppedAfterReady(server, monitoredToml(server));
+            const first = await stoppedAfterReady(monitoredToml(server));
 
             const second = await startRig(() => accountToml(server), undefined, first);
 
@@ -306,7 +306,7 @@ describe("the mail component at startup", () => {
 
         it("starts an account removed by hand and added again with another kind", async () => {
             const server = await mailServer();
-            const first = await stoppedAfterReady(server, accountToml(server));
+            const first = await stoppedAfterReady(accountToml(server));
             const removed = await startRig(() => "", undefined, first);
             await removed.until("the daemon to be ready", () => removed.daemon.phase() === "ready");
             assert.equal(await removed.daemon.stop(), 0);

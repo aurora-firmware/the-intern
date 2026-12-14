@@ -62,6 +62,30 @@ function addressOfIdentity(identity: string | undefined, fallback: string): stri
     }
 }
 
+/**
+ * Refuses an account whose kind differs from the one it had at its last start (S-009 REQ-001, REQ-002), records the
+ * kind of a new account and forgets the accounts the file no longer holds, so one added again may have another kind.
+ */
+async function checkAccountKinds(ctx: CoreApi, configured: readonly MailAccount[]): Promise<void> {
+    await writeMail(ctx.jobs, async (tx) => {
+        const known = await tx.accountKinds();
+        for (const account of configured) {
+            const before = known.get(account.name);
+            if (before !== undefined && before !== account.kind) {
+                throw new ConfigError(
+                    ctx.dirs.configFile,
+                    `the kind can't be changed from ${before}; remove the account and add it again`,
+                    `mail_account.${account.name}.kind`,
+                );
+            }
+            if (before === undefined) await tx.recordAccountKind(account.name, account.kind);
+        }
+        for (const name of known.keys()) {
+            if (!configured.some((account) => account.name === name)) await tx.forgetAccountKind(name);
+        }
+    });
+}
+
 /** Settles the outbox rows and the intake records the last run left (step 7). */
 async function settleMailRows(ctx: CoreApi, configured: readonly MailAccount[]): Promise<void> {
     const configuredNames = configured.map((account) => account.name);
@@ -283,6 +307,7 @@ export async function createMailComponent(options: MailComponentOptions): Promis
             }
         },
         async repair(ctx) {
+            await checkAccountKinds(ctx, ctx.config.current(mailAccountSection));
             await settleMailRows(ctx, ctx.config.current(mailAccountSection));
             await restoreSavedCopies(ctx);
         },
