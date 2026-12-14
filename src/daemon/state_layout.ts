@@ -21,6 +21,7 @@ export type InstanceDirs = {
     configFile: string;
     databaseFile: string;
     secretsDir: string;
+    piAgentDir: string;
     mailDir: string;
 };
 
@@ -77,6 +78,7 @@ export function resolveInstanceDirs(input: {
         configFile: join(configDir, "config.toml"),
         databaseFile: join(stateDir, "the-intern.sqlite"),
         secretsDir: join(stateDir, "secrets"),
+        piAgentDir: join(stateDir, "pi-agent"),
         mailDir: join(stateDir, "mail"),
     };
 }
@@ -112,11 +114,11 @@ async function createPrivateDir(path: string): Promise<void> {
 
 /**
  * Creates each missing instance directory with mode 0700. Every existing path is checked first, so a refusal
- * changes nothing. The state directory comes before the runtime and secrets directories, which may live inside
+ * changes nothing. The state directory comes before the runtime, secrets and pi agent directories, which may live inside
  * it. The mail directory is created by the saved copy, not here.
  */
 export async function ensureInstanceDirs(dirs: InstanceDirs): Promise<void> {
-    const ordered = [dirs.configDir, dirs.stateDir, dirs.dataDir, dirs.runtimeDir, dirs.secretsDir];
+    const ordered = [dirs.configDir, dirs.stateDir, dirs.dataDir, dirs.runtimeDir, dirs.secretsDir, dirs.piAgentDir];
     const missing: string[] = [];
     for (const path of ordered) {
         if (!(await refuseUnsafeExistingDir(path))) missing.push(path);
