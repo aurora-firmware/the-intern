@@ -105,7 +105,7 @@ describe("files.read", () => {
 
     it("reads a skill file and a workspace's AGENTS.md, CLAUDE.md and .pi/skills file", async () => {
         const fixture = await createFixture();
-        const skill = join(fixture.env.dataDir, "skills/carry-out-a-part/SKILL.md");
+        const skill = join(fixture.env.dataDir, "skills/bob-command-line/SKILL.md");
         await writeFile(join(fixture.workspace, "AGENTS.md"), "agents\n");
         await writeFile(join(fixture.workspace, "CLAUDE.md"), "claude\n");
         await mkdir(join(fixture.workspace, ".pi/skills/local"), { recursive: true });
@@ -149,7 +149,7 @@ describe("files.read", () => {
         const fixture = await createFixture();
 
         await assert.rejects(
-            fixture.read(join(fixture.env.dataDir, "skills/carry-out-a-part/missing.md")),
+            fixture.read(join(fixture.env.dataDir, "skills/bob-command-line/missing.md")),
             refusal("not_found"),
         );
     });
@@ -158,14 +158,14 @@ describe("files.read", () => {
         const fixture = await createFixture();
 
         await assert.rejects(
-            fixture.read(join(fixture.env.dataDir, "skills/carry-out-a-part/no/such/file.md")),
+            fixture.read(join(fixture.env.dataDir, "skills/bob-command-line/no/such/file.md")),
             refusal("not_found"),
         );
     });
 
     it("refuses a folder, a file over 1 MiB and text that isn't UTF-8 as invalid input", async () => {
         const fixture = await createFixture();
-        const folder = join(fixture.env.dataDir, "skills/carry-out-a-part");
+        const folder = join(fixture.env.dataDir, "skills/bob-command-line");
         await writeFile(join(folder, "big.md"), "x".repeat(ONE_MIB + 1));
         await writeFile(join(folder, "binary.bin"), Buffer.from([0xff, 0xfe, 0x00]));
 
@@ -196,7 +196,7 @@ describe("files.read", () => {
         const fixture = await createFixture();
         const target = join(fixture.env.root, "outside.md");
         await writeFile(target, "outside\n");
-        const link = join(fixture.env.dataDir, "skills/carry-out-a-part/linked.md");
+        const link = join(fixture.env.dataDir, "skills/bob-command-line/linked.md");
         await symlink(target, link);
 
         const read = await fixture.read(link);
@@ -226,7 +226,7 @@ describe("files.read", () => {
 
     it("refuses a skill file that is a link to a missing target as not found", async () => {
         const fixture = await createFixture();
-        const link = join(fixture.env.dataDir, "skills/carry-out-a-part/dangling.md");
+        const link = join(fixture.env.dataDir, "skills/bob-command-line/dangling.md");
         await symlink(join(fixture.env.root, "nowhere.md"), link);
 
         await assert.rejects(fixture.read(link), refusal("not_found"));
@@ -304,7 +304,7 @@ describe("files.write", () => {
         const common = join(fixture.env.dataDir, "instructions/common.md");
         const other = join(fixture.env.dataDir, "instructions/notes.md");
         const agents = join(fixture.workspace, "AGENTS.md");
-        const skill = join(fixture.env.dataDir, "skills/carry-out-a-part/SKILL.md");
+        const skill = join(fixture.env.dataDir, "skills/bob-command-line/SKILL.md");
         await writeFile(other, "notes\n");
         await writeFile(agents, "agents\n");
 
@@ -435,7 +435,7 @@ describe("files.write", () => {
         const fixture = await createFixture();
 
         await assert.rejects(
-            fixture.write(join(fixture.env.dataDir, "skills/carry-out-a-part"), "x\n", "0".repeat(64)),
+            fixture.write(join(fixture.env.dataDir, "skills/bob-command-line"), "x\n", "0".repeat(64)),
             refusal("invalid_input"),
         );
     });
