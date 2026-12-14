@@ -260,13 +260,21 @@ prints the changed job; with `--json` it prints the job.
 by email sends to the sender as the result reply. Without it, the job completes, no reply goes out and the history says
 "result reply not sent: no answer". `--mail-text` is no longer an option: it prints the usage and exits 2.
 
-### `bob jobs answer <job> <text>`
+### `bob jobs answer <job> [<text>] [--mail-account <name>]`
 
 Send text to the job's lead, with way in `command line`; it resumes a Blocked job. It prints
 `sent to <number>'s lead`. With `--json` it prints an object with `submissionId`, or `{ "held": true }` when the lead
 holds the text until it continues. It sends nothing and exits 1 when the job is Done (the service answers `conflict`),
 when the job has no lead conversation, for example because it was cancelled before its lead started, or when no job
 has that short number or ID (`not_found`).
+
+Without `--mail-account`, the text is required: leave it out and the command prints the usage and exits 2. A job held
+for a removed mail account refuses the text with `conflict` and exit 1.
+
+`--mail-account <name>` answers a job held for a removed mail account (see
+[Answer a held job](jobs.md#answer-a-held-job)). Name an owned mail account: the job's held mail goes out from it,
+and the job resumes. The text is optional with it: give one only when the job's lead continues after the release,
+or the service refuses it with `invalid_input`. It prints `<number> resumed`; with `--json` it prints the job.
 
 ### `bob jobs follow <job>`
 
@@ -431,7 +439,7 @@ secret.
 | `bob mail change <name>` | Change a mail account. |
 | `bob mail signin <name>` | Sign in a `google` or `microsoft` account and wait until it is ready. |
 | `bob mail test <name>` | Check the login to an account's servers. |
-| `bob mail remove <name>` | Remove a mail account. It prints `<name> removed`. The service refuses it, with exit 1, while the notice mail comes from the account. |
+| `bob mail remove <name>` | Remove a mail account. It prints `<name> removed`, then one line for each Done job whose result reply the removal held, with the job's short number: `<number>: its result reply was held and won't be sent`. The service refuses it, with exit 1, while the notice mail comes from the account. |
 | `bob mail notices [set\|clear]` | Show the notice mail settings; with `set` or `clear`, change them. |
 
 `test` logs in to the account's IMAP server and, when the account has one, its SMTP server, and prints one line per
