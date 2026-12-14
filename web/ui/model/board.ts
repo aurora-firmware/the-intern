@@ -37,7 +37,7 @@ export type JobDelta =
     | {
           type: "job_changed";
           number: string;
-          fields: Partial<Pick<BoardJob, "title" | "description" | "definitionOfDone">>;
+          fields: Partial<Pick<BoardJob, "title" | "description" | "definitionOfDone" | "blockedReason">>;
       }
     | { type: "job_status_changed"; number: string; old: BoardStatus; new: BoardStatus; blockedReason?: string }
     | { type: "job_done"; number: string; resolution: BoardResolution }

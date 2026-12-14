@@ -273,7 +273,15 @@ const FoundJob = ({ feed, number, view, record }: FoundProps) => {
                   )
                 : null,
             record.status === "blocked"
-                ? h(BlockedBox, { record }, h(AnswerBox, { number, isBlocked: true }))
+                ? h(
+                      BlockedBox,
+                      { record },
+                      h(AnswerBox, {
+                          number,
+                          isBlocked: true,
+                          ...(record.hold !== undefined && { hold: record.hold }),
+                      }),
+                  )
                 : h(AnswerBox, { number, isBlocked: false }),
             h(JobText, { record, key: record.number }),
             h(JobEmail, { record: record as EmailJobRecord }),

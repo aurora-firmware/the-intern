@@ -22,13 +22,14 @@ import {
     TEST_TIMEOUT_MS,
     WAIT_MS,
 } from "../support/held_mail_world.ts";
-import { pageUntil } from "../support/page_wait.ts";
+import { DEFAULT_PAGE_POLL_MS, pageUntil } from "../support/page_wait.ts";
 import { until } from "../support/wait.ts";
 
 const HELPDESK = "helpdesk";
 const WATCHER = "watcher";
 const FORM = "main .answer-held";
 const ACCOUNT = `${FORM} select[name="mail-account"]`;
+const OPTIONS = `${ACCOUNT} option`;
 const SEND = `${FORM} button.button`;
 const TEXT = `${FORM} textarea`;
 const REASON = 'main .job-field[data-field="blocked-reason"] .job-value';
@@ -65,6 +66,10 @@ async function openJob(
     return page;
 }
 
+// Waits in the page until `condition(argument)` is truthy: a function predicate, as test/AGENTS.md rule 6 asks.
+const pageHas = <Argument>(page: Page, condition: (argument: Argument) => unknown, argument: Argument) =>
+    page.waitForFunction(condition, argument, { timeout: WAIT_MS, polling: DEFAULT_PAGE_POLL_MS });
+
 const optionsOf = (page: Page) =>
     page.$$eval(`${ACCOUNT} option`, (options) => options.map((option) => (option as HTMLOptionElement).value));
 
@@ -87,9 +92,7 @@ describe("the answer form of a held job", { timeout: TEST_TIMEOUT_MS }, () => {
         if (opened === undefined) return;
         const { page } = opened;
 
-        await pageUntil(page, (selector) => document.querySelectorAll(selector).length > 1, `${ACCOUNT} option`, {
-            timeoutMs: WAIT_MS,
-        });
+        await pageHas(page, (selector: string) => document.querySelectorAll(selector).length > 1, OPTIONS);
 
         assert.deepEqual(await optionsOf(page), ["", HELPDESK]);
         assert.equal(await page.locator(TEXT).count(), 0);
@@ -99,9 +102,7 @@ describe("the answer form of a held job", { timeout: TEST_TIMEOUT_MS }, () => {
         const opened = await openHeldCompletion(t);
         if (opened === undefined) return;
         const { page } = opened;
-        await pageUntil(page, (selector) => document.querySelectorAll(selector).length > 1, `${ACCOUNT} option`, {
-            timeoutMs: WAIT_MS,
-        });
+        await pageHas(page, (selector: string) => document.querySelectorAll(selector).length > 1, OPTIONS);
 
         assert.equal(await page.locator(SEND).isDisabled(), true);
         await page.selectOption(ACCOUNT, HELPDESK);
@@ -112,9 +113,7 @@ describe("the answer form of a held job", { timeout: TEST_TIMEOUT_MS }, () => {
         const opened = await openHeldCompletion(t);
         if (opened === undefined) return;
         const { page, held } = opened;
-        await pageUntil(page, (selector) => document.querySelectorAll(selector).length > 1, `${ACCOUNT} option`, {
-            timeoutMs: WAIT_MS,
-        });
+        await pageHas(page, (selector: string) => document.querySelectorAll(selector).length > 1, OPTIONS);
         await markDocument(page);
 
         await page.selectOption(ACCOUNT, HELPDESK);
@@ -146,10 +145,10 @@ async function openHeldResume(t: Parameters<typeof launchBrowser>[0]) {
     return page === undefined ? undefined : { world, held, page };
 }
 
-const owedQuestion = (world: DaemonWorld, job: string) =>
+const owedQuestion = (world: DaemonWorld, job: string, name = "1") =>
     writeMail(world.ctx.jobStore, (tx) =>
         tx.insertOutbox({
-            key: `question:${job}:1`,
+            key: `question:${job}:${name}`,
             job,
             account: "intern",
             kind: "question",
@@ -166,9 +165,7 @@ describe("the answer form of a job held at its lead's turn end", { timeout: TEST
         const opened = await openHeldResume(t);
         if (opened === undefined) return;
         const { page, world, held } = opened;
-        await pageUntil(page, (selector) => document.querySelectorAll(selector).length > 1, `${ACCOUNT} option`, {
-            timeoutMs: WAIT_MS,
-        });
+        await pageHas(page, (selector: string) => document.querySelectorAll(selector).length > 1, OPTIONS);
 
         await page.fill(TEXT, "go on please");
         await page.selectOption(ACCOUNT, HELPDESK);
@@ -213,26 +210,22 @@ describe("a held job released while its Job page is open", { timeout: TEST_TIMEO
         await markDocument(jobPage);
         await markDocument(board);
 
+        await owedQuestion(world, job.id, "owed");
         await world.invoke("mail.accounts.remove", { name: "intern" });
-        await pageUntil(jobPage, (selector) => document.querySelector(selector) !== null, FORM, {
-            timeoutMs: WAIT_MS,
-        });
-        await pageUntil(
+        await pageHas(jobPage, (selector: string) => document.querySelector(selector) !== null, FORM);
+        await pageHas(
             jobPage,
-            ([selector, earlier]) => document.querySelector(selector)?.textContent !== earlier,
+            ([selector, earlier]: [string, string]) => document.querySelector(selector)?.textContent !== earlier,
             [REASON, QUESTION_REASON],
-            { timeoutMs: WAIT_MS },
         );
-        await pageUntil(jobPage, (selector) => document.querySelectorAll(selector).length > 1, `${ACCOUNT} option`, {
-            timeoutMs: WAIT_MS,
-        });
+        await pageHas(jobPage, (selector: string) => document.querySelectorAll(selector).length > 1, OPTIONS);
         await jobPage.selectOption(ACCOUNT, HELPDESK);
         await jobPage.click(SEND);
 
         const isEarlier = ([selector, earlier]: [string, string]) =>
             document.querySelector(selector)?.textContent?.trim() === earlier;
-        await pageUntil(jobPage, isEarlier, [REASON, QUESTION_REASON], { timeoutMs: WAIT_MS });
-        await pageUntil(board, isEarlier, [CARD_REASON, QUESTION_REASON], { timeoutMs: WAIT_MS });
+        await pageHas(jobPage, isEarlier, [REASON, QUESTION_REASON]);
+        await pageHas(board, isEarlier, [CARD_REASON, QUESTION_REASON]);
         assert.equal((await world.ctx.jobStore.getJob(job.id)).status, "blocked");
         assert.equal(await isMarked(jobPage), true);
         assert.equal(await isMarked(board), true);
