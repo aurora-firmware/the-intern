@@ -27,6 +27,7 @@ const PAGE_HEADINGS: Record<PageName, string> = {
     workspaces: "Workspaces",
     schedules: "Schedules",
     mail: "Mail",
+    models: "Models",
     status: "Status",
     usage: "Usage report",
 };

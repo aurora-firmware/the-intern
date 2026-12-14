@@ -25,6 +25,7 @@ describe("parseRoute", () => {
         assert.deepEqual(parseRoute("#/desk"), { page: "desk" });
         assert.deepEqual(parseRoute("#/roles"), { page: "roles" });
         assert.deepEqual(parseRoute("#/workspaces"), { page: "workspaces" });
+        assert.deepEqual(parseRoute("#/models"), { page: "models" });
         assert.deepEqual(parseRoute("#/status"), { page: "status" });
     });
 
@@ -67,6 +68,7 @@ describe("routeHash", () => {
         assert.equal(routeHash({ page: "board" }), "#/");
         assert.equal(routeHash({ page: "job", number: "W-3" }), "#/jobs/W-3");
         assert.equal(routeHash({ page: "desk" }), "#/desk");
+        assert.equal(routeHash({ page: "models" }), "#/models");
         assert.equal(routeHash({ page: "role", name: "code review" }), "#/roles/code%20review");
         assert.equal(routeHash({ page: "unknown" }), "#/");
     });
