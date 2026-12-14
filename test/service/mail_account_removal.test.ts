@@ -767,3 +767,120 @@ describe("a held completion has the block's guard, and a held job holds the rest
         assert.equal(world.requests["Make the report"], 4);
     });
 });
+
+describe("a job held for a removed account takes no other input (AC-003.7)", { timeout: TEST_TIMEOUT_MS }, () => {
+    const entryCount = async (world: DaemonWorld, conversation: string) =>
+        (await world.ctx.host.readEntries(conversation, { limit: 1000 })).entries.length;
+
+    it("refuses a submit and a resume without an account conflict and gives the steering tools an error result, adding nothing to the lead (AC-3)", async () => {
+        const reportHold = Promise.withResolvers<void>();
+        const steerHold = Promise.withResolvers<void>();
+        const deskHold = Promise.withResolvers<void>();
+        const steerArguments = { conversationId: "", message: "carry on", mode: "followUp" };
+        const deskArguments = { conversationId: "", message: "carry on", mode: "followUp" };
+        const world = await startDaemonWorld(
+            {
+                "Make the report": [
+                    calls({ name: "mark_request", arguments: { marked: true } }),
+                    untilAnswerSteps(),
+                    { hold: reportHold.promise },
+                    completeWith(REPORT),
+                ],
+                "Steer the report": [{ hold: steerHold.promise }, calls({ name: "steer", arguments: steerArguments })],
+                "Desk steers the report": [
+                    { hold: deskHold.promise },
+                    calls({ name: "send_to_conversation", arguments: deskArguments }),
+                ],
+            },
+            { hasDesk: true },
+        );
+        const report = await world.heldJobOf("Make the report");
+        await world.heldJobOf("Steer the report");
+        const reportLead = (await leadConversationOf(world.ctx.host, report.id)) as string;
+        steerArguments.conversationId = reportLead;
+        deskArguments.conversationId = reportLead;
+        await world.invoke("mail.accounts.remove", { name: "intern" });
+        reportHold.resolve();
+        const blocked = await world.untilBlocked(report.id);
+        await until(
+            "the report's lead to end its run",
+            async () => ((await world.ctx.host.conversationInfo(reportLead))?.busy === false ? true : undefined),
+            { timeoutMs: WAIT_MS },
+        );
+        const before = await entryCount(world, reportLead);
+
+        await assert.rejects(
+            world.invoke("conversations.submit", {
+                conversationId: reportLead,
+                content: "carry on",
+                requestId: "held-submit",
+            }),
+            refusedWith("conflict"),
+        );
+        await assert.rejects(world.invoke("jobs.resume", { job: report.id }), refusedWith("conflict"));
+        await assert.rejects(
+            world.invoke("jobs.resume", { job: report.id, text: "carry on" }),
+            refusedWith("conflict"),
+        );
+        steerHold.resolve();
+        await until("the steerer's run to go on after the steer", () => world.requests["Steer the report"] === 2, {
+            timeoutMs: WAIT_MS,
+        });
+        assert.match(world.toolResults["Steer the report"] ?? "", /^The steer was refused:/);
+        assert.ok((world.toolResults["Steer the report"] ?? "").includes(blocked.hold?.line ?? "no line"));
+        const { conversationId: deskId } = (await world.invoke("desk.get", {})) as { conversationId: string };
+        const { submissionId } = (await world.invoke("conversations.submit", {
+            conversationId: deskId,
+            content: "Desk steers the report",
+            requestId: "desk-held",
+        })) as { submissionId: string };
+        deskHold.resolve();
+        const waited = (await world.invoke("submissions.wait", { submissionId, timeoutMs: WAIT_MS })) as {
+            state: string;
+        };
+
+        assert.equal(waited.state, "done");
+        assert.match(world.toolResults["Desk steers the report"] ?? "", /^send_to_conversation was refused:/);
+        const after = await world.ctx.jobStore.getJob(report.id);
+        assert.equal(after.status, "blocked");
+        assert.deepEqual(after.hold, blocked.hold);
+        assert.equal(await entryCount(world, reportLead), before);
+    });
+
+    it("ends a held job Done on a cancel and never sends its held mail, even when the account is added again (AC-4)", async () => {
+        const { promise: hold, resolve: release } = Promise.withResolvers<void>();
+        const world = await startDaemonWorld(heldCompletionScript(hold));
+        const blocked = await heldCompletion(world, release);
+
+        await world.invoke("jobs.cancel", { job: blocked.id, justification: "The report is no longer wanted" });
+        await world.createAccount("intern", world.server, OWNED);
+        await world.untilReady("intern");
+
+        const done = await world.ctx.jobStore.getJob(blocked.id);
+        assert.equal(done.status, "done");
+        assert.equal(done.hold, undefined);
+        assert.ok((await world.outbox(blocked.id)).every((row) => row.state === "held"));
+        assert.deepEqual(world.server.received(), []);
+    });
+
+    it("holds a job of the account when its lead completes it, after the account was removed and added again under the same name (AC-5)", async () => {
+        const { promise: hold, resolve: release } = Promise.withResolvers<void>();
+        const world = await startDaemonWorld(heldCompletionScript(hold));
+        const job = await world.heldJobOf("Make the report");
+        await world.invoke("mail.accounts.remove", { name: "intern" });
+        await world.createAccount("intern", world.server, OWNED);
+        await world.untilReady("intern");
+
+        release();
+        const blocked = await world.untilBlocked(job.id);
+
+        const line = heldMailLine("intern", [{ kind: "result", recipients: [ANA] }]);
+        // biome-ignore lint/suspicious/noThenProperty: `then` is the field name S-004 gives the job's hold
+        assert.deepEqual(blocked.hold, { line, then: "complete" });
+        assert.deepEqual(
+            (await world.outbox(job.id)).map((row) => row.state),
+            ["held"],
+        );
+        assert.deepEqual(world.server.received(), []);
+    });
+});

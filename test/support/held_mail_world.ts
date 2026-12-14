@@ -11,6 +11,7 @@ import { createAccounts } from "../../src/accounts/accounts.ts";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
 import type { DaemonComponent, ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
+import { createDeskComponent } from "../../src/desk/desk_component.ts";
 import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
 import { createMailComponent } from "../../src/mail/mail_component.ts";
 import { readMail } from "../../src/mail/mail_store.ts";
@@ -51,7 +52,10 @@ const textOf = (content: unknown): string =>
  * A daemon with the agents, jobs and mail components over a fake mail server that serves the owned account `intern`.
  * `scripts` maps a key in the first message of a job to the lead's steps, one for each of its model replies.
  */
-export async function startDaemonWorld(scripts: Record<string, Step[]>, options: { turnEndRule?: boolean } = {}) {
+export async function startDaemonWorld(
+    scripts: Record<string, Step[]>,
+    options: { turnEndRule?: boolean; hasDesk?: boolean } = {},
+) {
     const env = await createHermeticEnv();
     const server = await startFakeMailServer();
     server.addAccount({ address: OWNED, login: OWNED, password: PASSWORD });
@@ -105,6 +109,7 @@ export async function startDaemonWorld(scripts: Record<string, Step[]>, options:
     const logger = createLogger({ stream: { write: (line) => log.push(String(line)) > 0 } });
     const agents = await createAgentsComponent({ logger });
     const jobs = await createJobsComponent({ agents, logger, turnEndRule: options.turnEndRule ?? false });
+    const desk = options.hasDesk === true ? await createDeskComponent({ agents, jobs, logger }) : undefined;
     const accounts = createAccounts();
     const mail = await createMailComponent({ logger, accounts });
     let captured: ServiceContext | undefined;
@@ -122,8 +127,8 @@ export async function startDaemonWorld(scripts: Record<string, Step[]>, options:
         homeDir: env.root,
         logger,
         sections: agents.sections,
-        components: [agents.component, jobs.component, mail.component, probe],
-        operations: [...agents.operations, ...jobs.operations],
+        components: [agents.component, jobs.component, mail.component, probe, ...(desk ? [desk.component] : [])],
+        operations: [...agents.operations, ...jobs.operations, ...(desk?.operations ?? [])],
         accounts,
         prepareModels: (runtime) => {
             const implementation = getApiProvider(fake.api);
