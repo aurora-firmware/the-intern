@@ -45,8 +45,9 @@ const mailRemove = mailCommand(
     { verb: "remove", summary: "Remove a mail account.", positionals: [namePositional], options: {} },
     async (client, input) => {
         const [name] = input.positionals;
-        const answer = await client.invoke("mail.accounts.remove", { name });
-        return printAnswer(input, answer, `${name} removed`);
+        const answer = (await client.invoke("mail.accounts.remove", { name })) as { heldResultReplies: string[] };
+        const held = answer.heldResultReplies.map((number) => `${number}: its result reply was held and won't be sent`);
+        return printAnswer(input, answer, [`${name} removed`, ...held].join("\n"));
     },
 );
 
