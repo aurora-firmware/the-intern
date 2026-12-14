@@ -36,6 +36,7 @@ describe("built-in daemon constants", () => {
             piAgentReadPeriodMs: 10_000,
             stopBoundMs: 10_000,
             mailConnectionTimeoutMs: 30_000,
+            signInIdleMs: 600_000,
         });
     });
 
