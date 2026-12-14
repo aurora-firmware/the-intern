@@ -29,6 +29,7 @@ export type JobRecord = {
     definitionOfDone: string;
     status: string;
     blockedReason?: string;
+    hold?: { line: string; then: "complete" | "block" | "resume" };
     request: { origin: Origin };
     resolution?: { kind: string; justification: string };
     answer?: JobAnswerData;
