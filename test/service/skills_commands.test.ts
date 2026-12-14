@@ -8,7 +8,7 @@ import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 
 const CODE_REVIEW = "code-review";
-const SHIPPED = "carry-out-a-part";
+const SHIPPED = "bob-command-line";
 
 type Fixture = { env: HermeticEnv; daemon: DaemonProcess; conversation: string };
 type SkillView = { name: string; path: string; enabled: boolean };
