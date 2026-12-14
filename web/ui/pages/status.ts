@@ -12,7 +12,7 @@ import { listen } from "../components/activity.ts";
 import { ExportDownload } from "../components/export_download.ts";
 import { RefusalMessage, refusalText } from "../components/refusal.ts";
 import { type FeedConnection, pageClient } from "../feed_connection.ts";
-import { type HealthCondition, healthOf, type SignInPart, signInSteps } from "../model/health.ts";
+import { type HealthCondition, healthOf } from "../model/health.ts";
 import {
     applyStatusDelta,
     type MailAccountView,
@@ -34,7 +34,7 @@ type UsageReport = { models: Record<string, Totals>; tools: Record<string, Total
 type Status = {
     phase: string;
     defaultModel: { model: string; thinkingLevel?: string } | null;
-    noDefaultModel: { piAgentDir: string } | null;
+    noDefaultModel: { message: string } | null;
     startedAt: string;
     versions: { intern: string; pi: string };
     instance: { configDir: string; stateDir: string; dataDir: string; runtimeDir: string };
@@ -204,8 +204,9 @@ const Check = ({
         h("div", { class: "status-check-detail" }, children),
     );
 
-const signInText = (parts: SignInPart[]) =>
-    parts.map((part) => ("code" in part ? h("code", null, part.code) : part.text));
+/** The message with each backtick span shown as code and no backtick character left. */
+const messageParts = (message: string) =>
+    message.split("`").map((part, index) => (index % 2 === 1 ? h("code", null, part) : part));
 
 const HealthSection = ({ status, mail: mailRead }: { status: Status; mail: Read<MailAccountView[]> }) => {
     const health = healthOf(status, mailRead.value ?? []);
@@ -217,7 +218,7 @@ const HealthSection = ({ status, mail: mailRead }: { status: Status; mail: Read<
         warnings: { mark: "warning", text: "Up, with a warning" },
         blocking: { mark: "blocking", text: "Needs a team member" },
     }[health.outcome] as { mark: Mark; text: string };
-    const { piAgentDir } = status.noDefaultModel ?? { piAgentDir: null };
+    const message = status.noDefaultModel?.message ?? null;
     return h(
         Fragment,
         null,
@@ -276,9 +277,9 @@ const HealthSection = ({ status, mail: mailRead }: { status: Status; mail: Read<
                   { class: "status-no-model status-condition" },
                   h("strong", null, "No default model."),
                   " ",
-                  piAgentDir === null
-                      ? "Sign in to pi and choose a default model."
-                      : signInText(signInSteps(piAgentDir)),
+                  message === null ? "Choose a default model." : messageParts(message),
+                  " ",
+                  h("a", { href: "#/models" }, "Models page"),
               )
             : null,
         h(FactsSection, { status }),

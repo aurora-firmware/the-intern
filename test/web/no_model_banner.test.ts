@@ -183,12 +183,10 @@ describe("the no-model banner in chrome", () => {
         const noticeText = (await page.locator(NOTICE).textContent()) ?? "";
         assert.ok(noticeText.includes(message.replaceAll("`", "")), noticeText);
         assert.equal(noticeText.includes("`"), false);
-        assert.deepEqual(await page.locator(`${NOTICE} code`).allTextContents(), [
-            rig.env.piAgentDir,
-            "pi",
-            "/login",
-            "/model",
-        ]);
+        const spans = [...message.matchAll(/`([^`]*)`/g)].map((match) => match[1]);
+        assert.deepEqual(await page.locator(`${NOTICE} code`).allTextContents(), spans);
+        assert.equal(await page.locator(`${NOTICE} a`).getAttribute("href"), "#/models");
+        assert.equal(((await page.locator(`${NOTICE} a`).textContent()) ?? "").trim(), "Models page");
         await page.evaluate(() => {
             Object.assign(globalThis, { notReloaded: true });
         });
