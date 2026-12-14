@@ -11,6 +11,7 @@ import { readPromptParts } from "../prompt/prompt_sources.ts";
 import { SHIPPED_ROLE_NAMES } from "../roles/shipped_roles.ts";
 import {
     commonPromptPath,
+    jobLifecyclePath,
     NotShippedError,
     restoreShippedFile,
     roleInstructionPath,
@@ -24,7 +25,7 @@ import { defineOperation, type Operation, ServiceError } from "./operations.ts";
 type ListInput = { role: string } | { conversation: string };
 
 type InstructionFile = {
-    kind: "common" | "role" | "workspace";
+    kind: "common" | "role" | "job-lifecycle" | "workspace";
     path: string;
     shipped: boolean;
     edited: boolean;
@@ -76,7 +77,7 @@ function shippedInstruction(name: string): { kind: "common" | "role"; shippedNam
 
 /** One instruction file as `instructions.list` shows it. */
 async function internalFile(
-    kind: "common" | "role",
+    kind: "common" | "role" | "job-lifecycle",
     path: string,
     state: ShippedFileState | undefined,
 ): Promise<InstructionFile> {
@@ -90,21 +91,27 @@ async function internalFile(
 }
 
 export function instructionOperations(component: SkillsComponent) {
-    /** The seat's role and workspace, as the prompt reads them. */
-    const seatOf = async ({ host }: ServiceContext, input: ListInput): Promise<ConversationMeta["seat"]> => {
+    /** The seat's role and workspace, and whether the conversation leads a job, as the prompt reads them. */
+    const seatOf = async (
+        { host }: ServiceContext,
+        input: ListInput,
+    ): Promise<{ seat: ConversationMeta["seat"]; isLead: boolean }> => {
         if ("conversation" in input) {
             const meta = await readConversationMeta(host, input.conversation);
             if (meta === undefined) {
                 throw new ServiceError("not_found", `There is no seated conversation ${input.conversation}`);
             }
-            return meta.seat;
+            return { seat: meta.seat, isLead: meta.isLead };
         }
         const found = component.agentsRuntime().catalog.get(input.role);
         if (found === undefined) throw new ServiceError("not_found", `There is no role ${input.role}`);
         return {
-            role: input.role,
-            workspace: found.workspace ?? roleWorkspacePath(component.dataDir(), input.role),
-        } as ConversationMeta["seat"];
+            seat: {
+                role: input.role,
+                workspace: found.workspace ?? roleWorkspacePath(component.dataDir(), input.role),
+            } as ConversationMeta["seat"],
+            isLead: false,
+        };
     };
 
     const listOperation = defineOperation<ServiceContext, ListInput, { files: InstructionFile[] }>({
@@ -112,12 +119,12 @@ export function instructionOperations(component: SkillsComponent) {
         kind: "read",
         parse: parseList,
         async run(ctx, input) {
-            const seat = await seatOf(ctx, input);
+            const { seat, isLead } = await seatOf(ctx, input);
             const dataDir = component.dataDir();
             const states = await shippedFileStates({ dataDir, shippedRoot: component.shippedRoot });
             // The prompt's own read decides which context files it holds; its other parts are not used here.
             const { contextFiles } = await readPromptParts({
-                meta: { seat, isLead: false } as ConversationMeta,
+                meta: { seat, isLead } as ConversationMeta,
                 dataDir,
                 searchPaths: [],
                 defaultsOf: () => new Set(),
@@ -132,6 +139,15 @@ export function instructionOperations(component: SkillsComponent) {
                         roleInstructionPath(dataDir, seat.role),
                         states[`instructions/roles/${seat.role}.md`],
                     ),
+                    ...(isLead
+                        ? [
+                              await internalFile(
+                                  "job-lifecycle",
+                                  jobLifecyclePath(dataDir, "lead"),
+                                  states["instructions/job-lifecycle/lead.md"],
+                              ),
+                          ]
+                        : []),
                     ...contextFiles.map(
                         ({ path }): InstructionFile => ({
                             kind: "workspace",

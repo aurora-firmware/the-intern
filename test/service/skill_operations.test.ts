@@ -340,7 +340,7 @@ const instructionFilesOf = async (rig: SkillsRig, input: object): Promise<Instru
     ((await rig.invoke("instructions.list", input)) as { files: InstructionFile[] }).files;
 
 describe("skills and instructions of an agent", () => {
-    it("lists the enabled skills with their paths, then the common prompt, the role's file and the workspace's AGENTS.md", async () => {
+    it("lists the enabled skills with their paths, then the common prompt, the role's file, lead.md and the workspace's AGENTS.md", async () => {
         const rig = await start({ configToml: searchPathsToml("a"), shippedRoot: shippedRootWithSkills() });
         const codeReview = await rig.writeSkill(join(rig.dirs.root, "a"), "code-review", "Review code.");
         const workspace = join(rig.dirs.dataDir, "workspaces", "bob");
@@ -366,19 +366,59 @@ describe("skills and instructions of an agent", () => {
         assert.equal(enabled.find(({ name }) => name === "code-review")?.path, codeReview);
         const data = rig.dirs.dataDir;
         assert.deepEqual(
-            files.slice(0, 3).map(({ kind, path }) => ({ kind, path })),
+            files.map(({ kind, path }) => ({ kind, path })),
             [
                 { kind: "common", path: join(data, "instructions", "common.md") },
                 { kind: "role", path: join(data, "instructions", "roles", "bob.md") },
+                { kind: "job-lifecycle", path: join(data, "instructions", "job-lifecycle", "lead.md") },
                 { kind: "workspace", path: join(workspace, "AGENTS.md") },
             ],
         );
         assert.deepEqual(
-            files.slice(0, 2).map(({ shipped, edited, missing }) => ({ shipped, edited, missing })),
+            files.slice(0, 3).map(({ shipped, edited, missing }) => ({ shipped, edited, missing })),
             [
                 { shipped: true, edited: false, missing: false },
                 { shipped: true, edited: false, missing: false },
+                { shipped: true, edited: false, missing: false },
             ],
+        );
+    });
+
+    it("lists lead.md of a lead's conversation as edited, then as missing, once it is changed and deleted", async () => {
+        const rig = await start();
+        const job = (await rig.invoke("jobs.create", { text: "Look around.", role: "bob" })) as {
+            leadConversation: string;
+        };
+        const conversation = job.leadConversation;
+        const lead = join(rig.dirs.dataDir, "instructions", "job-lifecycle", "lead.md");
+        const leadEntry = async () =>
+            (await instructionFilesOf(rig, { conversation })).find(({ kind }) => kind === "job-lifecycle");
+
+        writeFileSync(lead, "Edited by hand.");
+        assert.deepEqual(
+            { path: (await leadEntry())?.path, ...(await leadEntry()) },
+            { path: lead, kind: "job-lifecycle", shipped: true, edited: true, missing: false },
+        );
+
+        rmSync(lead);
+        assert.deepEqual(await leadEntry(), {
+            kind: "job-lifecycle",
+            path: lead,
+            shipped: true,
+            edited: true,
+            missing: true,
+        });
+    });
+
+    it("lists no job-lifecycle file for a conversation that does not lead a job", async () => {
+        const rig = await start();
+        const desk = (await rig.invoke("desk.get")) as { conversationId: string };
+
+        const files = await instructionFilesOf(rig, { conversation: desk.conversationId });
+
+        assert.deepEqual(
+            files.map(({ kind }) => kind),
+            ["common", "role"],
         );
     });
 
@@ -391,6 +431,10 @@ describe("skills and instructions of an agent", () => {
         assert.deepEqual(
             files.map(({ kind }) => kind),
             ["common", "role", "workspace"],
+        );
+        assert.equal(
+            files.some(({ path }) => path.includes("job-lifecycle")),
+            false,
         );
     });
 
