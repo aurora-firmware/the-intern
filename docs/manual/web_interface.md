@@ -32,9 +32,9 @@ jobs are Blocked it turns red and says how many, such as "2 Blocked", with a lin
 number. With one Blocked job, **Open** and its number opens it; with several, **Open the Board** goes to the Board. The
 Front desk shows the same in its side panel. Both stay current without a reload.
 
-The dark sidebar on every page links to the Front desk, Board, Roles, Workspaces, Schedules, Mail, Models and Status. Each page
-has an address of its own, and the browser's back, forward and reload buttons work across them. The Usage report has
-no link in the sidebar; you reach it from the [Status](#status) page:
+The dark sidebar on every page links to the Front desk, Board, Roles, Workspaces, Schedules, Mail, Models and Status.
+Each page has an address of its own, and the browser's back, forward and reload buttons work across them. The Usage
+report has no link in the sidebar; you reach it from the [Status](#status) page:
 
 | Address                                | Page          |
 | -------------------------------------- | ------------- |
@@ -452,8 +452,8 @@ message and changes nothing.
 ## Models
 
 The Models page shows which pi agent folder The Intern uses, the model providers and the default model. You sign in to a
-provider and choose the default model here, as with the [`bob models` commands](commands.md#models). It stays current without a
-reload: a change made elsewhere, such as by `bob models signout`, shows within 10 seconds.
+provider and choose the default model here, as with the [`bob models` commands](commands.md#models). It stays current
+without a reload: a change made elsewhere, such as by `bob models signout`, shows within 10 seconds.
 
 The **pi agent folder** card gives the path in use. For The Intern's own folder it says "The Intern's own folder."
 
