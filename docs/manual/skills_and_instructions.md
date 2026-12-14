@@ -8,22 +8,29 @@ An agent's system prompt is built from these parts, in this order:
 
 1. the common prompt, the same for every agent;
 2. the instructions of the agent's role;
-3. the `AGENTS.md` or `CLAUDE.md` files of the agent's workspace and its parent folders;
-4. the list of the agent's enabled skills, which tells the agent to load a skill with the `skill` tool.
+3. for the lead of a job, `lead.md`, the lifecycle of a job;
+4. the `AGENTS.md` or `CLAUDE.md` files of the agent's workspace and its parent folders;
+5. the list of the agent's enabled skills, which tells the agent to load a skill with the `skill` tool.
 
-The Intern adds a few lines of its own to the prompt, such as the agent's first duty as a job's lead and the notice of
-a scheduled run. Those lines are not in any file, so an edit can't remove them.
+The Intern adds a few lines of its own to the prompt, such as the notice of a scheduled run, the line that names the
+agent's workspace and the wording of the skills list. Those lines are not in any file, so an edit can't remove them. A
+lead's first duty and the rest of a job's lifecycle are in `lead.md`, which you can edit.
 
 ## The internal folder
 
 The Intern keeps the text it ships in one folder of its own, under the data directory (see
-[Where The Intern keeps its files](running_the_intern.md#where-the-intern-keeps-its-files)). It has three paths:
+[Where The Intern keeps its files](running_the_intern.md#where-the-intern-keeps-its-files)). It has five paths:
 
 | Path | Holds |
 | ---- | ----- |
 | `<data dir>/instructions/common.md` | The common prompt. |
 | `<data dir>/instructions/roles/<role>.md` | A role's instructions, for the shipped roles and for your own. |
+| `<data dir>/instructions/job-lifecycle/lead.md` | The lifecycle of a job as its lead lives it. It is part of every lead's system prompt. |
+| `<data dir>/instructions/job-lifecycle/part.md` | The part of an agent that a lead invokes. The agent gets it with its job prompt. |
 | `<data dir>/skills/<name>/SKILL.md` | A shipped skill, with its bundled files beside it. |
+
+`lead.md` and `part.md` are instructions, not skills: no agent loads them with the `skill` tool, and they are in no
+skill's catalog.
 
 The folder is the only live copy. The service copies each shipped file into it the first time it starts and never
 writes to the installed package, so your edits stay when you reinstall. Only the service account can use the folder
@@ -33,17 +40,17 @@ The shipped skills are:
 
 | Skill | What it teaches | Enabled by default for |
 | ----- | --------------- | ---------------------- |
-| `carry-out-a-part` | How to carry out a part of a job to completion and report back. | `bob` |
 | `about-the-intern` | How The Intern works and how you use and configure it. | `bob`, `desk`, `triage` |
-| `bob-command-line` | How an agent uses the `bob` commands from `bash`. | `bob` |
+| `bob-command-line` | How an agent uses the `bob` commands from `bash`. It sends the agent to `--help` for the options. | `bob` |
 
 ## Edit the text
 
 You change a file in place, by any of these means:
 
 - **By hand.** Open the file with your own editor.
-- **On the web.** Select **Open** beside a file in the [Skills panel](web_interface.md#the-skills-panel), or beside the
-  common prompt on the Roles page, then **Edit**. See [Edit a file](web_interface.md#edit-a-file).
+- **On the web.** Select **Open** beside a file in the [Skills panel](web_interface.md#the-skills-panel), or beside
+  the common prompt, `lead.md` or `part.md` on the Roles page, then **Edit**. See [Edit a
+  file](web_interface.md#edit-a-file).
 - **Through an agent.** An agent with file tools edits the same files. Ask it, for example, to improve a skill.
 
 Every file is read again before each model request, so an edit reaches every running agent it touches from the
@@ -53,7 +60,8 @@ The web page and `bob roles change` write a file only if it is as they last read
 the meantime, the save is refused as a conflict, and the web page keeps your typing and offers the text now on disk.
 A hand edit is never overwritten.
 
-If the common prompt, or a shipped role's file, is deleted, agents go without that part and the service logs why. A
+If the common prompt, a shipped role's file, `lead.md` or `part.md` is deleted, agents go without that part and the
+service logs why. A
 role of your own whose file is missing or empty can't be seated, and the refusal names the file.
 
 ## When a change takes effect
@@ -63,6 +71,9 @@ No change on this page needs a restart. Only a hand edit of `config.toml` waits 
 
 - An edit to the common prompt, a role's instructions, a skill or a workspace's context file, by any means, reaches
   every running agent it touches from the agent's next model request. So does a skill folder you add or remove.
+- An edit to `lead.md` reaches every lead from its next model request.
+- An edit to `part.md` reaches the next agent a lead invokes. An agent already invoked keeps the `part.md` it was
+  given.
 - A change to one agent's enabled skills applies from that agent's next model request.
 - A change to a role's tools, default skills, model, thinking level or workspace affects only agents seated
   afterwards. An agent already working keeps its own until its seat changes.
@@ -146,21 +157,31 @@ agent's `bash` tool; `skill` only reads.
 Restore copies the installed version of a shipped file back, over your edits or in place of a deleted copy:
 
 ```
-bob skills restore carry-out-a-part
+bob skills restore bob-command-line
 bob instructions restore common
 bob instructions restore reviewer
+bob instructions restore job-lifecycle
 ```
 
-The last command works for a shipped role only; for a role of your own it is refused, because The Intern has no
-installed version of it. A restore of a skill replaces the whole skill folder, so files you added to it go too. The
-Roles page has **Restore** beside the common prompt, each shipped role and each shipped skill. A restored file counts
-as unedited again.
+`bob instructions restore job-lifecycle` restores both `lead.md` and `part.md` and prints each file. The `reviewer`
+command works for a shipped role only; for a role of your own it is refused, because The Intern has no installed version
+of it. A restore of a skill replaces the whole skill folder, so files you added to it go too. The Roles page has
+**Restore** beside the common prompt, `lead.md`, `part.md`, each shipped role and each shipped skill. A restored file
+counts as unedited again.
 
 ## Upgrades keep your edits
 
 When a new version ships new text, the service updates each shipped file you haven't edited, adds the files that are
 new and leaves your edited files as they are. A shipped file you deleted stays deleted. A file the version no longer
 ships is removed if you haven't edited it, and kept if you have.
+
+An upgrade that adds `lead.md` and `part.md` also retires the `carry-out-a-part` skill, which `part.md` replaces. It
+removes `carry-out-a-part` if you haven't edited it. If you edited it, it stays as a skill like any other. A role
+whose saved `skills` still names `carry-out-a-part` starts anyway: `bob skills list` shows the name as `missing:` once
+the skill is gone, and the agents that role's leads invoke get `part.md` as before.
+
+An edited `common.md`, `bob.md` or `triage.md` keeps its old text, and that text repeats the lifecycle that `lead.md`
+now holds. Restore those files to drop the repetition, after you copy what you want to keep.
 
 `bob skills list` and `bob instructions list` mark a changed shipped file `edited`, and a deleted skill `deleted`. To
 get the new text of an edited file, restore it. That replaces your edit, so copy what you want to keep first.
@@ -212,7 +233,7 @@ The commands are in the [Command reference](commands.md#skills):
 | `bob skills paths`, `add-path`, `remove-path` | List and change the search paths. |
 | `bob skills restore` | Restores a shipped skill. |
 | `bob instructions list` | Lists the files that build a prompt, in order. |
-| `bob instructions restore` | Restores the common prompt or a shipped role's instructions. |
+| `bob instructions restore` | Restores the common prompt, a shipped role's instructions or the job-lifecycle instructions. |
 
 `bob roles show` prints a role's instructions, and `bob roles change --instructions` replaces them (see
 [Roles](commands.md#roles)). No command prints or changes a skill file or the common prompt: read and edit those with
@@ -220,6 +241,6 @@ your own tools, or on the web.
 
 [The web interface](web_interface.md#the-skills-panel) has the same views and changes in the Skills panel, which opens
 from a role on the Roles page, from each conversation on a Job page, open in the side column for the lead, and from a
-schedule entry. It adds editing for the files. The Roles page also holds the common prompt, the search paths and the
-restore buttons. The web interface can't create or delete a skill folder: put the folder in a search path or in a
-workspace's `.pi/skills`.
+schedule entry. It adds editing for the files. The Roles page also holds the common prompt, the job-lifecycle
+instructions, the search paths and the restore buttons. The web interface can't create or delete a skill folder: put the
+folder in a search path or in a workspace's `.pi/skills`.
