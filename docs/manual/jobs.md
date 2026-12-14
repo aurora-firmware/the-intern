@@ -419,8 +419,7 @@ and the run that called them goes on. Release the job by naming an owned account
 The held mail goes out from the account you named, and the job goes on as it was held to do: a job whose lead
 completed it becomes Done, a job whose lead blocked it stays Blocked with the lead's reason, and a job that was in
 progress continues with your text. A text sent to a job whose release doesn't continue the lead is refused as
-`invalid_input`. Without `mailAccount`, `jobs.resume` on a held job is refused as `conflict`. Adding the removed account
-again doesn't release a job. You can also cancel a held job.
+`invalid_input`. Adding the removed account again doesn't release a job. You can also cancel a held job.
 
 A reply by email to a held job's thread reaches no lead. It becomes a new triage job related to the held job, as a
 reply to a Done job does.
