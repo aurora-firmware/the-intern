@@ -22,6 +22,13 @@ unit tests only.
 
 `bob schedules create` and `bob schedules change` take `--thinking` in place of `--thinking-level`, which is gone.
 
+## The job lifecycle in one file
+
+The lifecycle of a job as its lead lives it is now one editable file, `instructions/job-lifecycle/lead.md` in the
+data directory, and every lead's system prompt includes it. `instructions/job-lifecycle/part.md` replaces the retired
+`carry-out-a-part` skill: an agent that a lead invokes gets it with its job prompt. `bob`'s default skills are now
+`about-the-intern` and `bob-command-line`. `bob instructions restore job-lifecycle` restores both files.
+
 ## In 0.22.0
 
 The `gp` role is retired: `bob` now also carries out the parts of a job that another agent invokes it for, with the
@@ -88,6 +95,16 @@ Role instructions, skill files and agent answers are drawn as Markdown, and noth
 select **Edit**. Roles show as cards, each with its own page. A conversation reads as a chat, each tool call one line
 that opens to its arguments and result. On the Front desk page, Enter sends and Shift+Enter starts a new line. The Mail
 page lists the accounts, warns while no account is owned, and opens the form that adds one on request.
+
+## Upgrading: the job lifecycle moves to `lead.md` and `part.md`
+
+The upgrade adds `lead.md` and `part.md` and removes the `carry-out-a-part` skill if you haven't edited it. An edited
+`carry-out-a-part` stays as a skill like any other. A role whose `skills` still names it starts, `bob skills list`
+shows the name as `missing:` once the skill is gone, and its invoked agents get `part.md`.
+
+An edited `common.md`, `bob.md` or `triage.md` keeps its old lifecycle text, which repeats `lead.md`. Run
+`bob instructions restore common`, `bob instructions restore bob` and `bob instructions restore triage` to get the new
+text, after you copy what you want to keep.
 
 ## Upgrading from 0.21.0 or earlier: the `gp` role is retired
 
