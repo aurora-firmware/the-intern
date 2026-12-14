@@ -45,6 +45,20 @@ type SignInStart =
 const checkText = (label: string, check: ServerCheck) =>
     check.ok ? `${label}: ok` : `${label}: failed${check.message === undefined ? "" : ` - ${check.message}`}`;
 
+/** The removal's report: each job whose result reply it held links to its Job page. */
+const removedText = (name: string, heldResultReplies: string[]) => [
+    `${name} removed`,
+    ...heldResultReplies.map((number) =>
+        h(
+            "span",
+            { class: "mail-held-reply", key: number },
+            " ",
+            h("a", { href: `#/jobs/${number}` }, number),
+            ": its result reply was held and won't be sent",
+        ),
+    ),
+];
+
 const TestOutcome = ({ result }: { result: TestResult }) =>
     h(
         "div",
@@ -128,8 +142,8 @@ export const AccountCard = ({
     const startSignIn = () => call(async () => setSignIn((await invoke("mail.accounts.signin")) as SignInStart));
     const remove = () =>
         call(async () => {
-            await invoke("mail.accounts.remove");
-            report(`${account.name} removed`);
+            const { heldResultReplies } = (await invoke("mail.accounts.remove")) as { heldResultReplies: string[] };
+            report(removedText(account.name, heldResultReplies));
             await reload();
         });
     const cancel = () => {
