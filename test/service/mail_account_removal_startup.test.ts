@@ -19,7 +19,9 @@ import {
     startDaemonWorld,
     TEST_TIMEOUT_MS,
     untilAnswerSteps,
+    WAIT_MS,
 } from "../support/held_mail_world.ts";
+import { until } from "../support/wait.ts";
 
 // A mail the job owes, written owed and without a wake, so no sender takes it before the account is removed.
 const insertOwed = (world: DaemonWorld, job: string, key: string, kind: "question" | "result") =>
@@ -70,7 +72,7 @@ describe("an account removed while the daemon was stopped", { timeout: TEST_TIME
                 "Done work": [untilAnswerSteps(), { hold: hold.done.promise }, completeWith("All done.")],
                 ...heldCompletionScript(running.promise),
             },
-            { turnEndRule: true },
+            {},
         );
         const blocked = await first.heldJobOf("Blocked work");
         hold.blocked.resolve();
@@ -87,13 +89,11 @@ describe("an account removed while the daemon was stopped", { timeout: TEST_TIME
         await removeFromFile(first);
         const second = Promise.withResolvers<void>();
         releaseRunning = second.resolve;
-        restarted = await startDaemonWorld(
-            { "Running work": [{ hold: second.promise }] },
-            {
-                turnEndRule: true,
-                restartOf: first,
-            },
-        );
+        // The turn-end rule is what sets the lead going again, with a reminder, in the new daemon.
+        restarted = await startDaemonWorld(heldCompletionScript(second.promise), {
+            turnEndRule: true,
+            restartOf: first,
+        });
         recordsAtStart = await removedRecords(restarted);
     });
 
@@ -129,6 +129,9 @@ describe("an account removed while the daemon was stopped", { timeout: TEST_TIME
             true,
         );
 
+        await until("the lead's request to be held", () => (restarted.holds.reached > 0 ? true : undefined), {
+            timeoutMs: WAIT_MS,
+        });
         releaseRunning();
         const blocked = await restarted.untilBlocked(ids.running);
 
