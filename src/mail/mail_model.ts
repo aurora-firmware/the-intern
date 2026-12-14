@@ -343,3 +343,20 @@ export const refusedNotice = (refused: {
         "It will not be tried again.",
     ].join("\n"),
 });
+
+export type HeldMail = { kind: "result" | "question" | "email"; recipients: readonly string[] };
+
+const HELD_MAIL_PHRASES: Record<HeldMail["kind"], string> = {
+    result: "the result reply to",
+    question: "the question to",
+    email: "an email to",
+};
+
+const joinAsList = (items: readonly string[]): string =>
+    items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
+
+/** The Blocked reason's line for a job held for a removed mail account (S-009 REQ-003). It is never mailed. */
+export const heldMailLine = (account: string, owed: readonly HeldMail[]): string => {
+    const mails = owed.map((mail) => `${HELD_MAIL_PHRASES[mail.kind]} ${mail.recipients.join(", ")}`);
+    return `The mail account ${account} was removed. This job owes ${joinAsList(mails)}. Tell it which owned account to send from, or cancel the job.`;
+};
