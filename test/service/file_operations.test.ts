@@ -320,6 +320,18 @@ describe("files.write", () => {
         ]);
     });
 
+    it("announces the kind job-lifecycle for a file of the job-lifecycle folder, ac-1", async () => {
+        const fixture = await createFixture();
+        const folder = join(fixture.env.dataDir, "instructions/job-lifecycle");
+        const lead = join(folder, "lead.md");
+        await mkdir(folder, { recursive: true });
+        await writeFile(lead, "lead\n");
+
+        await fixture.write(lead, "saved\n", (await fixture.read(lead)).version);
+
+        assert.deepEqual(fixture.announced, [{ path: lead, kind: "job-lifecycle" }]);
+    });
+
     it("saves through an AGENTS.md link, keeping the link, the target's mode and its group", async () => {
         const fixture = await createFixture();
         const target = join(fixture.env.root, "shared-agents.md");
