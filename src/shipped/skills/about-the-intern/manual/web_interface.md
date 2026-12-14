@@ -314,6 +314,11 @@ Below the role cards, the **Skills and instructions** section holds what belongs
 - **Common prompt.** **Open** shows the common prompt, the first part of every agent's prompt, in the
   [file editor](#edit-a-file). An edit reaches every running agent from its next model request. **Restore** copies
   the installed version back.
+- **Job lifecycle instructions.** Two files, each with its own **Open**: `lead.md`, the lifecycle of a job as its lead
+  lives it, which is in every lead's prompt, and `part.md`, which an agent a lead invokes gets with its job prompt.
+  Both open in the [file editor](#edit-a-file). An edit to `lead.md` reaches every lead from its next model request. An
+  edit to `part.md` reaches the next agent invoked, not one already invoked. One **Restore** copies back the installed
+  version of both files.
 - **Skill search paths.** The folders, besides the internal folder, that skills come from. Type an absolute path in
   **Folder** and select **Add**, or select **Remove** beside a path. The service refuses a path that isn't an existing
   folder only you can use, and the page shows its message. A path the service can't use shows an `unusable` badge with
@@ -340,8 +345,8 @@ The Skills panel is the same on the Job, Roles and Schedules pages. It shows wha
 - **Notices.** "Not found" lists enabled names that no skill matches. "Left out" lists a skill that failed its check,
   with the reason.
 - **Instruction files.** The files that build the prompt, in the order the prompt reads them: the common prompt, the
-  role's file and the context files of the workspace. Each has the badges `shipped`, `edited` or `missing`, and an
-  **Open** button.
+  role's file, for a job's lead `lead.md`, and the context files of the workspace. Each has the badges `shipped`,
+  `edited` or `missing`, and an **Open** button.
 - **Open.** Beside each skill and each instruction file, opens its file in the [file editor](#edit-a-file), to read.
   **Edit** inside the editor turns the file into a text box.
 
