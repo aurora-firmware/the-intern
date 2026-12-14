@@ -1,6 +1,6 @@
 ---
 title: Daemon and host runtime
-version: '0.25'
+version: '0.26'
 status: approved  # draft | review | approved | superseded
 created: '2026-10-16'
 author: planner
@@ -993,7 +993,9 @@ CR-010):
 - pi saves the credential to the own folder's `auth.json`, in pi's own format, when its login finishes. The sign-in
   then asks for the default model, from the models the provider makes available, and then its thinking level, and
   writes them to the own folder's `settings.json`. When a default model is already set, the first choice is "keep the
-  current default", which keeps the default and its thinking level and asks no thinking level.
+  current default", which keeps the default and its thinking level and asks no thinking level. When the provider
+  makes no model available, the sign-in asks neither prompt, leaves `settings.json` as it was, and ends
+  `signed_in`.
 - A sign-in that ends at the default-model or thinking-level prompt, by a cancel, the idle limit, a replacing start
   or a daemon stop, keeps the credential pi saved, so the provider is signed in. `settings.json` stays as it was, and
   the sign-in ends `cancelled`. The daemon never removes or rewrites `auth.json` to undo the saved credential.
@@ -1089,6 +1091,15 @@ Each scenario below runs on a fake provider.
   folder
 
 **Verification:** test — a service test on a fake provider.
+
+#### AC-023.9 — A provider with no model available
+
+- **Given:** the instance's own pi agent folder, and a fake provider that makes no model available
+- **When:** a sign-in to that provider is started and pi saves its credential
+- **Then:** the sign-in asks no default-model prompt and no thinking-level prompt and ends `signed_in`; `auth.json`
+  holds the credential, and `settings.json` is as it was before the sign-in
+
+**Verification:** test, unit — `test/unit/signin_session.test.ts`.
 
 ## Quality Requirements
 
@@ -1365,3 +1376,4 @@ The two design questions CR-002 left to its Feature Architecture are resolved:
 | 2026-12-10 | v0.23. Two read additions for S-006's Status page and Usage report (CR-006). The change-request's approved statement: "`daemon.status` gains `defaultModel`: the default model's `provider/id` and thinking level, or `null` when pi agent names none"; "New read operation `usage.list {limit}`: the `limit` conversations that cost most, each with its usage, and `count`, the number of conversations with any usage. `limit` is a positive integer, 20 when not given. Conversations are ordered by cost, highest first; equal costs by total tokens, highest first, then by conversation id"; another value of `limit` is refused as invalid input. REQ-003 changed and new AC-003.4: the status operation gives the default model, or `null`. REQ-012 changed and new AC-012.8: the read operation that lists the conversations that cost most, its input rule and its order. Interfaces (the `daemon.status` row and a new `usage.list` row) and Implementation Order (phase 7) follow. No existing operation, caller or answer field changes; no identifier retired. | CR-006, approved by the product owner on 2026-12-10 (the Architect's findings F1 and F2), with the Architect's pass of the same day. | CR-006's tasks |
 | 2026-12-13 | v0.24. One owner for the job lifecycle (CR-008). Interfaces, "Exposed: the service operation catalogue", the `instructions.restore` row changed: "Restore the common prompt, the job-lifecycle instructions or a shipped role's instructions (S-008 REQ-003)". No identifier added, changed or retired. | CR-008, approved by the product owner on 2026-12-13: "`instructions.restore` takes `job-lifecycle` beside `common` and the shipped role names, and restores both shipped files of `instructions/job-lifecycle/`." | CR-008's tasks |
 | 2026-12-13 | v0.25. Signing in to model providers through The Intern (CR-010). Added: REQ-023 "Signing in to a model provider" with AC-023.1 to AC-023.8; AC-018.2; Interfaces, "Exposed: the model sign-in operations", and catalogue rows for `models.providers.list`, `models.signin.start`, `models.signin.wait`, `models.signin.answer`, `models.signin.cancel`, `models.signout` and `models.default.set`. Changed: REQ-018 (the folder in use; an external folder written only by token refreshes; the own folder written only through The Intern; a model credential stays in the own folder) and AC-018.1 (an external folder, the writes refused); REQ-021 and AC-021.2 (`PI_CODING_AGENT_DIR`, or `<state dir>/pi-agent/` when unset or empty; own or external); REQ-006 (the state directory holds the own folder `pi-agent`, owner-only); REQ-003 and AC-003.3 (the status names The Intern's sign-in, or says an external folder is managed with pi, and says whether the folder is the own one); REQ-012 (a Models bullet; the sign-in wait of at most 5 minutes); the `daemon.status` row; Interfaces, Consumed; Definitions; journeys 1 and 7; Configuration Requirements, pi agent folder; Assumptions; Success Criteria 1; Implementation Order phase 8. No identifier retired. | CR-010, approved by the product owner on 2026-12-13: "we should sign in through the intern. We give the option to use an existing pi installation credentials, but the-intern shall not explain how to login there." and "the-intern does not modify the existing pi folder. It shall keep its own pi folder if it needs to. … The authentication of pi is kept internally but giving the option for the user to use an existing pi folder external to the-intern." No migration code for an existing instance: "don't write anything in the code to migrate a previous version instance. … We only notify what the user shall expect to be broken in the release." | CR-010's tasks |
+| 2026-12-14 | v0.26. REQ-023 states what a sign-in does when the provider makes no model available: it asks neither the default-model prompt nor the thinking-level prompt, leaves `settings.json` as it was, and ends `signed_in`. Added AC-023.9 "A provider with no model available". No identifier changed or retired; no behaviour changes. | CR-010; spec-truth reconciliation (completion mode), 2026-12-14: REQ-023 said the sign-in asks for the default model "from the models the provider makes available" and not what happens when there is none. The built sign-in (`src/models/signin.ts`, `chooseDefault`) asks no prompt and ends `signed_in`; the spec is brought in line with it. | T-706 (unit test of AC-023.9) |
