@@ -212,6 +212,20 @@ describe("bob service status", () => {
         assert.equal(JSON.parse(io.out()).piAgentDirOwn, true);
     });
 
+    it("says in the text whether the pi agent folder is the own one or an external one (AC-3)", async () => {
+        const own = setup();
+        await writeServiceRecord(layout, recordOf({ piAgentDir: "/r/state/pi-agent" }));
+        own.manager.setState({ registered: true, startsAtBoot: true });
+        await runServiceStatus(own.context, { json: false });
+        assert.match(own.io.out(), /^Pi agent folder: \/r\/state\/pi-agent \(own\)$/m);
+
+        const external = setup();
+        await writeServiceRecord(layout, recordOf());
+        external.manager.setState({ registered: true, startsAtBoot: true });
+        await runServiceStatus(external.context, { json: false });
+        assert.match(external.io.out(), /^Pi agent folder: \/r\/pi \(external\)$/m);
+    });
+
     it("reports a registered service whose daemon doesn't answer as not running", async () => {
         const { context, manager, io } = setup({ readVersion: async () => null });
         await writeServiceRecord(layout, recordOf());
@@ -507,10 +521,12 @@ describe("bob service install", () => {
 
         assert.equal(status, 0);
         assert.ok(
-            io.err().includes(
-                "The service is running, but there is no default model. Sign in to a model provider with " +
-                    "`bob models signin <provider>` or on the Models page of the web interface.",
-            ),
+            io
+                .err()
+                .includes(
+                    "The service is running, but there is no default model. Sign in to a model provider with " +
+                        "`bob models signin <provider>` or on the Models page of the web interface.",
+                ),
         );
         assert.doesNotMatch(io.err(), /\/login|\/model/);
         assert.equal(io.out(), "");
@@ -525,10 +541,12 @@ describe("bob service install", () => {
 
         assert.equal(status, 0);
         assert.ok(
-            io.err().includes(
-                `The service is running, but there is no default model in the pi agent folder ${join(home, "pi")}, ` +
-                    "which is managed with pi: see pi's documentation at https://docs.pi.dev.",
-            ),
+            io
+                .err()
+                .includes(
+                    `The service is running, but there is no default model in the pi agent folder ${join(home, "pi")}, ` +
+                        "which is managed with pi: see pi's documentation at https://docs.pi.dev.",
+                ),
         );
         assert.doesNotMatch(io.err(), /\/login|\/model/);
     });
