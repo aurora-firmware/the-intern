@@ -123,6 +123,27 @@ function invokeAndCompleteReply(transcript: FakeTranscript): FakeReply {
     return { toolCall: hasToolResult(transcript) ? SINGLE_INVOKE_CALL : UPDATE_JOB_CALL };
 }
 
+/**
+ * The lead of a request job of an email marks the request, sets its definition of done and completes with a result
+ * reply, one tool call for each model request. Its last request waits for `releaseRuns()`.
+ */
+function mailRequestCompleteReply(transcript: FakeTranscript): FakeReply {
+    const results = toolResultCount(transcript);
+    if (results === 0) return { toolCall: { name: "mark_request", arguments: { marked: true } } };
+    if (results === 1) return { toolCall: UPDATE_JOB_CALL };
+    if (results === MAIL_REQUEST_COMPLETE_AT) {
+        return {
+            toolCall: {
+                name: "complete_job",
+                arguments: { answer: "The report is made.", justification: "Internal: done" },
+            },
+        };
+    }
+    return "done";
+}
+
+const MAIL_REQUEST_COMPLETE_AT = 2;
+
 const BLOCK_JOB_NAME = "block_job";
 const LONG_OUTPUT_CALL = { name: "bash", arguments: { command: "print the long output" } };
 const LONG_OUTPUT_TEXT = "0123456789abcdef".repeat(LONG_OUTPUT_LENGTH / 16);
@@ -198,6 +219,7 @@ type Script = NonNullable<Switches["script"]>;
 const GATED_ANSWERS: Partial<Record<Script, (transcript: FakeTranscript) => boolean>> = {
     gated: () => true,
     "block-with-reason": isAnswerToBlock,
+    "mail-request-complete": (transcript) => toolResultCount(transcript) === MAIL_REQUEST_COMPLETE_AT,
     "invoke-many": (transcript) => lastUserText(transcript).startsWith(INVOKED_JOB_PROMPT_PREFIX),
 };
 
@@ -229,6 +251,7 @@ function replyFor(script: Script, transcript: FakeTranscript): FakeReply {
         };
     }
     if (script === "block-with-reason") return blockWithReasonReply(transcript);
+    if (script === "mail-request-complete") return mailRequestCompleteReply(transcript);
     if (script === "invoke-many") return invokeManyReply(transcript);
     if (script === "long-output") return longOutputReply(transcript, false);
     if (script === "long-output-failing-summary") return longOutputReply(transcript, true);

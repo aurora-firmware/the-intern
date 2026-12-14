@@ -47,6 +47,8 @@ export const SHORT_READ_PERIOD_MS = 200;
  * whose result is 1 MiB of text; an input starting `text only: ` and a compaction summary request are answered with text.
  * `long-output-failing-summary`: as `long-output`, but a compaction summary request is answered with a tool call, so
  * the compaction fails.
+ * `mail-request-complete`: the lead of a request job of an email marks the request, sets its definition of done and
+ * completes with a result reply; its answer to the definition of done waits until the test calls `releaseRuns()`.
  * `desk-create-job`: an input `create job <text>` makes the answering agent call `create_job` with that text.
  * All of the others answer anything else with an echo.
  */
@@ -66,7 +68,8 @@ export type FakeScript =
     | "invoke-many"
     | "long-output"
     | "long-output-failing-summary"
-    | "desk-create-job";
+    | "desk-create-job"
+    | "mail-request-complete";
 
 /** Recorded among the child's model requests at the point the host resumes, so a test can tell which came before. */
 export const RESUME_MARKER = "<host resumed>";
