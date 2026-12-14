@@ -195,9 +195,9 @@ bob uninstall
 ```
 
 The command removes the service, the program folder and the `bob` link, and turns lingering off again when
-`bob service install` turned it on. It never touches an external pi agent folder. It asks "Keep the instance's data?", where yes is
-the default, and prints the paths of the directories it keeps. A new install and `bob service install` then find every
-job.
+`bob service install` turned it on. It never touches an external pi agent folder. It asks "Keep the instance's data?",
+where yes is the default, and prints the paths of the directories it keeps. A new install and
+`bob service install` then find every job.
 
 - `--remove-data` removes the instance's directories without asking, with the upgrades folder inside them. The own pi
   agent folder, `pi-agent` in the state directory, goes with them, and the sign-ins in it.
