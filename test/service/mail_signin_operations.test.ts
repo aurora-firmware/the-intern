@@ -53,6 +53,13 @@ function accountInput(rig: MailRig, name: string, extra: Record<string, unknown>
     };
 }
 
+async function statusOf(rig: MailRig, name: string): Promise<string | undefined> {
+    const { accounts } = (await rig.process().invoke("mail.accounts.list", {})) as {
+        accounts: { name: string; status: string }[];
+    };
+    return accounts.find((account) => account.name === name)?.status;
+}
+
 /**
  * The fake server accepts the access token the daemon stored, so the test tells it the token once it exists and moves the
  * mail clock past the retry pause until the account's login check passes.
@@ -149,6 +156,32 @@ describe("mail.accounts.signin", () => {
         rig.oauth.enterCode(start.code as string);
         await rig.setClock(new Date(CLOCK_START + DEVICE_POLL_STEP_MS));
         await waitReadyWithStoredToken(rig, "work");
+    });
+
+    it("turns a microsoft account ready on the token it first stored when the first login check ran before the server knew the token (AC-2)", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async () => {
+        const rig = await startWithOwnedAddress();
+        await rig
+            .process()
+            .invoke(
+                "mail.accounts.create",
+                accountInput(rig, "work", { auth: "microsoft", client_id: "client-1", tenant: "contoso" }),
+            );
+        const start = (await rig.process().invoke("mail.accounts.signin", { name: "work" })) as SignInStart;
+        rig.oauth.enterCode(start.code as string);
+        await rig.setClock(new Date(CLOCK_START + DEVICE_POLL_STEP_MS));
+        // The server is told no token yet, so the first login check fails whatever the timing.
+        const firstToken = await until("the first token to be stored", () => storedAccessToken(rig, "work"), {
+            timeoutMs: WAIT_BOUND_MS,
+        });
+        await until("the account to fail its first check", async () => (await statusOf(rig, "work")) === "failing", {
+            timeoutMs: WAIT_BOUND_MS,
+        });
+
+        await waitReadyWithStoredToken(rig, "work");
+
+        assert.equal(await storedAccessToken(rig, "work"), firstToken);
     });
 
     it("turns a google account ready once the provider answers the loopback address (AC-3)", {
