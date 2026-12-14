@@ -5,6 +5,7 @@
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { readMail } from "../../src/mail/mail_store.ts";
 import { leadConversationOf } from "../../src/service/job_operations.ts";
 import {
     ANA,
@@ -27,6 +28,15 @@ const replyTo = (messageId: string, subject: string, text: string): string =>
 
 const listed = async (world: DaemonWorld) => ((await world.invoke("jobs.list", {})) as { jobs: Listed[] }).jobs;
 
+// Intake records its starting point at its first check; a mail delivered before that is not taken in.
+const untilWatching = (world: DaemonWorld, account: string) =>
+    until(
+        `intake to watch ${account}`,
+        async () =>
+            (await readMail(world.ctx.jobStore, (tx) => tx.readIntake(account))) === undefined ? undefined : true,
+        { timeoutMs: WAIT_MS },
+    );
+
 // The lead's entries once its run has ended, so a count taken now is the transcript as it stays.
 async function leadEntriesAtRest(world: DaemonWorld, job: string): Promise<string[]> {
     const lead = (await leadConversationOf(world.ctx.host, job)) as string;
@@ -47,6 +57,7 @@ describe("a reply in the thread of a held job", { timeout: TEST_TIMEOUT_MS }, ()
         const blocked = await heldCompletion(world, release);
         await world.createAccount("other", other, OTHER);
         await world.untilReady("other");
+        await untilWatching(world, "other");
         const before = await leadEntriesAtRest(world, blocked.id);
 
         other.deliver(OTHER, replyTo("Make-the-report", "Report news", "any news on the report?"));
@@ -79,6 +90,7 @@ describe("a reply in the thread of a held job", { timeout: TEST_TIMEOUT_MS }, ()
         await world.untilBlocked(job.id);
         await world.createAccount("other", other, OTHER);
         await world.untilReady("other");
+        await untilWatching(world, "other");
         await world.invoke("jobs.resume", { job: job.id, mailAccount: "other" });
         await until("the question to be sent", () => (other.received().length > 0 ? true : undefined), {
             timeoutMs: WAIT_MS,
