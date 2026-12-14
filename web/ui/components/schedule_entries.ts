@@ -1,10 +1,10 @@
 /**
- * The schedule entry cards and forms of the Schedules page (S-007 REQ-012). Each card names its entry and reads its cron
- * as a sentence when one fits, with the cron beside it, shows the next due time the service gives and how long until it, and draws the
- * recent run history as dots linked to the Job pages, each dot's status and time also in text. Edit opens the entry's
- * form, Run now starts a run, and Remove asks once. The service owns the rules; its refusal shows in the card or form
- * it concerns. While the service can't be reached every action is disabled and typed text stays (S-006 REQ-013,
- * REQ-014).
+ * The schedule entry cards and forms of the Schedules page (S-007 REQ-012). Each card names its entry and reads its
+ * cron as a sentence when one fits, with the cron beside it, shows the next due time the service gives and how long
+ * until it, and draws the recent run history as dots linked to the Job pages, each dot's status and time also in text.
+ * Edit opens the entry's form, Run now starts a run, and Remove asks once. The service owns the rules; its refusal
+ * shows in the card or form it concerns. While the service can't be reached every action is disabled and typed text
+ * stays (S-006 REQ-013, REQ-014).
  */
 import { type ComponentChildren, h } from "preact";
 import { useContext, useEffect, useRef, useState } from "preact/hooks";
@@ -245,7 +245,7 @@ export const RunLegend = () =>
         ),
     );
 
-/** The entry read out: its name, its cron as a sentence when one fits with the cron, its request and the values it sets. */
+/** The entry read out: its name, its cron as a sentence when one fits with the cron, its request and its values. */
 const EntrySummary = ({ entry }: { entry: Entry }) => {
     const sentence = cronSentence(entry.cron);
     const browserOffset = -new Date(entry.nextDueTime).getTimezoneOffset();
