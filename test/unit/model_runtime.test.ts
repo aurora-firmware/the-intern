@@ -4,7 +4,10 @@ import { readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { promisify } from "node:util";
+import { InMemoryModelsStore } from "@earendil-works/pi-ai";
+import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { createModelRuntime, type InternModels, resolvePiAgentFolder } from "../../src/models/model_runtime.ts";
+import { createFakeSignInProviders } from "../support/fake_sign_in_provider.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
 import { until } from "../support/wait.ts";
@@ -552,5 +555,82 @@ describe("resolvePiAgentFolder", () => {
             path: "/somewhere/pi-agent",
             isOwn: false,
         });
+    });
+});
+
+describe("model runtime test providers", () => {
+    let hermetic: HermeticEnv;
+    let runtime: InternModels | undefined;
+    let timer: ReturnType<typeof createManualTimer>;
+
+    beforeEach(async () => {
+        hermetic = await createHermeticEnv();
+        timer = createManualTimer();
+        await writeFile(join(hermetic.piAgentDir, "settings.json"), JSON.stringify({}));
+    });
+
+    afterEach(async () => {
+        await runtime?.close();
+        runtime = undefined;
+        await hermetic.dispose();
+    });
+
+    const providerIds = (models: InternModels) =>
+        models
+            .current()
+            .getProviders()
+            .map((provider) => provider.id);
+
+    it("lists_the_test_providers_and_their_models_in_the_current_runtime_ac_1", async () => {
+        const fake = createFakeSignInProviders();
+        runtime = await createModelRuntime({
+            folder: { path: hermetic.piAgentDir, isOwn: true },
+            schedule: timer.schedule,
+            providers: fake.providers,
+        });
+        for (const id of Object.values(fake.ids)) assert.ok(providerIds(runtime).includes(id), `${id} is listed`);
+        const listed = runtime.listModels();
+        assert.deepEqual(listed.find((entry) => entry.model === `${fake.ids.apiKey}/plain-model`)?.thinkingLevels, [
+            "off",
+        ]);
+        assert.ok(
+            listed
+                .find((entry) => entry.model === `${fake.ids.apiKey}/thinking-model`)
+                ?.thinkingLevels.includes("high"),
+        );
+    });
+
+    it("registers_the_same_test_providers_on_the_runtime_a_reading_opens_after_a_change_ac_2", async () => {
+        const fake = createFakeSignInProviders();
+        runtime = await createModelRuntime({
+            folder: { path: hermetic.piAgentDir, isOwn: true },
+            schedule: timer.schedule,
+            providers: fake.providers,
+        });
+        const first = runtime.current();
+        await writeFile(join(hermetic.piAgentDir, "settings.json"), JSON.stringify({ steeringMode: "all" }));
+        await timer.fire();
+        assert.notEqual(runtime.current(), first, "the reading opened a new runtime");
+        for (const id of Object.values(fake.ids)) assert.ok(providerIds(runtime).includes(id), `${id} is listed`);
+        assert.ok(runtime.listModels().some((entry) => entry.model === `${fake.ids.deviceCode}/thinking-model`));
+    });
+
+    it("registers_no_provider_beyond_the_pinned_pi_ai_ones_without_test_providers_ac_3", async () => {
+        const bare = await ModelRuntime.create({
+            authPath: join(hermetic.piAgentDir, "auth.json"),
+            modelsPath: join(hermetic.piAgentDir, "models.json"),
+            allowModelNetwork: false,
+            modelsStore: new InMemoryModelsStore(),
+        });
+        const expected = bare.getProviders().map((provider) => provider.id);
+        runtime = await createModelRuntime({
+            folder: { path: hermetic.piAgentDir, isOwn: true },
+            schedule: timer.schedule,
+        });
+        assert.ok(expected.length > 0, "pi-ai's own providers are there");
+        assert.deepEqual(providerIds(runtime), expected);
+        await writeFile(join(hermetic.piAgentDir, "settings.json"), JSON.stringify({ steeringMode: "all" }));
+        await timer.fire();
+        assert.deepEqual(providerIds(runtime), expected, "a new runtime after a reading adds none either");
     });
 });

@@ -7,7 +7,12 @@
  */
 import { stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { type CredentialStore, getSupportedThinkingLevels, InMemoryModelsStore } from "@earendil-works/pi-ai";
+import {
+    type CredentialStore,
+    getSupportedThinkingLevels,
+    InMemoryModelsStore,
+    type Provider,
+} from "@earendil-works/pi-ai";
 import { closeOpenAICodexWebSocketSessions } from "@earendil-works/pi-ai/api/openai-codex-responses";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { PI_AGENT_READ_PERIOD_MS } from "../daemon/constants.ts";
@@ -131,12 +136,13 @@ async function readFolder(piAgentDir: string): Promise<FolderState> {
 
 /**
  * Opens a pi `ModelRuntime` on the folder. The own folder gets pi's file credential store, so a login can create
- * `auth.json`. An external folder without an `auth.json` has no logins and never gets the file.
+ * `auth.json`. An external folder without an `auth.json` has no logins and never gets the file. Each test provider is
+ * registered on the runtime it opens.
  */
-async function openRuntime(folder: PiAgentFolder): Promise<ModelRuntime> {
+async function openRuntime(folder: PiAgentFolder, providers: readonly Provider[]): Promise<ModelRuntime> {
     const authPath = join(folder.path, "auth.json");
     const hasAuth = folder.isOwn || (await fileStamp(authPath)) !== "absent";
-    return ModelRuntime.create({
+    const runtime = await ModelRuntime.create({
         authPath,
         ...(!hasAuth && { credentials: createNoLoginStore(authPath) }),
         modelsPath: join(folder.path, "models.json"),
@@ -144,6 +150,8 @@ async function openRuntime(folder: PiAgentFolder): Promise<ModelRuntime> {
         // The catalog cache would add a models-store.json to the folder, and nothing refreshes a catalog offline.
         modelsStore: new InMemoryModelsStore(),
     });
+    for (const provider of providers) runtime.registerNativeProvider(provider);
+    return runtime;
 }
 
 export type ModelRuntimeOptions = {
@@ -154,6 +162,8 @@ export type ModelRuntimeOptions = {
     schedule?: Schedule;
     /** Receives the error of a re-read that failed; the state stays as it was. */
     onReadError?: (error: Error) => void;
+    /** Providers a test adds to every pi `ModelRuntime` opened, the first and each one a reading opens. */
+    providers?: readonly Provider[];
 };
 
 /**
@@ -161,8 +171,14 @@ export type ModelRuntimeOptions = {
  * missing `auth.json` leaves the registry without logins until the file appears.
  */
 export async function createModelRuntime(options: ModelRuntimeOptions): Promise<InternModels> {
-    const { folder, readPeriodMs = PI_AGENT_READ_PERIOD_MS, schedule = intervalSchedule, onReadError } = options;
-    let runtime = await openRuntime(folder);
+    const {
+        folder,
+        readPeriodMs = PI_AGENT_READ_PERIOD_MS,
+        schedule = intervalSchedule,
+        onReadError,
+        providers = [],
+    } = options;
+    let runtime = await openRuntime(folder, providers);
     let state = await readFolder(folder.path);
     const harnessSettings = mapPiSettings(state.settings);
     const listeners = new Set<() => void>();
@@ -177,7 +193,7 @@ export async function createModelRuntime(options: ModelRuntimeOptions): Promise<
         try {
             next = await readFolder(folder.path);
             if (next.stamp === state.stamp) return;
-            nextRuntime = await openRuntime(folder);
+            nextRuntime = await openRuntime(folder, providers);
         } catch (error) {
             reportError(error);
             return;
