@@ -4,6 +4,7 @@ import { sep } from "node:path";
 import type { TestContext } from "node:test";
 import { type Browser, type BrowserType, chromium, firefox, type LaunchOptions } from "playwright-core";
 import { deferCleanup } from "./cleanup.ts";
+import { scaled } from "./time_scale.ts";
 
 export type BrowserName = "chrome" | "msedge" | "firefox";
 
@@ -37,6 +38,27 @@ export function launchFailureAction(name: BrowserName, message: string, allBrows
 /** The address of a path on the daemon's listener, as the browser tests open it. */
 export function pageUrl(port: number, path: string): string {
     return `http://${PAGE_HOST}:${port}${path}`;
+}
+
+/**
+ * Makes every context and page the browser hands out wait `scaled(30_000)` where a test passes no timeout, in place of
+ * Playwright's unscaled 30 s, so a wait for a page on a loaded machine is as permissive as the other waits
+ * (`test/AGENTS.md`, rule 8). A call that passes its own `timeout` keeps it. Answers the same browser.
+ */
+export function withScaledDefaultTimeout(browser: Browser): Browser {
+    const newContext = browser.newContext.bind(browser);
+    const newPage = browser.newPage.bind(browser);
+    browser.newContext = async (...args) => {
+        const context = await newContext(...args);
+        context.setDefaultTimeout(scaled(30_000));
+        return context;
+    };
+    browser.newPage = async (...args) => {
+        const page = await newPage(...args);
+        page.context().setDefaultTimeout(scaled(30_000));
+        return page;
+    };
+    return browser;
 }
 
 function launchOptions(name: BrowserName, options: LaunchBrowserOptions, temporary: string): LaunchOptions {
@@ -121,5 +143,5 @@ export async function launchBrowser(
     };
     // Outside node:test the caller's stand-in context runs it.
     if (!deferCleanup(close)) t.after(close);
-    return browser;
+    return withScaledDefaultTimeout(browser);
 }
