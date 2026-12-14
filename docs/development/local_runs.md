@@ -22,20 +22,20 @@ node src/cli/bob.ts serve \
 The daemon runs in the foreground and writes its log to standard error (S-002 REQ-004). `--verbose` adds the debug
 lines. Stop it with Ctrl-C. For a second instance, use another folder under `.tmp/`.
 
-Run the live checks, which start the daemon over your own pi login, with `npm run test:live`,
-`npm run test:live:agents`, `npm run test:live:jobs`, `npm run test:live:schedules`, `npm run test:live:desk`,
-`npm run test:live:skills` and `npm run test:live:mail`. The schedules check creates an entry that fires every minute
-for a file in `gp`'s workspace, and waits for the fire at the next whole minute. The desk check asks the front desk for
-a piece of work, then pipes the same request to `bob chat` and runs `bob jobs follow` on the job it names until it is
-Done. The skills check adds a search path holding a skill `lint`, asks the front desk how to add a search path, then
-runs a `gp` job that enables `lint` for itself through `bob` and uses it. The mail check delivers a request, a
-newsletter and an out-of-office reply to an owned account on the fake mail server. The request asks for a file,
-`ready.txt`, to be sent back. The check verifies the `triage` decisions and the one reply: the reply's text must
-contain the job's answer as `jobs.get` stores it, and the reply's attachments must be the answer's files, by name.
-Then it works a request that is blocked with a question. It checks that no sent email (subject, text or attachment
-name), and no answer or attachment name of those two jobs, shows a short number, an internal name or the path of an
-attached file. Each takes `--model <provider/id>` after `--`, and each runs in a short folder under the system temp
-folder, since a socket path over 107 bytes fails.
+Run the live checks, which start the daemon over your own pi login (they set `PI_CODING_AGENT_DIR` themselves), with
+`npm run test:live`, `npm run test:live:agents`, `npm run test:live:jobs`, `npm run test:live:schedules`, `npm run
+test:live:desk`, `npm run test:live:skills` and `npm run test:live:mail`. The schedules check creates an entry that
+fires every minute for a file in `gp`'s workspace, and waits for the fire at the next whole minute. The desk check asks
+the front desk for a piece of work, then pipes the same request to `bob chat` and runs `bob jobs follow` on the job it
+names until it is Done. The skills check adds a search path holding a skill `lint`, asks the front desk how to add a
+search path, then runs a `gp` job that enables `lint` for itself through `bob` and uses it. The mail check delivers a
+request, a newsletter and an out-of-office reply to an owned account on the fake mail server. The request asks for a
+file, `ready.txt`, to be sent back. The check verifies the `triage` decisions and the one reply: the reply's text must
+contain the job's answer as `jobs.get` stores it, and the reply's attachments must be the answer's files, by name. Then
+it works a request that is blocked with a question. It checks that no sent email (subject, text or attachment name), and
+no answer or attachment name of those two jobs, shows a short number, an internal name or the path of an attached file.
+Each takes `--model <provider/id>` after `--`, and each runs in a short folder under the system temp folder, since a
+socket path over 107 bytes fails.
 
 ## Checking the network listener from the LAN
 
@@ -101,9 +101,18 @@ The database belongs to one daemon: only the daemon opens it (ADR-001, decision 
 
 ## The model login
 
-A real model comes from your own pi login, used in place. The environment sets the pi agent folder, as for pi agent
-itself (S-002 REQ-021). The instance does not copy the login into its directories or its database, and writes into the
-agent folder only the login's own token refreshes (ADR-002, decision 5).
+A development instance started without `PI_CODING_AGENT_DIR` uses its own, empty pi agent folder, `pi-agent` in its
+state directory (S-002 REQ-021). Sign the instance in with `bob models signin`, as a team member does, or run it over
+your own pi login.
+
+To run over your own pi login, set `PI_CODING_AGENT_DIR` to your pi agent folder. pi's default is `~/.pi/agent`:
+
+```
+PI_CODING_AGENT_DIR=~/.pi/agent node src/cli/bob.ts serve ...
+```
+
+The daemon then reads that folder as an external folder, as pi agent does (S-002 REQ-018, REQ-021). It does not copy the
+login into its directories or its database, and it writes nothing into the folder (ADR-018, decision 2).
 
 ## Inspecting a running instance
 
