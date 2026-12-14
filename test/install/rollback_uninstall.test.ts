@@ -343,7 +343,12 @@ describe("bob uninstall --yes --remove-data without a terminal", () => {
         }
     });
 
-    test("the pi agent folder is unchanged", () => {
+    test("the service was on the external folder, so the state directory held no pi-agent of its own, ac_010_2", () => {
+        assert.equal(instance.status.piAgentDir, piAgentDir);
+        assert.equal(existsSync(join(instance.stateDir, "pi-agent")), false);
+    });
+
+    test("the external pi agent folder is unchanged, ac_010_2", () => {
         assert.ok(Object.keys(piAgentBefore).length > 0, "the pi agent folder held no file");
         assert.deepEqual(filesOf(piAgentDir), piAgentBefore);
     });

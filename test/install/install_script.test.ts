@@ -98,8 +98,11 @@ describe("a fresh install of the base location", () => {
         assert.equal(manifest.version, FIRST_VERSION);
     });
 
-    test("the output names bob service install", () => {
-        assert.match(result.stdout, /bob service install/);
+    test("the output's next step is bob service install, then signing in through The Intern, ac_1", () => {
+        assert.match(
+            result.stdout,
+            /^Next: run `bob service install`, then sign in to a model provider with `bob models signin <provider>` or on the Models page\.$/m,
+        );
     });
 
     test("with ~/.local/bin off the PATH the output holds the line to add it", () => {
