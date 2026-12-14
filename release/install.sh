@@ -230,7 +230,7 @@ main() {
     echo "Installed The Intern $version."
     echo "Program folder: $program"
     echo "bob: $bin_link"
-    echo "Next: sign in to pi if you have not, then run: bob service install"
+    echo "Next: run \`bob service install\`, then sign in to a model provider with \`bob models signin <provider>\` or on the Models page."
     case ":$PATH:" in
         *":$HOME/.local/bin:"*) ;;
         *) echo "Add bob to your PATH: export PATH=\"\$HOME/.local/bin:\$PATH\"" ;;
