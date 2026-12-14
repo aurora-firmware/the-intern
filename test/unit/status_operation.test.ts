@@ -204,7 +204,7 @@ describe("daemon.status", () => {
             assert.ok(!result?.message.includes("bob models signin"));
         });
 
-        it("names neither pi's /login nor its /model in either message", async () => {
+        it("names neither pi's /login nor its /model in either message (AC-4)", async () => {
             for (const own of [true, false]) {
                 const result = await invokeNoDefault(() => ({ piAgentDir: "/pi", own }));
                 assert.ok(!/\/login|\/model/.test(result?.message ?? ""), `own ${own}: ${result?.message}`);
