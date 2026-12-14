@@ -214,7 +214,8 @@ describe("bob jobs answer of a held job", { timeout: TEST_TIMEOUT_MS }, () => {
 
         assert.equal(result.status, 2);
         assert.equal(result.stdout, "");
-        assert.match(result.stderr, /text/);
+        assert.match(result.stderr, /^Missing argument <text>/);
+        assert.match(result.stderr, /Usage: bob jobs <command> \[options\]/);
         assert.equal((await getJob(fixture.daemon, job.id)).status, "blocked");
     });
 });
