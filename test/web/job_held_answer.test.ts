@@ -67,8 +67,16 @@ async function openJob(
 }
 
 // Waits in the page until `condition(argument)` is truthy: a function predicate, as test/AGENTS.md rule 6 asks.
-const pageHas = <Argument>(page: Page, condition: (argument: Argument) => unknown, argument: Argument) =>
-    page.waitForFunction(condition, argument, { timeout: WAIT_MS, polling: DEFAULT_PAGE_POLL_MS });
+const pageHas = (page: Page, condition: (selector: string) => unknown, selector: string) =>
+    page.waitForFunction(condition, selector, { timeout: WAIT_MS, polling: DEFAULT_PAGE_POLL_MS });
+
+// The same wait for a selector whose text must equal, or differ from, a given text.
+const pageHasText = (page: Page, selector: string, text: string, isEqual: boolean) =>
+    page.waitForFunction(
+        ([target, wanted, equal]) => (document.querySelector(target)?.textContent?.trim() === wanted) === equal,
+        [selector, text, isEqual] as [string, string, boolean],
+        { timeout: WAIT_MS, polling: DEFAULT_PAGE_POLL_MS },
+    );
 
 const optionsOf = (page: Page) =>
     page.$$eval(`${ACCOUNT} option`, (options) => options.map((option) => (option as HTMLOptionElement).value));
@@ -92,7 +100,7 @@ describe("the answer form of a held job", { timeout: TEST_TIMEOUT_MS }, () => {
         if (opened === undefined) return;
         const { page } = opened;
 
-        await pageHas(page, (selector: string) => document.querySelectorAll(selector).length > 1, OPTIONS);
+        await pageHas(page, (selector) => document.querySelectorAll(selector).length > 1, OPTIONS);
 
         assert.deepEqual(await optionsOf(page), ["", HELPDESK]);
         assert.equal(await page.locator(TEXT).count(), 0);
@@ -102,7 +110,7 @@ describe("the answer form of a held job", { timeout: TEST_TIMEOUT_MS }, () => {
         const opened = await openHeldCompletion(t);
         if (opened === undefined) return;
         const { page } = opened;
-        await pageHas(page, (selector: string) => document.querySelectorAll(selector).length > 1, OPTIONS);
+        await pageHas(page, (selector) => document.querySelectorAll(selector).length > 1, OPTIONS);
 
         assert.equal(await page.locator(SEND).isDisabled(), true);
         await page.selectOption(ACCOUNT, HELPDESK);
@@ -113,7 +121,7 @@ describe("the answer form of a held job", { timeout: TEST_TIMEOUT_MS }, () => {
         const opened = await openHeldCompletion(t);
         if (opened === undefined) return;
         const { page, held } = opened;
-        await pageHas(page, (selector: string) => document.querySelectorAll(selector).length > 1, OPTIONS);
+        await pageHas(page, (selector) => document.querySelectorAll(selector).length > 1, OPTIONS);
         await markDocument(page);
 
         await page.selectOption(ACCOUNT, HELPDESK);
@@ -165,7 +173,7 @@ describe("the answer form of a job held at its lead's turn end", { timeout: TEST
         const opened = await openHeldResume(t);
         if (opened === undefined) return;
         const { page, world, held } = opened;
-        await pageHas(page, (selector: string) => document.querySelectorAll(selector).length > 1, OPTIONS);
+        await pageHas(page, (selector) => document.querySelectorAll(selector).length > 1, OPTIONS);
 
         await page.fill(TEXT, "go on please");
         await page.selectOption(ACCOUNT, HELPDESK);
@@ -212,20 +220,14 @@ describe("a held job released while its Job page is open", { timeout: TEST_TIMEO
 
         await owedQuestion(world, job.id, "owed");
         await world.invoke("mail.accounts.remove", { name: "intern" });
-        await pageHas(jobPage, (selector: string) => document.querySelector(selector) !== null, FORM);
-        await pageHas(
-            jobPage,
-            ([selector, earlier]: [string, string]) => document.querySelector(selector)?.textContent !== earlier,
-            [REASON, QUESTION_REASON],
-        );
-        await pageHas(jobPage, (selector: string) => document.querySelectorAll(selector).length > 1, OPTIONS);
+        await pageHas(jobPage, (selector) => document.querySelector(selector) !== null, FORM);
+        await pageHasText(jobPage, REASON, QUESTION_REASON, false);
+        await pageHas(jobPage, (selector) => document.querySelectorAll(selector).length > 1, OPTIONS);
         await jobPage.selectOption(ACCOUNT, HELPDESK);
         await jobPage.click(SEND);
 
-        const isEarlier = ([selector, earlier]: [string, string]) =>
-            document.querySelector(selector)?.textContent?.trim() === earlier;
-        await pageHas(jobPage, isEarlier, [REASON, QUESTION_REASON]);
-        await pageHas(board, isEarlier, [CARD_REASON, QUESTION_REASON]);
+        await pageHasText(jobPage, REASON, QUESTION_REASON, true);
+        await pageHasText(board, CARD_REASON, QUESTION_REASON, true);
         assert.equal((await world.ctx.jobStore.getJob(job.id)).status, "blocked");
         assert.equal(await isMarked(jobPage), true);
         assert.equal(await isMarked(board), true);
