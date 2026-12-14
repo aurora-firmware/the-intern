@@ -605,10 +605,15 @@ describe("naming an account releases a held job's mail", { timeout: TEST_TIMEOUT
         assert.match(raw, /In-Reply-To: <Make-the-report@example\.test>/);
         assert.deepEqual(done.answer?.text, REPORT);
         assert.equal(done.hold, undefined);
-        assert.deepEqual(
-            (await world.outbox(blocked.id)).map((row) => row.state),
-            ["sent"],
+        const sentRows = await until(
+            "the outbox row to be marked sent",
+            async () => {
+                const states = (await world.outbox(blocked.id)).map((row) => row.state);
+                return states.length === 1 && states[0] === "sent" ? states : undefined;
+            },
+            { timeoutMs: WAIT_MS },
         );
+        assert.deepEqual(sentRows, ["sent"]);
         assert.equal(world.requests["Make the report"], requestsBefore);
     });
 
@@ -696,7 +701,11 @@ describe("naming an account releases a held job's mail", { timeout: TEST_TIMEOUT
         assert.equal(texts.filter((text) => text.includes("Which server?")).length, 1);
         assert.equal(texts.filter((text) => text.includes("Owed text")).length, 2);
         for (const job of [blocking, completing]) {
-            assert.ok((await world.outbox(job.id)).every((row) => row.state === "sent"));
+            await until(
+                "the outbox rows to be marked sent",
+                async () => ((await world.outbox(job.id)).every((row) => row.state === "sent") ? true : undefined),
+                { timeoutMs: WAIT_MS },
+            );
         }
         assert.deepEqual(world.server.received(), []);
     });
