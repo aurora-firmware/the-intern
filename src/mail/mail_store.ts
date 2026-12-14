@@ -364,6 +364,14 @@ async function markAccountRemoved(tx: JobTransaction, account: string, address: 
     return heldResultReplies;
 }
 
+/** The names of the accounts that the jobs not Done came by. */
+async function accountsOfOpenJobs(tx: SqlExecutor): Promise<string[]> {
+    const rows = await tx.all<{ mail_account: string }>(
+        "SELECT DISTINCT mail_account FROM intern_jobs WHERE mail_account IS NOT NULL AND status <> 'done'",
+    );
+    return rows.map((row) => row.mail_account);
+}
+
 /**
  * Releases the job's held mail (S-009 REQ-003): its `held` rows turn `owed` with the named account, and its
  * removed-account record goes.
@@ -411,6 +419,7 @@ export function bindMailStore(tx: JobTransaction) {
         rowsInState: (state: OutboxState, account?: string) => rowsInState(tx, state, account),
         outboxRowsOfJob: (job: string, states: readonly OutboxState[]) => outboxRowsOfJob(tx, job, states),
         markAccountRemoved: (account: string, address: string) => markAccountRemoved(tx, account, address),
+        accountsOfOpenJobs: () => accountsOfOpenJobs(tx),
         releaseHeldMail: (job: string, account: string) => releaseHeldMail(tx, job, account),
         newestQuestion: (job: string) => newestQuestion(tx, job),
         emailRowsOf: (job: string) => emailRowsOf(tx, job),

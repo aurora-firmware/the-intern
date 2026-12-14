@@ -65,6 +65,7 @@ function addressOfIdentity(identity: string | undefined, fallback: string): stri
 /** Settles the outbox rows and the intake records the last run left (step 7). */
 async function settleMailRows(ctx: CoreApi, configured: readonly MailAccount[]): Promise<void> {
     const configuredNames = configured.map((account) => account.name);
+    const heldResultReplies: { job: string; account: string }[] = [];
     await writeMail(ctx.jobs, async (tx) => {
         for (const row of await tx.rowsInState("sending")) {
             await tx.setOutboxState(row.id, "may_not_have_gone_out");
@@ -75,16 +76,21 @@ async function settleMailRows(ctx: CoreApi, configured: readonly MailAccount[]):
                 { kind: "daemon" },
             );
         }
-        const removed = new Set<string>();
+        const named = new Set(await tx.accountsOfOpenJobs());
         for (const row of await tx.rowsInState("owed")) {
-            if (row.account !== null && !configuredNames.includes(row.account)) removed.add(row.account);
+            if (row.account !== null) named.add(row.account);
         }
-        for (const name of removed) {
+        for (const name of named) {
+            if (configuredNames.includes(name)) continue;
             const address = addressOfIdentity((await tx.readIntake(name))?.identity, name);
-            await tx.markAccountRemoved(name, address);
+            for (const job of await tx.markAccountRemoved(name, address))
+                heldResultReplies.push({ job, account: name });
         }
         await tx.removeIntakeExcept(configuredNames);
     });
+    for (const { job, account } of heldResultReplies) {
+        ctx.logger.error("mail held for a removed account", { job, account });
+    }
 }
 
 /** Writes out again each saved email whose copy folder is missing, as after an import (ADR-011 decision 4). */
