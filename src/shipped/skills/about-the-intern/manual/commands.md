@@ -112,8 +112,9 @@ switch `--verbose`, which writes debug lines to standard error.
 Print the daemon's status: its phase, versions, start time, instance directories and worker threads in use and
 waiting. With `--json` it prints the answer of `daemon.status`.
 
-While pi's settings name no default model, the text ends with the daemon's notice, which says where pi agent's folder
-is and how to sign in to pi; the line is gone once a model is named, with no restart. The `--json` answer holds the
+While pi's settings name no default model, the text ends with the daemon's notice. With The Intern's own pi agent
+folder it names [`bob models signin`](#bob-models-signin-provider); with an external folder it says the folder is
+managed with pi. The line is gone once a model is named, with no restart. The `--json` answer holds the
 notice as `noDefaultModel`, and the default model as `defaultModel`: its `provider/id` and thinking level, or `null`
 while pi's settings name none.
 
@@ -390,6 +391,53 @@ or to enable a skill for a role, use [`bob instructions`](#instructions) and [`b
 List models and their thinking levels, one line per model. With `--json` it prints the array of models, each with
 `model` and `thinkingLevels`.
 
+The other `bob models` commands work on The Intern's own pi agent folder; the service refuses them, with exit 1 and its
+reason, when the daemon uses an external folder, which you manage with pi.
+[Models and signing in](running_the_intern.md#models-and-signing-in) says how the folders work.
+
+### `bob models providers`
+
+List the providers pi offers, with the folder in use, whether it is The Intern's own or external, and the default model.
+Each provider line shows its id, its name, its sign-in methods (`oauth` or `api key`) and whether it is signed in. With
+`--json` it prints the service's answer.
+
+### `bob models signin <provider>`
+
+Sign in to a provider in The Intern's own pi agent folder. `<provider>` is an id from `bob models providers`. It takes
+no `--json`.
+
+| Option | Meaning |
+| --- | --- |
+| `--method <oauth\|api_key>` | The sign-in method. Without it, a provider with one method uses it; with several, a terminal asks you to choose. |
+| `--secret-stdin` | Read a secret, such as an API key, from standard input instead of the terminal. |
+| `--model <provider/id>` | Answer the default-model prompt with this model. |
+| `--thinking <level>` | Answer the thinking-level prompt with this level. |
+
+It prints what you do on standard error: an address to open, a code with the address to enter it at, and messages with
+their links. It then asks each prompt that no option answers: a line, a numbered choice or an option's id, or a secret
+that isn't echoed. A secret is never read from an option or the environment. It prints `Signed in to <provider>.` and
+exits 0 when the sign-in ends. Press Ctrl-C to cancel the sign-in; it exits 1.
+
+Without a terminal, a prompt that no option answers cancels the sign-in and exits 1, naming the prompt. Give the secret
+with `--secret-stdin`, and the default model with `--model` and `--thinking`. Without `--model`, the credential is
+stored and the command exits 1 at the default-model prompt, with the provider signed in; run `bob models default` next.
+For a provider with several methods, pass `--method`; without a terminal and without it, the command exits 1 before the
+sign-in starts.
+
+It exits 1 too when the service refuses or the sign-in ends `failed` or `cancelled`, with the reason on standard error.
+
+### `bob models signout <provider>`
+
+Remove the credential of a provider from The Intern's own pi agent folder. It prints `Signed out of <provider>.`, and a
+second line when the default model was of that provider and is removed. With `--json` it prints `provider` and
+`defaultModelRemoved`.
+
+### `bob models default <provider/id> --thinking <level>`
+
+Set the default model and its thinking level in The Intern's own pi agent folder. `--thinking` is required; without it
+the command is a usage error and exits 2. It prints `Default model set to <provider/id> with thinking <level>.` With
+`--json` it prints `model` and `thinkingLevel`.
+
 ## Schedules
 
 `<name>` is a schedule entry's name. See [Schedules](schedules.md).
@@ -574,7 +622,7 @@ gives it. A name that is none of `common`, `job-lifecycle` or a shipped role exi
 These commands set up and maintain the installation; [Installing and upgrading](installing.md) says what each does step
 by step. They call no operation of the service, except that `bob service status` reads the running version from the
 daemon, and `bob service install`, `bob upgrade` and `bob rollback` read the daemon's state while they wait for it to
-be ready. They act on the instance directories and the pi login folder that the service registration holds, not on
+be ready. They act on the instance directories and the pi agent folder that the service registration holds, not on
 those of your shell. Notices, questions and errors go to standard error. Each takes `--help`, and a usage error exits
 2.
 
@@ -601,4 +649,5 @@ ask and keeps the data unless you give `--remove-data`, which removes the instan
 | `running` | `true` when the registered service's daemon answers, else `false`. |
 | `version` | The version the running daemon reports, or `null` when it isn't running. |
 | `configDir`, `stateDir`, `dataDir`, `runtimeDir` | The instance directories the registration holds, or `null` when the service isn't registered. |
-| `piAgentDir` | The pi login folder the registration holds, or `null` when the service isn't registered. |
+| `piAgentDir` | The pi agent folder the registration holds, or `null` when the service isn't registered. |
+| `piAgentDirOwn` | `true` when that is The Intern's own pi agent folder, `false` when it is an external one, or `null` when the service isn't registered. |
