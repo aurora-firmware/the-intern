@@ -8,11 +8,13 @@ An agent's system prompt is built from these parts, in this order:
 
 1. the common prompt, the same for every agent;
 2. the instructions of the agent's role;
-3. the `AGENTS.md` or `CLAUDE.md` files of the agent's workspace and its parent folders;
-4. the list of the agent's enabled skills, which tells the agent to load a skill with the `skill` tool.
+3. for the lead of a job, `lead.md`, the lifecycle of a job;
+4. the `AGENTS.md` or `CLAUDE.md` files of the agent's workspace and its parent folders;
+5. the list of the agent's enabled skills, which tells the agent to load a skill with the `skill` tool.
 
-The Intern adds a few lines of its own to the prompt, such as the agent's first duty as a job's lead and the notice of
-a scheduled run. Those lines are not in any file, so an edit can't remove them.
+The Intern adds a few lines of its own to the prompt, such as the notice of a scheduled run, the line that names the
+agent's workspace and the wording of the skills list. Those lines are not in any file, so an edit can't remove them. A
+lead's first duty and the rest of a job's lifecycle are in `lead.md`, which you can edit.
 
 ## The internal folder
 
