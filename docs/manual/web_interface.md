@@ -345,8 +345,8 @@ The Skills panel is the same on the Job, Roles and Schedules pages. It shows wha
 - **Notices.** "Not found" lists enabled names that no skill matches. "Left out" lists a skill that failed its check,
   with the reason.
 - **Instruction files.** The files that build the prompt, in the order the prompt reads them: the common prompt, the
-  role's file, for a job's lead `lead.md`, and the context files of the workspace. Each has the badges `shipped`, `edited` or `missing`, and an
-  **Open** button.
+  role's file, for a job's lead `lead.md`, and the context files of the workspace. Each has the badges `shipped`,
+  `edited` or `missing`, and an **Open** button.
 - **Open.** Beside each skill and each instruction file, opens its file in the [file editor](#edit-a-file), to read.
   **Edit** inside the editor turns the file into a text box.
 
