@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, it } from "node:test";
+import { SHIPPED_ROLES } from "../../src/roles/shipped_roles.ts";
 import type { FakeReply, FakeTranscript } from "../support/fake_model.ts";
 import { HELPER_SKILLS } from "../support/helper_role.ts";
 import { type SkillsRig, startSkillsRig } from "../support/skills_rig.ts";
@@ -17,6 +18,9 @@ import { withoutTime } from "../support/without_time.ts";
 
 const WAIT_MS = scaled(20_000);
 const CODE_REVIEW = "code-review";
+const FIXTURE_SKILL = "bob-command-line";
+/** `bob`'s default skills, as the shipped roles define them. */
+const BOB_DEFAULTS: string[] = SHIPPED_ROLES.filter((role) => role.name === "bob").flatMap((role) => role.skills);
 const TEAM_MEMBER = { kind: "team_member", wayIn: "command line" };
 
 const refusal = (code: string, message?: RegExp) => (error: unknown) =>
@@ -151,7 +155,7 @@ describe("skills.enable for one running agent", () => {
             refusal("conflict", /closed/),
         );
         await assert.rejects(
-            rig.invoke("skills.disable", { name: "carry-out-a-part", conversation: lead }),
+            rig.invoke("skills.disable", { name: FIXTURE_SKILL, conversation: lead }),
             refusal("conflict", /closed/),
         );
     });
@@ -173,23 +177,15 @@ describe("skills.disable for one running agent", () => {
         const { rig } = await start();
         const { lead } = await startJob(rig, "bob", "job");
         await rig.invoke("skills.enable", { name: CODE_REVIEW, conversation: lead });
-        assert.deepEqual(listedIn(await say(rig, lead, "before")), [
-            "about-the-intern",
-            "bob-command-line",
-            "carry-out-a-part",
-            CODE_REVIEW,
-        ]);
+        assert.deepEqual(listedIn(await say(rig, lead, "before")), [...BOB_DEFAULTS, CODE_REVIEW]);
 
-        const result = (await rig.invoke("skills.disable", { name: "carry-out-a-part", conversation: lead })) as {
+        const result = (await rig.invoke("skills.disable", { name: FIXTURE_SKILL, conversation: lead })) as {
             enabledSkills: string[];
         };
 
-        assert.deepEqual(result.enabledSkills, ["about-the-intern", "bob-command-line", CODE_REVIEW]);
-        assert.deepEqual(listedIn(await say(rig, lead, "after")), [
-            "about-the-intern",
-            "bob-command-line",
-            CODE_REVIEW,
-        ]);
+        const expected = [...BOB_DEFAULTS.filter((name) => name !== FIXTURE_SKILL), CODE_REVIEW];
+        assert.deepEqual(result.enabledSkills, expected);
+        assert.deepEqual(listedIn(await say(rig, lead, "after")), expected);
     });
 
     it("refuses a skill the agent's workspace supplies as invalid input", async () => {
