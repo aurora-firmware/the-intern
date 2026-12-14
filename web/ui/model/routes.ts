@@ -7,6 +7,7 @@ export type Route =
     | { page: "workspaces" }
     | { page: "schedules" }
     | { page: "mail" }
+    | { page: "models" }
     | { page: "status" }
     | { page: "usage" }
     | { page: "unknown" };
@@ -19,6 +20,7 @@ const FIXED_PAGES = new Map<string, Route>([
     ["#/workspaces", { page: "workspaces" }],
     ["#/schedules", { page: "schedules" }],
     ["#/mail", { page: "mail" }],
+    ["#/models", { page: "models" }],
     ["#/status", { page: "status" }],
     ["#/usage", { page: "usage" }],
 ]);
@@ -54,6 +56,7 @@ export const routeHash = (route: Route): string => {
         case "workspaces":
         case "schedules":
         case "mail":
+        case "models":
         case "status":
         case "usage":
             return `#/${route.page}`;
