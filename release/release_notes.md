@@ -8,8 +8,8 @@ On Linux x64 or macOS on Apple silicon, run:
 curl -fsSL https://github.com/aurora-firmware/the-intern/releases/latest/download/install.sh | sh
 ```
 
-To install this exact version, add `-s -- --version X.Y.Z` after `sh`, with this release's version. Then sign in to pi
-if you haven't, and run `bob service install`.
+To install this exact version, add `-s -- --version X.Y.Z` after `sh`, with this release's version. Then run
+`bob service install`, and sign in with `bob models signin <provider>` or on the Models page of the web interface.
 
 To check a bundle by hand, download it with its `.sha256` file and run `sha256sum -c` (`shasum -a 256 -c` on macOS).
 
@@ -28,6 +28,29 @@ The lifecycle of a job as its lead lives it is now one editable file, `instructi
 data directory, and every lead's system prompt includes it. `instructions/job-lifecycle/part.md` replaces the retired
 `carry-out-a-part` skill: an agent that a lead invokes gets it with its job prompt. `bob`'s default skills are now
 `about-the-intern` and `bob-command-line`. `bob instructions restore job-lifecycle` restores both files.
+
+## Signing in to model providers through The Intern
+
+The Intern now signs in to model providers itself, from `bob models` and the new Models page of the web interface. It
+keeps the sign-in in a pi agent folder of its own, `pi-agent` in the state directory, and you don't need pi's command
+line. Run `bob models providers` to see the providers, then `bob models signin <provider>`. `bob models signout` removes
+a sign-in, and `bob models default` sets the default model.
+
+To keep managing the folder with pi, set `PI_CODING_AGENT_DIR` to it. The Intern then only reads that external folder:
+it refuses to sign in, sign out or set the default model there.
+
+## Upgrading from 0.22.0 or earlier: signing in moves to The Intern
+
+This release moves no sign-in and no default model from pi's default folder to The Intern's own folder. Nothing
+migrates. Expect this:
+
+- **A service registered by 0.22.0 or earlier.** Its registration keeps pi's default folder as an external folder. The
+  service keeps working on its pi login, and The Intern's sign-in is refused for it. To move it to its own folder, run
+  `bob service remove`, then `bob service install` in a shell that doesn't set `PI_CODING_AGENT_DIR`. The service then
+  has its own, empty folder and no model until you sign in with `bob models signin <provider>` or on the Models page.
+- **An instance started by hand without the variable**, such as the development instance. It uses its own, empty folder:
+  it has no model, and its work waits, until you sign in through The Intern or set `PI_CODING_AGENT_DIR` to use an
+  external folder.
 
 ## In 0.22.0
 
