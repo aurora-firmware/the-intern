@@ -1630,9 +1630,9 @@ account status when it is created, before any hook runs.
   account whose `kind` in the file differs from the stored one stops startup with a `ConfigError` naming the file and
   `mail_account.<name>.kind`; an account with no stored kind has its kind recorded, and the stored kind of an account
   the file no longer holds is forgotten, so an account removed by hand can come back with the other kind. Then each
-  outbox row left `sending` turns `may_not_have_gone_out` with its history entry; the intake rows of accounts the file no longer holds are removed and their `owed` rows turn
-  `account_removed` with their history entries; each saved email whose copy folder is missing is written out
-  (ADR-011 decision 2).
+  outbox row left `sending` turns `may_not_have_gone_out` with its history entry; the intake rows of accounts the file
+  no longer holds are removed and their `owed` rows turn `account_removed` with their history entries; each saved
+  email whose copy folder is missing is written out (ADR-011 decision 2).
 - **Step 8, `start`.** The accounts layer removes the secret files of accounts the file no longer holds, then each
   account starts: an owned one connects for intake, a monitored one makes a login check, and each sender drains its
   owed rows once the account is ready.
