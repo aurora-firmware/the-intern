@@ -292,6 +292,7 @@ describe("the mail component at startup", () => {
             assert.equal(await second.daemon.exited, 1);
             assert.match(second.logs(), /config\.toml/);
             assert.match(second.logs(), /mail_account\.work\.kind/);
+            assert.match(second.logs(), /bob mail remove` or the Mail page, or start once without its section/);
         });
 
         it("stops the next start for monitored changed to owned", async () => {

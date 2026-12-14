@@ -74,7 +74,8 @@ async function checkAccountKinds(ctx: CoreApi, configured: readonly MailAccount[
             if (before !== undefined && before !== account.kind) {
                 throw new ConfigError(
                     ctx.dirs.configFile,
-                    `the kind can't be changed from ${before}; remove the account and add it again`,
+                    `the kind can't be changed from ${before}; remove the account with \`bob mail remove\` or the Mail ` +
+                        "page, or start once without its section, then add it again",
                     `mail_account.${account.name}.kind`,
                 );
             }
