@@ -8,7 +8,7 @@ import { randomUUID } from "node:crypto";
 import type { Client } from "../client/client.ts";
 import type { HistoryEntry, Job, WorklogEntry } from "../jobs/job_store.ts";
 import type { CommandInput, CommandSpec, OptionSpec } from "./command_line.ts";
-import { EXIT_CODES } from "./command_line.ts";
+import { EXIT_CODES, groupUsage } from "./command_line.ts";
 import { withClient } from "./connection.ts";
 import { formatCreated, formatJobDetail, formatJobLine, type JobRecord } from "./job_text.ts";
 import { writeError, writeJson, writeLine } from "./output.ts";
@@ -232,17 +232,39 @@ function finishCommand(verb: "complete" | "cancel", summary: string): CommandSpe
     );
 }
 
+// A held job takes no input: `jobs.resume` with the account releases it and delivers the text, if any (S-005 REQ-005).
+async function resumeHeld(client: Client, input: CommandInput, mailAccount: string): Promise<number> {
+    const [ref, text] = input.positionals;
+    const resumed = (await client.invoke("jobs.resume", {
+        job: ref,
+        mailAccount,
+        ...(text !== undefined && { text }),
+    })) as Job;
+    if (input.json) writeJson(input.io, resumed);
+    else writeLine(input.io, `${resumed.number} resumed`);
+    return EXIT_CODES.ok;
+}
+
 const answer = jobsCommand(
     {
         verb: "answer",
-        summary: "Send text to a job's lead, which resumes a Blocked job.",
+        summary: "Send text to a job's lead, which resumes a Blocked job; --mail-account releases a held job.",
         positionals: [
             { name: "job", required: true },
-            { name: "text", required: true },
+            { name: "text", required: false },
         ],
+        options: stringOptions({
+            "mail-account": "Resume a job held for a removed mail account, sending its mail from this account.",
+        }),
     },
     async (client, input) => {
         const [ref, text] = input.positionals;
+        const mailAccount = stringOption(input, "mail-account");
+        if (mailAccount !== undefined) return resumeHeld(client, input, mailAccount);
+        if (text === undefined) {
+            input.io.stderr.write(`Missing argument <text>.\n${groupUsage(group, JOBS_COMMANDS)}`);
+            return EXIT_CODES.usage;
+        }
         const job = (await client.invoke("jobs.get", { job: ref })) as Job & { leadConversation?: string };
         if (job.leadConversation === undefined) {
             writeError(input.io, `${job.number} has no lead conversation to send to.`);

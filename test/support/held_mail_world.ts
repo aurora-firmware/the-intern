@@ -13,6 +13,7 @@ import type { DaemonComponent, ServiceContext } from "../../src/daemon/daemon.ts
 import { createLogger } from "../../src/daemon/logger.ts";
 import { createDeskComponent } from "../../src/desk/desk_component.ts";
 import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
+import { createLocalSocketComponent } from "../../src/listeners/local_socket.ts";
 import { createMailComponent } from "../../src/mail/mail_component.ts";
 import { readMail } from "../../src/mail/mail_store.ts";
 import type { Caller } from "../../src/service/operations.ts";
@@ -57,6 +58,8 @@ export async function startDaemonWorld(
     options: {
         turnEndRule?: boolean;
         hasDesk?: boolean;
+        /** Serves `bob.sock`, so `bob` runs as a child process against the daemon. */
+        hasSocket?: boolean;
         restartOf?: { env: HermeticEnv; server: FakeMailServer };
     } = {},
 ) {
@@ -134,7 +137,14 @@ export async function startDaemonWorld(
         homeDir: env.root,
         logger,
         sections: agents.sections,
-        components: [agents.component, jobs.component, mail.component, probe, ...(desk ? [desk.component] : [])],
+        components: [
+            agents.component,
+            jobs.component,
+            mail.component,
+            probe,
+            ...(desk ? [desk.component] : []),
+            ...(options.hasSocket === true ? [createLocalSocketComponent()] : []),
+        ],
         operations: [...agents.operations, ...jobs.operations, ...(desk?.operations ?? [])],
         accounts,
         prepareModels: (runtime) => {
