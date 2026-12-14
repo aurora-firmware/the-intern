@@ -1,7 +1,8 @@
 /**
  * The instructions operations: `instructions.list` (S-008 REQ-009) names the files an agent's prompt is built from, in
  * the order the prompt reads them, with whether each ships with the product, was edited and is missing. It returns no
- * file text. `instructions.restore` (REQ-003) copies the installed common prompt or a shipped role's instructions back.
+ * file text. `instructions.restore` (REQ-003) copies the installed common prompt, a shipped role's instructions or the
+ * job-lifecycle files back, and returns the restored files as `instructions.list` gives them.
  */
 
 import { access } from "node:fs/promises";
@@ -14,6 +15,7 @@ import {
     jobLifecyclePath,
     NotShippedError,
     restoreShippedFile,
+    restoreShippedFiles,
     roleInstructionPath,
     type ShippedFileState,
     shippedFileStates,
@@ -31,6 +33,8 @@ type InstructionFile = {
     edited: boolean;
     missing: boolean;
 };
+
+const LIFECYCLE_PREFIX = "instructions/job-lifecycle/";
 
 type RestoreInput = { name: string };
 
@@ -162,31 +166,47 @@ export function instructionOperations(component: SkillsComponent) {
         },
     });
 
-    const restoreOperation = defineOperation<ServiceContext, RestoreInput, InstructionFile>({
+    const restoreOperation = defineOperation<ServiceContext, RestoreInput, { files: InstructionFile[] }>({
         name: "instructions.restore",
         kind: "control",
         parse: parseRestore,
         async run(_ctx, { name }) {
-            const shipped = shippedInstruction(name);
-            if (shipped === undefined) {
-                throw new ServiceError("not_found", `${name} is neither the common prompt nor a shipped role`);
-            }
             const dataDir = component.dataDir();
+            const options = { dataDir, shippedRoot: component.shippedRoot, store: component.fileStore };
+            const restored: { kind: "common" | "role" | "job-lifecycle"; path: string; shippedName: string }[] = [];
             try {
-                await restoreShippedFile({
-                    dataDir,
-                    shippedRoot: component.shippedRoot,
-                    store: component.fileStore,
-                    relativePath: shipped.shippedName,
-                    announce: shipped.kind,
-                });
+                if (name === "job-lifecycle") {
+                    await restoreShippedFiles({ ...options, prefix: LIFECYCLE_PREFIX, announce: "job-lifecycle" });
+                    for (const file of ["lead", "part"] as const) {
+                        restored.push({
+                            kind: "job-lifecycle",
+                            path: jobLifecyclePath(dataDir, file),
+                            shippedName: `${LIFECYCLE_PREFIX}${file}.md`,
+                        });
+                    }
+                } else {
+                    const shipped = shippedInstruction(name);
+                    if (shipped === undefined) {
+                        throw new ServiceError(
+                            "not_found",
+                            `${name} is neither the common prompt nor a shipped role nor job-lifecycle`,
+                        );
+                    }
+                    await restoreShippedFile({ ...options, relativePath: shipped.shippedName, announce: shipped.kind });
+                    const path =
+                        shipped.kind === "common" ? commonPromptPath(dataDir) : roleInstructionPath(dataDir, name);
+                    restored.push({ kind: shipped.kind, path, shippedName: shipped.shippedName });
+                }
             } catch (error) {
                 if (error instanceof NotShippedError) throw new ServiceError("not_found", error.message);
                 throw error;
             }
-            const path = shipped.kind === "common" ? commonPromptPath(dataDir) : roleInstructionPath(dataDir, name);
             const states = await shippedFileStates({ dataDir, shippedRoot: component.shippedRoot });
-            return internalFile(shipped.kind, path, states[shipped.shippedName]);
+            return {
+                files: await Promise.all(
+                    restored.map(({ kind, path, shippedName }) => internalFile(kind, path, states[shippedName])),
+                ),
+            };
         },
     });
 

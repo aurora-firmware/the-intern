@@ -236,6 +236,34 @@ export function restoreShippedFile(options: {
     });
 }
 
+async function runFilesRestore(dataDir: string, shippedRoot: string, prefix: string): Promise<string[]> {
+    const files = (await listShippedFiles(shippedRoot)).filter((file) => file.relativePath.startsWith(prefix));
+    if (files.length === 0) throw new NotShippedError(prefix);
+    const manifest = await readManifest(dataDir);
+    for (const file of files) await writeCopy(dataDir, file);
+    const recorded = { ...manifest.files };
+    for (const file of files) recorded[file.relativePath] = file.hash;
+    await writeManifestFiles(dataDir, recorded);
+    return files.map((file) => file.relativePath);
+}
+
+/** Restores every shipped file under the prefix in one step of the queue: the manifest is written once. */
+export function restoreShippedFiles(options: {
+    dataDir: string;
+    shippedRoot: string;
+    store: FileStore;
+    prefix: string;
+    announce?: FileChangeKind;
+}): Promise<void> {
+    return options.store.enqueue(async () => {
+        const restored = await runFilesRestore(options.dataDir, options.shippedRoot, options.prefix);
+        const { announce } = options;
+        if (announce !== undefined) {
+            for (const relativePath of restored) options.store.announce(join(options.dataDir, relativePath), announce);
+        }
+    });
+}
+
 let skillCopyCounter = 0;
 
 // The copy is built beside the skill, so the swap is a removal and a rename inside one folder.
