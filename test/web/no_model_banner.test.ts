@@ -100,7 +100,30 @@ describe("the no-model banner in chrome", () => {
             }, hash);
             await waitForCount(page, BANNER, 1);
             t.assert.equal(await page.locator(`main ${BANNER}`).count(), 1, hash);
+            t.assert.equal(await page.locator(`main ${BANNER} a`).getAttribute("href"), "#/models", hash);
         }
+    });
+
+    it("words the banner and links its text to the Models page, which opens (AC-023.1)", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const rig = await startNoModelDaemon();
+        const browser = await launchBrowser(t, "chrome");
+        if (browser === undefined) return;
+        const page = await browser.newPage();
+        await openPage(page, rig.port, "#/roles");
+        await waitForCount(page, BANNER, 1);
+
+        t.assert.equal(
+            ((await page.locator(BANNER).textContent()) ?? "").trim(),
+            "There is no default model. Work you send is accepted and waits for one. Sign in on the Models page",
+        );
+        t.assert.deepEqual(await page.locator(`${BANNER} a`).allTextContents(), ["Sign in on the Models page"]);
+        await page.locator(`${BANNER} a`).click();
+        await page.waitForFunction(() => location.hash === "#/models", undefined, {
+            timeout: WAIT_MS,
+            polling: POLL_MS,
+        });
     });
 
     it("removes the banner and shows it again with no reload as the folder names a default model and stops", {
@@ -150,7 +173,6 @@ describe("the no-model banner in chrome", () => {
     }, async (t) => {
         const rig = await startNoModelDaemon();
         const message = (await readStatus(rig.daemon)).noDefaultModel?.message ?? "";
-        assert.match(message, /\/login/);
         const browser = await launchBrowser(t, "chrome");
         if (browser === undefined) return;
         const page = await browser.newPage();
