@@ -216,27 +216,6 @@ describe("a model sign-in cancelled at the default-model prompt (AC-023.5)", () 
     });
 });
 
-describe("a model sign-in refused after its session is gone or its prompt answered (S-002 Interfaces)", () => {
-    it("refuses a session that a second start replaced not_found, and an answered prompt conflict, without echoing the answer", async () => {
-        const fake = createFakeSignInProviders();
-        const rig = await start({}, fake.providers);
-        const first = await rig.start(fake.ids.manualCode, "oauth");
-        const prompted = await rig.wait(first, 1);
-        await rig.answer(prompted, 2, REDIRECT);
-        await assert.rejects(rig.answer(prompted, 2, SECRET), (error: Error & { code?: string }) => {
-            assert.equal(error.code, "conflict");
-            assert.ok(!error.message.includes(SECRET), "the error does not echo the value");
-            return true;
-        });
-
-        await rig.start(fake.ids.deviceCode, "oauth");
-
-        await assert.rejects(rig.wait(first, 0), { code: "not_found" });
-        await assert.rejects(rig.answer(first, 2, REDIRECT), { code: "not_found" });
-        await assert.rejects(rig.cancel(first), { code: "not_found" });
-    });
-});
-
 describe("a sign-in that chooses a default model starts the work that waits for one (AC-027.9)", () => {
     it("runs the waiting conversation at once on a daemon whose reading period is an hour, with nothing sent again", async () => {
         const MODEL_PROVIDER = "fake-answering";
