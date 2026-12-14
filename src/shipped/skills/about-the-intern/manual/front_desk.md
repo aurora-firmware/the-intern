@@ -119,7 +119,7 @@ answers it after the current line, even after a restart of the daemon. Ctrl-C st
 queued lines; the chat stays open. Ctrl-D waits for the answers to the lines the front desk has taken, then leaves. If
 the daemon restarts, the chat reconnects on its own. While pi's settings name no default model, and the `desk` role
 has no `model` of its own, your lines wait and the front desk answers them once a model is available (see
-[Models and the pi login](running_the_intern.md#models-and-the-pi-login)). [`bob chat`](commands.md#bob-chat) gives the
+[Models and signing in](running_the_intern.md#models-and-signing-in)). [`bob chat`](commands.md#bob-chat) gives the
 exact behaviour, the messages and the exit codes.
 
 ### Start with an empty context

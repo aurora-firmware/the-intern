@@ -50,8 +50,8 @@ and hyphens, in at most 40 characters in all.
 | ---------------- | ----------------------------------------------------------------------------- | ---------------------------------------- |
 | `tools`          | A list of tool names: `read`, `write`, `edit`, `bash` and `mail`.              | None for your own roles: required. For `bob`, `read`, `write`, `edit` and `bash`. For `desk`, an empty list. For `triage`, `read` and `mail`. |
 | `skills`         | A list of skill names. It is the set of skills an agent starts with.           | An empty list. For a shipped role, the defaults of the running version, listed in [The internal folder](skills_and_instructions.md#the-internal-folder). |
-| `model`          | The role's default model, written `provider/id`.                               | The default model of the service account's pi login. |
-| `thinking_level` | The role's default thinking level. It must be one the model supports.          | The default thinking level of the pi login. |
+| `model`          | The role's default model, written `provider/id`.                               | The default model of the pi agent folder the instance uses. |
+| `thinking_level` | The role's default thinking level. It must be one the model supports.          | The default thinking level of the pi agent folder the instance uses. |
 | `workspace`      | The absolute path of the role's default workspace. It must be registered.      | The role's own workspace, described below. |
 
 In a job, every role is also offered `handoff`, `invoke` and `steer` (see [Sharing a job](#sharing-a-job)) and the job
