@@ -20,23 +20,36 @@ export type SkillsData = {
     searchPaths: SearchPath[];
     shippedSkills: ShippedSkill[];
     commonPromptPath: string | undefined;
+    /** The job-lifecycle instructions, in the folder of the common prompt (S-008's internal folder contract). */
+    lifecycleFiles: { name: string; path: string }[];
+};
+
+const LIFECYCLE_FILES = ["lead.md", "part.md"];
+
+const lifecycleFilesOf = (commonPromptPath: string | undefined) => {
+    if (commonPromptPath === undefined) return [];
+    const folder = commonPromptPath.slice(0, commonPromptPath.lastIndexOf("/") + 1);
+    return LIFECYCLE_FILES.map((name) => ({ name, path: `${folder}job-lifecycle/${name}` }));
 };
 
 /** Any role lists the shipped skills and names the common prompt; `reader` is a shipped role when there is one. */
 export const readSkillsData = async (reader: string | undefined): Promise<SkillsData> => {
     const client = pageClient();
     const searchPaths = (await client.invoke("skills.paths.list")) as SearchPath[];
-    if (reader === undefined) return { searchPaths, shippedSkills: [], commonPromptPath: undefined };
+    if (reader === undefined)
+        return { searchPaths, shippedSkills: [], commonPromptPath: undefined, lifecycleFiles: [] };
     const skills = (await client.invoke("skills.list", { role: reader })) as {
         skills: (ShippedSkill & { shipped: boolean })[];
     };
     const instructions = (await client.invoke("instructions.list", { role: reader })) as {
         files: { kind: string; path: string }[];
     };
+    const commonPromptPath = instructions.files.find((file) => file.kind === "common")?.path;
     return {
         searchPaths,
         shippedSkills: skills.skills.filter((skill) => skill.shipped).map(({ name, edited }) => ({ name, edited })),
-        commonPromptPath: instructions.files.find((file) => file.kind === "common")?.path,
+        commonPromptPath,
+        lifecycleFiles: lifecycleFilesOf(commonPromptPath),
     };
 };
 
@@ -122,6 +135,36 @@ const CommonPrompt = ({ path, reload }: { path: string | undefined; reload: Relo
     );
 };
 
+const LifecycleFile = ({ name, path }: { name: string; path: string }) => {
+    const [isOpen, setOpen] = useState(false);
+    return h(
+        "div",
+        { class: "lifecycle-file", "data-file": name },
+        h("span", { "data-verbatim": "" }, name),
+        h(
+            "button",
+            { type: "button", class: "button button-secondary file-open", onClick: () => setOpen(true) },
+            "Open",
+        ),
+        isOpen ? h(FileEditor, { path, onClose: () => setOpen(false) }) : null,
+    );
+};
+
+const JobLifecycle = ({ files, reload }: { files: { name: string; path: string }[]; reload: Reload }) =>
+    h(
+        "div",
+        { class: "job-lifecycle" },
+        h("h4", null, "Job lifecycle instructions"),
+        ...files.map((file) => h(LifecycleFile, { ...file, key: file.name })),
+        h(ActionButton, {
+            label: "Restore",
+            className: "restore-job-lifecycle",
+            operation: "instructions.restore",
+            input: { name: "job-lifecycle" },
+            reload,
+        }),
+    );
+
 const SearchPaths = ({ paths, reload }: { paths: SearchPath[]; reload: Reload }) => {
     const connected = useContext(isConnected);
     const [path, setPath] = useState("");
@@ -206,6 +249,7 @@ export const SkillsAndInstructions = ({
         { class: "card skills-instructions" },
         h("h3", null, "Skills and instructions"),
         h(CommonPrompt, { path: data.commonPromptPath, reload }),
+        h(JobLifecycle, { files: data.lifecycleFiles, reload }),
         h(SearchPaths, { paths: data.searchPaths, reload }),
         h(
             "div",
