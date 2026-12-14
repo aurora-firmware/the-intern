@@ -136,7 +136,7 @@ the job stays To do with an idle lead and no reminder. The Job page offers no St
 offers Cancel; a message to the lead starts it once a worker thread is free, and the job goes In progress.
 
 A lead with no model of its own also waits while pi's settings name no default model, and its job stays To do until a
-model is available. See [Models and the pi login](running_the_intern.md#models-and-the-pi-login).
+model is available. See [Models and signing in](running_the_intern.md#models-and-signing-in).
 
 ## The resolution
 
