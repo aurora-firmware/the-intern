@@ -10,6 +10,7 @@ import { describe, it } from "node:test";
 import { main } from "../../src/cli/bob.ts";
 import { modelSignInOperations } from "../../src/service/model_signin_operations.ts";
 import { memoryIo, runMain, startFakeDaemonSocket } from "../support/fake_daemon_socket.ts";
+import { until } from "../support/wait.ts";
 
 const TWO_METHODS = {
     folder: { path: "/state/pi-agent", own: true },
@@ -23,6 +24,8 @@ const TWO_METHODS = {
         },
     ],
 };
+const RUNNING = { session: "s-1", provider: "two-ways", method: "api_key", state: "running", error: null };
+const CANCELLED = { ...RUNNING, state: "cancelled", steps: [] };
 const SIGNED_IN = {
     session: "s-1",
     provider: "two-ways",
@@ -86,4 +89,56 @@ describe("bob models signin", () => {
         assert.ok(result.stderr.includes("--method"), result.stderr);
         assert.deepEqual(fake.calls(), []);
     });
+
+    it("calls models.signin.cancel with the session and exits 1 on Ctrl-C while a step is awaited, ac_018_3_cancel", async () => {
+        const fake = await startFakeDaemonSocket({ operations: modelSignInOperations });
+        fake.answer("models.signin.start", { ...RUNNING, steps: [] });
+        fake.answer("models.signin.cancel", CANCELLED);
+        let release: () => void = () => {};
+        fake.answerWith("models.signin.wait", () => new Promise((resolve) => (release = () => resolve(CANCELLED))));
+        const memory = memoryIo();
+
+        const running = main(
+            ["models", "signin", "two-ways", "--method", "api_key", "--runtime-dir", fake.runtimeDir],
+            memory.io,
+        );
+        await until(
+            () => "the wait call",
+            () => fake.inputsOf("models.signin.wait").length > 0,
+        );
+        process.emit("SIGINT");
+        const status = await running;
+        release();
+
+        assert.equal(status, 1, memory.stderr());
+        assert.deepEqual(fake.inputsOf("models.signin.cancel"), [{ session: "s-1" }]);
+    });
+
+    for (const [name, step, text] of [
+        ["a secret", { step: 1, kind: "secret", message: "API key", open: true }, "API key"],
+        [
+            "the default model",
+            {
+                step: 1,
+                kind: "select",
+                message: "Choose the default model",
+                options: [{ id: "a/b", label: "B" }],
+                open: true,
+            },
+            "Choose the default model",
+        ],
+    ] as const) {
+        it(`calls models.signin.cancel and exits 1 naming the prompt when ${name} is asked and no terminal is attached, ac_018_3_${step.kind}`, async () => {
+            const fake = await startFakeDaemonSocket({ operations: modelSignInOperations });
+            fake.answer("models.signin.start", { ...RUNNING, steps: [step] });
+            fake.answer("models.signin.cancel", CANCELLED);
+
+            const result = await runMain(["models", "signin", "two-ways", "--method", "api_key"], fake);
+
+            assert.equal(result.status, 1, result.stderr);
+            assert.ok(result.stderr.includes(text), result.stderr);
+            assert.deepEqual(fake.inputsOf("models.signin.cancel"), [{ session: "s-1" }]);
+            assert.deepEqual(fake.inputsOf("models.signin.answer"), []);
+        });
+    }
 });
