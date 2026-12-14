@@ -13,6 +13,9 @@ export const PI_AGENT_READ_PERIOD_MS = 10_000;
 /** How long the mail clients wait for a connection, a greeting or an answer on a quiet socket. */
 export const MAIL_CONNECTION_TIMEOUT_MS = 30_000;
 
+/** How long a sign-in to a model provider waits with no step and no answer before it ends cancelled (S-002 REQ-023). */
+export const SIGN_IN_IDLE_MS = 600_000;
+
 /** Longest a submission wait operation blocks: 5 minutes. */
 export const MAX_SUBMISSION_WAIT_MS = 300_000;
 
@@ -28,10 +31,13 @@ export type Timings = {
     readonly stopBoundMs: number;
     /** The mail clients' connection timeout. */
     readonly mailConnectionTimeoutMs: number;
+    /** The idle limit of a sign-in session. */
+    readonly signInIdleMs: number;
 };
 
 export const DEFAULT_TIMINGS: Timings = {
     piAgentReadPeriodMs: PI_AGENT_READ_PERIOD_MS,
     stopBoundMs: STOP_BOUND_MS,
     mailConnectionTimeoutMs: MAIL_CONNECTION_TIMEOUT_MS,
+    signInIdleMs: SIGN_IN_IDLE_MS,
 };
