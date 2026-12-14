@@ -2,8 +2,7 @@ import assert from "node:assert/strict";
 import { readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import { getAgentDir } from "@earendil-works/pi-coding-agent";
-import { createModelRuntime, type InternModels, resolvePiAgentDir } from "../../src/models/model_runtime.ts";
+import { createModelRuntime, type InternModels, resolvePiAgentFolder } from "../../src/models/model_runtime.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 
 const MODELS_JSON = {
@@ -106,7 +105,7 @@ describe("model runtime", () => {
     });
 
     it("lists_registry_models_with_thinking_levels", async () => {
-        runtime = await createModelRuntime({ piAgentDir: hermetic.piAgentDir });
+        runtime = await createModelRuntime({ folder: { path: hermetic.piAgentDir, isOwn: false } });
         const listed = runtime.listModels();
         const plain = listed.find((entry) => entry.model === "fixture/plain-model");
         const thinking = listed.find((entry) => entry.model === "fixture/thinking-model");
@@ -116,24 +115,24 @@ describe("model runtime", () => {
     });
 
     it("returns_harness_settings_mapped_from_settings_json", async () => {
-        runtime = await createModelRuntime({ piAgentDir: hermetic.piAgentDir });
+        runtime = await createModelRuntime({ folder: { path: hermetic.piAgentDir, isOwn: false } });
         assert.deepEqual(runtime.harnessSettings, { steeringMode: "all", retry: { maxRetries: 7 } });
     });
 
     it("returns_empty_harness_settings_when_settings_json_is_missing", async () => {
         await rm(join(hermetic.piAgentDir, "settings.json"));
-        runtime = await createModelRuntime({ piAgentDir: hermetic.piAgentDir });
+        runtime = await createModelRuntime({ folder: { path: hermetic.piAgentDir, isOwn: false } });
         assert.deepEqual(runtime.harnessSettings, {});
         assert.equal(runtime.defaultChoice(), undefined);
     });
 
     it("reads_default_model_and_thinking_level_from_settings", async () => {
-        runtime = await createModelRuntime({ piAgentDir: hermetic.piAgentDir });
+        runtime = await createModelRuntime({ folder: { path: hermetic.piAgentDir, isOwn: false } });
         assert.deepEqual(runtime.defaultChoice(), { model: "fixture/thinking-model", thinkingLevel: "high" });
     });
 
     it("accepts_a_known_model_with_a_supported_thinking_level", async () => {
-        runtime = await createModelRuntime({ piAgentDir: hermetic.piAgentDir });
+        runtime = await createModelRuntime({ folder: { path: hermetic.piAgentDir, isOwn: false } });
         assert.deepEqual(runtime.checkModelChoice({ model: "fixture/thinking-model", thinkingLevel: "high" }), {
             ok: true,
         });
@@ -141,21 +140,21 @@ describe("model runtime", () => {
     });
 
     it("rejects_a_model_the_registry_does_not_have_naming_the_model", async () => {
-        runtime = await createModelRuntime({ piAgentDir: hermetic.piAgentDir });
+        runtime = await createModelRuntime({ folder: { path: hermetic.piAgentDir, isOwn: false } });
         const result = runtime.checkModelChoice({ model: "fixture/missing-model" });
         assert.equal(result.ok, false);
         assert.ok(!result.ok && result.reason.includes("fixture/missing-model"));
     });
 
     it("rejects_a_model_without_a_provider_prefix_naming_the_model", async () => {
-        runtime = await createModelRuntime({ piAgentDir: hermetic.piAgentDir });
+        runtime = await createModelRuntime({ folder: { path: hermetic.piAgentDir, isOwn: false } });
         const result = runtime.checkModelChoice({ model: "plain-model" });
         assert.equal(result.ok, false);
         assert.ok(!result.ok && result.reason.includes("plain-model"));
     });
 
     it("rejects_a_thinking_level_the_model_does_not_support_naming_the_level", async () => {
-        runtime = await createModelRuntime({ piAgentDir: hermetic.piAgentDir });
+        runtime = await createModelRuntime({ folder: { path: hermetic.piAgentDir, isOwn: false } });
         const result = runtime.checkModelChoice({ model: "fixture/plain-model", thinkingLevel: "high" });
         assert.equal(result.ok, false);
         assert.ok(!result.ok && result.reason.includes("high"));
@@ -163,14 +162,14 @@ describe("model runtime", () => {
 
     it("creates_the_runtime_when_auth_json_is_missing", async () => {
         await rm(join(hermetic.piAgentDir, "auth.json"));
-        runtime = await createModelRuntime({ piAgentDir: hermetic.piAgentDir });
+        runtime = await createModelRuntime({ folder: { path: hermetic.piAgentDir, isOwn: false } });
         assert.ok(runtime.listModels().some((entry) => entry.model === "fixture/plain-model"));
     });
 
     it("writes_no_auth_json_into_a_pi_agent_folder_that_has_none", async () => {
         await rm(join(hermetic.piAgentDir, "auth.json"));
         const before = await snapshotFolder(hermetic.piAgentDir);
-        runtime = await createModelRuntime({ piAgentDir: hermetic.piAgentDir });
+        runtime = await createModelRuntime({ folder: { path: hermetic.piAgentDir, isOwn: false } });
         runtime.checkModelChoice({ model: "fixture/plain-model" });
         await runtime.models.getAvailable();
         await runtime.models.checkAuth("fixture");
@@ -181,7 +180,7 @@ describe("model runtime", () => {
 
     it("leaves_every_file_in_the_pi_agent_folder_byte_identical", async () => {
         const before = await snapshotFolder(hermetic.piAgentDir);
-        runtime = await createModelRuntime({ piAgentDir: hermetic.piAgentDir });
+        runtime = await createModelRuntime({ folder: { path: hermetic.piAgentDir, isOwn: false } });
         runtime.listModels();
         runtime.checkModelChoice({ model: "fixture/thinking-model", thinkingLevel: "high" });
         runtime.defaultChoice();
@@ -199,7 +198,7 @@ describe("model runtime re-read", () => {
 
     async function open(): Promise<InternModels> {
         runtime = await createModelRuntime({
-            piAgentDir: hermetic.piAgentDir,
+            folder: { path: hermetic.piAgentDir, isOwn: false },
             schedule: timer.schedule,
             onReadError: (error) => errors.push(error),
         });
@@ -230,7 +229,7 @@ describe("model runtime re-read", () => {
 
     it("reads_the_folder_with_the_period_it_is_started_with", async () => {
         runtime = await createModelRuntime({
-            piAgentDir: hermetic.piAgentDir,
+            folder: { path: hermetic.piAgentDir, isOwn: false },
             readPeriodMs: 250,
             schedule: timer.schedule,
         });
@@ -357,7 +356,7 @@ describe("model runtime reading period (S-001 AC-027.8)", () => {
 
     async function open(): Promise<InternModels> {
         runtime = await createModelRuntime({
-            piAgentDir: hermetic.piAgentDir,
+            folder: { path: hermetic.piAgentDir, isOwn: false },
             schedule: timer.schedule,
             onReadError: (error) => errors.push(error),
         });
@@ -434,12 +433,26 @@ describe("model runtime reading period (S-001 AC-027.8)", () => {
     });
 });
 
-describe("resolvePiAgentDir", () => {
-    it("returns_pi_coding_agent_dir_when_it_is_set", () => {
-        assert.equal(resolvePiAgentDir({ PI_CODING_AGENT_DIR: "/somewhere/pi-agent" }), "/somewhere/pi-agent");
-    });
+describe("resolvePiAgentFolder", () => {
+    const STATE_DIR = "/srv/bob/state";
+    const OWN_PATH = "/srv/bob/state/pi-agent";
 
-    it("returns_the_pi_default_agent_dir_when_the_variable_is_unset", () => {
-        assert.equal(resolvePiAgentDir({}), getAgentDir());
+    for (const [name, env] of [
+        ["is_unset", {}],
+        ["is_empty", { PI_CODING_AGENT_DIR: "" }],
+        ["names_the_own_folder", { PI_CODING_AGENT_DIR: OWN_PATH }],
+        ["names_the_own_folder_with_a_trailing_slash", { PI_CODING_AGENT_DIR: `${OWN_PATH}/` }],
+        ["names_the_own_folder_with_a_dot_segment", { PI_CODING_AGENT_DIR: "/srv/bob/state/./pi-agent" }],
+    ] as const) {
+        it(`resolves_the_own_folder_when_the_variable_${name}_ac_021_2`, () => {
+            assert.deepEqual(resolvePiAgentFolder(env, STATE_DIR), { path: OWN_PATH, isOwn: true });
+        });
+    }
+
+    it("resolves_an_external_folder_when_the_variable_names_another_folder_ac_021_2", () => {
+        assert.deepEqual(resolvePiAgentFolder({ PI_CODING_AGENT_DIR: "/somewhere/pi-agent" }, STATE_DIR), {
+            path: "/somewhere/pi-agent",
+            isOwn: false,
+        });
     });
 });

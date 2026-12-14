@@ -6,10 +6,10 @@
  * pi-durable import.
  */
 import { readFile, stat } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { type CredentialStore, getSupportedThinkingLevels, InMemoryModelsStore } from "@earendil-works/pi-ai";
 import { closeOpenAICodexWebSocketSessions } from "@earendil-works/pi-ai/api/openai-codex-responses";
-import { getAgentDir, ModelRuntime } from "@earendil-works/pi-coding-agent";
+import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { PI_AGENT_READ_PERIOD_MS } from "../daemon/constants.ts";
 import { type HarnessSettingsMapping, mapPiSettings } from "./settings_mapping.ts";
 
@@ -32,10 +32,18 @@ export type InternModels = {
     close(): Promise<void>;
 };
 
-/** Returns `PI_CODING_AGENT_DIR` when it is set, and pi's own agent folder otherwise. */
-export function resolvePiAgentDir(env: NodeJS.ProcessEnv): string {
+/** The pi agent folder in use, and whether it is the instance's own one in the state directory. */
+export type PiAgentFolder = { path: string; isOwn: boolean };
+
+/**
+ * Returns the folder `PI_CODING_AGENT_DIR` names, or `<state dir>/pi-agent` when it is unset or empty. The folder is
+ * the own one when its resolved path is `<state dir>/pi-agent`; a symbolic link to it counts as external.
+ */
+export function resolvePiAgentFolder(env: NodeJS.ProcessEnv, stateDir: string): PiAgentFolder {
+    const ownPath = join(stateDir, "pi-agent");
     const configured = env.PI_CODING_AGENT_DIR;
-    return configured ? configured : getAgentDir();
+    if (!configured || resolve(configured) === resolve(ownPath)) return { path: ownPath, isOwn: true };
+    return { path: configured, isOwn: false };
 }
 
 async function readPiSettings(settingsPath: string): Promise<Record<string, unknown>> {
@@ -144,7 +152,7 @@ async function openRuntime(piAgentDir: string): Promise<ModelRuntime> {
 }
 
 export type ModelRuntimeOptions = {
-    piAgentDir: string;
+    folder: PiAgentFolder;
     /** The reading period: `PI_AGENT_READ_PERIOD_MS` unless a test starts the daemon with a shorter one. */
     readPeriodMs?: number;
     /** Replaces the timer of the re-read, so a test fires it by hand. */
@@ -158,9 +166,9 @@ export type ModelRuntimeOptions = {
  * missing `auth.json` leaves the registry without logins until the file appears.
  */
 export async function createModelRuntime(options: ModelRuntimeOptions): Promise<InternModels> {
-    const { piAgentDir, readPeriodMs = PI_AGENT_READ_PERIOD_MS, schedule = intervalSchedule, onReadError } = options;
-    let runtime = await openRuntime(piAgentDir);
-    let state = await readFolder(piAgentDir);
+    const { folder, readPeriodMs = PI_AGENT_READ_PERIOD_MS, schedule = intervalSchedule, onReadError } = options;
+    let runtime = await openRuntime(folder.path);
+    let state = await readFolder(folder.path);
     const harnessSettings = mapPiSettings(state.settings);
     const listeners = new Set<() => void>();
     let isClosed = false;
@@ -172,9 +180,9 @@ export async function createModelRuntime(options: ModelRuntimeOptions): Promise<
         let next: FolderState;
         let nextRuntime: ModelRuntime;
         try {
-            next = await readFolder(piAgentDir);
+            next = await readFolder(folder.path);
             if (next.stamp === state.stamp) return;
-            nextRuntime = await openRuntime(piAgentDir);
+            nextRuntime = await openRuntime(folder.path);
         } catch (error) {
             reportError(error);
             return;

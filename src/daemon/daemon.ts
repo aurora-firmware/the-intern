@@ -33,7 +33,7 @@ import {
     type JobStore,
     migrateJobStore,
 } from "../jobs/job_store.ts";
-import { createModelRuntime, type InternModels, resolvePiAgentDir } from "../models/model_runtime.ts";
+import { createModelRuntime, type InternModels, resolvePiAgentFolder } from "../models/model_runtime.ts";
 import { conversationControlOperations } from "../service/conversation_control_operations.ts";
 import { conversationReadOperations } from "../service/conversation_read_operations.ts";
 import { feedOperations } from "../service/feed_operations.ts";
@@ -224,7 +224,7 @@ export function runDaemon(options: DaemonOptions): RunningDaemon {
     let reportWrites: Promise<void> = Promise.resolve();
 
     const { dirs, failure: pathFailure } = resolveDirs(options);
-    const piAgentDir = resolvePiAgentDir(options.env);
+    const folder = resolvePiAgentFolder(options.env, dirs.stateDir);
     const status: StatusSources = {
         phase: () => phase,
         startedAt,
@@ -232,7 +232,7 @@ export function runDaemon(options: DaemonOptions): RunningDaemon {
         dirs,
         admission: () => admission?.state() ?? { capacity: workerThreadCount, active: [], waiting: [] },
         components: () => Object.assign({}, ...components.map((component) => component.status?.() ?? {})),
-        noDefaultModel: () => (modelRuntime?.noDefaultModel() ? { piAgentDir } : null),
+        noDefaultModel: () => (modelRuntime?.noDefaultModel() ? { piAgentDir: folder.path } : null),
         defaultModel: () => modelRuntime?.defaultChoice() ?? null,
     };
     // The operations are rejected by phase until ready, so the context is complete by the time any of them runs.
@@ -322,7 +322,7 @@ export function runDaemon(options: DaemonOptions): RunningDaemon {
         jobStore: JobStore;
     }> {
         const models = await createModelRuntime({
-            piAgentDir,
+            folder,
             readPeriodMs: timings.piAgentReadPeriodMs,
             onReadError: (error) => logger.error("could not read the pi agent folder again", { cause: error.message }),
         });

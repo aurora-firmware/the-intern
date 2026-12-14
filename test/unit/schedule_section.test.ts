@@ -114,7 +114,7 @@ describe("fireKey", () => {
 describe("THINKING_LEVELS", () => {
     it("holds_every_level_the_registered_models_report", async () => {
         const hermetic = await createHermeticEnv();
-        const runtime = await createModelRuntime({ piAgentDir: hermetic.piAgentDir });
+        const runtime = await createModelRuntime({ folder: { path: hermetic.piAgentDir, isOwn: false } });
         try {
             const reported = new Set(runtime.listModels().flatMap((entry) => entry.thinkingLevels));
             assert.ok(reported.size > 0);
