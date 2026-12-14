@@ -1186,9 +1186,9 @@ with an error naming the file, the entry and the reason (REQ-002).
 
 ### What the lead is told
 
-`leadStartFor` adds `scheduledRunNotice(entry)` to the first input for a job with a schedule origin, between the Request
-text and `LEAD_DUTY`. The notice sits beside `LEAD_DUTY` in `src/prompt/role_prompt.ts`, and names the entry and the
-`read_schedule_runs` tool. The first input stays plain `pi.user` (ADR-004 decision 5), and `job.request.text` holds the
+`leadStartFor` adds `scheduledRunNotice(entry)` to the first input for a job with a schedule origin, after the Request
+text and a blank line, with nothing after it (CR-008). The notice is in `src/prompt/role_prompt.ts`, and names the
+entry and the `read_schedule_runs` tool. The first input stays plain `pi.user` (ADR-004 decision 5), and `job.request.text` holds the
 entry's request exactly. Because the text comes from the job's origin and is never stored, repair rule 1 rebuilds the
 same text, and the request id `lead:<jobId>` still deduplicates it. A job of any other letter gets no notice (AC-010.2).
 The system prompt doesn't change, so S-001 AC-005.4 holds.
@@ -1272,7 +1272,7 @@ model request) and ADR-001 decision 4 (the enabled set and its upgrade write). L
 
 | Part | Where | Holds |
 |---|---|---|
-| Shipped text | `src/shipped/` | `instructions/common.md`, `instructions/roles/{bob,gp,desk}.md` and `skills/{carry-out-a-part,about-the-intern,bob-command-line}/`, laid out as the internal folder is (ADR-009 decision 1). `instructions/common.md` is the common prompt, formerly `preamble.md` |
+| Shipped text | `src/shipped/` | `instructions/common.md`, `instructions/roles/{bob,gp,desk}.md` and `instructions/job-lifecycle/{lead,part}.md` and `skills/{about-the-intern,bob-command-line}/`, laid out as the internal folder is (ADR-009 decision 1). `instructions/common.md` is the common prompt, formerly `preamble.md` |
 | Shipped roles | `src/roles/shipped_roles.ts` | The shipped role names, their tools and their default skill names (REQ-001's table). It no longer reads any text |
 | Internal folder | `src/skills/internal_folder.ts` | The paths (`instructions/common.md`, `roleInstructionPath(dataDir, role)`, `skills/`), the manifest, ADR-009's start rule and the restores |
 | File store | `src/skills/file_store.ts` | The one serial queue for every write to an instruction or skill file, the version token, the atomic write at a link's target, and the `files_changed` events |
@@ -1413,7 +1413,7 @@ order, each as a pure function of what was read:
 |---|---|---|
 | `intern-common` | `common.md` | The file is missing or empty, with a diagnostic |
 | `intern-role` | The seat's role's instruction file | The file is missing or empty, with a diagnostic |
-| `intern-lead-duty` | `LEAD_DUTY` | The conversation isn't a job's lead |
+| `intern-lead-duty` | The job-lifecycle instructions' `lead.md` (CR-008) | The conversation isn't a job's lead, or the file gave no text, with a diagnostic |
 | `intern-workspace-context` | "Your workspace is …" and each context file | Never |
 | `intern-skills` | The listing of the enabled skills | The agent has none |
 
@@ -2518,10 +2518,9 @@ the rest. A requirement number with no spec named is S-009's.
 
 This is how CR-008 is built. It binds once CR-008 is approved, and changes nothing for other work before then. ADR-009,
 amended for CR-008 (The job-lifecycle instructions), holds the durable part; the Skills and instructions design above
-covers the rest. A requirement number with no spec named is S-008's. Where an earlier section says otherwise, this one
-wins: `LEAD_DUTY` at the end of the first input (Schedules, "What the lead is told"), the `intern-lead-duty` row's
-text `LEAD_DUTY` (Skills and instructions, "The system prompt"), and `skills/carry-out-a-part/` in the Shipped text row
-(Skills and instructions, "Modules").
+covers the rest. A requirement number with no spec named is S-008's. The earlier sections it changed (Schedules, "What
+the lead is told"; Skills and instructions, "The system prompt" and "Modules") were brought in line with it at CR-008's
+completion.
 
 - **The files.** `src/shipped/instructions/job-lifecycle/lead.md` and `part.md` are shipped files: the start rule
   seeds, upgrades and records them with no change to `src/skills/internal_folder.ts`'s rule, which walks the whole
@@ -2667,7 +2666,9 @@ rules are the product owner's decisions of 2026-12-13 (CR-010, Resolved 8 to 13)
   `readNow()`, then asks two `select` prompts of its own: the default model, options `provider/id` from
   `current().getAvailable(provider)`, with "keep the current default" (id `keep`) first when a default is set; and,
   unless `keep` was chosen, the thinking level, from `getSupportedThinkingLevels` of that model. It then calls
-  `writeDefault` (nothing for `keep`) and `readNow()` again, and ends `signed_in`. A refusal or an error of pi's ends
+  `writeDefault` (nothing for `keep`) and `readNow()` again, and ends `signed_in`. When the provider makes no model
+  available, a choice with no option can't be answered, so the session asks neither prompt, leaves `settings.json` as
+  it was, and ends `signed_in`: the credential is stored. A refusal or an error of pi's ends
   it `failed` with pi's message; a cancel ends it `cancelled`. An end before `login` resolves leaves `auth.json` and
   `settings.json` as pi left them, which for a refused or cancelled flow is unchanged. An end at the default-model or
   thinking-level prompt, by a cancel, the idle limit, a replacing start or the daemon's stop, ends `cancelled`, keeps
