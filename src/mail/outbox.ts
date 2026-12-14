@@ -8,7 +8,7 @@ import { basename } from "node:path";
 import type { Credential } from "../core/api/accounts.ts";
 import type { CoreJobs } from "../core/api/component.ts";
 import { type Logger, STOP_BOUND_MS } from "../core/api/daemon.ts";
-import type { Job, JobAuthor } from "../core/api/jobs.ts";
+import { type Job, type JobAuthor, JobChangeRefusedError } from "../core/api/jobs.ts";
 import { openImap } from "./imap_client.ts";
 import {
     type HeldMail,
@@ -210,6 +210,23 @@ export function createMailPolicy(deps: MailPolicyDeps): MailPolicy {
         return lineOf(removal, job, undefined);
     }
 
+    // The account a team member names to release a held job's mail must be able to send.
+    function forResume(job: Job, name: string): void {
+        const account = accountNamed(name);
+        if (account === undefined) {
+            throw new JobChangeRefusedError(
+                job.id,
+                `There is no mail account named "${name}". Name an owned account with an SMTP host.`,
+            );
+        }
+        if (!canSend(account)) {
+            throw new JobChangeRefusedError(
+                job.id,
+                `The mail account "${name}" can't send: only an owned account with an SMTP host does. Name another.`,
+            );
+        }
+    }
+
     async function forBlock(ask: MailAsk): Promise<MailDecision> {
         const removal = await removalOf(ask.job);
         return removal === undefined ? forLiveBlock(ask) : forRemovedBlock(removal, ask);
@@ -321,7 +338,7 @@ export function createMailPolicy(deps: MailPolicyDeps): MailPolicy {
         };
     }
 
-    return { forBlock, forComplete, forTurnEnd, emailDetails, committed: () => deps.committed?.() };
+    return { forBlock, forComplete, forTurnEnd, forResume, emailDetails, committed: () => deps.committed?.() };
 }
 
 export type OutboxPoint = "mail-sending" | "mail-sent";
