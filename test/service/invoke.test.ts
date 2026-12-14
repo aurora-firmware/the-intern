@@ -15,6 +15,7 @@ import type { Caller } from "../../src/service/operations.ts";
 import { deferCleanup } from "../support/cleanup.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
+import { requestTextOf } from "../support/part_text.ts";
 import { scaled } from "../support/time_scale.ts";
 import { until } from "../support/wait.ts";
 
@@ -46,8 +47,6 @@ const invokeCall = (spec: { agents: readonly unknown[]; mode: "steerable" | "par
 });
 
 const invokedAgent = (jobPrompt: string, role = "helper") => ({ role, contextMode: "clean", jobPrompt });
-
-const requestTextOf = (input: string | undefined): string | undefined => input?.split("\n\n")[1] ?? input;
 
 async function start(options: StartOptions) {
     const env = await createHermeticEnv({ helperRole: true });

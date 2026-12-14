@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { join } from "node:path";
+import { mkdir, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
@@ -32,7 +33,9 @@ import {
     SEAT_RECORD_KIND,
     type SeatActor,
 } from "../../src/host/seating.ts";
+import { readPartInstructions } from "../../src/prompt/prompt_sources.ts";
 import type { Seat } from "../../src/roles/role_model.ts";
+import { jobLifecyclePath } from "../../src/skills/internal_folder.ts";
 import { deferCleanup } from "../support/cleanup.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
@@ -63,6 +66,7 @@ const textOf = (message: Message): string =>
         : message.content.map((block) => ("text" in block ? block.text : "")).join("");
 
 type Fixture = {
+    dataDir: string;
     host: HarnessHost;
     requests: Message[][];
     seat: Seat;
@@ -121,7 +125,7 @@ async function createFixture(): Promise<Fixture> {
     };
     const requestsTo = (prompt: string) =>
         requests.filter((request) => request.some((message) => message.role === "user" && textOf(message) === prompt));
-    return { host, requests, seat, actor, startInvoker, requestsTo };
+    return { dataDir: env.dataDir, host, requests, seat, actor, startInvoker, requestsTo };
 }
 
 const request = (fixture: Fixture, jobPrompt: string, contextMode: InvocationRequest["contextMode"] = "clean") => ({
@@ -455,6 +459,134 @@ async function waitForRequestsTo(fixture: Fixture, prompt: string): Promise<Mess
         { timeoutMs: WAIT_MS },
     );
 }
+
+const PART_TEXT = "PART-MD-TEXT: carry out your part of the job";
+
+async function writePart(fixture: Fixture, text: string): Promise<void> {
+    const path = jobLifecyclePath(fixture.dataDir, "part");
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, text);
+}
+
+// What the invoke tool does for one call: reads part.md once, after the seats resolve, and hands its text to each request.
+async function invokeWithPart(
+    fixture: Fixture,
+    invokingId: string,
+    callId: string,
+    agents: ReturnType<typeof request>[],
+    diagnostics: string[][] = [],
+): Promise<string[]> {
+    const partText = await readPartInstructions({
+        dataDir: fixture.dataDir,
+        diagnostics: { report: (found) => diagnostics.push([...found]) },
+    });
+    return createInvokedConversations(fixture.host, {
+        invokingId,
+        callId,
+        agents: agents.map((agent) => ({ ...agent, ...(partText !== undefined && { partText }) })),
+        actor: fixture.actor,
+    });
+}
+
+const userInputsOf = (messages: Message[] | undefined): string[] | undefined =>
+    messages?.filter((message) => message.role === "user").map(textOf);
+
+describe("part.md with the job prompt", () => {
+    // S-001 AC-008.1, AC-008.8
+    it("submits one input of the job prompt, a blank line and part.md's text in a Full context after the copy", async () => {
+        const fixture = await createFixture();
+        await writePart(fixture, PART_TEXT);
+        const invokingId = await fixture.startInvoker();
+
+        await invokeWithPart(fixture, invokingId, "call-1", [request(fixture, "job-full", "full")]);
+
+        const [seen] = await waitForRequestsTo(fixture, `job-full\n\n${PART_TEXT}`);
+        assert.deepEqual(userInputsOf(seen), [EARLIER_INPUT, `job-full\n\n${PART_TEXT}`]);
+    });
+
+    it("compacts a Compact context with the job prompt alone, then submits the job prompt with part.md's text", async () => {
+        const fixture = await createFixture();
+        await writePart(fixture, PART_TEXT);
+        const invokingId = await fixture.startInvoker();
+
+        const [id] = await invokeWithPart(fixture, invokingId, "call-1", [request(fixture, "job-compact", "compact")]);
+
+        await waitForRequestsTo(fixture, `job-compact\n\n${PART_TEXT}`);
+        const summarizations = fixture.requests.filter((messages) =>
+            messages.some((message) => message.role === "system" && textOf(message).includes("context summarization")),
+        );
+        assert.ok(summarizations.length > 0, "the compaction ran");
+        const guided = summarizations.map((messages) => messages.map(textOf).join("\n"));
+        assert.ok(guided.some((text) => text.includes("job-compact")));
+        assert.equal(
+            guided.some((text) => text.includes(PART_TEXT)),
+            false,
+            "the compaction instructions hold the job prompt alone",
+        );
+        assert.ok((await contextText(fixture.host, id as string)).includes(SUMMARY_TEXT));
+    });
+
+    it("submits the job prompt, a blank line and part.md's text as the only input of a Clean context", async () => {
+        const fixture = await createFixture();
+        await writePart(fixture, PART_TEXT);
+        const invokingId = await fixture.startInvoker();
+
+        await invokeWithPart(fixture, invokingId, "call-1", [request(fixture, "job-clean", "clean")]);
+
+        const [seen] = await waitForRequestsTo(fixture, `job-clean\n\n${PART_TEXT}`);
+        assert.deepEqual(userInputsOf(seen), [`job-clean\n\n${PART_TEXT}`]);
+    });
+
+    // S-001 AC-008.8: part.md is read once per invocation
+    it("gives an edit of part.md to the second invocation only", async () => {
+        const fixture = await createFixture();
+        await writePart(fixture, PART_TEXT);
+        const invokingId = await fixture.startInvoker();
+        await invokeWithPart(fixture, invokingId, "call-1", [request(fixture, "job-one")]);
+        await waitForRequestsTo(fixture, `job-one\n\n${PART_TEXT}`);
+
+        await writePart(fixture, "EDITED-PART-TEXT");
+        await invokeWithPart(fixture, invokingId, "call-2", [request(fixture, "job-two")]);
+
+        const [second] = await waitForRequestsTo(fixture, "job-two\n\nEDITED-PART-TEXT");
+        assert.deepEqual(userInputsOf(second), ["job-two\n\nEDITED-PART-TEXT"]);
+        assert.equal(fixture.requestsTo("job-one\n\nEDITED-PART-TEXT").length, 0);
+    });
+
+    // S-001 AC-008.8, S-008 REQ-007
+    for (const [name, content] of [
+        ["missing", undefined],
+        ["empty", "  \n"],
+    ] as const) {
+        it(`submits the job prompt alone and reports a diagnostic naming the file when part.md is ${name}`, async () => {
+            const fixture = await createFixture();
+            if (content !== undefined) await writePart(fixture, content);
+            const invokingId = await fixture.startInvoker();
+            const diagnostics: string[][] = [];
+
+            await invokeWithPart(fixture, invokingId, "call-1", [request(fixture, "job-bare")], diagnostics);
+
+            const [seen] = await waitForRequestsTo(fixture, "job-bare");
+            assert.deepEqual(userInputsOf(seen), ["job-bare"]);
+            const reported = diagnostics.flat();
+            assert.equal(reported.length, 1);
+            assert.ok(reported[0]?.startsWith(jobLifecyclePath(fixture.dataDir, "part")));
+        });
+    }
+
+    // S-001 REQ-008: the role's skills play no part
+    it("submits part.md's text for a role that enables no skill", async () => {
+        const fixture = await createFixture();
+        await writePart(fixture, PART_TEXT);
+        const invokingId = await fixture.startInvoker();
+        const agent = request(fixture, "job-noskill");
+        assert.deepEqual(agent.seat.skills, []);
+
+        await invokeWithPart(fixture, invokingId, "call-1", [agent]);
+
+        await waitForRequestsTo(fixture, `job-noskill\n\n${PART_TEXT}`);
+    });
+});
 
 describe("parkConversation and continueParked", () => {
     it("clears the parked state and starts a run with the input when a parked conversation continues", async () => {
