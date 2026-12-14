@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { DEFAULT_SHIPPED_ROOT } from "../../src/skills/internal_folder.ts";
+import { runBob } from "../support/bob_process.ts";
 import { deferCleanup } from "../support/cleanup.ts";
 import { HELPER_ROLE } from "../support/helper_role.ts";
 import type { HermeticEnv } from "../support/hermetic_env.ts";
@@ -487,32 +488,108 @@ describe("instructions.restore", () => {
         assert.equal(readFileSync(file, "utf8"), "Edited by hand.");
     });
 
-    it("restores a shipped role's file and the common prompt, returning each as instructions.list shows it", async () => {
+    it("restores a shipped role's file and the common prompt, returning each as one entry as instructions.list shows it (AC-003.5)", async () => {
         const rig = await start();
         const dir = join(rig.dirs.dataDir, "instructions");
         writeFileSync(join(dir, "roles", "desk.md"), "edited desk\n");
         writeFileSync(join(dir, "common.md"), "edited common\n");
 
-        const role = await rig.invoke("instructions.restore", { name: "desk" });
-        const common = await rig.invoke("instructions.restore", { name: "common" });
+        const role = (await rig.invoke("instructions.restore", { name: "desk" })) as { files: InstructionFile[] };
+        const common = (await rig.invoke("instructions.restore", { name: "common" })) as { files: InstructionFile[] };
 
         const { files } = (await rig.invoke("instructions.list", { role: "desk" })) as { files: InstructionFile[] };
+        assert.deepEqual(role.files, [files.find(({ kind }) => kind === "role")]);
+        assert.deepEqual(common.files, [files.find(({ kind }) => kind === "common")]);
         assert.deepEqual(
-            role,
-            files.find(({ kind }) => kind === "role"),
-        );
-        assert.deepEqual(
-            common,
-            files.find(({ kind }) => kind === "common"),
-        );
-        assert.deepEqual(
-            { shipped: (role as InstructionFile).shipped, edited: (role as InstructionFile).edited },
+            { shipped: role.files[0]?.shipped, edited: role.files[0]?.edited },
             { shipped: true, edited: false },
         );
         assert.equal(
             readFileSync(join(dir, "roles", "desk.md"), "utf8"),
             readFileSync(join(DEFAULT_SHIPPED_ROOT, "instructions/roles/desk.md"), "utf8"),
         );
+    });
+
+    describe("bob instructions restore", () => {
+        const lifecycle = (rig: SkillsRig, name: "lead" | "part") =>
+            join(rig.dirs.dataDir, "instructions", "job-lifecycle", `${name}.md`);
+        const shipped = (name: "lead" | "part") =>
+            readFileSync(join(DEFAULT_SHIPPED_ROOT, "instructions", "job-lifecycle", `${name}.md`), "utf8");
+        const bob = (rig: SkillsRig, args: string[]) =>
+            runBob(["instructions", "restore", ...args], { runtimeDir: rig.dirs.runtimeDir, env: rig.dirs.env });
+
+        it("restores lead.md edited and part.md deleted at once, returning two job-lifecycle entries (AC-003.5)", async () => {
+            const rig = await start();
+            writeFileSync(lifecycle(rig, "lead"), "Edited by hand.\n");
+            rmSync(lifecycle(rig, "part"));
+
+            const result = await bob(rig, ["job-lifecycle", "--json"]);
+
+            assert.equal(result.status, 0, result.stderr);
+            assert.equal(readFileSync(lifecycle(rig, "lead"), "utf8"), shipped("lead"));
+            assert.equal(readFileSync(lifecycle(rig, "part"), "utf8"), shipped("part"));
+            assert.deepEqual(JSON.parse(result.stdout), {
+                files: [
+                    {
+                        kind: "job-lifecycle",
+                        path: lifecycle(rig, "lead"),
+                        shipped: true,
+                        edited: false,
+                        missing: false,
+                    },
+                    {
+                        kind: "job-lifecycle",
+                        path: lifecycle(rig, "part"),
+                        shipped: true,
+                        edited: false,
+                        missing: false,
+                    },
+                ],
+            });
+        });
+
+        it("restores the common prompt as one entry (AC-003.5)", async () => {
+            const rig = await start();
+            const common = join(rig.dirs.dataDir, "instructions", "common.md");
+            writeFileSync(common, "edited common\n");
+
+            const result = await bob(rig, ["common", "--json"]);
+
+            assert.equal(result.status, 0, result.stderr);
+            assert.deepEqual(JSON.parse(result.stdout), {
+                files: [{ kind: "common", path: common, shipped: true, edited: false, missing: false }],
+            });
+            assert.equal(
+                readFileSync(common, "utf8"),
+                readFileSync(join(DEFAULT_SHIPPED_ROOT, "instructions", "common.md"), "utf8"),
+            );
+        });
+
+        it("prints one line per restored file with its kind, path and marks, and no file text (REQ-012)", async () => {
+            const rig = await start();
+            writeFileSync(lifecycle(rig, "lead"), "Edited by hand.\n");
+            rmSync(lifecycle(rig, "part"));
+
+            const result = await bob(rig, ["job-lifecycle"]);
+
+            assert.equal(result.status, 0, result.stderr);
+            assert.equal(
+                result.stdout,
+                `job-lifecycle  ${lifecycle(rig, "lead")}  shipped\njob-lifecycle  ${lifecycle(rig, "part")}  shipped\n`,
+            );
+            assert.ok(!result.stdout.includes(shipped("lead").slice(0, 40)), "no file text");
+        });
+
+        it("refuses a name that is no shipped name as not found, and changes no file (AC-003.3)", async () => {
+            const rig = await start();
+            writeFileSync(lifecycle(rig, "lead"), "Edited by hand.\n");
+
+            const result = await bob(rig, ["lifecycle"]);
+
+            assert.equal(result.status, 1);
+            assert.match(result.stderr, /job-lifecycle/);
+            assert.equal(readFileSync(lifecycle(rig, "lead"), "utf8"), "Edited by hand.\n");
+        });
     });
 
     it("refuses a name that is neither common nor a role as not found", async () => {

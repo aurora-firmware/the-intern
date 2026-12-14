@@ -1,6 +1,6 @@
 /**
  * The `bob instructions` group (S-008 REQ-012): `list` names the instruction files of a role or a conversation, and
- * `restore` copies the installed common prompt or a shipped role's instructions back. Exactly one of `--role` or
+ * `restore` copies the installed common prompt, a shipped role's instructions or the job-lifecycle files back. Exactly one of `--role` or
  * `--conversation` names the target of `list`; the service validates every other value, so a refusal is printed as the
  * service gives it. No command prints file text. Imports no daemon code.
  */
@@ -51,7 +51,8 @@ const instructionsList: CommandSpec = {
 const instructionsRestore: CommandSpec = {
     group: "instructions",
     verb: "restore",
-    summary: "Restore the common prompt or a shipped role's instructions to the installed version.",
+    summary:
+        "Restore the common prompt, a shipped role's instructions or the job-lifecycle instructions to the installed version.",
     positionals: [{ name: "name", required: true }],
     options: {},
     isData: true,
@@ -60,8 +61,8 @@ const instructionsRestore: CommandSpec = {
         withClient(input, async (client) => {
             const answer = (await client.invoke("instructions.restore", {
                 name: input.positionals[0],
-            })) as InstructionFileView;
-            return printFiles(input, answer, [answer]);
+            })) as { files: InstructionFileView[] };
+            return printFiles(input, answer, answer.files);
         }),
 };
 

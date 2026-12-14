@@ -9,6 +9,7 @@ import {
     prepareInternalFolder,
     readManifest,
     restoreShippedFile,
+    restoreShippedFiles,
     restoreShippedSkill,
     shippedFileStates,
 } from "../../src/skills/internal_folder.ts";
@@ -138,6 +139,41 @@ describe("restoring shipped files and skills", () => {
                 return true;
             });
         }
+
+        assert.deepEqual(await listTree(dataDir), before);
+    });
+
+    it("restores every shipped file under a prefix and announces each path with the kind", async () => {
+        await putFiles(shippedRoot, { "instructions/set/a.md": "a 1", "instructions/set/b.md": "b 1" });
+        await prepareInternalFolder({ dataDir, shippedRoot, store });
+        await writeFile(join(dataDir, "instructions/set/a.md"), "my edit");
+        await rm(join(dataDir, "instructions/set/b.md"));
+        const announced: [string, string][] = [];
+        const listening = { ...store, announce: (path: string, kind: string) => announced.push([path, kind]) };
+
+        await restoreShippedFiles({
+            dataDir,
+            shippedRoot,
+            store: listening as typeof store,
+            prefix: "instructions/set/",
+            announce: "job-lifecycle",
+        });
+
+        assert.equal(await readText("instructions/set/a.md"), "a 1");
+        assert.equal(await readText("instructions/set/b.md"), "b 1");
+        assert.deepEqual(announced, [
+            [join(dataDir, "instructions/set/a.md"), "job-lifecycle"],
+            [join(dataDir, "instructions/set/b.md"), "job-lifecycle"],
+        ]);
+    });
+
+    it("throws NotShippedError and changes nothing for a prefix with no shipped file", async () => {
+        const before = await listTree(dataDir);
+
+        await assert.rejects(
+            restoreShippedFiles({ dataDir, shippedRoot, store, prefix: "instructions/none/" }),
+            (error: unknown) => error instanceof NotShippedError && error.shippedName === "instructions/none/",
+        );
 
         assert.deepEqual(await listTree(dataDir), before);
     });
