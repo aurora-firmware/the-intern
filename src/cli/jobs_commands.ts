@@ -8,7 +8,7 @@ import { randomUUID } from "node:crypto";
 import type { Client } from "../client/client.ts";
 import type { HistoryEntry, Job, WorklogEntry } from "../jobs/job_store.ts";
 import type { CommandInput, CommandSpec, OptionSpec } from "./command_line.ts";
-import { EXIT_CODES } from "./command_line.ts";
+import { EXIT_CODES, groupUsage } from "./command_line.ts";
 import { withClient } from "./connection.ts";
 import { formatCreated, formatJobDetail, formatJobLine, type JobRecord } from "./job_text.ts";
 import { writeError, writeJson, writeLine } from "./output.ts";
@@ -262,7 +262,7 @@ const answer = jobsCommand(
         const mailAccount = stringOption(input, "mail-account");
         if (mailAccount !== undefined) return resumeHeld(client, input, mailAccount);
         if (text === undefined) {
-            writeError(input.io, "Missing argument <text>: give a text, or --mail-account to release a held job.");
+            input.io.stderr.write(`Missing argument <text>.\n${groupUsage(group, JOBS_COMMANDS)}`);
             return EXIT_CODES.usage;
         }
         const job = (await client.invoke("jobs.get", { job: ref })) as Job & { leadConversation?: string };
