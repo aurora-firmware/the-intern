@@ -47,7 +47,10 @@ conversation unless the job calls for it. Changing your seat resets your enabled
 - `bob conversations`: `list`, `show`, `send`, `stop`, `reset`, `seat` and `compact`.
 - `bob roles`: `list`, `show`, `create`, `change`, `remove` and `restore`.
 - `bob workspaces`: `list`, `register` and `unregister`.
-- `bob models`: `list`.
+- `bob models`: `list`, `providers`, `signin`, `signout` and `default`. `providers` lists the providers pi offers and
+  the default model. `signin` signs a provider in in The Intern's own pi agent folder and answers its prompts, and
+  `signout` removes the provider's credential. `default` sets the default model and its thinking level. A secret is
+  read from the terminal or from standard input, never from a flag.
 - `bob schedules`: `list`, `show`, `create`, `change`, `remove` and `run`.
 - `bob mail`: `list`, `show`, `create`, `change`, `signin`, `test`, `remove` and `notices`. A password or client secret
   is read from the terminal or from standard input, never from a flag or the environment, and `show` never shows one.
