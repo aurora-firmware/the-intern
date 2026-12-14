@@ -819,9 +819,17 @@ async function main(): Promise<void> {
 
     process.on(
         "message",
-        async (message: Request | { release: true } | { releaseRuns: true } | { deviceCodeEntered: true }) => {
+        async (
+            message:
+                | Request
+                | { release: true }
+                | { releaseRuns: true }
+                | { deviceCodeEntered: true }
+                | { browserRedirected: true },
+        ) => {
             if ("release" in message) return hold.resolve();
             if ("deviceCodeEntered" in message) return signIn?.reportDeviceCodeEntered();
+            if ("browserRedirected" in message) return signIn?.reportBrowserRedirect();
             if ("releaseRuns" in message) return runGate.resolve();
             const { id, op, input } = message;
             try {

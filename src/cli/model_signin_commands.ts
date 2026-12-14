@@ -276,6 +276,49 @@ async function answerOf(input: CommandInput, step: PromptStep, signal: AbortSign
     return answer;
 }
 
+// Reads the session until the service closes `step` (the pi flow settled it another way, such as the browser's
+// redirect) or the session ends; returns that state. Stops with an error once `stop` aborts.
+async function untilClosed(client: Client, session: string, step: PromptStep, stop: AbortSignal): Promise<SignInState> {
+    let after = step.step;
+    while (!stop.aborted) {
+        const state = (await client.invoke("models.signin.wait", {
+            session,
+            after,
+            timeoutMs: WAIT_MS,
+        })) as SignInState;
+        const seen = state.steps.find((candidate) => candidate.step === step.step);
+        if (state.state !== "running" || (seen !== undefined && "open" in seen && !seen.open)) return state;
+        after = state.steps.at(-1)?.step ?? after;
+    }
+    throw new Error("The prompt was answered.");
+}
+
+// The answer to an open prompt, or the state the session reached when the service closed the prompt first. A line
+// prompt keeps no read open once the service has closed it, and no answer is sent for a closed prompt.
+async function answerOrClosure(
+    client: Client,
+    input: CommandInput,
+    session: string,
+    step: PromptStep,
+    signal: AbortSignal,
+): Promise<{ value: string } | { closed: SignInState }> {
+    if (step.kind === "secret" || presetAnswer(input, step) !== undefined) {
+        return { value: await orInterrupt(answerOf(input, step, signal), signal) };
+    }
+    const settled = new AbortController();
+    const answering = orInterrupt(answerOf(input, step, AbortSignal.any([signal, settled.signal])), signal).then(
+        (value) => ({ value }),
+    );
+    const closing = untilClosed(client, session, step, settled.signal).then((closed) => ({ closed }));
+    try {
+        return await Promise.race([answering, closing]);
+    } finally {
+        settled.abort();
+        answering.catch(() => {});
+        closing.catch(() => {});
+    }
+}
+
 // Prints the session's events and answers its prompts until it ends; returns the state it ended in.
 async function followSession(client: Client, input: CommandInput, start: SignInState, signal: AbortSignal) {
     let state = start;
@@ -286,12 +329,15 @@ async function followSession(client: Client, input: CommandInput, start: SignInS
             after = step.step;
             if (!("open" in step)) printEvent(input.io, step);
             else if (step.open) {
-                const value = await orInterrupt(answerOf(input, step, signal), signal);
-                state = (await client.invoke("models.signin.answer", {
-                    session: state.session,
-                    prompt: step.step,
-                    value,
-                })) as SignInState;
+                const outcome = await answerOrClosure(client, input, state.session, step, signal);
+                state =
+                    "closed" in outcome
+                        ? outcome.closed
+                        : ((await client.invoke("models.signin.answer", {
+                              session: state.session,
+                              prompt: step.step,
+                              value: outcome.value,
+                          })) as SignInState);
             }
             continue;
         }
