@@ -32,9 +32,9 @@ jobs are Blocked it turns red and says how many, such as "2 Blocked", with a lin
 number. With one Blocked job, **Open** and its number opens it; with several, **Open the Board** goes to the Board. The
 Front desk shows the same in its side panel. Both stay current without a reload.
 
-The dark sidebar on every page links to the Front desk, Board, Roles, Workspaces, Schedules, Mail and Status. Each page
-has an address of its own, and the browser's back, forward and reload buttons work across them. The Usage report has
-no link in the sidebar; you reach it from the [Status](#status) page:
+The dark sidebar on every page links to the Front desk, Board, Roles, Workspaces, Schedules, Mail, Models and Status.
+Each page has an address of its own, and the browser's back, forward and reload buttons work across them. The Usage
+report has no link in the sidebar; you reach it from the [Status](#status) page:
 
 | Address                                | Page          |
 | -------------------------------------- | ------------- |
@@ -45,6 +45,7 @@ no link in the sidebar; you reach it from the [Status](#status) page:
 | `/ui/#/workspaces`                     | Workspaces    |
 | `/ui/#/schedules`                      | Schedules     |
 | `/ui/#/mail`                           | Mail          |
+| `/ui/#/models`                         | Models        |
 | `/ui/#/status`                         | Status        |
 | `/ui/#/usage`                          | Usage report  |
 
@@ -180,7 +181,7 @@ to such an agent, such as an answer or a redirect, is accepted and waits. The co
 entry: "There is no default model: pi agent's settings name none. This conversation waits and runs once a model is
 available." The agent answers once a model is available, and you send nothing again. A conversation seated with no
 model shows "no model" in the **Seat changed** entry, in place of "on" and the model. See
-[Models and the pi login](running_the_intern.md#models-and-the-pi-login).
+[Models and signing in](running_the_intern.md#models-and-signing-in).
 
 ### Follow an agent on the Job page
 
@@ -448,6 +449,46 @@ after each try.
 **Clear**. See [The notice address](email.md#the-notice-address). When the service refuses an action, the page shows its
 message and changes nothing.
 
+## Models
+
+The Models page shows which pi agent folder The Intern uses, the model providers and the default model. You sign in to a
+provider and choose the default model here, as with the [`bob models` commands](commands.md#models). It stays current
+without a reload: a change made elsewhere, such as by `bob models signout`, shows within 10 seconds.
+
+The **pi agent folder** card gives the path in use. For The Intern's own folder it says "The Intern's own folder."
+
+**Providers** lists each provider as "Signed in" or "Not signed in". A signed-in provider has **Sign out**. A provider
+that offers a sign-in has **Sign in**. **Default model** gives the model and its thinking level, or "None". **Change**
+opens a form to choose a **Model** and a **Thinking level**; **Save** applies them and **Cancel** closes the form. The
+form offers only the models of the providers you are signed in to, and **Change** is missing when there are none.
+
+### Sign in on the Models page
+
+**Sign in** opens a panel under the provider. Its first line is a warning: "The credentials you enter here are sent
+over the network to the daemon." The connection isn't encrypted, so enter a key only on a network you trust. The panel
+then follows the steps of the sign-in, as [Models and signing in](running_the_intern.md#models-and-signing-in) describes:
+
+- When the provider offers more than one method, you choose first: OAuth, with the provider's name, or **API key**.
+- An address shows as a link. Open it in a browser.
+- A code shows with the address to enter it at.
+- A message shows with its links, when it has any.
+- A field asks for a value. Type it and select **Send**. A key shows as dots, and the page clears the field once you
+  send it and never shows it again.
+- A choice shows as buttons. Select one.
+
+The panel says "Signed in to" the provider when the sign-in works, or shows the reason it failed. **Close** closes the
+panel. Closing it while a sign-in is running cancels the sign-in.
+
+To sign in with a browser on another machine, open the address there. When the sign-in ends in that browser on an
+address that doesn't load, copy the redirect address from its address bar, or the code the page shows, and paste it
+into the field of the panel. See [Models and signing in](running_the_intern.md#models-and-signing-in).
+
+### An external pi agent folder
+
+When The Intern uses a pi agent folder that isn't its own, the page shows the folder's path and says "This folder is
+managed with pi", with a link to **pi's documentation**. It has no **Sign in**, **Sign out** or **Change**. Sign in and
+choose the default model with pi, as its documentation describes.
+
 ## Status
 
 The Status page tells you first whether anything needs a team member, then the service's facts, the usage in total, the
@@ -464,15 +505,18 @@ The heading at the top says one of three things:
 - **Needs a team member**: something stops work, and you have to act.
 
 Under it, four lines each show a mark and a state. **Service** shows the service's phase; any phase but `ready` needs a
-team member. **Default model** shows the model, or "None" with the steps to take. **Mail accounts** says "Every account
+team member. **Default model** shows the model, or "None". **Mail accounts** says "Every account
 is ready" or lists each account that needs you. **Agents working** is for information only: how many worker threads are
 in use of all of them, and how many conversations wait for one.
 
 A condition is either blocking or a warning, and each says how to act on it:
 
-- **No default model** blocks. The line gives where pi agent's folder is and says to run `pi`, sign in with `/login` and
-  choose a default model with `/model` when pi asks. A role that has its own model still runs. The line goes away once
-  a model is named, without a reload. See [Models and the pi login](running_the_intern.md#models-and-the-pi-login).
+- **No default model** blocks. The line gives the status's text: where the pi agent folder is, and what to do. For The
+  Intern's own folder, that is to sign in to a model provider with `bob models signin <provider>` or on the Models
+  page, and choose a default model there. For an external folder, it says the folder is managed with pi and points to
+  pi's documentation. A role that has its own model still runs. The line ends with a link to the
+  [Models page](#models). It goes away once a model is named, without a reload. See
+  [Models and signing in](running_the_intern.md#models-and-signing-in).
 - **An owned mail account** that is `failing` or `needs_sign_in` blocks. The line names the account, its kind and its
   status. Select the name to go to the Mail page, where you sign in again or fix the account.
 - **A monitored mail account** that is `failing` or `needs_sign_in` is a warning, with the same name to select.
@@ -488,7 +532,7 @@ The usage in total shows the cost, the tokens in and the tokens out of every con
 **By tool** list the same figures for each model and each tool. Select **Usage per conversation** to open the
 [Usage report](#the-usage-report).
 
-### Models
+### Available models
 
 The models are grouped by provider, each with its logo and the number of its models. Select a provider to open its
 models, each with the thinking levels it offers. The default model is marked "default", and so is its provider.
@@ -532,9 +576,9 @@ your kept text. You don't reload.
 ## The no-model banner
 
 While pi's settings name no default model, every page of the sidebar and the Job page shows a banner: "There is no
-default model. Work you send is accepted and waits until a team member signs in to pi and chooses one." The banner
-disables no button; you can go on giving jobs and sending messages, and they wait. After you sign in to pi and choose
-a model, the service notices within 10 seconds, and the page removes the banner on its own. You don't reload. The
+default model. Work you send is accepted and waits for one." Its link, **Sign in on the Models page**, opens the
+[Models page](#models). The banner disables no button; you can go on giving jobs and sending messages, and they wait.
+After you sign in on the Models page and choose a model, the page removes the banner on its own. You don't reload. The
 [Status](#status) page gives the full message.
 
 ## What the web interface does not have
