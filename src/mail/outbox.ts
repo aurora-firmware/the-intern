@@ -11,7 +11,9 @@ import { type Logger, STOP_BOUND_MS } from "../core/api/daemon.ts";
 import type { Job, JobAuthor } from "../core/api/jobs.ts";
 import { openImap } from "./imap_client.ts";
 import {
+    type HeldMail,
     heldBackNotice,
+    heldMailLine,
     isAllowed,
     type MailAccount,
     type MailNotice,
@@ -53,6 +55,13 @@ type Destination = { account: string; recipient: string; replyTo: "job" | "notic
 // removed account left unsent.
 const THREAD_STATES: readonly OutboxState[] = ["owed", "sending", "sent", "may_not_have_gone_out"];
 const ALL_STATES: readonly OutboxState[] = [...THREAD_STATES, "held_back", "refused", "account_removed"];
+
+type Removal = { account: string; address: string };
+
+const heldMailOf = (mail: { kind: string; recipients: readonly string[] }): HeldMail => ({
+    kind: mail.kind === "result" || mail.kind === "question" ? mail.kind : "email",
+    recipients: mail.recipients,
+});
 
 const isBlank = (text: string | undefined): text is undefined => text === undefined || text.trim() === "";
 
@@ -125,7 +134,77 @@ export function createMailPolicy(deps: MailPolicyDeps): MailPolicy {
         return subject === null || subject === undefined ? {} : { startingSubject: subject };
     }
 
-    async function forBlock({ job, author, mailText }: MailAsk): Promise<MailDecision> {
+    // The removal of the job's account, when the job still names it (S-009 REQ-003).
+    const removalOf = (job: Job): Promise<Removal | undefined> =>
+        jobStore.read((tx) =>
+            tx.get<Removal>("SELECT account, address FROM intern_mail_removed_jobs WHERE job = ?", job.id),
+        );
+
+    // The hold of a job of a removed account: the account line over the mail it already holds and the new mail, if any.
+    async function holdOf(removal: Removal, job: Job, row: OwedMail | undefined): Promise<MailDecision> {
+        const held = await outboxRowsOf(jobStore, job.id, ["held"]);
+        const mails = row === undefined ? held : [...held, row];
+        const line = heldMailLine(removal.account, mails.map(heldMailOf));
+        return { kind: "hold", line, address: removal.address, ...(row !== undefined && { row }) };
+    }
+
+    const hasHeldMail = async (job: Job): Promise<boolean> =>
+        (await outboxRowsOf(jobStore, job.id, ["held"])).length > 0;
+
+    // The sender of the job's first email: where a removed account's job owes its question and its result reply.
+    async function firstSender(job: Job): Promise<string | undefined> {
+        return (await emailsOf(job.id))[0]?.sender ?? undefined;
+    }
+
+    async function forRemovedBlock(removal: Removal, { job, author, mailText }: MailAsk): Promise<MailDecision> {
+        const sender = author.kind === "agent" ? await firstSender(job) : undefined;
+        let row: OwedMail | undefined;
+        if (sender !== undefined) {
+            if (isBlank(mailText)) return { kind: "mail_text_required" };
+            const newest = await readMail(jobStore, (tx) => tx.newestQuestion(job.id));
+            if (newest?.mailText !== mailText) {
+                row = {
+                    key: `question:${job.id}:${(await blockCount(jobStore, job)) + 1}`,
+                    account: removal.account,
+                    kind: "question",
+                    recipients: [sender],
+                    subject: questionSubject({ mailText, ...(await subjectOf(job)) }),
+                    mailText,
+                    ...headersOf(await emailsOf(job.id)),
+                };
+            }
+        }
+        if (row === undefined && !(await hasHeldMail(job))) return { kind: "none" };
+        return holdOf(removal, job, row);
+    }
+
+    async function forRemovedComplete(removal: Removal, { job, author, mailText }: MailAsk): Promise<MailDecision> {
+        const sender = job.requestMark === "true" ? await firstSender(job) : undefined;
+        if (sender !== undefined && isBlank(mailText) && author.kind === "agent") return { kind: "mail_text_required" };
+        let row: OwedMail | undefined;
+        if (sender !== undefined && !isBlank(mailText)) {
+            row = {
+                key: `result:${job.id}`,
+                account: removal.account,
+                kind: "result",
+                recipients: [sender],
+                subject: questionSubject({ mailText, ...(await subjectOf(job)) }),
+                mailText,
+                ...headersOf(await emailsOf(job.id)),
+            };
+        }
+        if (row === undefined && !(await hasHeldMail(job))) {
+            return sender === undefined ? { kind: "none" } : withoutMailText(author);
+        }
+        return holdOf(removal, job, row);
+    }
+
+    async function forBlock(ask: MailAsk): Promise<MailDecision> {
+        const removal = await removalOf(ask.job);
+        return removal === undefined ? forLiveBlock(ask) : forRemovedBlock(removal, ask);
+    }
+
+    async function forLiveBlock({ job, author, mailText }: MailAsk): Promise<MailDecision> {
         if (author.kind !== "agent") return { kind: "none" };
         const destination = await blockDestination(job);
         if (destination === undefined) return { kind: "none" };
@@ -154,7 +233,12 @@ export function createMailPolicy(deps: MailPolicyDeps): MailPolicy {
         return author.kind === "team_member" ? { kind: "not_sent" } : { kind: "none" };
     }
 
-    async function forComplete({ job, author, mailText }: MailAsk): Promise<MailDecision> {
+    async function forComplete(ask: MailAsk): Promise<MailDecision> {
+        const removal = await removalOf(ask.job);
+        return removal === undefined ? forLiveComplete(ask) : forRemovedComplete(removal, ask);
+    }
+
+    async function forLiveComplete({ job, author, mailText }: MailAsk): Promise<MailDecision> {
         if (job.requestMark !== "true") return { kind: "none" };
         const email = await emailSender(job);
         if (email === undefined) return { kind: "none" };

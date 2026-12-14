@@ -11,7 +11,7 @@ import { COMPONENT_SCHEMAS } from "../../src/cli/component_schemas.ts";
 import { openHostDatabase } from "../../src/host/harness_host.ts";
 import type { JobAuthor } from "../../src/jobs/job_model.ts";
 import { createJobStore, type Job, type JobStore, migrateJobStore } from "../../src/jobs/job_store.ts";
-import type { MailAccount, MailNotice } from "../../src/mail/mail_model.ts";
+import { heldMailLine, type MailAccount, type MailNotice } from "../../src/mail/mail_model.ts";
 import type { MailDecision, OwedMail } from "../../src/mail/mail_policy.ts";
 import { emailJobFields, type NewOutboxRow, readMail, writeMail } from "../../src/mail/mail_store.ts";
 import { createMailPolicy } from "../../src/mail/outbox.ts";
@@ -331,6 +331,153 @@ describe("the mail a completion owes", () => {
 
         assert.deepEqual(unmarkedAnswer, { kind: "none" });
         assert.deepEqual(noSmtpAnswer, { kind: "none" });
+    });
+});
+
+const ADDRESS = "bob@example.test";
+const HELD_EMAIL = { key: "email:1", kind: "email", recipients: ["carl@example.test"], subject: "Hello" };
+
+// Removes the account `work` from the job's world: the job's record and the state of its owed rows.
+const removeAccount = (started: Started) =>
+    writeMail(started.ctx.jobStore, (tx) => tx.markAccountRemoved("work", ADDRESS));
+
+const heldOf = (decision: MailDecision) => {
+    assert.equal(decision.kind, "hold");
+    return decision as Extract<MailDecision, { kind: "hold" }>;
+};
+
+describe("the mail a removed account's job holds", () => {
+    it("holds a lead's question to the sender in the job thread, never to the notice address (AC-4)", async () => {
+        const started = await start();
+        const job = await started.emailJob();
+        await removeAccount(started);
+        const policy = started.policy([NOTICE_ACCOUNT], NOTICE);
+
+        const held = heldOf(await policy.forBlock(asked(job, lead, "Which schema?")));
+
+        assert.deepEqual(held.row, {
+            key: `question:${job.id}:1`,
+            account: "work",
+            kind: "question",
+            recipients: [SENDER],
+            subject: SUBJECT,
+            mailText: "Which schema?",
+            inReplyTo: "<m1@example.test>",
+            references: "<m1@example.test>",
+        });
+        assert.equal(held.address, ADDRESS);
+        assert.equal(held.line, heldMailLine("work", [{ kind: "question", recipients: [SENDER] }]));
+    });
+
+    it("requires the mail text of a lead's block as it does for a live account (AC-4)", async () => {
+        const started = await start();
+        const job = await started.emailJob();
+        await removeAccount(started);
+
+        const decision = await started.policy([], undefined).forBlock(asked(job, lead));
+
+        assert.deepEqual(decision, { kind: "mail_text_required" });
+    });
+
+    it("names the mail already held before the new question in the line (AC-4, AC-5)", async () => {
+        const started = await start();
+        const job = await started.emailJob();
+        await started.owe(job, HELD_EMAIL);
+        await removeAccount(started);
+
+        const held = heldOf(await started.policy([], undefined).forBlock(asked(job, lead, "Which schema?")));
+
+        assert.equal(
+            held.line,
+            heldMailLine("work", [
+                { kind: "email", recipients: ["carl@example.test"] },
+                { kind: "question", recipients: [SENDER] },
+            ]),
+        );
+    });
+
+    it("holds a block of a job that holds mail with no new mail for a block that asks no question (AC-5)", async () => {
+        const started = await start();
+        const job = await started.emailJob();
+        await started.owe(job, HELD_EMAIL);
+        await removeAccount(started);
+        const policy = started.policy([], undefined);
+
+        const byDaemon = await policy.forBlock(asked(job, daemon));
+        const repeated = await (async () => {
+            await started.owe(job, { key: `question:${job.id}:1`, mailText: "Which schema?" });
+            return policy.forBlock(asked(job, lead, "Which schema?"));
+        })();
+
+        const line = heldMailLine("work", [{ kind: "email", recipients: ["carl@example.test"] }]);
+        assert.deepEqual(byDaemon, { kind: "hold", line, address: ADDRESS });
+        assert.deepEqual(repeated, { kind: "hold", line, address: ADDRESS });
+    });
+
+    it("lets a block go by a removed account's job that holds no mail and has no question to write (AC-3)", async () => {
+        const started = await start();
+        const job = await started.emailJob();
+        await removeAccount(started);
+
+        assert.deepEqual(await started.policy([], undefined).forBlock(asked(job, daemon)), { kind: "none" });
+    });
+
+    it("holds the result reply of a marked job, the lead's or a team member's (AC-1, AC-2)", async () => {
+        const started = await start();
+        const job = await started.emailJob();
+        await started.ctx.jobStore.setRequestMark(job.id, true, lead);
+        await removeAccount(started);
+        const marked = await started.ctx.jobStore.getJob(job.id);
+        const policy = started.policy([], undefined);
+
+        for (const author of [lead, teamMember]) {
+            const held = heldOf(await policy.forComplete(asked(marked, author, "All done.")));
+            assert.deepEqual(held.row, {
+                key: `result:${job.id}`,
+                account: "work",
+                kind: "result",
+                recipients: [SENDER],
+                subject: SUBJECT,
+                mailText: "All done.",
+                inReplyTo: "<m1@example.test>",
+                references: "<m1@example.test>",
+            });
+            assert.equal(held.line, heldMailLine("work", [{ kind: "result", recipients: [SENDER] }]));
+        }
+    });
+
+    it("answers a marked job's completion without an answer as a live account's would (AC-1)", async () => {
+        const started = await start();
+        const job = await started.emailJob();
+        await started.ctx.jobStore.setRequestMark(job.id, true, lead);
+        await removeAccount(started);
+        const marked = await started.ctx.jobStore.getJob(job.id);
+        const policy = started.policy([], undefined);
+
+        assert.deepEqual(await policy.forComplete(asked(marked, lead)), { kind: "mail_text_required" });
+        assert.deepEqual(await policy.forComplete(asked(marked, teamMember)), { kind: "not_sent" });
+    });
+
+    it("holds the completion of an unmarked job that holds mail without a result row (AC-3)", async () => {
+        const started = await start();
+        const job = await started.emailJob();
+        await started.owe(job, HELD_EMAIL);
+        await removeAccount(started);
+
+        const decision = await started.policy([], undefined).forComplete(asked(job, lead, "Done."));
+
+        const line = heldMailLine("work", [{ kind: "email", recipients: ["carl@example.test"] }]);
+        assert.deepEqual(decision, { kind: "hold", line, address: ADDRESS });
+    });
+
+    it("lets a job that needs to send nothing complete as any job (AC-3)", async () => {
+        const started = await start();
+        const job = await started.emailJob();
+        await removeAccount(started);
+
+        assert.deepEqual(await started.policy([], undefined).forComplete(asked(job, lead, "Done.")), {
+            kind: "none",
+        });
     });
 });
 

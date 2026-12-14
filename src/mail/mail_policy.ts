@@ -30,7 +30,12 @@ export type MailDecision =
     | { kind: "none" }
     | { kind: "mail_text_required" }
     | { kind: "owe"; row: OwedMail }
-    | { kind: "not_sent" };
+    | { kind: "not_sent" }
+    /**
+     * The job's mail account was removed: the job holds the mail it owes (S-009 REQ-003). `row`, if any, is the new mail,
+     * written `held`; `line` is the account line over all the job's held mail; `address` is the removed account's.
+     */
+    | { kind: "hold"; row?: OwedMail; line: string; address: string };
 
 /** The email details `jobs.get` returns for a job that came by email (S-004 Interfaces). */
 export type JobEmail = {
@@ -70,6 +75,20 @@ export class MailTextRequiredError extends JobChangeRefusedError {
     }
 }
 
+// Writes the new mail of a hold as a `held` row, with the `account_removed` entry its removal would have written.
+const heldRowWriter =
+    (row: OwedMail, address: string): NonNullable<JobStatusChangeWork["write"]> =>
+    async (tx, job) => {
+        const mail = mailTxOf(tx);
+        const stored = await mail.insertOutbox({ ...row, job: job.id });
+        await mail.setOutboxState(stored.id, "held");
+        await mail.addMailHistory(
+            job.id,
+            { mail: "account_removed", from: address, to: row.recipients, subject: row.subject },
+            { kind: "daemon" },
+        );
+    };
+
 // What the job write does for a decision: nothing, a refusal, the owed row with a wake-up, or the `not_sent` entry.
 function workOf(decision: MailDecision, change: MailAsk, policy: MailPolicy): JobStatusChangeWork | undefined {
     switch (decision.kind) {
@@ -83,6 +102,11 @@ function workOf(decision: MailDecision, change: MailAsk, policy: MailPolicy): Jo
                     await mailTxOf(tx).insertOutbox({ ...decision.row, job: job.id });
                 },
                 committed: () => policy.committed(),
+            };
+        case "hold":
+            return {
+                hold: { line: decision.line },
+                ...(decision.row !== undefined && { write: heldRowWriter(decision.row, decision.address) }),
             };
         case "not_sent":
             return {
