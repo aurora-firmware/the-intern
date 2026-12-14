@@ -4,7 +4,12 @@ import type { AdmissionSnapshot } from "../../src/admission/admission.ts";
 import { WORKER_THREAD_COUNT } from "../../src/daemon/constants.ts";
 import type { InstanceDirs } from "../../src/daemon/state_layout.ts";
 import { createCatalogue, type DaemonPhase } from "../../src/service/operations.ts";
-import { type DaemonStatus, type StatusSources, statusOperation } from "../../src/service/status_operation.ts";
+import {
+    type DaemonStatus,
+    PI_DOCUMENTATION_URL,
+    type StatusSources,
+    statusOperation,
+} from "../../src/service/status_operation.ts";
 
 const DIRS: InstanceDirs = {
     configDir: "/cfg",
@@ -179,21 +184,40 @@ describe("daemon.status", () => {
             assert.equal(await invokeNoDefault(), null);
         });
 
-        it("names the pi agent folder and how to sign in and choose a default model while there is none", async () => {
-            const result = await invokeNoDefault(() => ({ piAgentDir: "/home/bob/.pi/agent" }));
-            assert.equal(result?.piAgentDir, "/home/bob/.pi/agent");
-            for (const part of ["/home/bob/.pi/agent", "no default model", "`pi`", "/login", "/model"]) {
+        it("names the own folder, bob models signin and the Models page while there is no default model (AC-003.3)", async () => {
+            const result = await invokeNoDefault(() => ({ piAgentDir: "/state/pi-agent", own: true }));
+            assert.equal(result?.piAgentDir, "/state/pi-agent");
+            assert.equal(result?.own, true);
+            for (const part of ["/state/pi-agent", "no default model", "bob models signin <provider>", "Models page"]) {
                 assert.ok(result?.message.includes(part), `the message includes ${part}: ${result?.message}`);
             }
         });
 
+        it("says an external folder is managed with pi and gives pi's documentation address (AC-003.3)", async () => {
+            const result = await invokeNoDefault(() => ({ piAgentDir: "/home/bob/.pi/agent", own: false }));
+            assert.equal(result?.own, false);
+            for (const part of ["/home/bob/.pi/agent", "no default model", "external", "managed with pi"]) {
+                assert.ok(result?.message.includes(part), `the message includes ${part}: ${result?.message}`);
+            }
+            assert.ok(result?.message.includes(PI_DOCUMENTATION_URL));
+            assert.equal(PI_DOCUMENTATION_URL, "https://docs.pi.dev");
+            assert.ok(!result?.message.includes("bob models signin"));
+        });
+
+        it("names neither pi's /login nor its /model in either message", async () => {
+            for (const own of [true, false]) {
+                const result = await invokeNoDefault(() => ({ piAgentDir: "/pi", own }));
+                assert.ok(!/\/login|\/model/.test(result?.message ?? ""), `own ${own}: ${result?.message}`);
+            }
+        });
+
         it("reads the source on each call, so the answer follows it", async () => {
-            let current: { piAgentDir: string } | null = null;
+            let current: { piAgentDir: string; own: boolean } | null = null;
             const catalogue = makeStatus("ready", IDLE, () => current);
             const read = async () =>
                 ((await catalogue.invoke("daemon.status", {}, CALLER)) as DaemonStatus).noDefaultModel;
             assert.equal(await read(), null);
-            current = { piAgentDir: "/pi" };
+            current = { piAgentDir: "/pi", own: true };
             assert.equal((await read())?.piAgentDir, "/pi");
             current = null;
             assert.equal(await read(), null);
