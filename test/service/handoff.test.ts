@@ -44,7 +44,6 @@ const systemText = (request: Request): string => {
     }
     return [base, ...Object.values(sections)].join("\n");
 };
-// A lead's first input is the job's number, the Request text and the lead's duty, in separate paragraphs.
 
 const isSummarization = (request: Request): boolean => systemText(request).includes("context summarization assistant");
 
