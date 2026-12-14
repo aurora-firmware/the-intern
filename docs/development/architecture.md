@@ -580,8 +580,9 @@ shows next to the action, and the typed text stays.
   column holds them, and whether an agent is running. Both come from the instance view the shared worker keeps and
   sends to every tab (ADR-007 decision 11), so a tab opened at any time shows them at once with no read of its own, and
   the pages other specs add get them through the shell. A tab draws its page only once the first view has arrived,
-  so page content never shows without the count and the marker (AC-024.2); a tab that is disconnected or could not
-  reach the feed draws at once, with its connection banner (`web/ui/app.ts`). The worker sends that first view as soon
+  so page content never shows without the count and the marker (AC-024.2); a tab that is disconnected, or could not
+  reach the feed (including a feed that brought no snapshot within ADR-007 decision 6's 10-second bound), draws at
+  once, with its connection banner (`web/ui/app.ts`). The worker sends that first view as soon
   as it has a snapshot, and only the changes after it wait for the 100 ms gather (`web/ui/feed_hub.ts`).
 - **Job page.** `jobs.get`, then history and worklog, then `conversations.invocations` from the lead for the tree of
   agents. Each conversation shows in its own collapsible section, under its role's name. A `conversation_created` delta
