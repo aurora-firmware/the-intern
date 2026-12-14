@@ -3,7 +3,9 @@ import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeF
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
+import { SHIPPED_ROLES } from "../../src/roles/shipped_roles.ts";
 import { DEFAULT_SHIPPED_ROOT } from "../../src/skills/internal_folder.ts";
+import { runBob } from "../support/bob_process.ts";
 import { deferCleanup } from "../support/cleanup.ts";
 import { HELPER_ROLE } from "../support/helper_role.ts";
 import type { HermeticEnv } from "../support/hermetic_env.ts";
@@ -11,6 +13,10 @@ import { type SkillsRig, startSkillsRig } from "../support/skills_rig.ts";
 import { until } from "../support/wait.ts";
 
 const OWNER_ONLY_MODE = 0o700;
+const FIXTURE_SKILL = "bob-command-line";
+
+/** `bob`'s default skills, as the shipped roles define them. */
+const BOB_DEFAULTS: string[] = SHIPPED_ROLES.filter((role) => role.name === "bob").flatMap((role) => role.skills);
 
 /** The `config.toml` text that lists the named owner-only folders under the hermetic root as search paths, lowest first. */
 function searchPathsToml(...names: string[]): (dirs: HermeticEnv) => string {
@@ -92,7 +98,7 @@ describe("skills.list", () => {
 
         assert.equal(listing.seat?.role, HELPER_ROLE);
         assert.equal(listing.seat?.workspace, join(rig.dirs.dataDir, "workspaces", HELPER_ROLE));
-        assert.ok(listing.skills.some((skill) => skill.name === "carry-out-a-part"));
+        assert.ok(listing.skills.some((skill) => skill.name === FIXTURE_SKILL));
     });
 });
 
@@ -131,12 +137,7 @@ describe("skills.enable and skills.disable for a role", () => {
             enabledSkills: string[];
         };
 
-        assert.deepEqual(result.enabledSkills, [
-            "about-the-intern",
-            "bob-command-line",
-            "carry-out-a-part",
-            "code-review",
-        ]);
+        assert.deepEqual(result.enabledSkills, [...BOB_DEFAULTS, "code-review"]);
         assert.match(configText(rig), /\[roles\.bob\]\s+skills = \[[^\]]*"code-review"/);
         const prompt = await firstPrompt(rig, await seatBob(rig));
         assert.match(prompt, /code-review/);
@@ -155,11 +156,11 @@ describe("skills.enable and skills.disable for a role", () => {
         const rig = await start();
 
         await assert.rejects(
-            rig.invoke("skills.enable", { name: "carry-out-a-part", role: "nobody" }),
+            rig.invoke("skills.enable", { name: FIXTURE_SKILL, role: "nobody" }),
             refusal("not_found"),
         );
         await assert.rejects(
-            rig.invoke("skills.disable", { name: "carry-out-a-part", role: "nobody" }),
+            rig.invoke("skills.disable", { name: FIXTURE_SKILL, role: "nobody" }),
             refusal("not_found"),
         );
     });
@@ -167,19 +168,22 @@ describe("skills.enable and skills.disable for a role", () => {
     it("writes a shipped role's full list of defaults with the change", async () => {
         const rig = await start();
 
-        const result = (await rig.invoke("skills.disable", { name: "bob-command-line", role: "bob" })) as {
+        const result = (await rig.invoke("skills.disable", { name: FIXTURE_SKILL, role: "bob" })) as {
             enabledSkills: string[];
         };
 
-        assert.deepEqual(result.enabledSkills, ["about-the-intern", "carry-out-a-part"]);
-        assert.match(configText(rig), /\[roles\.bob\]\s+skills = \[ "about-the-intern", "carry-out-a-part" \]/);
+        const expected = BOB_DEFAULTS.filter((name) => name !== FIXTURE_SKILL);
+        assert.deepEqual(result.enabledSkills, expected);
+        assert.ok(
+            configText(rig).includes(`[roles.bob]\nskills = [ ${expected.map((name) => `"${name}"`).join(", ")} ]`),
+        );
     });
 
     it("succeeds and changes nothing when the disabled name isn't in the list", async () => {
         const rig = await start();
         const before = configText(rig);
 
-        const result = (await rig.invoke("skills.disable", { name: "carry-out-a-part", role: "triage" })) as {
+        const result = (await rig.invoke("skills.disable", { name: FIXTURE_SKILL, role: "triage" })) as {
             enabledSkills: string[];
         };
 
@@ -197,12 +201,7 @@ describe("skills.enable and skills.disable for a role", () => {
             enabledSkills: string[];
         };
 
-        assert.deepEqual(result.enabledSkills, [
-            "about-the-intern",
-            "bob-command-line",
-            "carry-out-a-part",
-            "code-review",
-        ]);
+        assert.deepEqual(result.enabledSkills, [...BOB_DEFAULTS, "code-review"]);
         assert.equal(configText(rig), before);
     });
 
@@ -221,12 +220,12 @@ describe("skills.enable and skills.disable for a role", () => {
         const before = await enabledOf(rig, { conversation });
 
         await rig.invoke("skills.enable", { name: "code-review", role: "bob" });
-        await rig.invoke("skills.disable", { name: "carry-out-a-part", role: "bob" });
+        await rig.invoke("skills.disable", { name: FIXTURE_SKILL, role: "bob" });
 
         assert.deepEqual(await enabledOf(rig, { conversation }), before);
         const forRole = await enabledOf(rig, { role: "bob" });
         assert.ok(forRole.includes("code-review"));
-        assert.ok(!forRole.includes("carry-out-a-part"));
+        assert.ok(!forRole.includes(FIXTURE_SKILL));
     });
 });
 
@@ -340,7 +339,7 @@ const instructionFilesOf = async (rig: SkillsRig, input: object): Promise<Instru
     ((await rig.invoke("instructions.list", input)) as { files: InstructionFile[] }).files;
 
 describe("skills and instructions of an agent", () => {
-    it("lists the enabled skills with their paths, then the common prompt, the role's file and the workspace's AGENTS.md", async () => {
+    it("lists the enabled skills with their paths, then the common prompt, the role's file, lead.md and the workspace's AGENTS.md", async () => {
         const rig = await start({ configToml: searchPathsToml("a"), shippedRoot: shippedRootWithSkills() });
         const codeReview = await rig.writeSkill(join(rig.dirs.root, "a"), "code-review", "Review code.");
         const workspace = join(rig.dirs.dataDir, "workspaces", "bob");
@@ -357,28 +356,63 @@ describe("skills and instructions of an agent", () => {
         const files = await instructionFilesOf(rig, { conversation });
 
         const enabled = listing.skills.filter((skill) => skill.enabled);
-        assert.deepEqual(enabled.map(({ name }) => name).sort(), [
-            "about-the-intern",
-            "bob-command-line",
-            "carry-out-a-part",
-            "code-review",
-        ]);
+        assert.deepEqual(enabled.map(({ name }) => name).sort(), [...BOB_DEFAULTS, "code-review"].sort());
         assert.equal(enabled.find(({ name }) => name === "code-review")?.path, codeReview);
         const data = rig.dirs.dataDir;
         assert.deepEqual(
-            files.slice(0, 3).map(({ kind, path }) => ({ kind, path })),
+            files.map(({ kind, path }) => ({ kind, path })),
             [
                 { kind: "common", path: join(data, "instructions", "common.md") },
                 { kind: "role", path: join(data, "instructions", "roles", "bob.md") },
+                { kind: "job-lifecycle", path: join(data, "instructions", "job-lifecycle", "lead.md") },
                 { kind: "workspace", path: join(workspace, "AGENTS.md") },
             ],
         );
         assert.deepEqual(
-            files.slice(0, 2).map(({ shipped, edited, missing }) => ({ shipped, edited, missing })),
+            files.slice(0, 3).map(({ shipped, edited, missing }) => ({ shipped, edited, missing })),
             [
                 { shipped: true, edited: false, missing: false },
                 { shipped: true, edited: false, missing: false },
+                { shipped: true, edited: false, missing: false },
             ],
+        );
+    });
+
+    it("lists lead.md of a lead's conversation as edited, then as missing, once it is changed and deleted", async () => {
+        const rig = await start();
+        const job = (await rig.invoke("jobs.create", { text: "Look around.", role: "bob" })) as {
+            leadConversation: string;
+        };
+        const conversation = job.leadConversation;
+        const lead = join(rig.dirs.dataDir, "instructions", "job-lifecycle", "lead.md");
+        const leadEntry = async () =>
+            (await instructionFilesOf(rig, { conversation })).find(({ kind }) => kind === "job-lifecycle");
+
+        writeFileSync(lead, "Edited by hand.");
+        assert.deepEqual(
+            { path: (await leadEntry())?.path, ...(await leadEntry()) },
+            { path: lead, kind: "job-lifecycle", shipped: true, edited: true, missing: false },
+        );
+
+        rmSync(lead);
+        assert.deepEqual(await leadEntry(), {
+            kind: "job-lifecycle",
+            path: lead,
+            shipped: true,
+            edited: true,
+            missing: true,
+        });
+    });
+
+    it("lists no job-lifecycle file for a conversation that does not lead a job", async () => {
+        const rig = await start();
+        const desk = (await rig.invoke("desk.get")) as { conversationId: string };
+
+        const files = await instructionFilesOf(rig, { conversation: desk.conversationId });
+
+        assert.deepEqual(
+            files.map(({ kind }) => kind),
+            ["common", "role"],
         );
     });
 
@@ -391,6 +425,10 @@ describe("skills and instructions of an agent", () => {
         assert.deepEqual(
             files.map(({ kind }) => kind),
             ["common", "role", "workspace"],
+        );
+        assert.equal(
+            files.some(({ path }) => path.includes("job-lifecycle")),
+            false,
         );
     });
 
@@ -443,32 +481,108 @@ describe("instructions.restore", () => {
         assert.equal(readFileSync(file, "utf8"), "Edited by hand.");
     });
 
-    it("restores a shipped role's file and the common prompt, returning each as instructions.list shows it", async () => {
+    it("restores a shipped role's file and the common prompt, returning each as one entry as instructions.list shows it (AC-003.5)", async () => {
         const rig = await start();
         const dir = join(rig.dirs.dataDir, "instructions");
         writeFileSync(join(dir, "roles", "desk.md"), "edited desk\n");
         writeFileSync(join(dir, "common.md"), "edited common\n");
 
-        const role = await rig.invoke("instructions.restore", { name: "desk" });
-        const common = await rig.invoke("instructions.restore", { name: "common" });
+        const role = (await rig.invoke("instructions.restore", { name: "desk" })) as { files: InstructionFile[] };
+        const common = (await rig.invoke("instructions.restore", { name: "common" })) as { files: InstructionFile[] };
 
         const { files } = (await rig.invoke("instructions.list", { role: "desk" })) as { files: InstructionFile[] };
+        assert.deepEqual(role.files, [files.find(({ kind }) => kind === "role")]);
+        assert.deepEqual(common.files, [files.find(({ kind }) => kind === "common")]);
         assert.deepEqual(
-            role,
-            files.find(({ kind }) => kind === "role"),
-        );
-        assert.deepEqual(
-            common,
-            files.find(({ kind }) => kind === "common"),
-        );
-        assert.deepEqual(
-            { shipped: (role as InstructionFile).shipped, edited: (role as InstructionFile).edited },
+            { shipped: role.files[0]?.shipped, edited: role.files[0]?.edited },
             { shipped: true, edited: false },
         );
         assert.equal(
             readFileSync(join(dir, "roles", "desk.md"), "utf8"),
             readFileSync(join(DEFAULT_SHIPPED_ROOT, "instructions/roles/desk.md"), "utf8"),
         );
+    });
+
+    describe("bob instructions restore", () => {
+        const lifecycle = (rig: SkillsRig, name: "lead" | "part") =>
+            join(rig.dirs.dataDir, "instructions", "job-lifecycle", `${name}.md`);
+        const shipped = (name: "lead" | "part") =>
+            readFileSync(join(DEFAULT_SHIPPED_ROOT, "instructions", "job-lifecycle", `${name}.md`), "utf8");
+        const bob = (rig: SkillsRig, args: string[]) =>
+            runBob(["instructions", "restore", ...args], { runtimeDir: rig.dirs.runtimeDir, env: rig.dirs.env });
+
+        it("restores lead.md edited and part.md deleted at once, returning two job-lifecycle entries (AC-003.5)", async () => {
+            const rig = await start();
+            writeFileSync(lifecycle(rig, "lead"), "Edited by hand.\n");
+            rmSync(lifecycle(rig, "part"));
+
+            const result = await bob(rig, ["job-lifecycle", "--json"]);
+
+            assert.equal(result.status, 0, result.stderr);
+            assert.equal(readFileSync(lifecycle(rig, "lead"), "utf8"), shipped("lead"));
+            assert.equal(readFileSync(lifecycle(rig, "part"), "utf8"), shipped("part"));
+            assert.deepEqual(JSON.parse(result.stdout), {
+                files: [
+                    {
+                        kind: "job-lifecycle",
+                        path: lifecycle(rig, "lead"),
+                        shipped: true,
+                        edited: false,
+                        missing: false,
+                    },
+                    {
+                        kind: "job-lifecycle",
+                        path: lifecycle(rig, "part"),
+                        shipped: true,
+                        edited: false,
+                        missing: false,
+                    },
+                ],
+            });
+        });
+
+        it("restores the common prompt as one entry (AC-003.5)", async () => {
+            const rig = await start();
+            const common = join(rig.dirs.dataDir, "instructions", "common.md");
+            writeFileSync(common, "edited common\n");
+
+            const result = await bob(rig, ["common", "--json"]);
+
+            assert.equal(result.status, 0, result.stderr);
+            assert.deepEqual(JSON.parse(result.stdout), {
+                files: [{ kind: "common", path: common, shipped: true, edited: false, missing: false }],
+            });
+            assert.equal(
+                readFileSync(common, "utf8"),
+                readFileSync(join(DEFAULT_SHIPPED_ROOT, "instructions", "common.md"), "utf8"),
+            );
+        });
+
+        it("prints one line per restored file with its kind, path and marks, and no file text (REQ-012)", async () => {
+            const rig = await start();
+            writeFileSync(lifecycle(rig, "lead"), "Edited by hand.\n");
+            rmSync(lifecycle(rig, "part"));
+
+            const result = await bob(rig, ["job-lifecycle"]);
+
+            assert.equal(result.status, 0, result.stderr);
+            assert.equal(
+                result.stdout,
+                `job-lifecycle  ${lifecycle(rig, "lead")}  shipped\njob-lifecycle  ${lifecycle(rig, "part")}  shipped\n`,
+            );
+            assert.ok(!result.stdout.includes(shipped("lead").slice(0, 40)), "no file text");
+        });
+
+        it("refuses a name that is no shipped name as not found, and changes no file (AC-003.3)", async () => {
+            const rig = await start();
+            writeFileSync(lifecycle(rig, "lead"), "Edited by hand.\n");
+
+            const result = await bob(rig, ["lifecycle"]);
+
+            assert.equal(result.status, 1);
+            assert.match(result.stderr, /job-lifecycle/);
+            assert.equal(readFileSync(lifecycle(rig, "lead"), "utf8"), "Edited by hand.\n");
+        });
     });
 
     it("refuses a name that is neither common nor a role as not found", async () => {

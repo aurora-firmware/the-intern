@@ -73,6 +73,18 @@ const STREAM_OPERATIONS: ReadonlyMap<string, RegExp> = new Map([
 const REMOVED_OPERATION = ["jobs", "startLead"].join(".");
 /** The test operations are not product operations; `test.failStorage` would break storage for the rest of the run. */
 const TEST_OPERATION_PREFIX = "test.";
+/**
+ * The sign-in, sign-out and default-model operations: they need the own pi agent folder, which this fixture's
+ * external folder refuses. `model_signin.test.ts` runs them on a daemon with an own folder.
+ */
+const SIGN_IN_SESSION_OPERATIONS = new Set([
+    "models.signin.start",
+    "models.signin.wait",
+    "models.signin.answer",
+    "models.signin.cancel",
+    "models.signout",
+    "models.default.set",
+]);
 
 const JSON_HEADERS: OutgoingHttpHeaders = { "content-type": "application/json" };
 
@@ -356,6 +368,7 @@ const INPUT_BUILDERS: Record<string, InputBuilder> = {
     "usage.list": async () => ({ input: { limit: 5 } }),
     "tasks.live": async (_f, seed) => ({ input: { conversationId: seed.conversationId } }),
     "models.list": async () => ({ input: {} }),
+    "models.providers.list": async () => ({ input: {} }),
     "roles.list": async () => ({ input: {} }),
     "workspaces.list": async () => ({ input: {} }),
     "skills.list": async () => ({ input: { role: "bob" } }),
@@ -363,13 +376,13 @@ const INPUT_BUILDERS: Record<string, InputBuilder> = {
     "skills.enable": async (fixture, _seed, way) => {
         const name = `enabling-${label(way)}`;
         await fixture.invoke("roles.create", { name, instructions: "Before.", tools: ["read"], skills: [] });
-        return { input: { name: "carry-out-a-part", role: name }, names: [name] };
+        return { input: { name: "bob-command-line", role: name }, names: [name] };
     },
     "skills.disable": async (fixture, _seed, way) => {
         const name = `disabling-${label(way)}`;
-        const skills = ["carry-out-a-part"];
+        const skills = ["bob-command-line"];
         await fixture.invoke("roles.create", { name, instructions: "Before.", tools: ["read"], skills });
-        return { input: { name: "carry-out-a-part", role: name }, names: [name] };
+        return { input: { name: "bob-command-line", role: name }, names: [name] };
     },
     "skills.paths.list": async (fixture) => {
         await clearSearchPaths(fixture);
@@ -387,8 +400,8 @@ const INPUT_BUILDERS: Record<string, InputBuilder> = {
         return { input: { path } };
     },
     "skills.restore": async (fixture) => {
-        await writeFile(join(fixture.env.dataDir, "skills/carry-out-a-part/SKILL.md"), "Edited for the test.\n");
-        return { input: { name: "carry-out-a-part" } };
+        await writeFile(join(fixture.env.dataDir, "skills/bob-command-line/SKILL.md"), "Edited for the test.\n");
+        return { input: { name: "bob-command-line" } };
     },
     "instructions.restore": async (fixture) => {
         await writeFile(join(fixture.env.dataDir, "instructions/roles/desk.md"), "Edited for the test.\n");
@@ -624,7 +637,12 @@ describe("catalogue through both listeners", () => {
         );
         const called = fixture.daemon.catalogue
             .list()
-            .filter(({ name }) => !STREAM_OPERATIONS.has(name) && !name.startsWith(TEST_OPERATION_PREFIX));
+            .filter(
+                ({ name }) =>
+                    !STREAM_OPERATIONS.has(name) &&
+                    !SIGN_IN_SESSION_OPERATIONS.has(name) &&
+                    !name.startsWith(TEST_OPERATION_PREFIX),
+            );
         const ordered = [...called.filter((op) => op.kind === "read"), ...called.filter((op) => op.kind === "control")];
 
         for (const { name, kind } of ordered) {
@@ -670,8 +688,8 @@ describe("attribution of S-008 control operations through both listeners", () =>
 
         for (const way of LISTENERS) {
             const conversationId = await fixture.settledConversation(`attribution-${label(way)}`);
-            const change = { name: "carry-out-a-part", conversation: conversationId };
-            // `bob`'s defaults hold `carry-out-a-part`, so it is disabled first and enabled again.
+            const change = { name: "bob-command-line", conversation: conversationId };
+            // `bob`'s defaults hold `bob-command-line`, so it is disabled first and enabled again.
             for (const name of ["skills.disable", "skills.enable"]) {
                 const outcome = await fixture.call(way, name, change);
                 assert.equal(outcome.status, 200, `${name} over the ${way}: ${JSON.stringify(outcome.body)}`);
@@ -758,9 +776,9 @@ describe("error outcomes through both listeners", () => {
             ["skills.list", { role: "bob", conversation: "1" }],
             ["instructions.list", {}],
             ["skills.enable", {}],
-            ["skills.enable", { name: "carry-out-a-part" }],
+            ["skills.enable", { name: "bob-command-line" }],
             ["skills.disable", { role: "bob" }],
-            ["skills.disable", { name: "carry-out-a-part", role: "bob", conversation: "1" }],
+            ["skills.disable", { name: "bob-command-line", role: "bob", conversation: "1" }],
             ["skills.paths.add", {}],
             ["skills.paths.remove", { path: "" }],
             ["skills.restore", {}],

@@ -8,7 +8,7 @@ import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 
 const CODE_REVIEW = "code-review";
-const SHIPPED = "carry-out-a-part";
+const SHIPPED = "bob-command-line";
 
 type Fixture = { env: HermeticEnv; daemon: DaemonProcess; conversation: string };
 type SkillView = { name: string; path: string; enabled: boolean };
@@ -130,7 +130,7 @@ describe("bob instructions commands", () => {
         assert.equal(common.status, 0, common.stderr);
         assert.ok(common.stdout.startsWith("common  "), common.stdout);
         assert.equal(role.status, 0, role.stderr);
-        assert.equal((JSON.parse(role.stdout) as { edited: boolean }).edited, false);
+        assert.equal((JSON.parse(role.stdout) as { files: { edited: boolean }[] }).files[0]?.edited, false);
     });
 
     it("refuses to restore a team role and exits 1 (AC-003.3)", async () => {

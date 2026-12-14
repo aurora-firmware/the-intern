@@ -1,16 +1,22 @@
 /**
  * The model runtime (S-002 Model runtime): models and credentials come from the service account's pi agent folder and
- * are used in place (S-002 REQ-018, ADR-002 decision 5). The folder is only read here, except that pi's own credential
- * store writes an OAuth refresh back to `auth.json` under its own lock. The folder is read again once every reading
- * period, 10 seconds unless a test starts the daemon with a shorter one (S-001 REQ-027, ADR-014 decision 6). No
- * pi-durable import.
+ * are used in place (S-002 REQ-018, ADR-002 decision 5). The folder is only read here, except that the own folder's
+ * default model is written through `writeDefault` and pi's credential store writes logins and OAuth refreshes to
+ * `auth.json` under its own lock. The folder is read again once every reading period, 10 seconds unless a test starts
+ * the daemon with a shorter one (S-001 REQ-027, ADR-014 decision 6). No pi-durable import.
  */
-import { readFile, stat } from "node:fs/promises";
-import { join } from "node:path";
-import { type CredentialStore, getSupportedThinkingLevels, InMemoryModelsStore } from "@earendil-works/pi-ai";
+import { stat } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import {
+    type CredentialStore,
+    getSupportedThinkingLevels,
+    InMemoryModelsStore,
+    type Provider,
+} from "@earendil-works/pi-ai";
 import { closeOpenAICodexWebSocketSessions } from "@earendil-works/pi-ai/api/openai-codex-responses";
-import { getAgentDir, ModelRuntime } from "@earendil-works/pi-coding-agent";
+import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { PI_AGENT_READ_PERIOD_MS } from "../daemon/constants.ts";
+import { readPiSettings, writePiDefault } from "./pi_settings_file.ts";
 import { type HarnessSettingsMapping, mapPiSettings } from "./settings_mapping.ts";
 
 export type ModelChoice = { model: string; thinkingLevel?: string };
@@ -29,31 +35,30 @@ export type InternModels = {
     noDefaultModel(): boolean;
     /** Calls `listener` once each time the settings come to name a default model; returns the way to remove it. */
     onDefaultAppeared(listener: () => void): () => void;
+    /** The pi agent folder in use. */
+    readonly folder: PiAgentFolder;
+    /** Reads the folder now; resolves once its own reading is done, after any reading already running. */
+    readNow(): Promise<void>;
+    /**
+     * Sets the default model and thinking level in the own folder's settings, or removes them; fails for an external
+     * folder.
+     */
+    writeDefault(choice: ModelChoice | null): Promise<void>;
     close(): Promise<void>;
 };
 
-/** Returns `PI_CODING_AGENT_DIR` when it is set, and pi's own agent folder otherwise. */
-export function resolvePiAgentDir(env: NodeJS.ProcessEnv): string {
-    const configured = env.PI_CODING_AGENT_DIR;
-    return configured ? configured : getAgentDir();
-}
+/** The pi agent folder in use, and whether it is the instance's own one in the state directory. */
+export type PiAgentFolder = { path: string; isOwn: boolean };
 
-async function readPiSettings(settingsPath: string): Promise<Record<string, unknown>> {
-    let text: string;
-    try {
-        text = await readFile(settingsPath, "utf8");
-    } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
-        throw new Error(`Cannot read pi agent settings at ${settingsPath}: ${(error as Error).message}`);
-    }
-    try {
-        const parsed: unknown = JSON.parse(text);
-        return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
-            ? (parsed as Record<string, unknown>)
-            : {};
-    } catch (error) {
-        throw new Error(`pi agent settings at ${settingsPath} are not valid JSON: ${(error as Error).message}`);
-    }
+/**
+ * Returns the folder `PI_CODING_AGENT_DIR` names, or `<state dir>/pi-agent` when it is unset or empty. The folder is
+ * the own one when its resolved path is `<state dir>/pi-agent`; a symbolic link to it counts as external.
+ */
+export function resolvePiAgentFolder(env: NodeJS.ProcessEnv, stateDir: string): PiAgentFolder {
+    const ownPath = join(stateDir, "pi-agent");
+    const configured = env.PI_CODING_AGENT_DIR;
+    if (!configured || resolve(configured) === resolve(ownPath)) return { path: ownPath, isOwn: true };
+    return { path: configured, isOwn: false };
 }
 
 function readDefaultChoice(piSettings: Record<string, unknown>): ModelChoice | undefined {
@@ -129,28 +134,36 @@ async function readFolder(piAgentDir: string): Promise<FolderState> {
     return { settings, stamp: JSON.stringify([settings, auth, models]) };
 }
 
-/** Opens a pi `ModelRuntime` on the folder. Without an `auth.json` it has no logins and never creates the file. */
-async function openRuntime(piAgentDir: string): Promise<ModelRuntime> {
-    const authPath = join(piAgentDir, "auth.json");
-    const hasAuth = (await fileStamp(authPath)) !== "absent";
-    return ModelRuntime.create({
+/**
+ * Opens a pi `ModelRuntime` on the folder. The own folder gets pi's file credential store, so a login can create
+ * `auth.json`. An external folder without an `auth.json` has no logins and never gets the file. Each test provider is
+ * registered on the runtime it opens.
+ */
+async function openRuntime(folder: PiAgentFolder, providers: readonly Provider[]): Promise<ModelRuntime> {
+    const authPath = join(folder.path, "auth.json");
+    const hasAuth = folder.isOwn || (await fileStamp(authPath)) !== "absent";
+    const runtime = await ModelRuntime.create({
         authPath,
         ...(!hasAuth && { credentials: createNoLoginStore(authPath) }),
-        modelsPath: join(piAgentDir, "models.json"),
+        modelsPath: join(folder.path, "models.json"),
         allowModelNetwork: false,
         // The catalog cache would add a models-store.json to the folder, and nothing refreshes a catalog offline.
         modelsStore: new InMemoryModelsStore(),
     });
+    for (const provider of providers) runtime.registerNativeProvider(provider);
+    return runtime;
 }
 
 export type ModelRuntimeOptions = {
-    piAgentDir: string;
+    folder: PiAgentFolder;
     /** The reading period: `PI_AGENT_READ_PERIOD_MS` unless a test starts the daemon with a shorter one. */
     readPeriodMs?: number;
     /** Replaces the timer of the re-read, so a test fires it by hand. */
     schedule?: Schedule;
     /** Receives the error of a re-read that failed; the state stays as it was. */
     onReadError?: (error: Error) => void;
+    /** Providers a test adds to every pi `ModelRuntime` opened, the first and each one a reading opens. */
+    providers?: readonly Provider[];
 };
 
 /**
@@ -158,9 +171,15 @@ export type ModelRuntimeOptions = {
  * missing `auth.json` leaves the registry without logins until the file appears.
  */
 export async function createModelRuntime(options: ModelRuntimeOptions): Promise<InternModels> {
-    const { piAgentDir, readPeriodMs = PI_AGENT_READ_PERIOD_MS, schedule = intervalSchedule, onReadError } = options;
-    let runtime = await openRuntime(piAgentDir);
-    let state = await readFolder(piAgentDir);
+    const {
+        folder,
+        readPeriodMs = PI_AGENT_READ_PERIOD_MS,
+        schedule = intervalSchedule,
+        onReadError,
+        providers = [],
+    } = options;
+    let runtime = await openRuntime(folder, providers);
+    let state = await readFolder(folder.path);
     const harnessSettings = mapPiSettings(state.settings);
     const listeners = new Set<() => void>();
     let isClosed = false;
@@ -172,9 +191,9 @@ export async function createModelRuntime(options: ModelRuntimeOptions): Promise<
         let next: FolderState;
         let nextRuntime: ModelRuntime;
         try {
-            next = await readFolder(piAgentDir);
+            next = await readFolder(folder.path);
             if (next.stamp === state.stamp) return;
-            nextRuntime = await openRuntime(piAgentDir);
+            nextRuntime = await openRuntime(folder, providers);
         } catch (error) {
             reportError(error);
             return;
@@ -193,7 +212,15 @@ export async function createModelRuntime(options: ModelRuntimeOptions): Promise<
         }
     }
 
-    const stopTimer = schedule(reread, readPeriodMs);
+    // The timer's readings and `readNow()` run one after the other on this chain (ADR-018 decision 4).
+    let chain: Promise<void> = Promise.resolve();
+    const readOnChain = (): Promise<void> => {
+        const reading = chain.then(reread);
+        chain = reading;
+        return reading;
+    };
+
+    const stopTimer = schedule(readOnChain, readPeriodMs);
     return {
         get models() {
             return runtime;
@@ -212,6 +239,9 @@ export async function createModelRuntime(options: ModelRuntimeOptions): Promise<
             listeners.add(listener);
             return () => listeners.delete(listener);
         },
+        folder,
+        readNow: readOnChain,
+        writeDefault: (choice) => writePiDefault(folder, choice),
         close: async () => {
             isClosed = true;
             stopTimer();

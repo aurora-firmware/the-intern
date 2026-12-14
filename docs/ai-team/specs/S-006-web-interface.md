@@ -1,7 +1,7 @@
 ---
 id: S-006
 title: Web interface
-version: '0.17'
+version: '0.20'
 status: approved  # draft | review | approved | superseded
 created: '2026-11-06'
 author: planner
@@ -31,7 +31,7 @@ and the shared vocabulary of `docs/system_overview.html`. It adds these terms:
 
 | Term | Meaning in this spec |
 |---|---|
-| Page | One screen of the web interface, reached from the sidebar or from a link: Board, Job page, Front desk, Roles, Workspaces, Status, Usage report. |
+| Page | One screen of the web interface, reached from the sidebar or from a link: Board, Job page, Front desk, Roles, Workspaces, Models, Status, Usage report. |
 | Sidebar | The dark panel on every page holding the logo and the links to the pages. |
 | Board | The home page: every job in one column per status. |
 | Job page | The page of one job, with an address of its own, such as `/ui/#/jobs/W-3`. |
@@ -40,7 +40,7 @@ and the shared vocabulary of `docs/system_overview.html`. It adds these terms:
 | Redirect | The action that sends a team member's words to a running agent, to take into account after its current tool round. |
 | Answer | Text a team member gives a Blocked job through `jobs.resume`, delivered to its lead agent (S-004 REQ-006). This spec refines the shared term: "answer" alone keeps this meaning here, and the shared Answer is always written "the job's answer". |
 | Job's answer | The Answer of the shared vocabulary and S-004 REQ-025: the text a job's lead writes for the person who asked, apart from the justification, with the files it attaches, each kept as a copy in the job record. |
-| Front desk notice | A notice the Front desk page shows in the chat when a job the front desk created is Done or Blocked. It is built from the instance feed and the jobs, not from the front desk's transcript, and the front desk agent doesn't see it (REQ-008). |
+| Front desk notice | A notice the Front desk page shows in the chat when a job the front desk created, or a scheduled run it started, is Done or Blocked. It is built from the instance feed and the jobs, not from the front desk's transcript, and the front desk agent doesn't see it (REQ-008). |
 | Connection banner | The notice a page shows while it can't reach the service. |
 | Export download | The file of the whole saved state that a browser receives from the Status page. |
 | Overview | The summary of the work REQ-025 lists, on one page: the count of jobs in each status, the most recent job changes and the next schedule fires. |
@@ -75,12 +75,12 @@ Journeys, in priority order:
    also read the usage, and the usage per conversation on the Usage report. Delivered by REQ-011, REQ-012, REQ-027.
 8. **Carry on through a restart.** The service restarts while a page is open, and the page recovers with nothing typed
    lost. Delivered by REQ-014.
-9. **Reach the service before signing in to pi.** With no pi login, the pages load, every page says that there is no
-   default model, and work sent from the browser waits until a team member signs in to pi. Delivered by REQ-011,
-   REQ-023.
+9. **Reach the service before signing in.** With no default model, the pages load, every page says that there is no
+   default model, and work sent from the browser waits until a team member signs in through The Intern, or the
+   external pi agent folder names a default model. Delivered by REQ-011, REQ-023, REQ-028.
 10. **Read what came back.** They read a Done job's answer first on its Job page, download its attached files or copy
     their paths, and read in the front desk's chat the job's answer or question of each job the front desk created
-    (CR-004). Delivered by REQ-003, REQ-008, REQ-014.
+    and each scheduled run it started (CR-004, CR-012). Delivered by REQ-003, REQ-008, REQ-014.
 
 ## Exclusions
 
@@ -167,6 +167,7 @@ What this specification explicitly does NOT cover:
 | `/ui/#/desk`, `/ui/#/roles`, `/ui/#/workspaces`, `/ui/#/status` | Front desk, Roles, Workspaces, Status |
 | `/ui/#/roles/<role name>`, such as `/ui/#/roles/developer` | A role's own page, within the Roles page (REQ-009) |
 | `/ui/#/usage` | Usage report, reached from the Status page (REQ-001, REQ-027) |
+| `/ui/#/models` | Models page (REQ-001, REQ-028) |
 
 Every page is served from `/ui/`, and the part after `#` names it, so S-003 REQ-008 isn't amended. REQ-001 fixes what
 these addresses must do.
@@ -183,11 +184,12 @@ and this table names.
 |---|---|---|
 | Every page | `daemon.status`, to check the connection and the version (ADR-007 decisions 6 and 9), and whether a default model is available, for the no-model banner (REQ-023); the instance feed (`GET /feed?scope=instance`), for the count of Blocked jobs and whether an agent is running (REQ-024); `conversations.get`, to learn a new conversation's job, lead flag and seat for the instance view the pages share (ADR-007 decision 11) | — |
 | Board | `jobs.list`, instance feed (`GET /feed?scope=instance`) | — |
-| Job page | `jobs.get`, `jobs.history.list`, `jobs.worklog.list`, `conversations.get`, `conversations.entries`, `conversations.invocations`, `models.list`, `roles.list`, `workspaces.list`, instance feed, the job's conversations on the shared stream (`GET /feed?scope=conversations`, S-003 REQ-006; ADR-007); for the Skills panel, `skills.list`, `instructions.list` and `files.read` (S-008 REQ-013) | `jobs.update`, `jobs.complete`, `jobs.cancel`, `jobs.resume`, `jobs.relate`, `jobs.unrelate`, `conversations.submit`, `conversations.abort`, `conversations.compact`, `conversations.reset`, `conversations.seat`; for the Skills panel, `skills.enable`, `skills.disable` and `files.write` (S-008 REQ-013); Download of a file of the job's answer through the answer file route (S-003 REQ-017) |
+| Job page | `jobs.get`, `jobs.history.list`, `jobs.worklog.list`, `conversations.get`, `conversations.entries`, `conversations.invocations`, `models.list`, `roles.list`, `workspaces.list`, `mail.accounts.list` for a job held for a removed account (S-009 REQ-003), instance feed, the job's conversations on the shared stream (`GET /feed?scope=conversations`, S-003 REQ-006; ADR-007); for the Skills panel, `skills.list`, `instructions.list` and `files.read` (S-008 REQ-013) | `jobs.update`, `jobs.complete`, `jobs.cancel`, `jobs.resume`, `jobs.relate`, `jobs.unrelate`, `conversations.submit`, `conversations.abort`, `conversations.compact`, `conversations.reset`, `conversations.seat`; for the Skills panel, `skills.enable`, `skills.disable` and `files.write` (S-008 REQ-013); Download of a file of the job's answer through the answer file route (S-003 REQ-017) |
 | Front desk | `desk.get`, `conversations.entries`, `submissions.get`, conversation feed, which reaches the page on the shared stream (`GET /feed?scope=conversations`, S-003 REQ-006; ADR-007); for the front desk notices, the instance feed (S-004 REQ-015), `jobs.list` with `frontDesk` `true` and `jobs.get` (S-004 REQ-014, REQ-025); for the next schedule fires, `schedules.list` (S-007 REQ-009) | `conversations.submit`, `conversations.abort`, `jobs.create`; Download of a file of a job's answer through the answer file route (S-003 REQ-017) |
 | Roles | `roles.list`, `models.list`, `workspaces.list`, instance feed; for the Skills panel and the Skills and instructions section, `skills.list`, `skills.paths.list`, `instructions.list` and `files.read` (S-008 REQ-013) | `roles.create`, `roles.change`, `roles.remove`, `roles.restore`; for the Skills panel and the Skills and instructions section, `skills.enable`, `skills.disable`, `skills.paths.add`, `skills.paths.remove`, `skills.restore`, `instructions.restore` and `files.write` (S-008 REQ-013) |
 | Workspaces | `workspaces.list`, instance feed | `workspaces.register`, `workspaces.unregister` |
 | Status | `daemon.status`, `usage.get`, `models.list`, `mail.accounts.list` (S-009 REQ-005), instance feed | Export download |
+| Models | `models.providers.list`, `models.signin.wait` and `daemon.status` (S-002 REQ-023) | `models.signin.start`, `models.signin.answer`, `models.signin.cancel`, `models.signout` and `models.default.set` (S-002 REQ-023) |
 | Usage report | `usage.list` (S-002 REQ-012), `conversations.get`, `jobs.get`, instance feed | — |
 | The page that holds the overview (REQ-025) | `jobs.counts` and `jobs.changes.list` (S-004 REQ-024), `schedules.list` (S-007 REQ-009), instance feed | — |
 
@@ -199,7 +201,8 @@ and is `"ascending"` by default, as S-002 AC-012.4 states. With `"descending"`, 
 and its `next` leads to older entries. Pages use `"descending"`.
 
 **Contract** (answers and Redirect on the Job page): an answer is `jobs.resume` with `text`, and a second answer, once
-the job is no longer Blocked, is refused `conflict`. `conversations.submit` is for Redirect only, with busy mode
+the job is no longer Blocked, is refused `conflict`. The answer of a job held for a removed account (S-009 REQ-003) is
+`jobs.resume` with `mailAccount`, the owned account chosen, and `text` only when the hold's `then` is `resume`. `conversations.submit` is for Redirect only, with busy mode
 `steer`, and answers `{ held: true }` for a conversation parked for reports (S-002 REQ-012).
 
 ### The export route
@@ -252,7 +255,8 @@ Done job
   no answer (cancelled, completed without one, or before CR-004) → none shown       REQ-003
 
 Front desk notices
-  a job the front desk created is Done or Blocked → a notice in the chat, no reload REQ-008
+  a job the front desk created, or a scheduled run it started, is Done or Blocked
+    → a notice in the chat, no reload                                               REQ-008
   reload → notices rebuilt from the jobs, each in its place by time                 REQ-008
   reconnect or lagging feed → missed notices shown once                             REQ-014
 
@@ -282,15 +286,17 @@ Lost connection
   feed ends lagging → subscribes again, missed entries shown once, no banner        REQ-014
   feed ends stopped, or the service answers unavailable → as for a failed feed      REQ-014
 
-No default model (no pi login)
-  every page → no-model banner; Status → the notice and how to sign in to pi        REQ-023, REQ-011
+No default model
+  every page → no-model banner with a link to the Models page; Status → the notice   REQ-023, REQ-011
+  with the status's text and a link to the Models page
   message or job sent → accepted, the transcript shows the no-model notice          REQ-023
   a default model appears → banner and Status notice gone, no reload                REQ-023, REQ-011
   the default model disappears → banner and Status notice back, no reload           REQ-023, REQ-011
 
 Status and usage
   Status → whether anything needs a team member: nothing, only warnings, blocking   REQ-011
-  → blocking: phase not ready; no default model, with how to sign in to pi;         REQ-011
+  → blocking: phase not ready; no default model, with the status's text and a       REQ-011
+    link to the Models page;
     an owned mail account failing or needing sign-in, with a way to the Mail page
   → warning: a monitored mail account failing or needing sign-in                    REQ-011
   → a condition ends → it goes, no reload                                           REQ-011
@@ -311,8 +317,9 @@ Backup
 
 ### REQ-001 — Pages and addresses
 
-The network listener's `/ui/` SHALL offer the Board, Job page, Front desk, Roles, Workspaces and Status pages, and the
-Usage report, which is reached from the Status page (product owner, 2026-12-10, CR-006). Every page SHALL show the
+The network listener's `/ui/` SHALL offer the Board, Job page, Front desk, Roles, Workspaces, Models and Status pages,
+and the Usage report, which is reached from the Status page (product owner, 2026-12-10, CR-006; the Models page,
+REQ-028, CR-010). Every page SHALL show the
 sidebar with links to all of them but the Job page, which the Board and other pages link to, and the Usage report. Each
 page and each job SHALL have an address that opens it directly in any browser that reaches the service, and the
 browser's back, forward and reload SHALL work across pages.
@@ -453,6 +460,9 @@ The Job page SHALL let a team member answer a Blocked job (S-004 REQ-006), edit 
 of done (S-004 REQ-004), complete it or cancel it with a justification (S-004 REQ-005), and relate it to another job or
 remove a relation (S-004 REQ-009). The Job page SHALL show the job's related jobs, with links. An answer SHALL go
 through `jobs.resume` with its text, so a second answer, once the job is no longer Blocked, is refused `conflict`.
+The answer of a job held for a removed account (S-009 REQ-003) SHALL take an owned account, chosen from those that can
+send, as `jobs.resume`'s `mailAccount`, required before the answer is sent, with a text box only when the hold's
+`then` is `resume` (CR-011).
 The complete action SHALL take an optional job's answer, text with no files, passed as `jobs.complete`'s `answer`
 (S-004 REQ-025), which the daemon sends as the result reply for a job with the request mark (S-009 REQ-015).
 
@@ -502,6 +512,15 @@ sessions judge this (REQ-026), not a browser test.
   the box, and the lead agent doesn't receive that text
 
 **Verification:** test — a browser test with two browser contexts.
+
+#### AC-004.5 — Answering a held job
+
+- **Given:** the Job page of a job held for the removed account `intern` with its result reply
+- **When:** a team member opens the answer form, chooses `helpdesk` and sends
+- **Then:** the form lists the owned accounts that can send and no monitored one, offers no text box, and the page
+  shows the job Done without a reload
+
+**Verification:** test — a browser test.
 
 ### REQ-005 — Following live
 
@@ -663,8 +682,9 @@ and still holds. The page SHALL also let a team member create a job directly, wi
 request, kept current without a reload (product owner, 2026-12-11, CR-007).
 
 The page SHALL show a front desk notice for each job the front desk created with its create job tool, whose origin
-names the front desk (S-004 REQ-003, REQ-021), at the time the instance feed reports the job Done or Blocked (S-004
-REQ-015) (product owner, 2026-12-01, CR-004):
+names the front desk (S-004 REQ-003, REQ-021), and for each scheduled run the front desk started with its run tool
+(S-007 REQ-013), at the time the instance feed reports the job Done or Blocked (S-004 REQ-015) (product owner,
+2026-12-01, CR-004; 2026-12-13, CR-012):
 
 - A Done notice names the job by its short number and says how it ended, completed or cancelled, with the job's answer
   when it has one, each attached file with its original path and size, and Download and Copy path as on the Job page
@@ -675,10 +695,10 @@ REQ-015) (product owner, 2026-12-01, CR-004):
 
 After a reload the page SHALL rebuild the notices from those jobs and show each in its place, by time, among the front
 desk's entries it shows, so no notice is lost; the page holds no notice of its own (REQ-017). A job a team member
-created directly, and a schedule run the front desk started, get no notice: their answers stay with the job (S-004
-REQ-025). Nothing is written into the front desk's transcript, and the front desk takes no model turn for a notice
-(S-001 REQ-020). A team member answers a Blocked question by asking the front desk to pass the answer on (S-001
-REQ-022).
+created directly, and a scheduled run a team member started or the schedule fired, get no notice: their answers stay
+with the job (S-004 REQ-025). Nothing is written into the front desk's transcript, and the front desk takes no model
+turn for a notice (S-001 REQ-020). A team member answers a Blocked question by asking the front desk to pass the
+answer on (S-001 REQ-022).
 
 #### AC-008.1 — Chat creates a job
 
@@ -707,24 +727,29 @@ REQ-022).
 
 #### AC-008.4 — Notices of the front desk's jobs
 
-- **Given:** the Front desk page open, with a front desk on the fake model that creates a job when asked
+- **Given:** the Front desk page open, with a front desk on the fake model that creates a job when asked and starts a
+  scheduled run when asked
 - **When:** the front desk creates `W-n`, its lead blocks it with a reason, a team member answers it, and its lead
-  completes it with a job's answer attaching a file; a job created directly on the page completes too
+  completes it with a job's answer attaching a file; the front desk starts a run `S-m` of a schedule entry, which
+  completes with a job's answer; a job created directly on the page completes too, and so does a run of the same entry
+  started with `schedules.run`
 - **Then:** with no reload, the page shows a Blocked notice for `W-n` with the reason, then a Done notice saying it
   completed, with the job's answer and the file's original path and size, Download and Copy path; the download is
-  identical to the file at completion; no notice shows for the direct job; and the front desk's transcript holds no
-  notice
+  identical to the file at completion; it shows a Done notice for `S-m` saying it completed, with its job's answer; no
+  notice shows for the direct job or for the run started with `schedules.run`; and the front desk's transcript holds
+  no notice
 
 **Verification:** test — a browser test reading the page's text, not where it sits.
 
 #### AC-008.5 — Notices after a reload
 
 - **Given:** jobs the front desk created: one completed with a job's answer, one cancelled, one a team member completed
-  without an answer, and one Blocked; and the Front desk page open
+  without an answer, and one Blocked; a scheduled run the front desk started, completed with a job's answer; and the
+  Front desk page open
 - **When:** the page is reloaded
 - **Then:** it shows, each in its place by time among the front desk's entries, a Done notice saying completed with the
-  job's answer, a Done notice saying cancelled and one saying completed, both with no answer, and a Blocked notice with
-  the reason
+  job's answer, a Done notice saying cancelled and one saying completed, both with no answer, a Blocked notice with
+  the reason, and the run's Done notice saying completed with its job's answer
 
 **Verification:** test — a browser test reading the page's text, not where it sits.
 
@@ -783,7 +808,8 @@ blocking or as a warning (product owner, 2026-12-10, CR-006). A blocking conditi
 can't work until a team member acts; a warning is one where something is degraded and work goes on:
 
 - **Blocking:** the service's phase, as `daemon.status` reports it, isn't `ready`; there is no default model (S-002
-  REQ-003), so conversations whose role names no model wait, given with how to sign in to pi; an owned mail account is
+  REQ-003), so conversations whose role names no model wait, given with the status's text and a link to the Models
+  page (REQ-028); an owned mail account is
   `failing` or `needs_sign_in` (S-009 REQ-005), so The Intern can't take or answer email at that address.
 - **Warning:** a monitored mail account is `failing` or `needs_sign_in`.
 - **Neither:** a mail account that is `connecting`, and no mail account at all, since mail is optional (S-000, Email).
@@ -800,10 +826,10 @@ The Status page SHALL also give:
   of each provider, which model is the default (S-002 REQ-003), and each model's thinking levels.
 
 The page SHALL keep all of it current without a manual reload. While `daemon.status` reports that there is no default
-model, the no-default-model condition SHALL be given with how to sign in to pi, and SHALL go, without a manual reload,
-once the status stops reporting it (product owner, 2026-11-24, CR-002). Until a part of the page has read its data,
-that part SHALL say it is being read; no part SHALL be missing or empty without saying why (product owner, 2026-12-10,
-CR-006).
+model, the no-default-model condition SHALL be given with the status's text and a link to the Models page, and SHALL go,
+without a manual reload, once the status stops reporting it (product owner, 2026-11-24, CR-002; CR-010). Until a part of
+the page has read its data, that part SHALL say it is being read; no part SHALL be missing or empty without saying why
+(product owner, 2026-12-10, CR-006).
 
 #### AC-011.1 — Status shown
 
@@ -818,8 +844,9 @@ CR-006).
 
 - **Given:** a test daemon whose isolated pi agent folder names no default model
 - **When:** a team member opens the Status page, and later the folder comes to name the fake model as the default
-- **Then:** the page says a blocking condition applies and gives the no-default-model condition with how to sign in to
-  pi; after the change, with no reload and no daemon restart, it says nothing needs a team member
+- **Then:** the page says a blocking condition applies and gives the no-default-model condition with the status's text
+  and a link to the Models page; after the change, with no reload and no daemon restart, it says nothing needs a team
+  member
 
 **Verification:** test — a browser test changing the isolated pi agent folder while the daemon runs.
 
@@ -984,12 +1011,12 @@ record the way in and the front desk, with no address (S-004 REQ-003, REQ-021).
 
 ### REQ-023 — No default model
 
-While `daemon.status` reports that there is no default model (S-002 REQ-003), every page of the web interface SHALL
-show a banner saying so. It SHALL stop showing it, without a manual reload, once the status stops reporting it, and show
-it again, without a manual reload, when the status reports it again (product owner, 2026-11-24, CR-002; the points
-below that the Planner derived were confirmed in CR-002's settled details of the same day). The banner doesn't disable
-any action: messages, jobs and answers are still accepted, and wait for
-a model (S-001 REQ-027). The Front desk page and the Job page SHALL show the no-model notice where a conversation's
+While `daemon.status` reports that there is no default model (S-002 REQ-003), every page of the web interface SHALL show
+a banner saying so, with a link to the Models page (REQ-028; CR-010). It SHALL stop showing it, without a manual reload,
+once the status stops reporting it, and show it again, without a manual reload, when the status reports it again
+(product owner, 2026-11-24, CR-002; the points below that the Planner derived were confirmed in CR-002's settled details
+of the same day). The banner doesn't disable any action: messages, jobs and answers are still accepted, and wait for a
+model (S-001 REQ-027). The Front desk page and the Job page SHALL show the no-model notice where a conversation's
 transcript holds it, and keep showing it there after a model is available, because the transcript keeps it.
 
 #### AC-023.1 — The banner on every page
@@ -997,8 +1024,8 @@ transcript holds it, and keep showing it there after a model is available, becau
 - **Given:** a test daemon whose isolated pi agent folder names no default model
 - **When:** a team member opens each page of the sidebar, a Job page and the Usage report, then the folder comes to name
   the fake model as the default, and later stops naming it
-- **Then:** each page shows the no-model banner; after the first change, with no reload and no daemon restart, the
-  banner is gone from the open page; after the second, with no reload, it is back
+- **Then:** each page shows the no-model banner, with a link to the Models page; after the first change, with no
+  reload and no daemon restart, the banner is gone from the open page; after the second, with no reload, it is back
 
 **Verification:** test — a browser test changing the isolated pi agent folder while the daemon runs.
 
@@ -1125,6 +1152,50 @@ being read; no part SHALL be missing or empty without saying why.
 - **Then:** the conversation's figures change with no reload
 
 **Verification:** test — a browser test.
+
+### REQ-028 — The Models page
+
+The Models page, at `/ui/#/models` with a link in the sidebar, SHALL make available the instance's sign-ins to model
+providers through the operations of Interfaces (S-002 REQ-023) (product owner, 2026-12-13, CR-010). Where the page puts
+these is design direction, not contract (Alternatives Considered, "Layout requirements for the pages", CR-003):
+
+- It shows the pi agent folder in use and whether it is the instance's own, each provider with Sign in or Sign out,
+  and the default model with an action to change it.
+- A sign-in shows the warning that the credentials entered are sent over the network to the daemon before its first
+  prompt, on every sign-in method.
+- A sign-in shows an address as a link, a device code with its address, an `info` message with its links, a text field
+  for `text` and `manual_code`, a password field for `secret`, which is cleared after the answer and never shown back,
+  and the options of a `select`. The sign-in is cancelled when the team member closes it.
+- For an external folder, the page shows the folder, says it is managed with pi and links to pi's documentation, with
+  no sign-in, sign-out or default-model action.
+
+Each scenario below runs on a fake provider.
+
+#### AC-028.1 — Signing in from the page
+
+- **Given:** a daemon on its own pi agent folder
+- **When:** a team member signs in on the Models page with a device code, with a pasted address, and with an API key
+- **Then:** each sign-in ends signed in; on each, the warning is visible before the first prompt; the key field is a
+  password field, and the key is not in the page after the answer
+
+**Verification:** test — a browser test on a fake provider.
+
+#### AC-028.2 — Sign-out and the default model
+
+- **Given:** a daemon on its own pi agent folder with a signed-in provider, and the Models page and the Status page open
+- **When:** a team member signs the provider out, and in another run changes the default model
+- **Then:** each change shows at once on the Models page and the Status page
+
+**Verification:** test — a browser test on a fake provider.
+
+#### AC-028.3 — An external folder
+
+- **Given:** a daemon on an external pi agent folder
+- **When:** a team member opens the Models page
+- **Then:** the page shows the folder and the link to pi's documentation, and no sign-in, sign-out or default-model
+  action
+
+**Verification:** test — a browser test on a fake provider.
 
 ## Quality Requirements
 
@@ -1416,7 +1487,8 @@ None. The web interface adds no setting. The existing `[network]` section of `co
 7. The usability review has run on the pages with CR-003's requirements, a team session has followed it, and the product
    owner has closed both (REQ-026). Measured by the records of AC-026.1 and AC-026.2.
 8. A Done job's answer is read first on its Job page with its files downloadable, and the answers and questions of the
-   jobs the front desk created appear in its chat, after a reload too (REQ-003, REQ-008, REQ-014). Measured by the
+   jobs the front desk created and the scheduled runs it started appear in its chat, after a reload too (REQ-003,
+   REQ-008, REQ-014). Measured by the
    browser tests in CI.
 
 ## Implementation Order
@@ -1448,6 +1520,9 @@ None. The web interface adds no setting. The existing `[network]` section of `co
 9. **Status page health and the Usage report (CR-006).** The Status page and the Usage report, then the local times of
    the Mail page, the Schedules page and the Job page's email dates. Delivers REQ-001's Usage report, REQ-005's times,
    REQ-011, REQ-016's warning colour and REQ-027. Depends on phase 8, S-002 phase 7 and S-009.
+10. **The Models page (CR-010).** The Models page with its sidebar link, and the no-model banner and the Status page's
+    no-default-model condition linking to it. Delivers REQ-028 and the CR-010 changes of REQ-001, REQ-011 and REQ-023.
+    Depends on phase 9 and S-002 phase 8.
 
 ## Open Questions
 
@@ -1491,3 +1566,6 @@ Both were for the Architect, and Feature Architecture resolved them. Neither cha
 | 2026-12-10 | v0.15. Status page health, usage report and readable values (CR-006). The change-request's approved statement: "the Status page tells at once whether anything needs a team member, keeps the usage that matters for that and makes the rest available on request, and every page gives times in the team member's local time"; "a requirement states what information and which actions the web interface makes available, never how it presents them". REQ-011 changed: the Status page says whether anything needs a team member, as one of three outcomes, and lists each condition, blocking (phase not ready; no default model, with how to sign in to pi; an owned mail account `failing` or `needs_sign_in`) or a warning (a monitored mail account `failing` or `needs_sign_in`), each mail condition naming its account with a way to the Mail page; it gives the service's facts, the usage in total, by model and by tool with no usage per conversation and a way to the Usage report, and the models by provider with their counts, the default and thinking levels; a part not read yet says so. AC-011.1 and AC-011.2 changed; new AC-011.3, AC-011.4 and AC-011.5. New REQ-027, the Usage report, with AC-027.1 to AC-027.4. REQ-001 changed: `/ui/` also offers the Usage report, reached from the Status page, with no sidebar link. REQ-005 changed: every time the web interface gives is in the browser's local time; new AC-005.6. REQ-016: Orange's use adds warnings. AC-023.1 and AC-024.1 changed: they open the Usage report too. Definitions (Page), journey 7, Interfaces (Addresses: `/ui/#/usage`; Service calls consumed: the Status row reads `mail.accounts.list` and no longer `conversations.list`, and a Usage report row), Workflow and Implementation Order (phase 9) follow. REQ-012 doesn't change. No identifier retired. Revised 2026-12-10, before any of it was built, with CR-006's Feature Architecture (Spec finding SF-1, accepted by the product-owner delegate): the Usage report row adds `jobs.get`, for each job's short number; no requirement or AC changed. | CR-006, approved by the product owner on 2026-12-10, with the Architect's pass of the same day. The presentation decisions are in `docs/development/architecture.md`, "The Status page and the Usage report (CR-006)". | CR-006's tasks |
 | 2026-12-11 | v0.16. REQ-016, Contract, colours: Success Green's use adds "nothing needs a team member", as Orange's added warnings in v0.15. The Status page draws the "Everything is up" lamp and each OK check in Success Green. No requirement or acceptance criterion changed; no identifier added, changed or retired. | Spec-truth reconciliation of S-006 v0.15 after CR-006 (2026-12-11, FAIL): the spec was stale, the work right. CR-006's presentation decisions (product owner, 2026-12-10, `docs/development/architecture.md`, "The Status page and the Usage report (CR-006)") give the lamp Success Green when nothing needs a team member; v0.15 added only warnings to Orange. | None |
 | 2026-12-11 | v0.17. Front desk next schedule fires and Board job search (CR-007). REQ-002 changed: the Board lets a team member narrow the jobs it shows by short number, title or lead's role; new AC-002.5. REQ-008 changed: the Front desk page also shows the next schedule fires as the overview gives them (REQ-025); new AC-008.6. Interfaces, Service calls consumed, the Front desk row adds `schedules.list`. No identifier retired. The restyle of the Front desk, the Board and the Job page reviewed with it is layout, which the requirements leave open. | CR-007, approved by the product owner on 2026-12-11 after the mock-up review of that day; the Architect's pass was skipped at the product owner's direction, who reviews the whole change on `dev-pi-durable`. | None: built directly, at the product owner's request |
+| 2026-12-13 | v0.18. The front desk notices of the scheduled runs it started (CR-012). REQ-008 changed: the page shows a front desk notice for each job the front desk created with its create job tool and for each scheduled run the front desk started with its run tool (S-007 REQ-013); a job a team member created directly, and a scheduled run a team member started or the schedule fired, get none. AC-008.4 changed: the front desk also starts a scheduled run, which completes, and the page shows its Done notice; a run started with `schedules.run` shows none. AC-008.5 changed: one of the jobs is a scheduled run the front desk started, whose notice is rebuilt after a reload. Definitions (Front desk notice), journey 10, Workflow (Front desk notices) and Success Criterion 8 follow. No identifier added or retired. | CR-012, approved by the product owner on 2026-12-13: "A scheduled run the front desk starts with its run tool (S-007 REQ-013) gets the front desk notices that a job the front desk created with `create_job` gets today (S-006 REQ-008, S-005 REQ-009) … A run a team member starts with `bob schedules run` or the Schedules page, and a run the schedule fires itself, get no notice." | CR-012's tasks |
+| 2026-12-13 | v0.19. Answering a job held for a removed mail account (CR-011). REQ-004 changed: the answer of a held job takes an owned account, chosen from those that can send, as `jobs.resume`'s `mailAccount`, with a text box only when the hold's `then` is `resume`. Interfaces: the answers Contract follows, and the Job page's reads gain `mail.accounts.list`. Added: AC-004.5. No identifier retired. | CR-011, approved by the product owner on 2026-12-13: "the web interface: the Job page's answer form of a held job shows a choice of the owned accounts that can send, required before the answer is sent, and a text box only when the job's lead continues." | CR-011's tasks |
+| 2026-12-13 | v0.20. The Models page (CR-010). Added: REQ-028 "The Models page" with AC-028.1 to AC-028.3; the `/ui/#/models` address and the Models row of Service calls consumed. Changed: REQ-001 and Definitions, "Page" (the Models page, with a sidebar link); REQ-011 and AC-011.2 (the no-default-model condition gives the status's text and links to the Models page); REQ-023 and AC-023.1 (the banner links to the Models page); Workflow's no-default-model lines; journey 9 ("Reach the service before signing in"), delivered by REQ-011, REQ-023, REQ-028; Implementation Order phase 10. No identifier retired. | CR-010, approved by the product owner on 2026-12-13: "we should sign in through the intern. We give the option to use an existing pi installation credentials, but the-intern shall not explain how to login there." and "the-intern does not modify the existing pi folder. It shall keep its own pi folder if it needs to. … The authentication of pi is kept internally but giving the option for the user to use an existing pi folder external to the-intern." The web warning notice: Resolved 6 of CR-010. | CR-010's tasks |

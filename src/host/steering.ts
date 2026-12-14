@@ -38,7 +38,9 @@ async function requireConversation(host: HarnessHost, targetId: string) {
 // The check and the hold are one commit, so a conversation that continues in between is never left holding a message.
 // A repeated request id holds nothing twice and writes no second record.
 async function holdIfParked(host: HarnessHost, conversationId: ConversationId, input: SteerInput): Promise<boolean> {
-    return inOpenConversation(host, String(conversationId), () => holdInOneCommit(host, conversationId, input));
+    return inOpenConversation(host, String(conversationId), () => holdInOneCommit(host, conversationId, input), {
+        checkHold: true,
+    });
 }
 
 function holdInOneCommit(host: HarnessHost, conversationId: ConversationId, input: SteerInput): Promise<boolean> {
@@ -88,21 +90,31 @@ export async function steerConversation(
     if (await holdIfParked(host, conversation.id, input)) return { held: true };
     const entry = steerEntryFor(input);
     if ((await readConversationMeta(host, String(conversation.id)))?.parked?.waitingFor === "answer") {
-        return { held: false, ...(await continueParked(host, String(conversation.id), { ...input, entry })) };
+        // The hold check runs in the section before the parked state is cleared, so a refusal leaves it parked.
+        const inSection = (work: () => Promise<void>) =>
+            inOpenConversation(host, String(conversation.id), work, { checkHold: true });
+        return {
+            held: false,
+            ...(await continueParked(host, String(conversation.id), { ...input, entry }, inSection)),
+        };
     }
     // A repeated request id places nothing, so no input listener hears of it.
     const isRepeat = (await submissionIdFor(host, String(conversation.id), input.requestId)) !== undefined;
-    const submission = await inOpenConversation(host, String(conversation.id), () =>
-        conversation.submit(
-            {
-                type: "input",
-                content: input.content,
-                requestId: input.requestId,
-                whenBusy: input.mode,
-                entry,
-            },
-            context,
-        ),
+    const submission = await inOpenConversation(
+        host,
+        String(conversation.id),
+        () =>
+            conversation.submit(
+                {
+                    type: "input",
+                    content: input.content,
+                    requestId: input.requestId,
+                    whenBusy: input.mode,
+                    entry,
+                },
+                context,
+            ),
+        { checkHold: true },
     );
     if (!isRepeat) {
         await notifyInputSubmitted(host, { conversationId: String(conversation.id), requestId: input.requestId });

@@ -11,6 +11,7 @@ import type { Logger } from "../../daemon/logger.ts";
 import type { InstanceDirs } from "../../daemon/state_layout.ts";
 import type { SteerInput } from "../../host/steering.ts";
 import type { ComponentSchema, JobStore } from "../../jobs/job_store.ts";
+import type { JobTurnEndHook } from "../../jobs/turn_end_rule.ts";
 import type { RoleReferenceSource } from "../../roles/role_catalog.ts";
 import type { Seat, SeatOverrides } from "../../roles/role_model.ts";
 import type { CreateJobRequest, JobView } from "../../service/job_operations.ts";
@@ -36,6 +37,11 @@ export type CoreJobs = Pick<
 > & {
     /** Creates a job and starts its lead, as `jobs.create` does for the caller (S-004 REQ-002). */
     create(request: CreateJobRequest, caller: Caller): Promise<JobView>;
+    /**
+     * Offers a hook the daemon asks at an In progress lead's turn end, and at startup, before the reminder rule; a
+     * line it answers blocks the job held (CR-011). Returns the function that removes the hook.
+     */
+    onTurnEnd(hook: JobTurnEndHook): () => void;
     /** The job's lead conversation; undefined until the lead is seated. */
     leadConversation(jobId: string): Promise<string | undefined>;
     /**

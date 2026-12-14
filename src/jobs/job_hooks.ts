@@ -15,6 +15,11 @@ import type { Job, MailHistoryEntry } from "./job_store.ts";
  */
 export type JobTransaction = Pick<HostSqlExecutor, "run" | "get" | "all"> & {
     addMailHistory(jobId: string, entry: MailHistoryEntry, author: JobAuthor): Promise<void>;
+    /**
+     * Holds a Blocked job: the hold's `then` is `block`, and the Blocked reason becomes the reason the job had, a blank
+     * line and the line, with a history entry by the daemon. Refuses a job that is not Blocked with `JobRefusedError`.
+     */
+    holdBlocked(jobId: string, line: string): Promise<void>;
 };
 
 /** A status change a hook is asked about, before anything is written. */
@@ -28,6 +33,8 @@ export type JobStatusChange = {
      * Undefined when the call gave none.
      */
     text?: string;
+    /** The mail account a team member names to release a held job: only for the action `resume` of a held job. */
+    mailAccount?: string;
 };
 
 /** What a hook adds to a status change it allows. */
@@ -37,6 +44,11 @@ export type JobStatusChangeWork = {
      * before the change. A throw rolls back the whole write and is a failed job store write (S-004 REQ-020).
      */
     write?(tx: JobTransaction, job: Job): Promise<void>;
+    /**
+     * Holds a lead's block: the store writes the Blocked reason as the lead's reason, a blank line and the line, and
+     * the job's hold with `then` `block`.
+     */
+    hold?: { line: string };
     /** Called once the write has committed, never for a write that failed. */
     committed?(): void;
 };
@@ -50,13 +62,18 @@ export type JobStatusHook = (change: JobStatusChange) => Promise<JobStatusChange
 /** Returns the fields to add to the job `jobs.get` returns, or undefined to add none. */
 export type JobReadHook = (job: Job) => Promise<Readonly<Record<string, unknown>> | undefined>;
 
-/** A status change a hook refused before anything was written. It is the caller's refusal, not a failed write. */
+/**
+ * A status change a hook refused before anything was written. It is the caller's refusal, not a failed write. The
+ * `code` is the service refusal an operation answers with: `invalid_input` unless the hook says `conflict`.
+ */
 export class JobChangeRefusedError extends Error {
     readonly jobId: string;
+    readonly code: "conflict" | "invalid_input";
 
-    constructor(jobId: string, message: string) {
+    constructor(jobId: string, message: string, code: "conflict" | "invalid_input" = "invalid_input") {
         super(message);
         this.name = "JobChangeRefusedError";
         this.jobId = jobId;
+        this.code = code;
     }
 }

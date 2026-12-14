@@ -34,7 +34,9 @@ import { createJob, type JobView } from "../../src/service/job_operations.ts";
 import { type Caller, defineOperation, ServiceError, type ServiceErrorCode } from "../../src/service/operations.ts";
 import { NETWORK_STATE_OPERATION, RESUME_MARKER, type StartDaemonOptions } from "./daemon_process.ts";
 import { createFakeModel, type FakeReply, type FakeTranscript } from "./fake_model.ts";
+import { createFakeSignInProviders } from "./fake_sign_in_provider.ts";
 import { HELPER_ROLE } from "./helper_role.ts";
+import { withoutPartText } from "./part_text.ts";
 import { createTestClock, type TestClock } from "./schedule_rig.ts";
 import { createTestOperations, type StorageSwitch } from "./test_operations.ts";
 
@@ -62,7 +64,7 @@ const FAKE_MODEL_PRICE = { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.7
 const PRICED_MODEL_ENV = "BOB_TEST_PRICED_MODEL";
 
 function lastUserText(transcript: FakeTranscript): string {
-    return transcript.findLast((turn) => turn.role === "user")?.text ?? "";
+    return withoutPartText(transcript.findLast((turn) => turn.role === "user")?.text ?? "");
 }
 
 function hasToolResult(transcript: FakeTranscript): boolean {
@@ -122,6 +124,27 @@ function invokeAndCompleteReply(transcript: FakeTranscript): FakeReply {
     if (lastText.startsWith(INVOKED_JOB_PROMPT_PREFIX)) return `echo: ${lastText}`;
     return { toolCall: hasToolResult(transcript) ? SINGLE_INVOKE_CALL : UPDATE_JOB_CALL };
 }
+
+/**
+ * The lead of a request job of an email marks the request, sets its definition of done and completes with a result
+ * reply, one tool call for each model request. Its last request waits for `releaseRuns()`.
+ */
+function mailRequestCompleteReply(transcript: FakeTranscript): FakeReply {
+    const results = toolResultCount(transcript);
+    if (results === 0) return { toolCall: { name: "mark_request", arguments: { marked: true } } };
+    if (results === 1) return { toolCall: UPDATE_JOB_CALL };
+    if (results === MAIL_REQUEST_COMPLETE_AT) {
+        return {
+            toolCall: {
+                name: "complete_job",
+                arguments: { answer: "The report is made.", justification: "Internal: done" },
+            },
+        };
+    }
+    return "done";
+}
+
+const MAIL_REQUEST_COMPLETE_AT = 2;
 
 const BLOCK_JOB_NAME = "block_job";
 const LONG_OUTPUT_CALL = { name: "bash", arguments: { command: "print the long output" } };
@@ -198,6 +221,7 @@ type Script = NonNullable<Switches["script"]>;
 const GATED_ANSWERS: Partial<Record<Script, (transcript: FakeTranscript) => boolean>> = {
     gated: () => true,
     "block-with-reason": isAnswerToBlock,
+    "mail-request-complete": (transcript) => toolResultCount(transcript) === MAIL_REQUEST_COMPLETE_AT,
     "invoke-many": (transcript) => lastUserText(transcript).startsWith(INVOKED_JOB_PROMPT_PREFIX),
 };
 
@@ -229,6 +253,7 @@ function replyFor(script: Script, transcript: FakeTranscript): FakeReply {
         };
     }
     if (script === "block-with-reason") return blockWithReasonReply(transcript);
+    if (script === "mail-request-complete") return mailRequestCompleteReply(transcript);
     if (script === "invoke-many") return invokeManyReply(transcript);
     if (script === "long-output") return longOutputReply(transcript, false);
     if (script === "long-output-failing-summary") return longOutputReply(transcript, true);
@@ -731,6 +756,7 @@ async function main(): Promise<void> {
         logger,
         ...(testClock && { clock: testClock }),
     });
+    const signIn = switches.signInProviders ? createFakeSignInProviders() : undefined;
     const daemon = runDaemon({
         agents,
         jobs,
@@ -781,6 +807,7 @@ async function main(): Promise<void> {
         accounts,
         ...(switches.workerThreads !== undefined && { workerThreadCount: switches.workerThreads }),
         ...(switches.timings && { timings: switches.timings }),
+        ...(signIn && { testProviders: signIn.providers }),
         ...(fake && { prepareModels: (runtime: InternModels) => modelsWithFake(runtime, fake) }),
         openStorage: async (database) => {
             const storage = failingOnDemand(await SqliteStorage.open(database), storageSwitch);
@@ -790,16 +817,28 @@ async function main(): Promise<void> {
 
     currentPhase = () => daemon.phase();
 
-    process.on("message", async (message: Request | { release: true } | { releaseRuns: true }) => {
-        if ("release" in message) return hold.resolve();
-        if ("releaseRuns" in message) return runGate.resolve();
-        const { id, op, input } = message;
-        try {
-            send({ id, result: await daemon.catalogue.invoke(op, input, TEAM_MEMBER) });
-        } catch (error) {
-            send({ id, error: errorFields(error) });
-        }
-    });
+    process.on(
+        "message",
+        async (
+            message:
+                | Request
+                | { release: true }
+                | { releaseRuns: true }
+                | { deviceCodeEntered: true }
+                | { browserRedirected: true },
+        ) => {
+            if ("release" in message) return hold.resolve();
+            if ("deviceCodeEntered" in message) return signIn?.reportDeviceCodeEntered();
+            if ("browserRedirected" in message) return signIn?.reportBrowserRedirect();
+            if ("releaseRuns" in message) return runGate.resolve();
+            const { id, op, input } = message;
+            try {
+                send({ id, result: await daemon.catalogue.invoke(op, input, TEAM_MEMBER) });
+            } catch (error) {
+                send({ id, error: errorFields(error) });
+            }
+        },
+    );
 
     let isStopping = false;
     const requestStop = () => {

@@ -136,7 +136,7 @@ the job stays To do with an idle lead and no reminder. The Job page offers no St
 offers Cancel; a message to the lead starts it once a worker thread is free, and the job goes In progress.
 
 A lead with no model of its own also waits while pi's settings name no default model, and its job stays To do until a
-model is available. See [Models and the pi login](running_the_intern.md#models-and-the-pi-login).
+model is available. See [Models and signing in](running_the_intern.md#models-and-signing-in).
 
 ## The resolution
 
@@ -164,8 +164,9 @@ These jobs have no answer:
 - A job completed before the release that added answers.
 
 You read the answer on the Job page, with `bob jobs show` and in `jobs.get`, and `bob jobs follow` shows it too. The
-front desk's chat shows it only for the [jobs the front desk created](front_desk.md#notices-of-the-jobs-it-created). You
-download a kept file as [Download an answer file](#download-an-answer-file) says. A job that came by email sends its
+front desk's chat shows it only for the [jobs the front desk created](front_desk.md#notices-of-the-jobs-it-created)
+and the scheduled runs it started. You download a kept file as [Download an answer file](#download-an-answer-file)
+says. A job that came by email sends its
 answer as the [result reply](#the-result-reply).
 
 ## Jobs that come by email
@@ -245,7 +246,9 @@ Each job has two records. You read both with `jobs.get`, or page them with `jobs
   - `refused`: an email the mail server permanently refused, with the server's message. A result reply too large for
     The Intern to store is refused by The Intern instead, never sent, and its entry says "refused by The Intern: too
     large to store".
-  - `account_removed`: an email owed but never sent because its account was removed.
+  - `account_removed`: an email owed but not sent because its account was removed. For a job that came by the
+    account's email, it is held until you name an account (see [Answer a held job](#answer-a-held-job)). For a job
+    that didn't, and for a result reply of a Done job, it is never sent.
   - `not_sent`: a result reply not sent because the job was completed with the request mark and no answer. The entry
     says "result reply not sent: no answer".
 
@@ -315,7 +318,8 @@ Intern records it from the way in you used.
 List jobs, newest first. `jobs.list` takes the optional `status` (`to_do`, `in_progress`, `blocked` or `done`),
 `letter` (`C`, `W`, `E`, `S` or `A`), `relatedTo` (a job), `schedule` (a schedule entry's name, for the jobs it ran),
 `mailAccount` (a mail account's name, for the jobs that came through it; `bob jobs list --mail <name>` does the same),
-`frontDesk` (`true` only: the jobs the front desk created with its create job tool), `limit` (1 to 500, 50 when you
+`frontDesk` (`true` only: the jobs the front desk created with its create job tool and the scheduled runs it
+started with its run tool), `limit` (1 to 500, 50 when you
 give none) and `cursor`.
 It answers a page of jobs without worklog and history, and a `cursor` for the next page when there is one:
 
@@ -324,7 +328,7 @@ curl --unix-socket "$SOCKET" -X POST -H 'Content-Type: application/json' \
   -d '{"status": "blocked", "letter": "E"}' http://localhost/operations/jobs.list
 ```
 
-To list only the jobs the front desk created:
+To list only the jobs the front desk created and the scheduled runs it started:
 
 ```
 curl --unix-socket "$SOCKET" -X POST -H 'Content-Type: application/json' \
@@ -396,6 +400,29 @@ curl --unix-socket "$SOCKET" -X POST -H 'Content-Type: application/json' \
 
 The job becomes In progress and the lead continues with your text. Without `text`, the lead gets a note that a team
 member resumed the job. `jobs.resume` on a job that isn't Blocked is refused as `conflict`.
+
+### Answer a held job
+
+Removing an owned mail account holds the mail its jobs owe (see [Remove an owned
+account](email.md#remove-an-owned-account)). A job that is held is Blocked, and its Blocked reason names the removed
+account and the mail it owes. A held job takes no input until you release it. A message of yours to its lead, with
+`bob jobs answer` without `--mail-account` or with `conversations.submit`, is refused as `conflict`, and so is
+`jobs.resume` without `mailAccount`. An agent's `steer` tool and the front desk's steering tool get an error result,
+and the run that called them goes on. Release the job by naming an owned account that has an SMTP host:
+
+- On the Job page, choose the account in **Mail account** and press **Send**. When the job goes on after the release,
+  the form also has your answer and the button reads **Send answer and resume**.
+- On the command line, run `bob jobs answer <job> --mail-account <name>`, with the text of your answer after the job
+  when the job goes on. It prints `<number> resumed`.
+- With `jobs.resume`, give `job` and `mailAccount`, and `text` when the job goes on.
+
+The held mail goes out from the account you named, and the job goes on as it was held to do: a job whose lead
+completed it becomes Done, a job whose lead blocked it stays Blocked with the lead's reason, and a job that was in
+progress continues with your text. A text sent to a job whose release doesn't continue the lead is refused as
+`invalid_input`. Adding the removed account again doesn't release a job. You can also cancel a held job.
+
+A reply by email to a held job's thread reaches no lead. It becomes a new triage job related to the held job, as a
+reply to a Done job does.
 
 ### Complete or cancel a job
 

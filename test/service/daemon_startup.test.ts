@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { access, chmod, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { access, chmod, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
 import type { Models } from "@earendil-works/pi-ai";
@@ -245,6 +245,18 @@ describe("runDaemon startup", () => {
         await until("the daemon to be ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_TIMEOUT_MS });
 
         assert.equal(linesMatching(fixture.lines, "versions changed").length, 0);
+    });
+});
+
+describe("runDaemon with an external pi agent folder", () => {
+    it("reaches_ready_and_leaves_a_group_readable_folder_as_it_was_ac_021_2", async () => {
+        const fixture = await createFixture();
+        await chmod(fixture.env.piAgentDir, 0o750);
+
+        const daemon = fixture.start();
+        await until("the daemon to be ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_TIMEOUT_MS });
+
+        assert.equal((await stat(fixture.env.piAgentDir)).mode & 0o777, 0o750);
     });
 });
 

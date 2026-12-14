@@ -23,6 +23,7 @@ import { deferCleanup } from "../support/cleanup.ts";
 import { SHORT_READ_PERIOD_MS } from "../support/daemon_process.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
+import { withoutPartText } from "../support/part_text.ts";
 import { scaled } from "../support/time_scale.ts";
 import { until } from "../support/wait.ts";
 
@@ -286,7 +287,9 @@ describe("an invocation of an agent whose role has no model", () => {
         );
         assert.ok((await rig.kinds(lead)).includes("pi.assistant"));
         const summaryIndex = rig.requests.findIndex(isSummarization);
-        const invokedIndex = rig.requests.findIndex((request) => userTexts(request).at(-1) === "invoked work");
+        const invokedIndex = rig.requests.findIndex(
+            (request) => withoutPartText(userTexts(request).at(-1) ?? "") === "invoked work",
+        );
         assert.ok(summaryIndex >= 0 && summaryIndex < invokedIndex, "the compaction came before the job prompt");
     });
 });

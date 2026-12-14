@@ -150,6 +150,21 @@ exceptions in decision 4.
    - Owed mail is a new pairing of a job write: the block or complete that owes a blocked question or result reply
      writes its outbox row in the same job store transaction. It pairs with no pi-durable change, so the four repair
      rules don't touch it.
+   - Held mail (amended 2026-12-13 for CR-011; until the product owner approves CR-011, removing an account turns its
+     `owed` rows `account_removed` as the recovery bullet says, and nothing is held). Two more facts: the outbox state
+     `held`, and the removed-account record of each job that came by an account's mail and wasn't Done when the
+     account was removed. The removal writes the records, and turns that account's `owed` rows of those jobs `held`,
+     in its one transaction after the file write; other jobs' rows of the account turn `account_removed` as before. A
+     lead's block or complete, or a team member's `jobs.complete`, that would send through the removed account, or
+     of a job that already holds mail, writes its row `held`, with the job's hold (ADR-017 decision 2), in the job
+     store transaction of the change. The release turns the job's `held` rows `owed` from the account a team member
+     names, in the transaction of the job's change, so the sender takes them as any owed row and a crash between the
+     release and the send leaves an owed row. The hold is a job field, written in the job write it belongs to. It
+     pairs with the block's park, which repair rule 2 already repairs, and, for a team member's held `jobs.complete`
+     of a running lead, with the abort of the lead's run after the commit, as a complete pairs with its aborts. A
+     crash before that abort leaves a held job whose lead has an unfinished run; the startup repair aborts the
+     unfinished run of a held job's lead before work resumes, as rule 4 does for a Done job (S-004 REQ-018 as CR-011
+     amends it), since no input and no run reaches a held lead.
    - Sending is an effect sandwich. The row turns `sending` with its `Message-ID` fixed and joins the job thread, the
      server is called, then the row turns `sent` in the transaction that writes the job's `sent` history entry. The
      send tool writes its row as `sending`, keyed by its tool call, before it calls the server. A failure the server
@@ -162,7 +177,9 @@ exceptions in decision 4.
      its `Message-ID`. At the same step the intake rows of accounts the configuration file no longer holds are
      removed, and their `owed` rows turn `account_removed` with their history entries, so an account added again
      under the name never sends them. Removing an account makes the same change in the transaction after its file
-     write; this step finishes one a crash cut short.
+     write; this step finishes one a crash cut short. With CR-011 approved, this step writes the removed-account
+     records, `held` rows and holds of Held mail instead, for an account the file no longer holds, before
+     `host.resume()` (S-004 REQ-018 as CR-011 amends it).
    - Retries: an account whose server can't be reached or refuses it is tried again after its check interval and then
      at doubling pauses of at most 30 minutes (S-009 REQ-005, ADR-010 decision 4), and its owed mail waits for it.
      These retry a connection to an outside server. They hold no input for a conversation and never retry a failed job

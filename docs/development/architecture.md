@@ -1186,9 +1186,9 @@ with an error naming the file, the entry and the reason (REQ-002).
 
 ### What the lead is told
 
-`leadStartFor` adds `scheduledRunNotice(entry)` to the first input for a job with a schedule origin, between the Request
-text and `LEAD_DUTY`. The notice sits beside `LEAD_DUTY` in `src/prompt/role_prompt.ts`, and names the entry and the
-`read_schedule_runs` tool. The first input stays plain `pi.user` (ADR-004 decision 5), and `job.request.text` holds the
+`leadStartFor` adds `scheduledRunNotice(entry)` to the first input for a job with a schedule origin, after the Request
+text and a blank line, with nothing after it (CR-008). The notice is in `src/prompt/role_prompt.ts`, and names the
+entry and the `read_schedule_runs` tool. The first input stays plain `pi.user` (ADR-004 decision 5), and `job.request.text` holds the
 entry's request exactly. Because the text comes from the job's origin and is never stored, repair rule 1 rebuilds the
 same text, and the request id `lead:<jobId>` still deduplicates it. A job of any other letter gets no notice (AC-010.2).
 The system prompt doesn't change, so S-001 AC-005.4 holds.
@@ -1272,7 +1272,7 @@ model request) and ADR-001 decision 4 (the enabled set and its upgrade write). L
 
 | Part | Where | Holds |
 |---|---|---|
-| Shipped text | `src/shipped/` | `instructions/common.md`, `instructions/roles/{bob,gp,desk}.md` and `skills/{carry-out-a-part,about-the-intern,bob-command-line}/`, laid out as the internal folder is (ADR-009 decision 1). `instructions/common.md` is the common prompt, formerly `preamble.md` |
+| Shipped text | `src/shipped/` | `instructions/common.md`, `instructions/roles/{bob,gp,desk}.md` and `instructions/job-lifecycle/{lead,part}.md` and `skills/{about-the-intern,bob-command-line}/`, laid out as the internal folder is (ADR-009 decision 1). `instructions/common.md` is the common prompt, formerly `preamble.md` |
 | Shipped roles | `src/roles/shipped_roles.ts` | The shipped role names, their tools and their default skill names (REQ-001's table). It no longer reads any text |
 | Internal folder | `src/skills/internal_folder.ts` | The paths (`instructions/common.md`, `roleInstructionPath(dataDir, role)`, `skills/`), the manifest, ADR-009's start rule and the restores |
 | File store | `src/skills/file_store.ts` | The one serial queue for every write to an instruction or skill file, the version token, the atomic write at a link's target, and the `files_changed` events |
@@ -1413,7 +1413,7 @@ order, each as a pure function of what was read:
 |---|---|---|
 | `intern-common` | `common.md` | The file is missing or empty, with a diagnostic |
 | `intern-role` | The seat's role's instruction file | The file is missing or empty, with a diagnostic |
-| `intern-lead-duty` | `LEAD_DUTY` | The conversation isn't a job's lead |
+| `intern-lead-duty` | The job-lifecycle instructions' `lead.md` (CR-008) | The conversation isn't a job's lead, or the file gave no text, with a diagnostic |
 | `intern-workspace-context` | "Your workspace is …" and each context file | Never |
 | `intern-skills` | The listing of the enabled skills | The agent has none |
 
@@ -2291,6 +2291,515 @@ decision 4). It is given an `invoke` and the entries shown, and returns the noti
   handler. The fallback field stays until the team member leaves it.
 - **Tests.** AC-003.2's clipboard check clicks Copy path on `intern.test`, focuses a field the test adds and presses
   `ControlOrMeta+V`, then reads the field. The download check compares the saved file with the file at completion.
+
+## One spelling of the thinking option (CR-009)
+
+This is how CR-009 is built. It binds once CR-009 is approved, and changes nothing for other work before then. The
+command-line design above (Command line) and the command-line rules in
+[coding_guidelines.md](coding_guidelines.md) cover it; it needs no ADR.
+
+- **The option.** `ENTRY_OPTIONS` in `src/cli/schedules_commands.ts` declares `thinking`, and `INPUT_OF_OPTION` maps
+  it to `thinkingLevel`, the input of `schedules.create` and `schedules.change`. `jobs_commands.ts`,
+  `roles_commands.ts` and `conversations_commands.ts` already use that spelling and that mapping.
+- **No alias.** `thinking-level` leaves both maps. `parseCommandLine` parses in strict mode, so `--thinking-level` is
+  an unknown option: the `schedules` group's usage on standard error, exit 2, and no operation called (S-005 REQ-001).
+  The group's usage lists its commands, not their options; `bob schedules create --help` and
+  `bob schedules change --help` list `--thinking`.
+- **No shared option table.** Each group keeps its own option entries, because each describes the thinking level in
+  its own words. `--thinking` is a contract option name (S-005 REQ-001 as CR-009 amends it); the first check below
+  keeps the spelling the same in every group.
+- **Checks.** Both tests below verify S-005 AC-001.4, at unit scope; the product exposes nothing new for them.
+  - One spelling: a unit test over `COMMANDS` (`src/cli/commands.ts`) that `jobs create`, `conversations seat`,
+    `roles create`, `roles change`, `schedules create` and `schedules change` each declare `thinking`, none declares
+    `thinking-level`, and the `--help` of each lists `--thinking <value>`.
+  - The mapping and the refusal: a unit test of the `bob schedules` commands that runs `main` against the fake daemon
+    socket (`test/support/fake_daemon_socket.ts`), as `test/unit/jobs_commands.test.ts` does. `create` and `change`
+    with `--thinking low` send `thinkingLevel: "low"`; with `--thinking-level low` each exits 2 with the group's usage
+    on standard error, nothing on standard output and no recorded call.
+  - The manual: S-005 AC-017.1's inspection of `docs/manual/commands.md`, and S-008 REQ-017's unit test, which
+    compares the copies in `src/shipped/skills/about-the-intern/manual/` with `docs/manual/`. The line in
+    `release/release_notes.md`: inspection.
+
+## Notices of the runs the front desk started (CR-012)
+
+This is how CR-012 is built. It binds once CR-012 is approved, and changes nothing for other work before then. ADR-016
+decision 6, amended for CR-012, and the design of A job's answer (CR-004) above, Front desk notices, cover it; the
+notice model, its rebuild, its placing and its catch-up stay as they are.
+
+- **Which jobs.** A job is the front desk's when its origin names the front desk: a request with `frontDesk`, which the
+  create job tool writes, or a scheduled run whose `onDemand` has `frontDesk`, which `schedules.run` writes for the
+  front desk's run tool (The origin, under Schedules). A run a team member starts has `onDemand` without `frontDesk`,
+  and a fired run has no `onDemand`, so neither is the front desk's.
+- **The filter.** `jobs.list`'s `frontDesk` condition in `src/jobs/job_store.ts` becomes
+  `coalesce(json_extract(origin, '$.frontDesk'), json_extract(origin, '$.onDemand.frontDesk')) IS NOT NULL`, with no
+  check of the origin's kind. A follow-up origin has neither field. The column is unqualified: a partial index's
+  `WHERE` cannot name the list query's alias `j`, and that query reads `intern_jobs` alone, so the one text serves both.
+- **The index.** The partial index `intern_jobs_by_front_desk` covers `$.frontDesk` only, and SQLite uses a partial
+  index only for a query whose conditions imply the index's own. A new core migration, job schema version 10, drops it
+  and creates it again on `created_at` with the filter's condition as its `WHERE`, so the filter reads the index as
+  before and the S-006 speed budgets (AC-018.2, AC-019.4) keep their cost. The migration writes no data: stored runs
+  the front desk started already carry it in their origin. A release from before CR-012 then refuses the file by its
+  newer version (S-004 REQ-001); the pre-upgrade copy covers a rollback (ADR-013).
+- **One condition.** The filter's condition is one exported constant of the job store, `FRONT_DESK_ORIGIN_SQL`, and
+  migration 10 writes the same text. A service test reads `EXPLAIN QUERY PLAN` of the filter's query and checks that
+  it names `intern_jobs_by_front_desk`, so a change of either text that stops the index from serving fails a test.
+- **Watching.** `src/client/desk_notices.ts` gains one exported function, `isFrontDeskOrigin(origin)`, true for the two
+  origins above. The `job_created` delta tracks a job when it holds, in place of the check for a request with
+  `frontDesk`. Everything else in the model reads `jobs.list` with `frontDesk` `true`, so it gets the runs through the
+  filter.
+- **The notice.** A run's notice is built as any notice: its short number `S-n`, its Blocked reason, or how it ended
+  with its answer and files. The front desk agent gets nothing, as before (S-001 REQ-020).
+- **Volatility.** Which jobs get a notice has changed twice by product owner decision (CR-004 left the runs out,
+  CR-012 brings them in). The two places that decide it, the job store's constant and `isFrontDeskOrigin`, are the
+  only ones to change next time; no other code tests an origin for the front desk.
+- **Checks.**
+  - S-004's new filter criterion: a service test of `jobs.list` with `frontDesk` `true`, extending
+    `test/service/job_front_desk_filter.test.ts`, over a job the front desk created, a run its run tool started on the
+    fake model, a run started with `schedules.run` and a job a team member created; with the query plan check above.
+  - The migration: a service test that opens a database at job schema version 9 holding a run the front desk started,
+    and finds it in the filter after the daemon migrates the file to version 10.
+  - The delta: a unit test of `createNoticeWatcher` in `test/unit/desk_notices_watch.test.ts`, whose `job_created`
+    delta of a scheduled run with `onDemand.frontDesk` is tracked and gives its Blocked and Done notices, and one with
+    `onDemand` without `frontDesk` gives none.
+  - S-006 AC-008.4 and AC-008.5: browser tests, with the fake model calling the front desk's run tool on an entry of
+    the test clock's schedules, as `test/web/schedules.test.ts` sets them up. The product exposes nothing new.
+  - S-005 AC-009.5 and AC-009.6: service tests driving `bob chat` on a pseudo-terminal on the fake model, as today.
+  - The manual: every page that says which jobs get a notice or what the `frontDesk` filter keeps, today
+    `docs/manual/front_desk.md` (Notices of the jobs it created, and On the web), `jobs.md` (the answer, and
+    `jobs.list`'s `frontDesk`), `web_interface.md` (Front desk) and `commands.md` (`bob chat`), each with its
+    `about-the-intern` copy, and `index.md` (Talking to the front desk), which has none: inspection, and S-008
+    REQ-017's unit test comparing the copies. The pages link to the anchor `#notices-of-the-jobs-it-created`, so a
+    new heading for that section changes the links with it.
+
+## A removed mail account holds the mail its jobs owe (CR-011)
+
+This is how CR-011 is built. It binds once CR-011 is approved, and changes nothing for other work before then.
+ADR-001 decision 4 (Held mail) and ADR-017 decision 2 (A hook may hold a change), both amended for CR-011, hold the
+durable part; the Email design above (Owed mail and the outbox) and the job hooks (Daemon internals, Job hooks) cover
+the rest. A requirement number with no spec named is S-009's.
+
+- **The hold, in the core.** A core migration adds `intern_jobs.hold`, JSON or null: `{ line, then, reason?,
+  completion? }`. `then` is `complete`, `block` or `resume`; `reason` is the Blocked reason before the line, for
+  `block`; `completion` is `{ justification, author }`, for `complete`. It takes the next job schema version after
+  CR-012's 10, whichever of the two is built later taking the higher one. A release from before it refuses the file
+  (S-004 REQ-001); the pre-upgrade copy covers a rollback (ADR-013). `jobs.get` and `jobs.list` return `hold` as
+  `{ line, then }`, the shape S-004 names, and only for a Blocked job: the core sets the column only with a block, or
+  on a job already Blocked, and clears it at the release and at a cancel. A Done job whose reply is held, and an In
+  progress job holding an owed email before its turn end, have none.
+- **The delta of a hold (Gate 2 ruling, 2026-12-13).** It follows S-004 v0.26: REQ-015 and the "job changed" row of
+  Interfaces, Exposed: feed events. A hold set with a block, a release that completes the job and a cancel publish the
+  status deltas they publish today. Two writes change a job that stays Blocked: a removal's hold on a Blocked job
+  (`holdBlocked`) and the release of a `then` `block` hold. Each changes the Blocked reason with no status change, and
+  publishes "job changed" with the short number and the field `blockedReason`, the new reason, as the request mark's
+  change already publishes a field the team doesn't edit (`JobChange`'s `fields` gain `blockedReason`). The Board sets
+  the card's reason from it, an open Job page reads the job again (its `hold`, mail account and history, S-006
+  REQ-003), and `bob jobs follow` prints it as any edit, `<n> edited: blockedReason`; `bob follow` prints no line for
+  "job changed", as today (S-005 REQ-007), and the front desk notices ignore it, so a hold on a Blocked job is not
+  told to the requester as a new block. The release of a `then` `resume` hold leaves the reason as it is and
+  publishes nothing of its own: the resume `jobs.resume` writes next publishes the status change.
+- **What the core does with it.**
+  - Input: the check beside the closed check in `src/host/job_section.ts`, inside the job's serial section, refuses
+    input to the lead of a held job with `JobHeldError`, `conflict`, naming the hold's line. `conversations.submit`,
+    the `steer` tool, the front desk's steering tool and the component API's `conversations.steer` all pass through
+    it, so nothing reaches a held lead and repair rule 3 never resumes a held job. The check guards the paths that
+    place a team member's or an agent's input: the three paths of `src/host/steering.ts` (the steer, the held message
+    and the continue of a parked lead) and the reject branch of `conversations.submit`, which calls `submitInput`
+    directly and must pass the check in the section too. It is not part of every `inOpenConversation` call: an abort,
+    a compaction or a model wait on a held lead goes on, as the abort of a held lead's run needs. It admits no input at
+    all, `jobs.resume`'s included: the release clears the hold before `jobs.resume` delivers anything (below).
+  - `jobs.resume`, checked in this order after the status check (a job that isn't Blocked stays `conflict`, as
+    S-004 REQ-005 states) and before the hooks, so nothing is sent: with `mailAccount` on a Blocked job that isn't
+    held, `invalid_input`; on a held job, without `mailAccount`, `conflict`, whatever its `text`; then, with a `text`
+    on a held job whose `then` isn't `resume`, `invalid_input` (S-004's failed guard). With both, the job store asks the status-change hooks with the
+    action `resume` and the account; a hook refuses with `JobChangeRefusedError`, which gains a code so the operation
+    answers `invalid_input`.
+  - The release transaction: the hooks' work, `mail_account` set to the named account, the hold cleared, and then, as
+    `then` says: `complete`, the resume (the team member) and the complete (the hold's author, its justification, the
+    answer already written), with the conversations closed after the commit as any complete; `block`, the Blocked
+    reason set back to `reason`, whoever wrote it, and the job left Blocked and parked; `resume`, nothing more: the job
+    is left Blocked, no longer held, its reason still the hold's line.
+  - Release first, input after (Gate 2 ruling, 2026-12-13). Today `jobs.resume` delivers its text to the parked lead
+    before it writes the resume. On a held job it delivers nothing before the release has committed: the hooks refuse
+    an account inside the release, and a text that reached the lead of a job that stays held would break "no input
+    reaches a held lead". For `then` `resume`, once the release has committed, `jobs.resume` goes on exactly as for a
+    Blocked job that isn't held: it delivers the team member's text, or the note, with the resume's request id, then
+    writes the resume by the team member. For `complete` and `block` nothing is delivered. A crash between the release
+    and the delivery leaves an ordinary Blocked job, not held, its mail owed from the named account; a team member
+    answers it as any Blocked job, and a repeated `jobs.resume` with `mailAccount` is refused `invalid_input`, as for
+    any job that isn't held. A crash between the delivery and the resume is the case repair rule 3 already resumes.
+  - `jobs.cancel` ends a held job as any Blocked job, and clears the hold.
+- **Holding a change.** A status-change hook's answer may carry `hold: { line }`. For a lead's block, the core writes
+  the block with the reason the lead gave, a blank line and the hold's line, `then` `block` and `reason` the lead's.
+  For a complete, the lead's or a team member's `jobs.complete`, it writes a block in place of Done, with the daemon
+  as author and the line as the reason, `then` `complete`, and writes `answer_text`, the staged files' positions and
+  `completion` as the completion would; `answer` stays absent until the job is Done, and `jobs.answer.read` refuses a
+  job that isn't Done `not_found`. A complete that would be held has the block's guard, checked before the write: an
+  invoked conversation still running or awaited refuses the lead's tool with an error result, as S-004 AC-006.3, and
+  a team member's `jobs.complete` with `invalid_input`, S-004's failed guard, so nothing but the lead is left to stop.
+  The complete tool still ends the lead's run at its call. For `jobs.complete`, the core parks the lead as a block
+  does and, after the commit, aborts the lead's run if it runs, with the internal abort the complete uses today, not
+  the stop tool's, so no stop mark is set; the job is already Blocked, so the abort keeps its reason (S-004 REQ-008).
+- **A held lead never runs.** At startup, beside rule 4, the repair aborts the unfinished run of a held job's lead,
+  marked before `host.resume()` as rule 4's aborts are. It covers a crash between a held `jobs.complete` and its
+  abort, and between a held tool call's write and the end of its run (S-004 REQ-018 as CR-011 amends it). A held
+  complete's commit passes the `job-blocked` write point, before the park and the abort, so the crash tests stop the
+  daemon there.
+- **Holding at a turn end.** The jobs component offers a turn-end hook, `jobs.onTurnEnd`, asked by
+  `src/jobs/turn_end_rule.ts` after a live stop mark and before REQ-008's rule, for an In progress lead that waits for
+  nothing. A hook that answers a line makes the daemon block the job with it, held. The startup check of the rule asks
+  it too.
+- **The mail facts.** Email's next migration adds `intern_mail_removed_jobs (job PRIMARY KEY, account, address)`. The
+  outbox gains the state `held`; `state` is text, so no migration changes it. Rows an earlier version turned
+  `account_removed` stay so, final, and their jobs aren't held (CR-011, Existing instances: confirmed).
+- **Removing an account.** The removal's transaction after the file write, `markAccountRemoved` in
+  `src/mail/mail_store.ts`, writes a removed-account record for each job of the account that isn't Done, then, for
+  each `owed` row of the account:
+  - of a Blocked job of the account: the row turns `held` and the job is held in the same transaction, through the job
+    transaction, `then` `block` and `reason` the reason it had, whoever wrote it, and the new reason that reason with
+    the line;
+  - of an In progress job of the account: the row turns `held`; the turn-end hook holds the job;
+  - of a Done job of the account: the row turns `held` and the job's number joins the removal's result;
+  - of a job that didn't come by the account: the row turns `account_removed`, as today.
+
+  Each gets the `account_removed` history entry. At startup step 7, `settleMailRows` in
+  `src/mail/mail_component.ts` does the same for each account that a job not Done, or an `owed` row, names and the
+  file no longer holds, and logs a warning naming each Done job whose reply it held. Because a job that isn't Done
+  still names the removed account, that step runs again at every later start, so the removal is idempotent: a job
+  that already has a removed-account record gets no second one, and a rerun turns no row and logs no warning.
+- **The mail policy** (`src/mail/outbox.ts`). A job with a removed-account record or a `held` row is the case:
+  - a lead's block whose question would go to the sender: the mail text is required as today, the `question:` row is
+    written `held` to the sender with the job thread's headers, and the hook answers a hold;
+  - a lead's block of a job with a `held` row, with no question to the sender: nothing is written, and the hook
+    answers a hold;
+  - a complete, the lead's or a team member's `jobs.complete`, that owes a result reply, or of a job with a `held`
+    row: the `result:` row, if owed, is written `held`, and the hook answers a hold;
+  - a resume naming an account: refused unless the account is in the file, `owned`, with an SMTP host and not
+    removed; the work turns the job's `held` rows `owed` with that account, deletes the record, and wakes the senders
+    after the commit. The sender composes each row at step 2 from the named account and checks its allowlist again
+    (REQ-012), so a sender the named account doesn't allow is held back with its notice.
+
+  `mail_model.ts` writes the line from the account's name and the mail the job owes, as the CR's example reads
+  (`heldMailLine`): its middle sentence names each held mail in the order held, "the result reply to …", "the
+  question to …" or "an email to …"; the recipients of one mail are joined with ", ", and the mails as an English
+  list, "A and B", "A, B and C".
+- **Email replies.** Intake's `input` route treats `JobHeldError` as it treats `ConversationClosedError`: the route
+  turns `related` and the email becomes a new triage job related to the held job, as the product owner decided
+  (CR-011, Resolved 11). Once the hold is cleared, a reply reaches the lead again.
+- **Surfaces.** `bob jobs answer --mail-account <name>` calls `jobs.resume` with the account and the text, if any.
+  The Job page's answer form of a held job reads `mail.accounts.list`, offers the owned accounts with an SMTP host,
+  shows the text box only when the hold's `then` is `resume`, and calls `jobs.resume`. `mail.accounts.remove` returns
+  `{ heldResultReplies: [<short number>, …] }`, the numbers of the Done jobs whose reply it held, empty when none;
+  `bob mail remove` prints them and the Mail page shows them.
+- **Volatility.** Which mail a removal holds, and what a release does, rest on product owner answers of the same day
+  (CR-011, Resolved 1 to 13). The hold is generic in the core and every mail rule sits in the mail policy and
+  `markAccountRemoved`, so a change there leaves the core alone.
+- **Checks.**
+  - S-009 AC-003.3, AC-003.4, AC-003.6, AC-003.7 and AC-003.8: service tests on the fake model against the fake
+    mail server, extending `test/service/mail_account_removal.test.ts`. "No model turn" is the fake model's request
+    count after the release; a running invocation is the fake model holding the invoked agent's reply until the test
+    releases it.
+  - S-009 AC-009.3: a service test against the fake mail server; "transcript unchanged" is the lead's entry count.
+  - S-009 AC-017.2 and AC-018.2: a command-line service test and a web test of the removal's result.
+  - S-009 AC-003.5: a service test that stops the daemon, removes the account from `config.toml` and starts it again.
+  - The core: a unit test of the hold's decisions in `job_model.ts`, and a service test of a held lead refusing
+    `conversations.submit`, the `steer` tool and the front desk's steering tool `conflict`.
+  - S-005 AC-005.3: a service test running `bob` as a child process.
+  - S-006 AC-004.5: a browser test of the Job page.
+  - S-009 AC-003.9, the migrations: a service test that opens a file at the earlier versions and finds its jobs
+    unheld and its `account_removed` rows unchanged.
+  - S-009 AC-003.10, the held lead's abort at startup: a crash-point service test that holds a `jobs.complete` of a
+    running lead, kills the daemon at the `job-blocked` write point through `daemon_child.ts`'s `afterWrite` switch,
+    as the REQ-018 tests do, and finds the lead's run aborted, the job held and no further fake model request for the
+    lead after the start.
+  - The manual pages the CR lists and their `about-the-intern` copies: inspection, and S-008 REQ-017's unit test
+    comparing the copies.
+
+## One owner for the job lifecycle (CR-008)
+
+This is how CR-008 is built. It binds once CR-008 is approved, and changes nothing for other work before then. ADR-009,
+amended for CR-008 (The job-lifecycle instructions), holds the durable part; the Skills and instructions design above
+covers the rest. A requirement number with no spec named is S-008's. The earlier sections it changed (Schedules, "What
+the lead is told"; Skills and instructions, "The system prompt" and "Modules") were brought in line with it at CR-008's
+completion.
+
+- **The files.** `src/shipped/instructions/job-lifecycle/lead.md` and `part.md` are shipped files: the start rule
+  seeds, upgrades and records them with no change to `src/skills/internal_folder.ts`'s rule, which walks the whole
+  shipped tree. `internal_folder.ts` gains `jobLifecyclePath(dataDir, "lead" | "part")`. The shipped skill folder
+  `skills/carry-out-a-part/` goes, so the start rule removes an unedited copy and keeps an edited one, which stays in
+  the catalog as any internal skill. `bob`'s defaults in `src/roles/shipped_roles.ts` become `about-the-intern` and
+  `bob-command-line`.
+- **`lead.md` in the system prompt.** `readPromptParts` in `src/prompt/prompt_sources.ts` reads `lead.md` in its
+  parallel read when the document says `isLead`, and not otherwise, through `readPromptFile`, so a missing or empty
+  file gives the diagnostic a missing common prompt gives. `PromptParts` gains `leadDuty?: string`, and
+  `renderPromptSections` renders the `intern-lead-duty` section from it, left out when the conversation isn't a lead
+  or the file gave no text. The section keeps its key and its place after `intern-role`, so an unedited file keeps
+  the prompt byte-identical from one request to the next (REQ-015). `LEAD_DUTY` goes from `src/prompt/role_prompt.ts`.
+  A handoff keeps the conversation and its `isLead`, so the new lead's first request holds the section in every
+  context mode, and a compaction, which never touches the system prompt, keeps it (S-001 REQ-006 and S-004 REQ-008
+  as CR-008 amends them). A handoff inside an invoked conversation needs no code: its `isLead` is false, so the new
+  agent gets no section, and the handoff path never reads `part.md`; the new agent has what its context mode gives.
+- **The lead's first input.** `leadStartFor` in `src/service/job_operations.ts` builds the job's number and its
+  request, and for a scheduled run a blank line and the scheduled run notice, with nothing after it. Repair rule 1
+  builds the same text, so a start cut short by an upgrade gets the new one.
+- **`part.md` with the job prompt.** The coordination extension's options gain
+  `partInstructions(): Promise<string | undefined>`, which `createAgentsComponent` wires to a new
+  `readPartInstructions({ dataDir, diagnostics })` in `prompt_sources.ts`, reading the file the way `readPromptFile`
+  does with the agents component's diagnostic log. The
+  `invoke` tool reads it once per call, after the seats resolve, and gives each `InvocationRequest` its text as
+  `partText`. `submitJobPrompt` in `src/host/invocation.ts` submits one input, the job prompt, a blank line and the
+  part text, or the job prompt alone when there is none; a Compact context is still compacted with the job prompt
+  alone as instructions. One input keeps one run per invocation and one request id, so the crash rule (submit only
+  when no submission carries the request id) holds unchanged; a crash before the submission reads the file again.
+  The text the agent got is the input the transcript shows, so the Job page shows the part text after the job prompt.
+- **Volatility.** Where the lifecycle text reaches an agent changed three times in CR-008's own questions (first
+  input, system prompt, a resume input). The text is data in the internal folder; the two delivery points are each
+  one function, `renderPromptSections` for `lead.md` and `submitJobPrompt`'s composition for `part.md`, so moving
+  either changes one function and its reader. No other code names the files.
+- **Listing, restore and the feed.** `instructions.list` for a conversation whose document says `isLead` lists
+  `lead.md` after the role's file, with the kind `job-lifecycle`; for a role, or a conversation that isn't a lead, it
+  lists no lifecycle file, because neither prompt holds one. `instructions.restore` with the name `job-lifecycle`
+  restores every shipped file under `instructions/job-lifecycle/` through a new `restoreShippedFiles` in
+  `internal_folder.ts`: one step of the file store's queue copies each file atomically, then writes the manifest once,
+  then announces each path. `files_changed` gives the kind `job-lifecycle` for a file of that folder, in place of
+  `instructions`. The name `job-lifecycle` is checked after `common` and before the shipped role names; no shipped
+  role has that name. Every `instructions.restore` returns `{ files: InstructionFile[] }`, one entry for `common` or a
+  role and two for `job-lifecycle`, each built by the `internalFile` helper `instructions.list` uses, with the kind
+  `job-lifecycle` for both lifecycle files. `bob instructions restore` prints one line per entry, as it prints the
+  one file today, and `--json` prints the result as returned.
+- **The Roles page.** `readSkillsData` in `web/ui/pages/roles_skills.ts` already takes the common prompt's path from
+  `instructions.list` for a shipped role. It derives the two lifecycle paths from it: the folder of `common.md` with
+  `job-lifecycle/lead.md` and `job-lifecycle/part.md` appended, the layout S-008's internal folder contract fixes. The
+  Skills and instructions section shows the two files beside the common prompt, each with an Open button for the
+  existing `FileEditor`, and one Restore button that calls `instructions.restore` with `job-lifecycle`. `files.read`
+  and `files.write` already accept any file under the internal folder's `instructions` folder (REQ-010), and the page
+  already reads again on `files_changed`. A deleted file opens as the common prompt's does: the editor shows the
+  `not_found` refusal, and Restore brings the file back. A new operation or a lifecycle entry in `instructions.list`
+  for a role was rejected: either changes an interface S-008 REQ-009, as CR-008 amends it, fixes, and the contract
+  path already gives the page what it needs.
+- **The reminder.** `REMINDER_TEXT` in `src/jobs/turn_end_rule.ts` names the lead's duty in the instructions and
+  names no file. CR-011 also changes `turn_end_rule.ts` (its turn-end hook), so the two breakdowns order their tasks
+  on that file.
+- **The shipped text.** `common.md`, `bob.md` and `triage.md` lose the parts CR-008 moves; `bob-command-line` loses
+  every option. CR-009 changes the option spelling in that skill, so the two breakdowns order their tasks on that file.
+  The `about-the-intern` copies of `skills_and_instructions.md` and `roles_and_agents.md` follow the manual pages.
+- **Checks.**
+  - S-004 AC-008.9: a service test on the fake model, reading the system prompt of each request through the skills
+    rig (`test/support/skills_rig.ts`) and the compaction through `test/support/compaction_rig.ts`: the first request
+    and one after a compaction hold `lead.md`'s text, the first input doesn't, an edit by hand reaches the next request,
+    and a deleted file leaves the section out with a diagnostic in the captured log while the lead runs. The product
+    exposes nothing new.
+  - S-001 AC-006.3: the existing handoff service test also reads the new lead's first request for the section.
+  - S-001 AC-008.8 (and AC-008.1 as amended): a service test on the fake model in `test/service/invocation.test.ts`
+    that invokes in each context mode and reads each invoked conversation's input: the job prompt with `part.md`'s
+    text; an edit between two invocations reaches the second only; a deleted file gives the job prompt alone and a
+    diagnostic.
+  - S-008 AC-003.4: a service test in `test/service/internal_folder.test.ts` that starts on a shipped root with
+    `carry-out-a-part` and without the lifecycle folder, then on one with the folder and without the skill, through
+    `SkillsComponentOptions.shippedRoot`, once with the skill edited and once not, and a role whose `skills` names it;
+    the role starts, `skills.list` marks the name missing when the skill is gone, and an agent it invokes gets
+    `part.md`.
+  - S-008 AC-001.1 and S-001 AC-002.1's unit check: the existing tests with the new defaults. AC-002.1, AC-004.1,
+    AC-008.2, AC-011.1 and AC-012.1: the existing tests with `bob-command-line` as the fixture skill.
+  - S-008 AC-009.1: `test/service/skill_operations.test.ts`, for a conversation that leads a job.
+  - S-008 AC-003.5: a service test in `test/service/skill_operations.test.ts`, beside AC-003.3, that edits `lead.md`
+    and deletes `part.md` by hand, runs `bob instructions restore job-lifecycle --json` and `bob instructions restore
+    common --json` through the command runner the file already uses, and reads the exit codes, the `files` lists (two
+    entries, then one, each not edited) and both files' text against the shipped root. The product exposes nothing
+    new.
+  - S-008 AC-013.4: a web test in `test/web/roles.test.ts` that opens `lead.md` from the Skills and instructions
+    section, saves an edit, reads the file on disk, clicks the lifecycle Restore and reads the file again against the
+    shipped root; "not edited" is read with `shippedFileStates` from `src/skills/internal_folder.ts` on the test
+    instance's data folder, the function `instructions.list` reads its marks with. The product exposes nothing new.
+  - S-008 AC-001.2, S-001 AC-002.1 and S-009 AC-019.1: inspection of the shipped text. S-009 AC-016.2 and S-008
+    AC-008.3 keep their live checks over the pi agent login.
+  - The manual pages and their `about-the-intern` copies: inspection, and S-008 REQ-017's unit test comparing the
+    copies. The line in `release/release_notes.md`: inspection.
+
+## Sign in to pi through The Intern (CR-010)
+
+This is how CR-010 is built. It binds once CR-010 is approved, and changes nothing for other work before then.
+[ADR-018](../ai-team/decisions/ADR-018-the-instance-signs-in-to-model-providers-through-pi-s-login-into-a-pi-agent-folder-of-its-own.md)
+holds the durable part, with the CR-010 amendments of ADR-002 decision 5, ADR-010 decision 2, ADR-012 decision 1 and
+ADR-014 decision 6. Once CR-010 is approved, this section replaces what the Model runtime row, "Work without a model"
+(the diagram's folder box, the model runtime and Status bullets), "Service registration" (`bob service install`) and
+"`bob uninstall`" say about the pi agent folder. The names below are the ones CR-010's Interfaces fix; the sign-in's
+rules are the product owner's decisions of 2026-12-13 (CR-010, Resolved 8 to 13).
+
+```
+ bob models signin ─┐                       ┌─► ModelRuntime.login / logout (pi's store, pi's lock)
+ Models page ───────┼─► models.signin.* ──► src/models/signin.ts (one session, steps in memory)
+                    │   models.signout        ├─► writeDefault: settings.json, owner-only
+                    │                         └─► readNow(): the folder reading at once
+ the steps ◄────────┘ (models.signin.wait, only to the session's callers)
+
+ PI_CODING_AGENT_DIR set and not <state dir>/pi-agent ─► external folder: read only, as today
+ otherwise ────────────────────────────────────────────► own folder <state dir>/pi-agent: read, and written as above
+```
+
+- **The folder in use.** `resolvePiAgentFolder(env, stateDir)` in `src/models/model_runtime.ts` replaces
+  `resolvePiAgentDir` and returns `{ path, isOwn }`: the variable's value resolved, or `<state dir>/pi-agent`, with
+  `isOwn` true when the path is `<state dir>/pi-agent` (ADR-018 decision 1). The comparison is of `path.resolve`d
+  paths, so a trailing slash or a `.` segment names the own folder too (S-002 AC-021.2); a symbolic link to it counts
+  as external, which only refuses the writes. `InstanceDirs` in `src/daemon/state_layout.ts` gains `piAgentDir`, the
+  own folder, and `ensureInstanceDirs` creates and checks it after the secrets directory, owner-only, like the secrets
+  directory (S-002 REQ-006, AC-006.2): it is part of the state directory whether or not it is the folder in use. An
+  external folder is never created, checked or changed by the daemon: it is only read, and a missing one reads as no
+  login (S-002 AC-002.3). The daemon passes the result to `createModelRuntime` and to the status sources. No code
+  reads pi's own default folder any more (`getAgentDir` goes from the import).
+- **The runtime.** `openRuntime` gives the own folder pi's file credential store always, so `login` on the current
+  `ModelRuntime` can create `auth.json`; an external folder keeps the no-login store until `auth.json` exists, as
+  today. `InternModels` gains `folder` (the path and `isOwn`), `readNow()`, which runs `reread` now, and
+  `writeDefault(choice | null)`. `reread` runs on one promise chain, so the timer's reading and `readNow()` never
+  overlap. `writeDefault` lives in a new `src/models/pi_settings_file.ts`: it reads `settings.json` (a file that
+  doesn't parse fails the step with the parse error), sets or deletes `defaultProvider`, `defaultModel` and
+  `defaultThinkingLevel`, and writes a temporary file `0600`, `fsync`, then renames it (ADR-018 decision 2). It throws
+  for an external folder.
+- **The sign-in session.** `src/models/signin.ts` is the only module that calls `login` or `logout` or knows pi's
+  `AuthInteraction` (the seam below). A session holds an id from `randomUUID()`, the provider and method, a numbered
+  list of steps, the open prompt and the outcome. `notify` appends an event step and `prompt` appends a prompt step and
+  returns a promise the answer resolves. Each step has `step` (its number from 1) and `kind`, and pi's fields map to
+  CR-010's names: `auth_url` (`url`, and pi's `instructions` as `message`), `device_code` (pi's `userCode` as `code`,
+  `verificationUri` as `url`), `info` (`message`, and pi's `links` as `links`, each `{ url, label }`) and `progress`
+  (`message`); the prompts `text`, `secret` and `manual_code` (`message`, `placeholder`, `open`) and `select`
+  (`message`, `options`, each `{ id, label }`, and `open`), whose answer is the chosen option's `id`. A prompt whose
+  `signal` aborts (the loopback answer won the race) gets `open: false`. Once `login` resolves, the session runs
+  `readNow()`, then asks two `select` prompts of its own: the default model, options `provider/id` from
+  `current().getAvailable(provider)`, with "keep the current default" (id `keep`) first when a default is set; and,
+  unless `keep` was chosen, the thinking level, from `getSupportedThinkingLevels` of that model. It then calls
+  `writeDefault` (nothing for `keep`) and `readNow()` again, and ends `signed_in`. When the provider makes no model
+  available, a choice with no option can't be answered, so the session asks neither prompt, leaves `settings.json` as
+  it was, and ends `signed_in`: the credential is stored. A refusal or an error of pi's ends
+  it `failed` with pi's message; a cancel ends it `cancelled`. An end before `login` resolves leaves `auth.json` and
+  `settings.json` as pi left them, which for a refused or cancelled flow is unchanged. An end at the default-model or
+  thinking-level prompt, by a cancel, the idle limit, a replacing start or the daemon's stop, ends `cancelled`, keeps
+  the credential pi already stored, so the provider is signed in, and leaves `settings.json` as it was; The Intern
+  never removes or rewrites `auth.json` to undo it (ADR-018 decision 2; CR-010, Resolved 13).
+  The session's `AbortController` is passed to pi as the interaction's `signal`, and aborts on cancel, on the idle
+  limit, on a replacing start and on the daemon's stop hook. A new start ends a running session `cancelled` and
+  replaces it, as a second mail sign-in replaces the first. The idle timer restarts at each step and each answer, so a
+  device-code flow that polls the provider and reports progress isn't cut short; a session with neither for 10
+  minutes ends `cancelled`. The idle limit is a start value, `signInIdleMs` in `DEFAULT_TIMINGS` (Daemon internals,
+  Start values for tests). An ended session stays readable until the next start or the idle limit, so the last
+  `wait` reads its outcome.
+- **Operations.** A new `src/service/model_signin_operations.ts`, registered with the core's operations as
+  `models.list` in `src/service/runtime_read_operations.ts` is. The names and shapes are CR-010's Interfaces:
+  - `models.providers.list` (read): `{ folder: { path, own }, defaultModel, providers }`, each provider with its `id`,
+    `name`, `methods` (`oauth` with pi's flow name, `api_key`) and `signedIn`, from `current().getProviders()` and
+    `listCredentials()`. The list is pi-ai's, read at run time: The Intern names no provider in its code.
+  - `models.signin.start` (control): `provider`, `method`; returns the session's state
+    `{ session, provider, method, state, error, steps }`, `state` one of `running`, `signed_in`, `failed` and
+    `cancelled`. Refused `invalid_input` for an unknown provider or method, and for an external folder, with the
+    reason that the folder is external and managed with pi; the refusals come before pi is called and before a running
+    session is replaced.
+  - `models.signin.wait` (read): `session`, `after` (the last step number read), `timeoutMs` up to 5 minutes; returns
+    once a step after `after` exists or the session ended, else at the timeout, as `submissions.wait` does;
+    `not_found` for a session that is gone. The listeners' timeouts already exceed 5 minutes (S-003 REQ-012).
+  - `models.signin.answer` (control): `session`, `prompt` (its step number), `value`; `not_found` for a session that
+    is gone, `conflict` for a prompt that isn't open, `invalid_input` for a `select` value that is no option's `id`.
+  - `models.signin.cancel` (control): `session`; returns the session's state, ended `cancelled`, and `not_found`
+    for a session that is gone.
+  - `models.signout` (control): `provider`; refused `invalid_input` for an external folder, `not_found` when the own
+    folder holds no credential for it. It runs `logout`; when the default model's provider is the one signed out, it
+    also removes the default with `writeDefault(null)`; then `readNow()`. It returns
+    `{ provider, defaultModelRemoved }`.
+  - `models.default.set` (control): `model` (`provider/id`), `thinkingLevel`; refused `invalid_input` for an external
+    folder, then checked with `checkModelChoice` against the providers the own folder holds a credential for and the
+    model's supported thinking levels, then `writeDefault` and `readNow()`. It returns the new `defaultModel`, in the
+    shape `daemon.status` gives it.
+- **Secrets.** The value of a `secret` prompt goes from `models.signin.answer`'s input to pi's promise and nowhere
+  else: no step holds it, an operation's error never echoes its input, the listeners log no input, and nothing of the
+  session reaches the feed or the database (ADR-018 decision 3). pi writes the credential to `auth.json` only. The
+  one log line a session writes names the provider, the method and the outcome.
+- **Status.** `noDefaultModel` in `daemon.status` gains `own`, and the message in `src/service/status_operation.ts`
+  names The Intern's sign-in for the own folder, and for an external folder says that it is managed with pi and links
+  to pi's documentation. `bob status`, the Status page and the banner print the message they get, as today. The
+  ready startup report keeps its `noDefaultModel` boolean: `bob service install` prints its own notice, as today, and
+  chooses the own folder's or the external folder's text from its registration record, the way `piAgentDirOwn` is
+  decided, since the record names the folder the service runs on. The exact words are the spec's. pi's documentation
+  is `https://docs.pi.dev`, the address pi's own site links as its documentation (it leads to the latest version);
+  `PI_DOCUMENTATION_URL` in `status_operation.ts` holds it, and the Models page, the install notice and the manual
+  give the same address.
+- **Command line.** `bob models providers`, `bob models signin <provider>`, `bob models signout <provider>` and
+  `bob models default <provider/id> --thinking <level>` join `bob models list` in the `models` group, in a new
+  `src/cli/model_signin_commands.ts`, which imports only the client library and the path layout (ADR-005).
+  `--thinking` is the contract spelling of the thinking option (CR-009); on `bob models default` it is required, and
+  a missing one is a usage error (exit 2). `signin` without `--method` reads `models.providers.list`: a provider with
+  one method uses it; with several, a terminal asks with a numbered choice, and without a terminal the command exits 1
+  naming the methods, before any sign-in starts. It then calls `start` and loops on `wait`: it prints each event on
+  standard error (an address, a code and where to enter it, a message and its links), and answers each prompt.
+  `--secret-stdin` answers a `secret` prompt from standard input, and `--model` and `--thinking` answer the
+  default-model and thinking-level prompts, with or without a terminal; a prompt no option answers is asked on a
+  terminal (a line for `text` and `manual_code`, a numbered choice or an option's `id` for `select`, and `readSecret`
+  of `src/cli/secret_prompt.ts`, without echo, for `secret`), and without one ends the sign-in with `cancel` and exits
+  1 naming the prompt. Ctrl-C calls `cancel` and exits 1, as for any sign-in that ends `cancelled`. `signin` takes no
+  `--json`; `providers`, `signout` and `default` print the operation's answer unchanged with `--json`.
+- **Web interface.** A new page module, `web/ui/pages/models.ts`, at `/ui/#/models`, shows the folder in use and whether
+  it is the own one, the providers with Sign in and Sign out, and the default model with Change, which calls
+  `models.default.set`. Its sidebar link sits between Mail and Status; that place is design direction, not contract
+  (S-006 Alternatives Considered, "Layout requirements for the pages", CR-003). A sign-in opens a panel whose first line
+  is the warning that the credentials entered are sent over the network to the daemon; it is in the panel from the
+  start, so it is shown before any prompt of every method. The panel renders each step: an address as a link, a device
+  code with its address, an `info` message with its links, a text field for `text` and `manual_code`, a
+  `type="password"` field with `autocomplete="off"` for `secret`, which the page clears after the answer and never
+  renders back, and a choice list for `select`. It loops on `models.signin.wait` through the page client and calls
+  `cancel` when it closes. After a sign-in, a sign-out or a change of the default, the page and the Status page read
+  again from `models.providers.list` and `daemon.status`. For an external folder the page shows the folder and the link
+  to pi's documentation, with no sign-in, sign-out or change of the default.
+- **Installation.** `newRecord` in `src/install/service_commands.ts` records `PI_CODING_AGENT_DIR` when set, and
+  `<state dir>/pi-agent` otherwise; the unit and the plist set the variable from the record as today, and an earlier
+  record is kept as today (ADR-012 decision 1 as amended). `bob service status` shows the folder and whether it is
+  the own one, and `--json` gives it as `piAgentDirOwn`: `true` when `piAgentDir` resolves to the record's
+  `<state dir>/pi-agent`, `false` otherwise, `null` when the service isn't registered. `bob uninstall` and the
+  pre-upgrade copy need no change: the copy takes named parts only (`takeCopy` in `src/install/state_copy.ts`), and
+  `--remove-data` removes the state directory with the own folder in it.
+- **Upgrade of an instance.** No code (product owner, 2026-12-13). A service registered by 0.22.0 or earlier keeps
+  `PI_CODING_AGENT_DIR` set to pi's default folder, so it keeps working on that folder as an external one and The
+  Intern's sign-in is refused for it; `bob service remove` then `bob service install` without the variable moves it
+  to its own folder. An instance started by hand without the variable, such as the development instance of
+  `AGENTS.md`, moves to its own, empty folder. The release notes say both. `docs/development/local_runs.md` says to
+  set `PI_CODING_AGENT_DIR` to use your own pi login; the live checks already set it. They find that login in test
+  code: `resolvePiAgentDir` leaves `src/models/model_runtime.ts` and becomes a helper of `test/live/` (the variable's
+  value, else pi's `getAgentDir()`), which the seven live check files import, so pi's default folder is read by the
+  live checks only and never by the product.
+- **Seams.** pi's interaction API is new in 1.4.0 and may change with the next pi release: `src/models/signin.ts` is
+  the seam, and everything after it, the operations, the command line and the page, sees The Intern's step shape
+  only. The provider list is pi-ai's at run time, so a pi upgrade that adds a provider adds it with no change. For
+  tests, `ModelRuntimeOptions.providers` (and `DaemonOptions.testProviders`) registers extra pi-ai providers with
+  `registerNativeProvider` on every runtime the model runtime opens; `bob serve` never sets it. A new
+  `test/support/fake_sign_in_provider.ts` offers an OAuth flow with a device code, one with an address and a
+  `manual_code` prompt, one pi refuses, and an API key, and records nothing of the key but the stored credential.
+  The idle limit is the start value `signInIdleMs`. These are the testability seams; nothing else is exposed.
+- **Checks.** Each acceptance criterion of CR-010 is checked this way:
+  - S-002 AC-021.2: a unit test of `resolvePiAgentFolder` in `test/unit/model_runtime.test.ts`. AC-006.2, for the
+    own folder: `test/unit/state_layout.test.ts`, and a startup with an external folder that is group-readable,
+    which starts.
+  - S-002 AC-018.1: a service test in `test/service/credentials.test.ts` on an external folder: a sign-in, a sign-out
+    and a default write are refused and the folder's bytes are unchanged.
+  - S-002 AC-018.2: a service test on the fake provider that signs in with an API key, then searches the database
+    file, the daemon's captured log, the captured instance feed, an export and every file of the instance directories
+    outside the own folder and the secrets store for the key, and reads `auth.json`'s mode.
+  - S-002 AC-023.1 to AC-023.7: service tests in a new `test/service/model_signin.test.ts` on the fake provider and
+    the fake model, driving the operations; AC-023.5's idle case with a short `signInIdleMs`, its stop case through
+    the daemon's stop, with the outcome read from the session's one log line, since the session is gone after the
+    stop, and each case reading `auth.json` and `settings.json` against their bytes before. AC-023.5's cancel at the
+    default-model prompt reads `auth.json` holding the credential, `settings.json` unchanged and
+    `models.providers.list` showing the provider signed in.
+  - S-002 AC-023.8: a service test that `models.providers.list` names the providers, with their methods, of a
+    `ModelRuntime` opened on an empty folder with the same test providers. A real provider's sign-in is not a loop
+    test; at most a live check.
+  - S-001 AC-027.9: in `test/service/model_signin.test.ts`, a conversation waiting for a model, on a daemon started
+    with a `piAgentReadPeriodMs` of an hour, runs once `models.signin.wait` reports `signed_in`: only the reading at
+    once can have started it.
+  - S-002 AC-003.3, S-005 AC-008.2, S-006 AC-011.2 and AC-023.1: the existing tests with the new text, for an own and
+    an external folder.
+  - S-005 AC-018.1 to AC-018.4: service tests in `test/service/models_commands.test.ts` that run `bob` as a child
+    process against the fake provider, on a pseudo-terminal (`test/support/pty.ts`) for the key without echo and for
+    Ctrl-C, and without a terminal for `--secret-stdin`, `--model` and `--thinking`; usage errors in a unit test.
+  - S-006 AC-028.1 to AC-028.3: web tests in `test/web/models.test.ts` on the fake provider.
+  - S-010 AC-004.4, AC-004.5 and AC-010.2: the installation cycle test, with unit tests of `newRecord` and of the
+    `piAgentDirOwn` value.
+  - The manual pages, the `about-the-intern` copies and the release notes: inspection, and S-008 REQ-017's unit test
+    comparing the copies.
 
 ## Rejected approaches
 

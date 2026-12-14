@@ -3,7 +3,7 @@ import { useContext } from "preact/hooks";
 import type { InstanceView } from "../model/instance_view.ts";
 import { NoModelBanner } from "./no_model_banner.ts";
 
-export type ShellPage = "board" | "desk" | "roles" | "workspaces" | "status" | "schedules" | "mail" | "job";
+export type ShellPage = "board" | "desk" | "roles" | "workspaces" | "status" | "schedules" | "mail" | "models" | "job";
 
 const LINKS: { page: ShellPage; label: string; href: string }[] = [
     { page: "desk", label: "Front desk", href: "#/desk" },
@@ -12,6 +12,7 @@ const LINKS: { page: ShellPage; label: string; href: string }[] = [
     { page: "workspaces", label: "Workspaces", href: "#/workspaces" },
     { page: "schedules", label: "Schedules", href: "#/schedules" },
     { page: "mail", label: "Mail", href: "#/mail" },
+    { page: "models", label: "Models", href: "#/models" },
     { page: "status", label: "Status", href: "#/status" },
 ];
 

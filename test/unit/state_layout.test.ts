@@ -91,6 +91,18 @@ describe("resolveInstanceDirs secrets and mail directories", () => {
     });
 });
 
+describe("resolveInstanceDirs pi agent directory", () => {
+    it("places pi-agent inside the state directory for a --state-dir flag, ac_006_1", () => {
+        const dirs = resolveInstanceDirs({ flags: { stateDir: "/b" }, env: {}, homeDir: HOME });
+        assert.equal(dirs.piAgentDir, "/b/pi-agent");
+    });
+
+    it("places pi-agent inside the XDG default state directory, ac_006_1", () => {
+        const dirs = resolveInstanceDirs({ flags: {}, env: { XDG_STATE_HOME: "/xs" }, homeDir: HOME });
+        assert.equal(dirs.piAgentDir, "/xs/the-intern/pi-agent");
+    });
+});
+
 describe("ensureInstanceDirs", () => {
     let hermetic: HermeticEnv;
 
@@ -212,5 +224,67 @@ describe("ensureInstanceDirs", () => {
             assert.match(error.message, /group or others/);
             return true;
         });
+    });
+
+    it("creates the pi-agent directory with mode 0700 when it is missing, ac_006_2", async () => {
+        const dirs = layout(join(hermetic.root, "fresh"));
+        const previousUmask = process.umask(0o000);
+        try {
+            await ensureInstanceDirs(dirs);
+        } finally {
+            process.umask(previousUmask);
+        }
+        const info = await stat(dirs.piAgentDir);
+        assert.ok(info.isDirectory());
+        assert.equal(info.mode & 0o777, 0o700);
+    });
+
+    it("refuses an existing pi-agent directory accessible to the group or others and creates nothing, ac_006_2", async () => {
+        const dirs = layout(join(hermetic.root, "instance"));
+        await mkdir(dirs.stateDir, { recursive: true });
+        await chmod(dirs.stateDir, 0o700);
+        await mkdir(dirs.piAgentDir, { mode: 0o750 });
+        await chmod(dirs.piAgentDir, 0o750);
+        await assert.rejects(ensureInstanceDirs(dirs), (error: unknown) => {
+            assert.ok(error instanceof InstanceDirError);
+            assert.equal(error.path, dirs.piAgentDir);
+            assert.match(error.message, new RegExp(dirs.piAgentDir));
+            assert.match(error.message, /group or others/);
+            return true;
+        });
+        await assert.rejects(stat(dirs.secretsDir), { code: "ENOENT" });
+        await assert.rejects(stat(dirs.configDir), { code: "ENOENT" });
+    });
+
+    it("refuses a pi-agent path that is a file, ac_006_2", async () => {
+        const dirs = layout(join(hermetic.root, "instance"));
+        await mkdir(dirs.stateDir, { recursive: true });
+        await chmod(dirs.stateDir, 0o700);
+        await writeFile(dirs.piAgentDir, "");
+        await assert.rejects(ensureInstanceDirs(dirs), (error: unknown) => {
+            assert.ok(error instanceof InstanceDirError);
+            assert.equal(error.path, dirs.piAgentDir);
+            assert.match(error.message, /not a directory/);
+            return true;
+        });
+        await assert.rejects(stat(dirs.secretsDir), { code: "ENOENT" });
+    });
+
+    it("refuses a pi-agent directory owned by another account, ac_006_2", async (t) => {
+        const dirs = layout(join(hermetic.root, "instance"));
+        await mkdir(dirs.stateDir, { recursive: true });
+        await chmod(dirs.stateDir, 0o700);
+        await mkdir(dirs.piAgentDir, { mode: 0o700 });
+        // The state directory is the only existing path checked before pi-agent: it sees the real uid, pi-agent another.
+        const realUid = process.getuid?.() ?? 0;
+        let calls = 0;
+        t.mock.method(process, "getuid", () => (++calls === 1 ? realUid : realUid + 1), { getter: false });
+        await assert.rejects(ensureInstanceDirs(dirs), (error: unknown) => {
+            assert.ok(error instanceof InstanceDirError);
+            assert.equal(error.path, dirs.piAgentDir);
+            assert.match(error.message, /owned/);
+            return true;
+        });
+        await assert.rejects(stat(dirs.secretsDir), { code: "ENOENT" });
     });
 });

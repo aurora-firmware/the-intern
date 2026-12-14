@@ -8,6 +8,7 @@ import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { type BobResult, runBob } from "../support/bob_process.ts";
+import { type DaemonWorld, doneJobOwingResultReply, startDaemonWorld } from "../support/held_mail_world.ts";
 import { type MailRig, startMailRig } from "../support/mail_rig.ts";
 
 const SRC = join(import.meta.dirname, "..", "..", "src");
@@ -211,5 +212,39 @@ describe("bob mail", () => {
             daemonModules.filter((url) => !url.endsWith("/daemon/state_layout.ts")),
             [],
         );
+    });
+});
+
+const bobIn = (world: DaemonWorld, args: string[]) =>
+    runBob(args, { runtimeDir: world.env.runtimeDir, env: world.env.env });
+
+describe("bob mail remove of an account whose jobs owe a result reply", () => {
+    it("prints the number of the Done job whose result reply it held, ac_017_2", async () => {
+        const world = await startDaemonWorld({}, { hasSocket: true });
+        const number = await doneJobOwingResultReply(world);
+
+        const result = await bobIn(world, ["mail", "remove", "intern"]);
+
+        assert.equal(result.status, 0, result.stderr);
+        assert.equal(result.stdout, `intern removed\n${number}: its result reply was held and won't be sent\n`);
+    });
+
+    it("prints the service's answer with the number for --json, ac_017_2", async () => {
+        const world = await startDaemonWorld({}, { hasSocket: true });
+        const number = await doneJobOwingResultReply(world);
+
+        const result = await bobIn(world, ["mail", "remove", "intern", "--json"]);
+
+        assert.equal(result.status, 0, result.stderr);
+        assert.deepEqual(JSON.parse(result.stdout), { heldResultReplies: [number] });
+    });
+
+    it("prints no job number when the removal held no result reply, ac_017_2", async () => {
+        const world = await startDaemonWorld({}, { hasSocket: true });
+
+        const result = await bobIn(world, ["mail", "remove", "intern"]);
+
+        assert.equal(result.status, 0, result.stderr);
+        assert.equal(result.stdout, "intern removed\n");
     });
 });

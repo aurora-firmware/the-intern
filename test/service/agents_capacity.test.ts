@@ -21,6 +21,7 @@ import type { Caller } from "../../src/service/operations.ts";
 import { deferCleanup } from "../support/cleanup.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
+import { requestTextOf } from "../support/part_text.ts";
 import { scaled } from "../support/time_scale.ts";
 import { until } from "../support/wait.ts";
 
@@ -42,7 +43,7 @@ const usersOf = (messages: Message[]): string[] => messages.filter((m) => m.role
 
 // A lead's first input is the job's number, the Request text and the lead's duty, in separate paragraphs. The scripts
 // key a run by its Request text, which an invoked agent's job prompt (its whole first input) also is.
-const requestKeyOf = (firstInput: string): string => firstInput.split("\n\n")[1] ?? firstInput;
+const requestKeyOf = (firstInput: string): string => requestTextOf(firstInput) ?? firstInput;
 
 async function start(script: Script) {
     const env = await createHermeticEnv({ helperRole: true });

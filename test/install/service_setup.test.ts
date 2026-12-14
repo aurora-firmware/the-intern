@@ -61,10 +61,10 @@ const serviceInstall = (env: Record<string, string> = { PI_CODING_AGENT_DIR: piA
 const serviceStatus = (...flags: string[]): Promise<RunResult> =>
     runAs(installedBob(), ["service", "status", ...flags]);
 
-async function statusJson(): Promise<ServiceStatus> {
+async function statusJson(): Promise<ServiceStatus & { piAgentDirOwn: boolean | null }> {
     const result = await serviceStatus("--json");
     assert.equal(result.status, 0, outputOf(result));
-    return JSON.parse(result.stdout) as ServiceStatus;
+    return JSON.parse(result.stdout) as ServiceStatus & { piAgentDirOwn: boolean | null };
 }
 
 /** The pid of the daemon the user manager runs for the service, which is 0 while none runs. */
@@ -114,6 +114,12 @@ describe("bob service install with a pi login on the fake model", () => {
         assert.equal(status.version, VERSION);
     });
 
+    test("bob service status --json shows the variable's folder as external, piAgentDirOwn false, ac_004_4", async () => {
+        const status = await statusJson();
+        assert.equal(status.piAgentDir, piAgentDir);
+        assert.equal(status.piAgentDirOwn, false);
+    });
+
     test("the daemon's process is owned by the service account, never root", async () => {
         const pid = await daemonPid();
         assert.ok(pid > 0, `the user manager shows no daemon process: MainPID ${pid}`);
@@ -124,7 +130,7 @@ describe("bob service install with a pi login on the fake model", () => {
     });
 });
 
-describe("bob service install with no pi login", () => {
+describe("bob service install on the instance's own pi agent folder with no credential", () => {
     let installed: RunResult;
     let webPort: number;
 
@@ -138,20 +144,28 @@ describe("bob service install with no pi login", () => {
             `[network]\naddress = "${LOOPBACK}"\nport = ${webPort}\n`,
             { mode: OWNER_ONLY_FILE_MODE },
         );
-        installed = await serviceInstall();
+        installed = await serviceInstall({});
     });
 
     after(async () => {
         await cleanUpInstall([root]);
     });
 
-    test("it exits 0", () => {
+    test("it exits 0, ac_004_5", () => {
         assert.equal(installed.status, 0, outputOf(installed));
     });
 
-    test("it prints a notice that there is no default model, pointing at signing in to pi", () => {
+    test("it prints a notice pointing at The Intern's sign-in, not at pi's documentation, ac_004_5", () => {
         assert.match(installed.stderr, /no default model/i);
-        assert.match(installed.stderr, /sign in/i);
+        assert.match(installed.stderr, /bob models signin <provider>/);
+        assert.match(installed.stderr, /Models page/);
+        assert.doesNotMatch(installed.stderr, /docs\.pi\.dev/);
+    });
+
+    test("the registration's folder is <state dir>/pi-agent and own, ac_004_4", async () => {
+        const status = await statusJson();
+        assert.equal(status.piAgentDir, join(status.stateDir ?? "", "pi-agent"));
+        assert.equal(status.piAgentDirOwn, true);
     });
 
     test("bob service status shows registered and running", async () => {

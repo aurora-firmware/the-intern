@@ -1,7 +1,12 @@
 import { readFile } from "node:fs/promises";
 import { loadProjectContextFiles } from "@earendil-works/pi-coding-agent";
 import type { ConversationMeta } from "../host/seating.ts";
-import { commonPromptPath, DEFAULT_SHIPPED_ROOT, roleInstructionPath } from "../skills/internal_folder.ts";
+import {
+    commonPromptPath,
+    DEFAULT_SHIPPED_ROOT,
+    jobLifecyclePath,
+    roleInstructionPath,
+} from "../skills/internal_folder.ts";
 import { type DiagnosticLog, readCatalog } from "../skills/skill_discovery.ts";
 import { enabledSkillsOf } from "../skills/skill_resolution.ts";
 import type { PromptParts } from "./role_prompt.ts";
@@ -47,17 +52,38 @@ export async function readCommonPrompt(options: {
     return common.text;
 }
 
+/** The text of the job-lifecycle instructions' `part.md`, read at each call; a missing or empty file is reported. */
+export async function readPartInstructions(options: {
+    dataDir: string;
+    diagnostics: DiagnosticLog;
+}): Promise<string | undefined> {
+    const part = await readPromptFile(jobLifecyclePath(options.dataDir, "part"));
+    options.diagnostics.report(problemsOf(part));
+    return part.text;
+}
+
 /** Reads every part of a seated conversation's prompt, in parallel, and reports what it left out. */
 export async function readPromptParts(options: PromptPartsOptions): Promise<PromptParts> {
     const { meta, dataDir, searchPaths, defaultsOf, diagnostics } = options;
     const { role, workspace } = meta.seat;
-    const [common, roleText, contextFiles, catalog] = await Promise.all([
+    const [common, roleText, lead, contextFiles, catalog] = await Promise.all([
         readPromptFile(commonPromptPath(dataDir)),
         readPromptFile(roleInstructionPath(dataDir, role)),
+        meta.isLead
+            ? readPromptFile(jobLifecyclePath(dataDir, "lead"))
+            : Promise.resolve<{ text?: string; problem?: string }>({}),
         Promise.resolve().then(() => loadProjectContextFiles({ cwd: workspace, agentDir: EMPTY_AGENT_DIR })),
         readCatalog({ dataDir, shippedRoot: options.shippedRoot ?? DEFAULT_SHIPPED_ROOT, searchPaths, workspace }),
     ]);
-    diagnostics.report([...problemsOf(common, roleText), ...catalog.diagnostics]);
+    diagnostics.report([...problemsOf(common, roleText, lead), ...catalog.diagnostics]);
     const { enabled } = enabledSkillsOf(catalog, new Set(meta.enabledSkills ?? defaultsOf(role)));
-    return { common: common.text, role: roleText.text, isLead: meta.isLead, workspace, contextFiles, skills: enabled };
+    return {
+        common: common.text,
+        role: roleText.text,
+        isLead: meta.isLead,
+        leadDuty: lead.text,
+        workspace,
+        contextFiles,
+        skills: enabled,
+    };
 }

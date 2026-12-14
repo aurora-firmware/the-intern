@@ -13,7 +13,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { SEAT_RECORD_KIND } from "../../src/host/seating.ts";
-import { resolvePiAgentDir } from "../../src/models/model_runtime.ts";
 import type { ScheduleRunItem } from "../../src/schedules/schedule_history.ts";
 import type { JobView } from "../../src/service/job_operations.ts";
 import { roleWorkspacePath } from "../../src/workspaces/workspace_folder.ts";
@@ -21,6 +20,7 @@ import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import { declareHelperRole, HELPER_ROLE } from "../support/helper_role.ts";
 import type { HermeticEnv } from "../support/hermetic_env.ts";
 import { until, within } from "../support/wait.ts";
+import { resolvePiAgentDir } from "./pi_agent_dir.ts";
 
 const OWNER_ONLY_MODE = 0o700;
 const POLL_INTERVAL_MS = 500;

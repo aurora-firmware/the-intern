@@ -44,7 +44,7 @@ workspace = "/srv/infra"
 | `thinking_level` | No       | The thinking level of the run's lead. Without it, the role's default.                        |
 | `workspace`      | No       | The absolute path of a registered workspace. Without it, the role's default workspace.       |
 
-The file uses `thinking_level`. The command takes `--thinking-level`, and the page labels it Thinking level. Any other
+The file uses `thinking_level`. The command takes `--thinking`, and the page labels it Thinking level. Any other
 key is refused. A refusal names the entry, the key and the reason.
 
 ### Hand edits
@@ -123,10 +123,10 @@ it holds back every fire of its entry, and run now is refused, until someone sta
 for example because a team member stopped its lead while it waited, send the lead a message to start it, or cancel the
 job. See [Giving, following and answering jobs](jobs.md#statuses-and-actions).
 
-A fire skipped for "no model" isn't made up after you sign in to pi and choose a default model. The entry's next due
-time fires as usual, and the skipped fire uses no job number. An entry that names its own model fires as before, and so
-does an entry whose role has a model of its own. See
-[Models and the pi login](running_the_intern.md#models-and-the-pi-login).
+A fire skipped for "no model" isn't made up after you sign in through The Intern and choose a default model. The
+entry's next due time fires as usual, and the skipped fire uses no job number. An entry that names its own model fires
+as before, and so does an entry whose role has a model of its own. See
+[Models and signing in](running_the_intern.md#models-and-signing-in).
 
 A scheduled run that ends cancelled isn't run again until the next due time.
 

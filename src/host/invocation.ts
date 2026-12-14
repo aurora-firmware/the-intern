@@ -39,7 +39,8 @@ const context = BACKGROUND_CONTEXT;
 const COMPACTION_ENTRY_KIND = "pi.compaction";
 const ENTRY_PAGE_SIZE = 500;
 
-export type InvocationRequest = { seat: Seat; contextMode: ContextMode; jobPrompt: string };
+/** `partText` is the job-lifecycle instructions' `part.md`, submitted after the job prompt when there is one. */
+export type InvocationRequest = { seat: Seat; contextMode: ContextMode; jobPrompt: string; partText?: string };
 
 /** The front desk has no job, so no job's conversations include it (S-001 REQ-025). */
 export class FrontDeskNotJobError extends Error {
@@ -182,7 +183,8 @@ async function isCompactedSinceFork(host: HarnessHost, conversationId: string): 
 }
 
 // A Compact context is compacted with the job prompt as instructions before the prompt itself is submitted, unless a
-// call before the crash already compacted it.
+// call before the crash already compacted it. The submission is one input: the job prompt, a blank line and the part
+// text, so an invocation keeps one run and one request id.
 async function submitJobPrompt(
     host: HarnessHost,
     conversationId: string,
@@ -192,7 +194,8 @@ async function submitJobPrompt(
     if (await hasSubmission(host, conversationId, requestId)) return;
     const isCompactNeeded = request.contextMode === "compact" && !(await isCompactedSinceFork(host, conversationId));
     if (isCompactNeeded) await compactConversation(host, conversationId, request.jobPrompt);
-    await submitInput(host, conversationId, { content: request.jobPrompt, requestId, busyMode: "followUp" });
+    const content = request.partText === undefined ? request.jobPrompt : `${request.jobPrompt}\n\n${request.partText}`;
+    await submitInput(host, conversationId, { content, requestId, busyMode: "followUp" });
 }
 
 async function invoke(

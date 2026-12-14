@@ -1,7 +1,7 @@
 ---
 id: S-000
 title: System Overview
-version: '0.12'
+version: '0.14'
 status: approved  # draft | review | approved | superseded
 created: '2026-10-27'
 author: planner
@@ -22,7 +22,7 @@ anyone driving it step by step.
 - **Team members.** Anyone who can reach one of The Intern's ways in: the command line, the web interface or any of its
   own email addresses, of which it can have any number. They hand it jobs, answer its questions, follow its work and
   stop or redirect it, and, from the command line or the web interface, configure it: its schedules, roles, skills,
-  instructions and knowledge sources.
+  instructions and knowledge sources, and its sign-ins to model providers.
   Whoever installs it on the machine and gives it its accounts is a team member like any other. They need
   it to finish what it is given, to ask only when it lacks something, and to show what it did. All team members are
   equal; The Intern makes no difference between them.
@@ -89,8 +89,8 @@ roles the team needs.
 People reach The Intern through the command line, a web interface and email. None of these needs a login: whoever can
 reach a way in is a team member, and who that is follows from where The Intern can be reached. The web interface shows
 every job, its questions and its evidence, follows agents live, and configures The Intern: schedules, roles,
-skills, instructions and knowledge sources. When a job is blocked, the question waits in the web interface and the
-command line, and is also sent by email when sending is set up.
+skills, instructions and knowledge sources, and its sign-ins to model providers. When a job is blocked, the question
+waits in the web interface and the command line, and is also sent by email when sending is set up.
 
 The Intern keeps the history of every job as part of its job record, in tables of its own that don't depend on the
 agent runtime's stored format. The whole saved state can be exported as one copy, kept as a backup or imported on
@@ -112,12 +112,13 @@ person's access.
 #### Intern service
 
 - **Name:** Intern service.
-- **Responsibility:** The single long-running process on the team's machine. It owns all saved state, runs many jobs
-  at once up to a limit on how many agents work at once and queues the rest, resumes interrupted work after a crash or
-  restart, reaches the models, offers every capability as a named operation that the ways in share, and publishes a
-  stream of changes that they can follow. It makes those operations reachable: on the machine for the command line,
-  and over the team's network for the web interface, without checking who calls. It starts, stops and reads its
-  configuration in a defined order.
+- **Responsibility:** The single long-running process on the team's machine. It owns all saved state, runs many jobs at
+  once up to a limit on how many agents work at once and queues the rest, resumes interrupted work after a crash or
+  restart, reaches the models, signs the instance in to model providers when a team member asks, keeping those sign-ins
+  in its own directories, or uses a model sign-in the team keeps outside The Intern, offers every capability as a named
+  operation that the ways in share, and publishes a stream of changes that they can follow. It makes those operations
+  reachable: on the machine for the command line, and over the team's network for the web interface, without checking
+  who calls. It starts, stops and reads its configuration in a defined order.
 - **Boundary:** It does not define what a job is or its steps (Jobs), which roles exist (Agents and roles), what the
   command line and the web interface present to people (Command line, Web interface), the mail accounts (Email), or when
   scheduled work runs (Schedules).
@@ -155,10 +156,11 @@ person's access.
 
 - **Name:** Command line.
 - **Responsibility:** Commands for using and running The Intern: starting the service, chatting with the front desk,
-  where the answers and questions of the jobs it created appear, creating jobs, listing them and reading their history,
-  answering blocked jobs, following and stopping work, managing schedules, roles, skills, instructions, knowledge
-  sources and mail accounts, exporting and importing the job record, and the installation commands that register,
-  upgrade, roll back and remove The Intern.
+  where the answers and questions of the jobs it created and the scheduled runs it started appear, creating jobs,
+  listing them and reading their history, answering blocked jobs, following and stopping work, managing schedules,
+  roles, skills, instructions, knowledge sources and mail accounts, and the instance's sign-ins to model providers,
+  exporting and importing the job record, and the installation commands that register, upgrade, roll back and remove The
+  Intern.
 - **Boundary:** It holds no state and implements no behaviour of its own; each command calls an operation of the
   Intern service, reached on the machine. There are three exceptions: starting the service and S-004's import step,
   which run while no daemon serves the instance, and the installation commands of Installation and service setup,
@@ -171,9 +173,10 @@ person's access.
 
 - **Name:** Web interface.
 - **Responsibility:** The team's browser view of The Intern: a board of all jobs with their definitions, status, open
-  questions and evidence; chatting with the front desk, where the answers and questions of the jobs it created appear;
-  creating jobs and answering questions; following an agent live and stopping or redirecting it; and managing schedules,
-  roles, skills, instructions, knowledge sources and mail accounts.
+  questions and evidence; chatting with the front desk, where the answers and questions of the jobs it created and the
+  scheduled runs it started appear; creating jobs and answering questions; following an agent live and stopping or
+  redirecting it; and managing schedules, roles, skills, instructions, knowledge sources and mail accounts, and the
+  instance's sign-ins to model providers.
 - **Boundary:** It holds no work and no state of its own and adds no capabilities: every action calls an operation of
   the Intern service. It has no login of its own; who can reach it follows from the network setup of the machine.
 - **Works with:** Intern service, Jobs, Schedules, Agents and roles, Skills and instructions, Team
@@ -363,3 +366,5 @@ person's access.
 | 2026-11-22 | v0.10. Command line: Responsibility names the installation commands; Boundary adds them as a third exception, commands that manage the program and the service and call no operation apart from reading the running version; Works with names Installation and service setup. Installation and service setup: Works with names Command line, and Jobs and Skills and instructions, whose saved state its pre-upgrade copy holds; its Decisions needed are answered by S-010 (release form, release pipeline, service registration, upgrade with a pre-upgrade copy and rollback) and removed. No platform change: both platforms are released, and macOS verification on a real Mac is pending (S-010). | S-010 architecture consistency review, finding B1, 2026-11-22: the installation commands call no operation and hold state, against Command line's Boundary. | S-010's tasks |
 | 2026-11-26 | v0.11. Command line, Boundary: the installation commands call no operation apart from `daemon.status`, which reads the running daemon's phase and version (it said "reading the running version"). No behaviour change; no identifier added or retired. | S-010 v0.4, from the spec-truth reconciliation of 2026-11-26: the ready wait of `bob service install`, `bob upgrade` and `bob rollback` also reads the phase. Approved by the loop acting as product owner while the team member is away (escalation of the S-010 v0.4 consistency review). | none |
 | 2026-12-01 | v0.12. A job's answer (CR-004). Jobs, Responsibility: the job record holds the answer the lead writes for the person who asked, with the files it attaches. Command line and Web interface, Responsibility: chatting with the front desk shows the answers and questions of the jobs it created. The front desk's description in Agents and roles stays: its agent doesn't see these notices. Web interface's Boundary holds, because the notices are rebuilt from the jobs. No identifier added, changed or retired. | Cross-spec amendment carried by CR-004, approved by the product owner on 2026-12-01; the Architect's consistency review (correction C10). | CR-004's tasks |
+| 2026-12-13 | v0.13. The front desk notices of the scheduled runs it started (CR-012). Command line and Web interface, Responsibility: chatting with the front desk shows the answers and questions of the jobs it created and the scheduled runs it started. No identifier added, changed or retired. | Cross-spec amendment carried by CR-012, approved by the product owner on 2026-12-13: "A scheduled run the front desk starts with its run tool (S-007 REQ-013) gets the front desk notices that a job the front desk created with `create_job` gets today (S-006 REQ-008, S-005 REQ-009) … A run a team member starts with `bob schedules run` or the Schedules page, and a run the schedule fires itself, get no notice." | CR-012's tasks |
+| 2026-12-13 | v0.14. Signing in to model providers through The Intern (CR-010). Intern service, Responsibility: it reaches the models, signs the instance in to model providers when a team member asks, keeping those sign-ins in its own directories, or uses a model sign-in the team keeps outside The Intern. Command line and Web interface, Responsibility: managing the instance's sign-ins to model providers. Users (team members) and Solution overview: configuring The Intern includes its sign-ins to model providers. No identifier added, changed or retired. | Cross-spec amendment carried by CR-010, approved by the product owner on 2026-12-13: "we should sign in through the intern. We give the option to use an existing pi installation credentials, but the-intern shall not explain how to login there." and "the-intern does not modify the existing pi folder. It shall keep its own pi folder if it needs to. … The authentication of pi is kept internally but giving the option for the user to use an existing pi folder external to the-intern." S-000 amendment approved with CR-010 (CR-010, Resolved 7). | CR-010's tasks |

@@ -14,6 +14,7 @@ const PAGES = [
     { name: "Workspaces", hash: "#/workspaces" },
     { name: "Schedules", hash: "#/schedules" },
     { name: "Mail", hash: "#/mail" },
+    { name: "Models", hash: "#/models" },
     { name: "Status", hash: "#/status" },
     { name: "Board", hash: "#/" },
 ];

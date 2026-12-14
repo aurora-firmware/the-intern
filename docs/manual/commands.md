@@ -112,8 +112,9 @@ switch `--verbose`, which writes debug lines to standard error.
 Print the daemon's status: its phase, versions, start time, instance directories and worker threads in use and
 waiting. With `--json` it prints the answer of `daemon.status`.
 
-While pi's settings name no default model, the text ends with the daemon's notice, which says where pi agent's folder
-is and how to sign in to pi; the line is gone once a model is named, with no restart. The `--json` answer holds the
+While pi's settings name no default model, the text ends with the daemon's notice. With The Intern's own pi agent
+folder it names [`bob models signin`](#bob-models-signin-provider); with an external folder it says the folder is
+managed with pi. The line is gone once a model is named, with no restart. The `--json` answer holds the
 notice as `noDefaultModel`, and the default model as `defaultModel`: its `provider/id` and thinking level, or `null`
 while pi's settings name none.
 
@@ -146,9 +147,11 @@ then each delta.
 ### `bob chat`
 
 Talk to the front desk. [The front desk and `bob chat`](front_desk.md) says what the front desk does; its behaviour
-here depends on where your input comes from. Both ways print a notice for each job the front desk created that is
-Blocked or Done; [Notices of the jobs it created](front_desk.md#notices-of-the-jobs-it-created) says which jobs get
-one. A Blocked notice reads `C-3 blocked: <reason>`, one for every block. A Done notice reads `C-3 completed` or
+here depends on where your input comes from. Both ways print a notice for each job the front desk created and each
+scheduled run it started that is Blocked or Done;
+[Notices of the jobs it created](front_desk.md#notices-of-the-jobs-it-created) says which jobs get one. A run's
+notice reads as any notice, with its short number `S-n`. A Blocked notice reads `C-3 blocked: <reason>`, one for
+every block. A Done notice reads `C-3 completed` or
 `C-3 cancelled`, then, when the job has an answer, an `Answer:` line and a `File:` line with the original path and
 size of each attached file. Nothing a notice shows reaches the front desk's history.
 
@@ -258,13 +261,21 @@ prints the changed job; with `--json` it prints the job.
 by email sends to the sender as the result reply. Without it, the job completes, no reply goes out and the history says
 "result reply not sent: no answer". `--mail-text` is no longer an option: it prints the usage and exits 2.
 
-### `bob jobs answer <job> <text>`
+### `bob jobs answer <job> [<text>] [--mail-account <name>]`
 
 Send text to the job's lead, with way in `command line`; it resumes a Blocked job. It prints
 `sent to <number>'s lead`. With `--json` it prints an object with `submissionId`, or `{ "held": true }` when the lead
 holds the text until it continues. It sends nothing and exits 1 when the job is Done (the service answers `conflict`),
 when the job has no lead conversation, for example because it was cancelled before its lead started, or when no job
 has that short number or ID (`not_found`).
+
+Without `--mail-account`, the text is required: leave it out and the command prints the usage and exits 2. A job held
+for a removed mail account refuses the text with `conflict` and exit 1.
+
+`--mail-account <name>` answers a job held for a removed mail account (see
+[Answer a held job](jobs.md#answer-a-held-job)). Name an owned mail account: the job's held mail goes out from it,
+and the job resumes. The text is optional with it: give one only when the job's lead continues after the release,
+or the service refuses it with `invalid_input`. It prints `<number> resumed`; with `--json` it prints the job.
 
 ### `bob jobs follow <job>`
 
@@ -380,6 +391,53 @@ or to enable a skill for a role, use [`bob instructions`](#instructions) and [`b
 List models and their thinking levels, one line per model. With `--json` it prints the array of models, each with
 `model` and `thinkingLevels`.
 
+The other `bob models` commands work on The Intern's own pi agent folder; the service refuses them, with exit 1 and its
+reason, when the daemon uses an external folder, which you manage with pi.
+[Models and signing in](running_the_intern.md#models-and-signing-in) says how the folders work.
+
+### `bob models providers`
+
+List the providers pi offers, with the folder in use, whether it is The Intern's own or external, and the default model.
+Each provider line shows its id, its name, its sign-in methods (`oauth` or `api key`) and whether it is signed in. With
+`--json` it prints the service's answer.
+
+### `bob models signin <provider>`
+
+Sign in to a provider in The Intern's own pi agent folder. `<provider>` is an id from `bob models providers`. It takes
+no `--json`.
+
+| Option | Meaning |
+| --- | --- |
+| `--method <oauth\|api_key>` | The sign-in method. Without it, a provider with one method uses it; with several, a terminal asks you to choose. |
+| `--secret-stdin` | Read a secret, such as an API key, from standard input instead of the terminal. |
+| `--model <provider/id>` | Answer the default-model prompt with this model. |
+| `--thinking <level>` | Answer the thinking-level prompt with this level. |
+
+It prints what you do on standard error: an address to open, a code with the address to enter it at, and messages with
+their links. It then asks each prompt that no option answers: a line, a numbered choice or an option's id, or a secret
+that isn't echoed. A secret is never read from an option or the environment. It prints `Signed in to <provider>.` and
+exits 0 when the sign-in ends. Press Ctrl-C to cancel the sign-in; it exits 1.
+
+Without a terminal, a prompt that no option answers cancels the sign-in and exits 1, naming the prompt. Give the secret
+with `--secret-stdin`, and the default model with `--model` and `--thinking`. Without `--model`, the credential is
+stored and the command exits 1 at the default-model prompt, with the provider signed in; run `bob models default` next.
+For a provider with several methods, pass `--method`; without a terminal and without it, the command exits 1 before the
+sign-in starts.
+
+It exits 1 too when the service refuses or the sign-in ends `failed` or `cancelled`, with the reason on standard error.
+
+### `bob models signout <provider>`
+
+Remove the credential of a provider from The Intern's own pi agent folder. It prints `Signed out of <provider>.`, and a
+second line when the default model was of that provider and is removed. With `--json` it prints `provider` and
+`defaultModelRemoved`.
+
+### `bob models default <provider/id> --thinking <level>`
+
+Set the default model and its thinking level in The Intern's own pi agent folder. `--thinking` is required; without it
+the command is a usage error and exits 2. It prints `Default model set to <provider/id> with thinking <level>.` With
+`--json` it prints `model` and `thinkingLevel`.
+
 ## Schedules
 
 `<name>` is a schedule entry's name. See [Schedules](schedules.md).
@@ -413,7 +471,7 @@ sends only the options you give. The service checks every value, and a refusal e
 | `--request <value>` | The request of each scheduled run. |
 | `--role <value>` | The role of the run's lead. |
 | `--model <value>` | The model of the run's lead. |
-| `--thinking-level <value>` | The thinking level of the run's lead. |
+| `--thinking <value>` | The thinking level of the run's lead. |
 | `--workspace <value>` | The workspace of the run. |
 
 ## Mail
@@ -429,7 +487,7 @@ secret.
 | `bob mail change <name>` | Change a mail account. |
 | `bob mail signin <name>` | Sign in a `google` or `microsoft` account and wait until it is ready. |
 | `bob mail test <name>` | Check the login to an account's servers. |
-| `bob mail remove <name>` | Remove a mail account. It prints `<name> removed`. The service refuses it, with exit 1, while the notice mail comes from the account. |
+| `bob mail remove <name>` | Remove a mail account. It prints `<name> removed`, then one line for each Done job whose result reply the removal held, with the job's short number: `<number>: its result reply was held and won't be sent`. The service refuses it, with exit 1, while the notice mail comes from the account. |
 | `bob mail notices [set\|clear]` | Show the notice mail settings; with `set` or `clear`, change them. |
 
 `test` logs in to the account's IMAP server and, when the account has one, its SMTP server, and prints one line per
@@ -539,28 +597,32 @@ prints the skill as `list` does. With `--json` it prints that skill. A name that
 
 ## Instructions
 
-`<name>` is `common` or the name of a shipped role. No instructions command prints the text of a file.
+`<name>` is `common`, `job-lifecycle` or the name of a shipped role. No instructions command prints the text of a file.
 
 | Command | What it does |
 | --- | --- |
 | `bob instructions list` | List the instruction files of a role or a conversation. |
-| `bob instructions restore <name>` | Restore the common prompt or a shipped role's instructions to the installed version. |
+| `bob instructions restore <name>` | Restore the common prompt, a shipped role's instructions or the job-lifecycle instructions to the installed version. |
 
 `list` takes exactly one of `--role <value>` and `--conversation <value>`, as `bob skills list` does. It prints one
-line per file, in the order the prompt reads them, with its kind (`common`, `role` or `workspace`), its path and the
-marks `shipped`, `edited` and `missing`. With `--json` it prints an object with `files`, each with `kind`, `path`,
+line per file, in the order the prompt reads them, with its kind (`common`, `role`, `job-lifecycle` or `workspace`),
+its path and the marks `shipped`, `edited` and `missing`. For a conversation that leads a job it lists `lead.md`, of
+kind `job-lifecycle`, after the role's file. For a role, or a conversation that doesn't lead a job, it lists no
+job-lifecycle file. With `--json` it prints an object with `files`, each with `kind`, `path`,
 `shipped`, `edited` and `missing`.
 
 `restore` copies the installed version back, as in `bob instructions restore common` or
-`bob instructions restore reviewer`, and prints that file's line as `list` does. With `--json` it prints that file. A
-name that is neither `common` nor a shipped role exits 1.
+`bob instructions restore reviewer`, and prints one line per restored file, as `list` does. With
+`bob instructions restore job-lifecycle` it restores both job-lifecycle files, `lead.md` and `part.md`, and prints two
+lines; the other names print one. With `--json` it prints an object with `files`, the restored files, each as `list`
+gives it. A name that is none of `common`, `job-lifecycle` or a shipped role exits 1.
 
 ## Install, upgrade and remove
 
 These commands set up and maintain the installation; [Installing and upgrading](installing.md) says what each does step
 by step. They call no operation of the service, except that `bob service status` reads the running version from the
 daemon, and `bob service install`, `bob upgrade` and `bob rollback` read the daemon's state while they wait for it to
-be ready. They act on the instance directories and the pi login folder that the service registration holds, not on
+be ready. They act on the instance directories and the pi agent folder that the service registration holds, not on
 those of your shell. Notices, questions and errors go to standard error. Each takes `--help`, and a usage error exits
 2.
 
@@ -587,4 +649,5 @@ ask and keeps the data unless you give `--remove-data`, which removes the instan
 | `running` | `true` when the registered service's daemon answers, else `false`. |
 | `version` | The version the running daemon reports, or `null` when it isn't running. |
 | `configDir`, `stateDir`, `dataDir`, `runtimeDir` | The instance directories the registration holds, or `null` when the service isn't registered. |
-| `piAgentDir` | The pi login folder the registration holds, or `null` when the service isn't registered. |
+| `piAgentDir` | The pi agent folder the registration holds, or `null` when the service isn't registered. |
+| `piAgentDirOwn` | `true` when that is The Intern's own pi agent folder, `false` when it is an external one, or `null` when the service isn't registered. |

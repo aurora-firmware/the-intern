@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { fauxAssistantMessage, fauxToolCall, type JsonObject, type Message } from "@earendil-works/pi-ai";
@@ -11,9 +11,11 @@ import { createLogger } from "../../src/daemon/logger.ts";
 import { readConversationMeta, SEAT_RECORD_KIND } from "../../src/host/seating.ts";
 import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
 import type { Caller } from "../../src/service/operations.ts";
+import { jobLifecyclePath } from "../../src/skills/internal_folder.ts";
 import { deferCleanup } from "../support/cleanup.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
+import { requestTextOf } from "../support/part_text.ts";
 import { scaled } from "../support/time_scale.ts";
 import { until } from "../support/wait.ts";
 
@@ -43,12 +45,12 @@ const systemText = (request: Request): string => {
     }
     return [base, ...Object.values(sections)].join("\n");
 };
-// A lead's first input is the job's number, the Request text and the lead's duty, in separate paragraphs.
-const requestTextOf = (input: string | undefined): string | undefined => input?.split("\n\n")[1] ?? input;
+
 const isSummarization = (request: Request): boolean => systemText(request).includes("context summarization assistant");
 
 type Started = {
     ctx: ServiceContext;
+    dataDir: string;
     requests: Request[];
     /** Creates a job with `jobs.create` and returns its lead conversation. */
     createLead(text: string): Promise<string>;
@@ -135,6 +137,7 @@ async function start(options: StartOptions): Promise<Started & { release(): void
         (await ctx.host.readEntries(conversationId, { limit: 200 })).entries;
     return {
         ctx,
+        dataDir: env.dataDir,
         requests,
         release,
         createLead: async (text) =>
@@ -217,13 +220,29 @@ describe("the handoff tool", () => {
             async () => (await started.context(conversationId)).some((e) => e.kind === "pi.assistant"),
             { timeoutMs: WAIT_MS },
         );
-        const contextTexts = JSON.stringify(await started.context(conversationId));
-        assert.ok(!contextTexts.includes("first input"));
-        assert.ok(JSON.stringify(await started.entries(conversationId)).includes("first input"));
+        // Only the inputs: the system prompt of a lead holds lead.md, whose text also speaks of a "first input".
+        const inputTexts = (entries: { kind: string; data: unknown }[]) =>
+            JSON.stringify(entries.filter((entry) => entry.kind === "pi.user"));
+        assert.ok(!inputTexts(await started.context(conversationId)).includes("first input"));
+        assert.ok(inputTexts(await started.entries(conversationId)).includes("first input"));
         const records = (await started.entries(conversationId)).filter((entry) => entry.kind === SEAT_RECORD_KIND);
         const last = records.at(-1)?.data as { contextMode: string; note: string };
         assert.equal(last.contextMode, "clean");
         assert.equal(last.note, "CLEAN-NOTE");
+    });
+
+    it("holds lead.md in the system prompt of the new lead's first request after a clean handoff (AC-006.3)", async () => {
+        const started = await start({ handoff: { role: "helper", contextMode: "clean", note: "CLEAN-NOTE" } });
+        const leadText = (await readFile(jobLifecyclePath(started.dataDir, "lead"), "utf8")).trim();
+        assert.ok(leadText.length > 0, "the shipped lead.md has text");
+
+        await startAndWaitForNewAgent(started);
+        await until("the new lead's request", () => started.requests.length >= 2, { timeoutMs: WAIT_MS });
+
+        const request = started.requests[1] as Request;
+        assert.match(systemText(request), /You are `helper`/);
+        assert.deepEqual(userTexts(request), ["CLEAN-NOTE"]);
+        assert.ok(systemText(request).includes(leadText), "the new lead's system prompt holds lead.md");
     });
 
     it("runs the clean handoff's new agent before a waiting conversation and keeps the depth", async () => {

@@ -1,3 +1,4 @@
+// biome-ignore-all lint/suspicious/noThenProperty: `then` is the field name S-004 gives the job's hold
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
@@ -14,6 +15,7 @@ import {
     letterFor,
     parseJobRef,
     reminderRequestId,
+    resumeRefusal,
     resumeRequestId,
     turnEndDecision,
 } from "../../src/jobs/job_model.ts";
@@ -244,5 +246,56 @@ describe("changeKindOf", () => {
 
     it("returns undefined for a move to done without a resolution", () => {
         assert.equal(changeKindOf("in_progress", "done"), undefined);
+    });
+});
+
+describe("resumeRefusal", () => {
+    const held = { line: "the mail to ana@example.org", then: "complete" } as const;
+
+    it("refuses a job that is not Blocked with conflict before any other check, ac_1", () => {
+        for (const status of ["to_do", "in_progress", "done"] as const) {
+            const refusal = resumeRefusal({ status, hold: held, mailAccount: "work", text: "go" });
+            assert.equal(refusal?.code, "conflict");
+            assert.match(refusal?.reason ?? "", new RegExp(status));
+        }
+        assert.equal(resumeRefusal({ status: "to_do", mailAccount: "work" })?.code, "conflict");
+    });
+
+    it("refuses a mail account for a Blocked job that is not held with invalid_input, ac_2", () => {
+        const refusal = resumeRefusal({ status: "blocked", mailAccount: "work" });
+        assert.equal(refusal?.code, "invalid_input");
+        assert.match(refusal?.reason ?? "", /mailAccount/);
+        assert.equal(resumeRefusal({ status: "blocked", mailAccount: "work", text: "go" })?.code, "invalid_input");
+    });
+
+    it("refuses a held job without a mail account with conflict, naming the line, ac_3", () => {
+        for (const text of [undefined, "go"]) {
+            const refusal = resumeRefusal({ status: "blocked", hold: held, text });
+            assert.equal(refusal?.code, "conflict");
+            assert.ok(refusal?.reason.includes(held.line));
+        }
+    });
+
+    it("refuses a text for a held job whose then is not resume with invalid_input, ac_4", () => {
+        for (const then of ["complete", "block"] as const) {
+            const refusal = resumeRefusal({
+                status: "blocked",
+                hold: { line: held.line, then },
+                mailAccount: "work",
+                text: "go",
+            });
+            assert.equal(refusal?.code, "invalid_input");
+        }
+    });
+
+    it("accepts the calls that pass every check", () => {
+        assert.equal(resumeRefusal({ status: "blocked" }), undefined);
+        assert.equal(resumeRefusal({ status: "blocked", text: "go" }), undefined);
+        for (const then of ["complete", "block", "resume"] as const) {
+            const hold = { line: held.line, then };
+            assert.equal(resumeRefusal({ status: "blocked", hold, mailAccount: "work" }), undefined);
+        }
+        const hold = { line: held.line, then: "resume" } as const;
+        assert.equal(resumeRefusal({ status: "blocked", hold, mailAccount: "work", text: "go" }), undefined);
     });
 });

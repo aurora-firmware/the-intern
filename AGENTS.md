@@ -22,9 +22,10 @@ real machine; a kernel reboot of real hardware is unobserved. macOS is unverifie
 launchd registration are covered by tests only, and S-010 Success Criteria 5 is pending until a Mac is available.
 
 The daemon starts and is reachable without a pi login: with no default model, the command line and the web interface
-answer and show the no-default-model notice. Work that needs a model waits until a team member signs in to pi, and the
-daemon notices the sign-in at its next reading of the pi agent folder, every 10 seconds, with no restart (S-001
-REQ-027).
+answer and show the no-default-model notice. Work that needs a model waits until a team member signs in through The
+Intern (`bob models signin` or the Models page), or until the external folder `PI_CODING_AGENT_DIR` names has a default
+model. The daemon notices the sign-in at its next reading of the pi agent folder, every 10 seconds, with no restart
+(S-001 REQ-027).
 
 Read these before designing anything:
 
@@ -91,7 +92,9 @@ node src/cli/bob.ts serve --config-dir "$PWD/.tmp/dev/config" --state-dir "$PWD/
   --data-dir "$PWD/.tmp/dev/data" --runtime-dir "$PWD/.tmp/dev/runtime" --verbose
 ```
 
-`npm run test:live` runs the live checks over your own pi login. `docs/development/local_runs.md` has the details.
+The development instance gets its own, empty pi agent folder under `.tmp/dev/state`. To use your own pi login, add
+`PI_CODING_AGENT_DIR=~/.pi/agent` to the command. `npm run test:live` runs the live checks over your own pi login.
+`docs/development/local_runs.md` has the details.
 
 ## Lint and Format
 

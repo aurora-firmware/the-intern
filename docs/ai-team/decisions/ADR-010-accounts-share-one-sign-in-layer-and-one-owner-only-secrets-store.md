@@ -33,6 +33,12 @@ asks the layer for a credential each time it logs in.
    writes the folder, and nothing it holds is returned, logged or published. The installation commands never copy or
    restore it; `bob uninstall` removes it only with the instance directories, when the team member asks (S-010
    REQ-006, REQ-010). The files are not encrypted.
+
+   **Model credentials** (amended 2026-12-13 for CR-010; until the product owner approves CR-010, the store above is
+   the instance's one credential store). The model credentials of the instance's own pi agent folder are the one
+   exception: they stay in that folder's `auth.json`, in pi's format, written by pi's credential store under pi's lock
+   (ADR-018 decision 2). The accounts layer neither reads nor writes them, and pi code never reads or writes the
+   secrets store.
 3. **Sign-in over plain HTTP.** OAuth uses Node's `fetch` against the providers' documented endpoints: the device code
    flow for `microsoft`, the loopback flow with PKCE (Proof Key for Code Exchange) and the client secret for `google`,
    and the client credentials flow for `microsoft_app` (S-009 REQ-004). Before a login, the layer refreshes an access
@@ -52,7 +58,8 @@ asks the layer for a credential each time it logs in.
 
 - A later kind of account adds its scopes and its protocol code, and reuses sign-in, refresh, status and the store
   without a new ADR. A second store, or a secret anywhere else, amends this decision first.
-- The store is the instance's one credential store. Whoever can read the service account's files can read it, as they
+- The store is the instance's one credential store, apart from the model credentials of its own pi agent folder
+  (decision 2, amended for CR-010). Whoever can read the service account's files can read it, as they
   can every credential the service account acts with (ADR-002 decision 4).
 - An export and a copy of the database carry no secret, so accounts are signed in again after an import (S-009
   REQ-024).

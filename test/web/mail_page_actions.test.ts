@@ -6,6 +6,7 @@ import type { Page } from "playwright-core";
 import { launchBrowser, pageUrl } from "../support/browser.ts";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import { TEST_CA_FILE } from "../support/fake_mail_server.ts";
+import { doneJobOwingResultReply, startDaemonWorld } from "../support/held_mail_world.ts";
 import { type MailRig, startMailRig } from "../support/mail_rig.ts";
 import { pageUntil } from "../support/page_wait.ts";
 import { scaled } from "../support/time_scale.ts";
@@ -260,6 +261,23 @@ describe("the Mail page actions in chrome", () => {
         await waitForText(page, RESULT, `${GOOD.name} removed`);
         await page.waitForSelector(card(GOOD.name), { state: "detached", timeout: WAIT_MS });
         t.assert.deepEqual(await listAccounts(daemon), []);
+    });
+
+    it("shows the number of a Done job whose result reply the removal held, as a link to the job, ac_018_2", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const world = await startDaemonWorld({}, { hasNetworkListener: true });
+        const number = await doneJobOwingResultReply(world);
+        const page = await openMail(t, world.port as number);
+        if (page === undefined) return;
+
+        await page.click(`${card("intern")} .mail-remove`);
+        await page.waitForSelector(`${RESULT} a`, { timeout: WAIT_MS });
+
+        t.assert.equal(await page.getAttribute(`${RESULT} a`, "href"), `#/jobs/${number}`);
+        t.assert.equal(await textOf(page, `${RESULT} a`), number);
+        t.assert.match(await textOf(page, RESULT), /^intern removed/);
+        t.assert.match(await textOf(page, RESULT), /its result reply was held and won't be sent/);
     });
 
     it("leaves a secret field empty from the start and empties it after each call", {

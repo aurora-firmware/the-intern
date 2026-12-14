@@ -1,7 +1,7 @@
 ---
 id: S-007
 title: Schedules
-version: '0.9'
+version: '0.11'
 status: approved  # draft | review | approved | superseded
 created: '2026-11-07'
 author: planner
@@ -73,7 +73,7 @@ Journeys, in priority order:
 - **Automatic retries.** A scheduled run that ends cancelled isn't run again until the next due time. An agent or a team
   member can create a job if more is needed.
 - **Notices about skipped fires or failed scheduled runs.** They show in the run history and on the page, and nobody is
-  told. Sending notices belongs to Email.
+  told, apart from the front desk notice of a run the front desk started (REQ-013). Sending notices belongs to Email.
 - **One-off runs at a future time.** Entries recur, and run now covers doing it at once.
 - **Chaining entries.** An agent in one scheduled run can create a job for the next piece of work.
 - **Pausing an entry.** A team member removes it and adds it again later, and its history continues (REQ-003).
@@ -168,7 +168,7 @@ These follow S-005's conventions: `--json`, exit codes, and short numbers in any
 |---|---|---|
 | `bob schedules list` | `schedules.list` | REQ-011 |
 | `bob schedules show <name>` | `schedules.get`, `schedules.runs` | REQ-011 |
-| `bob schedules create <name>` | `schedules.create`, with `--cron`, `--request` and the optional seat values | REQ-011 |
+| `bob schedules create <name>` | `schedules.create`, with `--cron`, `--request` and the optional seat options `--role`, `--model`, `--thinking` and `--workspace` | REQ-011 |
 | `bob schedules change <name>` | `schedules.change` | REQ-011 |
 | `bob schedules remove <name>` | `schedules.remove` | REQ-011 |
 | `bob schedules run <name>` | `schedules.run` | REQ-011 |
@@ -692,7 +692,9 @@ goes on, and a call with the same tool call id SHALL act once. An interrupted ca
 call from the model is a new call under the operation's rules. These tools SHALL be offered in no other conversation,
 apart from read schedule runs (REQ-010). A scheduled run the front desk starts SHALL have the letter `S` and record in
 its origin the way in of the team member's input and the front desk, with no address. Like `schedules.run`, the run
-tool SHALL NOT be refused for want of a model: it creates the job, whose lead waits for a model (REQ-008).
+tool SHALL NOT be refused for want of a model: it creates the job, whose lead waits for a model (REQ-008). A scheduled
+run the front desk starts gets the front desk notices (S-006 REQ-008, S-005 REQ-009) (product owner, 2026-12-13,
+CR-012).
 
 #### AC-013.1 — Setting up a schedule in chat
 
@@ -874,3 +876,5 @@ None. Feature Architecture settled the scheduling library question (`docs/develo
 | 2026-12-03 | v0.8. AC-006.6: the next due time arrives after the daemon's next reading of the pi agent folder (S-001 REQ-027), in place of "more than 30 seconds after that change". No behaviour changes. | Product owner, 2026-12-03, after the test review of 2026-12-02: a requirement that names a duration says whether it is a period the product keeps, an order of events or a speed budget, so that no test measures or waits out wall-clock time. | The test rewrite on `chore/testable-timing-requirements` |
 | 2026-12-04 | spec-truth reconciliation — PASS | S-007 v0.8 checked after CR-004's reconciliation against ed00f06d: AC-006.6 restated as the daemon's next reading of the pi agent folder, no behaviour change; no drift. Fixed waits B-075 deferred remain in schedule_fires tests (AC-003.3, AC-014.1), tracked as B-081 | none |
 | 2026-12-12 | v0.9. Success Criterion 5: the live test's lead hands off to, or invokes, a team role `helper` that the test creates, in place of the shipped role `gp`, which is retired (S-001 v0.22). No behaviour changes. | Product owner decision, 2026-12-12, outside the ai-team process: `gp` is retired (S-001 v0.22). | none |
+| 2026-12-13 | v0.10. Interfaces, "Exposed: the `bob schedules` commands", the `bob schedules create` row: it names the seat options `--role`, `--model`, `--thinking` and `--workspace`. REQ-011 unchanged: it already follows S-005's conventions, where `--thinking` is now a contract option name (S-005 v0.16). No REQ or AC identifier added, changed or retired. | CR-009, approved by the product owner on 2026-12-13: "After the change, `bob schedules create` and `bob schedules change` take `--thinking <value>`, with the same meaning: the thinking level of the run's lead. … `--thinking-level` is dropped, with no alias." | CR-009's tasks |
+| 2026-12-13 | v0.11. The front desk notices of the scheduled runs it started (CR-012). REQ-013 changed: a scheduled run the front desk starts gets the front desk notices (S-006 REQ-008, S-005 REQ-009). Exclusions, "Notices about skipped fires or failed scheduled runs", follows: nobody is told, apart from the front desk notice of a run the front desk started. No identifier added or retired. | CR-012, approved by the product owner on 2026-12-13: "A scheduled run the front desk starts with its run tool (S-007 REQ-013) gets the front desk notices that a job the front desk created with `create_job` gets today (S-006 REQ-008, S-005 REQ-009) … A run a team member starts with `bob schedules run` or the Schedules page, and a run the schedule fires itself, get no notice." | CR-012's tasks |

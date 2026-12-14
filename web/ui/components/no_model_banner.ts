@@ -15,6 +15,6 @@ export const NoModelBanner = () =>
         : h(
               "div",
               { class: "no-model-banner", role: "status" },
-              "There is no default model. Work you send is accepted and waits until a team member signs in to pi " +
-                  "and chooses one.",
+              "There is no default model. Work you send is accepted and waits for one. ",
+              h("a", { href: "#/models" }, "Sign in on the Models page"),
           );

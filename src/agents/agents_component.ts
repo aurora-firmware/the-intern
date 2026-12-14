@@ -13,6 +13,7 @@ import { ConversationClosedError, inOpenConversation, isConversationClosed } fro
 import { recoverWaiting, releaseWaiting } from "../host/model_wait.ts";
 import { startReportDelivery } from "../host/reports.ts";
 import { changeSeat, readConversationMeta } from "../host/seating.ts";
+import { readPartInstructions } from "../prompt/prompt_sources.ts";
 import { createRolePromptExtension } from "../prompt/role_prompt_extension.ts";
 import { createRoleCatalog, type RoleCatalog } from "../roles/role_catalog.ts";
 import { rolesSection, workspacesSection } from "../roles/roles_section.ts";
@@ -216,7 +217,11 @@ export async function createAgentsComponent(options: {
                 shippedRoot: skills.shippedRoot,
             }),
             createShippedToolsExtension({ runtimeDir: () => skills.runtimeDir() }),
-            createCoordinationExtension({ host: requireHost, runtime: requireRuntime }),
+            createCoordinationExtension({
+                host: requireHost,
+                runtime: requireRuntime,
+                partInstructions: () => readPartInstructions({ dataDir: skills.dataDir(), diagnostics }),
+            }),
         ],
         async prepareFiles(input) {
             return skills.component.prepareFiles?.(input);

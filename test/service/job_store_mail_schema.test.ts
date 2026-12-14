@@ -45,7 +45,7 @@ const newJob = (extra: Partial<NewJob> = {}): NewJob => ({
 const names = (rows: { name: string }[]) => rows.map((row) => row.name).sort();
 
 describe("job schema version 6", () => {
-    it("migrates a version 5 database to the four mail tables, their keys and the job columns", async () => {
+    it("migrates a version 5 database to the mail tables, their keys and the job columns", async () => {
         const db = await openDb();
         await buildBaselineJobStore(db, 5);
         await migrateJobStore(db, COMPONENT_SCHEMAS);
@@ -57,6 +57,7 @@ describe("job schema version 6", () => {
             "intern_mail_intake",
             "intern_mail_messages",
             "intern_mail_outbox",
+            "intern_mail_removed_jobs",
             "intern_mail_thread",
         ]);
         const columns = await db.all<{ name: string }>("SELECT name FROM pragma_table_info('intern_jobs')");

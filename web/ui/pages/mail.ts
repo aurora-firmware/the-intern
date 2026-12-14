@@ -8,7 +8,7 @@
  * field starts empty, is never filled from the service and is emptied after each call. A refusal of a read shows on the
  * page; a lost connection is the banner's to show.
  */
-import { h } from "preact";
+import { type ComponentChildren, h } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import { listen } from "../components/activity.ts";
 import { RefusalMessage } from "../components/refusal.ts";
@@ -94,7 +94,7 @@ const Accounts = ({ data, reload, report }: { data: Data; reload: Reload; report
 export const MailPage = ({ feed }: { feed: FeedConnection | null | undefined }) => {
     const [data, setData] = useState<Data | undefined>(undefined);
     const [failure, setFailure] = useState<{ error: unknown } | undefined>(undefined);
-    const [result, setResult] = useState<string | undefined>(undefined);
+    const [result, setResult] = useState<ComponentChildren | undefined>(undefined);
 
     useEffect(() => {
         // `undefined` means the tab is still connecting: the first read waits for the feed.

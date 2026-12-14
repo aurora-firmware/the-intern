@@ -1,6 +1,6 @@
 ---
 title: Daemon and host runtime
-version: '0.23'
+version: '0.26'
 status: approved  # draft | review | approved | superseded
 created: '2026-10-16'
 author: planner
@@ -36,12 +36,12 @@ This spec uses S-001's Definitions. It adds these terms:
 | Observation feed | The stream of changes the daemon publishes for a scope (the whole instance or one conversation). A subscription gets a snapshot, then deltas. |
 | Admission | The daemon's decision on when an agent run may take a worker thread (S-001 REQ-010). |
 | Supervisor | The operating system's startup manager (systemd on Linux, launchd on macOS). It starts the daemon when the machine starts, without anyone logging in, and restarts it when it exits with an error. |
-| Service account | The operating-system account the daemon runs as. In v1 it is the account of the person who installed the-intern. Its pi agent login, keys and account credentials are the-intern's. |
+| Service account | The operating-system account the daemon runs as. In v1 it is the account of the person who installed the-intern. Its keys and account credentials are the-intern's. The pi agent login the-intern uses is the one in the pi agent folder in use (REQ-021). |
 | Fake model | A deterministic model whose replies are a pure function of the transcript. Used only by tests. |
 
 pi-durable terms (Harness, task, submission, document, extension, registry) keep the meanings given in S-001 and in
-`docs/research/pi-durable-knowledge.md`. "pi agent login" and "pi agent settings" are the service account's
-credentials and `settings.json` in pi agent's agent folder.
+`docs/research/pi-durable-knowledge.md`. "pi agent login" and "pi agent settings" are the credentials and
+`settings.json` in the pi agent folder the instance uses (REQ-021): the instance's own folder, or an external one.
 
 ## Users and Journeys
 
@@ -58,7 +58,8 @@ Journeys, in priority order:
 1. **The daemon starts and becomes ready.** The supervisor starts `bob serve`; it validates its configuration and
    directories, takes single ownership, opens the database, resumes work and reports ready, or exits non-zero naming the
    failing step. A missing pi login doesn't stop it: it reaches ready, its listeners answer, and its status says that
-   there is no default model and how to sign in to pi. Delivered by REQ-002, REQ-003, REQ-004, REQ-006, REQ-021,
+   there is no default model and how to sign in through The Intern, or, for an external pi agent folder, that the folder
+   is managed with pi, with a link to pi's documentation. Delivered by REQ-002, REQ-003, REQ-004, REQ-006, REQ-021,
    REQ-001.
 2. **Work survives every stop.** A shutdown, a storage failure or a kill at any point loses no committed work, and the
    next start resumes it. Delivered by REQ-005, REQ-007, REQ-008.
@@ -73,7 +74,8 @@ Journeys, in priority order:
 6. **The team changes settings while it runs.** Role and workspace settings change through operations, are written to
    the file and apply at once. Delivered by REQ-022.
 7. **The service account's credentials are used in place,** except the account secrets the instance keeps (S-009).
-   Delivered by REQ-018, REQ-019, REQ-020.
+   Delivered by REQ-018, REQ-019, REQ-020. A team member signs the instance in to a model provider through The Intern,
+   into the instance's own pi agent folder. Delivered by REQ-018, REQ-023.
 
 ## Exclusions
 
@@ -126,7 +128,7 @@ failed (REQ-013). **Contract** (operation names and kinds):
 
 | Operation | Kind | Purpose |
 |---|---|---|
-| `daemon.status` | read | Phase, versions, start time, instance directories, worker threads in use and waiting, each mail account's status, the default model (`defaultModel`: its `provider/id` and thinking level, or `null` while pi agent's settings name none), and, while pi agent's settings name no default model, that fact and how to sign in to pi (REQ-003, REQ-011, REQ-020; S-009 REQ-005) |
+| `daemon.status` | read | Phase, versions, start time, instance directories, worker threads in use and waiting, each mail account's status, the default model (`defaultModel`: its `provider/id` and thinking level, or `null` while pi agent's settings name none), and, while pi agent's settings name no default model, that fact, whether the pi agent folder in use is the instance's own (`own`), and how to sign in through The Intern, or, for an external folder, that it is managed with pi, with a link to pi's documentation (REQ-003, REQ-011, REQ-020; S-009 REQ-005) |
 | `conversations.list`, `conversations.get` | read | Conversations with seat, enabled set, origin, status, depth and invocation links; the list marks the front desk; a seat with no model shows its model as `null` (REQ-012; S-001 REQ-016, REQ-021, REQ-027; S-008 REQ-006) |
 | `desk.get` | read | The front desk's conversation id and seat, whose model is `null` when the seat has no model (REQ-012; S-001 REQ-021, REQ-027) |
 | `conversations.invocations` | read | The conversations a conversation invoked, recursively (S-001 REQ-016) |
@@ -136,6 +138,11 @@ failed (REQ-013). **Contract** (operation names and kinds):
 | `roles.list` | read | Roles with their instructions, read from their instruction files with a version token, tools, default skill names and defaults; a team role whose file is missing is marked missing (S-008 Interfaces, REQ-007) |
 | `workspaces.list` | read | Registered workspaces |
 | `models.list` | read | Available models and thinking levels |
+| `models.providers.list` | read | The pi agent folder in use and whether it is the own one, the default model, and the providers with their sign-in methods and whether the folder holds a credential for each (REQ-023) |
+| `models.signin.wait` | read | Wait up to 5 minutes for a sign-in's next step or its end (REQ-023) |
+| `models.signin.start`, `models.signin.answer`, `models.signin.cancel` | control | Start a sign-in to a model provider into the own folder, answer its open prompt, or cancel it (REQ-023) |
+| `models.signout` | control | Remove a provider's credential from the own folder (REQ-023) |
+| `models.default.set` | control | Set the default model and thinking level in the own folder (REQ-023) |
 | `usage.get` | read | Usage per conversation and in total |
 | `usage.list` | read | Input `{ limit }`: the `limit` conversations with any usage that cost most, each with its usage, and `count`, the number of conversations with any usage (REQ-012) |
 | `tasks.live` | read | Live pi-durable tasks per conversation |
@@ -161,7 +168,7 @@ failed (REQ-013). **Contract** (operation names and kinds):
 | `skills.paths.add`, `skills.paths.remove` | control | Skill search paths (S-008 REQ-004; REQ-022) |
 | `skills.restore` | control | Restore a shipped skill (S-008 REQ-003) |
 | `instructions.list` | read | The instruction files that build a role's or an agent's prompt (S-008 REQ-009) |
-| `instructions.restore` | control | Restore the common prompt or a shipped role's instructions (S-008 REQ-003) |
+| `instructions.restore` | control | Restore the common prompt, the job-lifecycle instructions or a shipped role's instructions (S-008 REQ-003) |
 | `files.read` | read | The text of a skill file or an instruction file, with a version token (S-008 REQ-010) |
 | `files.write` | control | Replace the text of a skill file or an instruction file (S-008 REQ-010) |
 | `mail.accounts.list`, `mail.accounts.get` | read | Mail accounts with their settings, status, last error and last check (S-009 REQ-005) |
@@ -172,6 +179,34 @@ failed (REQ-013). **Contract** (operation names and kinds):
 
 The tests register `test.createConversation` and `test.failStorage` (`test/support/test_operations.ts`); they are not
 part of the product's catalogue.
+
+### Exposed: the model sign-in operations
+
+**Contract** (REQ-023; CR-010). Each operation acts on the instance's own pi agent folder only (REQ-021).
+
+| Operation | Kind | Input | Result and refusals |
+|---|---|---|---|
+| `models.providers.list` | read | none | `{ folder: { path, own }, defaultModel, providers }`. `defaultModel` has the shape `daemon.status` gives it. Each provider has its `id`, `name`, `methods` (`oauth`, with the name pi gives the flow, or `api_key`) and `signedIn`, whether the folder in use holds a credential for it. The list is the pinned `pi-ai`'s, read at run time |
+| `models.signin.start` | control | `provider`, `method` (`oauth` or `api_key`) | The sign-in's state (below). Refused `invalid_input` for an unknown provider, a method the provider doesn't offer, and an external folder, with the reason that the folder is external and managed with pi. A running sign-in ends `cancelled` |
+| `models.signin.wait` | read | `session`, `after` (the last step number read), `timeoutMs` (at most 5 minutes) | The sign-in's state, once a step after `after` exists, the sign-in has ended, or the time is up, as `submissions.wait` waits. `not_found` for a sign-in that is gone |
+| `models.signin.answer` | control | `session`, `prompt` (the prompt's step number), `value` | The sign-in's state. `not_found` for a sign-in that is gone; `conflict` for a prompt that isn't open; `invalid_input` for a `select` value that is no option's `id` |
+| `models.signin.cancel` | control | `session` | The sign-in's state, ended `cancelled`. `not_found` for a sign-in that is gone |
+| `models.signout` | control | `provider` | `{ provider, defaultModelRemoved }`. Refused `invalid_input` for an external folder; `not_found` when the own folder holds no credential for the provider |
+| `models.default.set` | control | `model` (`provider/id`), `thinkingLevel` | The new `defaultModel`. Refused `invalid_input` for an external folder, a model of a provider the own folder holds no credential for, and a thinking level the model doesn't support |
+
+The sign-in's state is `{ session, provider, method, state, error, steps }`: `state` is `running`, `signed_in`,
+`failed` or `cancelled`; `error` is pi's message for `failed`, else `null`. Each step has its number `step` and its
+`kind`:
+
+- events: `auth_url` (an address to open, with `url` and `message`), `device_code` (`code` and the `url` to enter it
+  at), `info` (`message`, and optional `links`, each `{ url, label }`) and `progress` (`message`);
+- prompts: `text`, `manual_code` (a pasted code or redirect address), `secret` (an API key) and `select` (with
+  `options`, each `{ id, label }`), each with its `message`, an optional `placeholder` and `open`, whether it still
+  waits for an answer. The answer to a `select` is the chosen option's `id`.
+
+No step holds an answer. pi saves the credential when its login finishes, before the default-model prompt: a sign-in
+that ends at the default-model or thinking-level prompt keeps the credential, leaves `settings.json` as it was, and
+ends `cancelled`. An ended sign-in stays readable until the next sign-in starts or the idle limit passes.
 
 ### Exposed: the observation feed
 
@@ -187,8 +222,9 @@ the same sequence (S-004 REQ-015). The conversation scope carries its live view 
 
 ### Consumed
 
-- The pi agent folder: login, `settings.json` and model registry, at pi agent's default location or
-  `PI_CODING_AGENT_DIR` (**Contract**: pi agent's variable name) (REQ-018, REQ-019). A default model that appears in it
+- The pi agent folder: login, `settings.json` and model registry, of the folder in use: the instance's own folder,
+  `<state dir>/pi-agent/`, or the external folder `PI_CODING_AGENT_DIR` names (REQ-021) (**Contract**: pi agent's
+  variable name) (REQ-018, REQ-019). A default model that appears in it
   or disappears while the daemon runs is noticed at the daemon's next reading of the folder, without a restart
   (REQ-003; S-001 REQ-027).
 - The XDG base directories `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `XDG_DATA_HOME` and `XDG_RUNTIME_DIR` (REQ-006).
@@ -340,9 +376,10 @@ writes one log line naming the instance, the versions in use and the worker-thre
 so they can receive calls before the daemon is ready; until then every call but the status operation is refused as
 `unavailable`, as for any other caller (S-003).
 
-While pi agent's settings name no default model, the status operation SHALL report that there is no default model and
-how to sign in to pi, which includes choosing a default model with pi's `/model` when pi asks for one (S-001
-Assumptions) (product owner, 2026-11-24, CR-002 and its settled details). Once the settings name one, the status
+While pi agent's settings name no default model, the status operation SHALL report that there is no default model,
+whether the pi agent folder in use is the instance's own (REQ-021), and how to sign in through The Intern (REQ-023),
+or, for an external folder, that the folder is managed with pi, with a link to pi's documentation (product owner,
+2026-11-24, CR-002 and its settled details; CR-010). Once the settings name one, the status
 operation SHALL stop reporting it at the daemon's next reading of the pi agent folder, without a restart (S-001
 REQ-027). When the settings stop naming a default model while the daemon runs, the status operation SHALL report it
 again at the next reading. Reading the pi agent folder for this writes nothing into it (REQ-018).
@@ -372,12 +409,14 @@ versions and the worker-thread count"), `test/service/bob_serve.test.ts`.
 
 #### AC-003.3 — No model in the status
 
-- **Given:** a ready daemon whose isolated pi agent folder names no default model
+- **Given:** a ready daemon whose isolated pi agent folder names no default model, once as the instance's own folder
+  and once as an external folder
 - **When:** `daemon.status` is called, then the folder comes to name the fake model as the default while the daemon
   runs, and `daemon.status` is called again
-- **Then:** the first answer reports that there is no default model and how to sign in to pi; after the daemon's next
-  reading of the folder, with no restart, an answer no longer reports it; the pi agent folder holds only what the
-  test wrote
+- **Then:** the first answer reports that there is no default model and whether the folder is the own one, with how
+  to sign in through The Intern for the own folder, or, for the external folder, that it is managed with pi, with a
+  link to pi's documentation; after the daemon's next reading of the folder, with no restart, an answer no longer
+  reports it; the pi agent folder holds only what the test wrote
 
 **Verification:** test — `test/unit/status_operation.test.ts`, a service test changing the isolated pi agent folder
 while the daemon runs.
@@ -473,7 +512,8 @@ Each can be overridden by a command-line flag (REQ-021). A missing directory is 
 existing one that isn't a directory, isn't owned by the service account, or is accessible to the group or others
 stops startup with an error naming the path and the reason. The database file is owner-only. The instance
 directories also hold the secrets store (S-009 REQ-002): its directory is owner-only like the others, and its files
-are owner-only like the database file.
+are owner-only like the database file. The state directory also holds the instance's own pi agent folder, `pi-agent`
+(REQ-021), created owner-only and checked like the secrets store's directory.
 
 #### AC-006.1 — Resolution
 
@@ -600,6 +640,8 @@ names):
 - Mail: the `mail.*` operations of S-009, read and control as Interfaces marks them. Those that change the
   configuration file (mail accounts, the notice settings) follow REQ-022, and none returns a secret (S-009 REQ-020).
   The status operation reports each mail account's status (S-009 REQ-005).
+- Models: the `models.providers.list`, `models.signin.*`, `models.signout` and `models.default.set` operations of
+  REQ-023, read and control as Interfaces marks them.
 
 Listing the conversations that cost most (`usage.list`, product owner, 2026-12-10, CR-006) takes `limit`, a positive
 integer, 20 when not given; another value is refused as invalid input. It returns the `limit` conversations with any
@@ -856,7 +898,9 @@ Each setting SHALL have one source:
   (S-008 REQ-007); the older `instructions` key and skill paths are read as S-008 REQ-011 states. Mail secrets are
   never keys of this file (S-009 REQ-002)
 - command-line flags set the instance directories (REQ-006)
-- the environment sets the pi agent folder, as for pi agent itself
+- the environment sets the pi agent folder: `PI_CODING_AGENT_DIR` names it, and when the variable is unset or empty it
+  is the instance's own folder, `<state dir>/pi-agent/`. The folder in use is the instance's own when its path is
+  `<state dir>/pi-agent/`, however it is named, and external otherwise
 
 Built-in defaults apply where a source gives nothing. The file is optional, and a missing one means built-in
 defaults. A file that exists but can't be parsed, contains unknown keys or holds invalid values stops startup with
@@ -875,11 +919,13 @@ at the next restart.
 
 #### AC-021.2 — The pi agent folder from the environment
 
-- **Given:** `PI_CODING_AGENT_DIR` set, and unset
+- **Given:** `PI_CODING_AGENT_DIR` unset, empty, naming `<state dir>/pi-agent/`, naming `<state dir>/pi-agent/` by
+  another spelling of the same path, and naming another folder
 - **When:** the pi agent folder is resolved
-- **Then:** it is the variable's value, or pi agent's default
+- **Then:** it is the instance's own folder, `<state dir>/pi-agent/`, in the first four cases, and the named external
+  folder in the last
 
-**Verification:** test — `test/unit/model_runtime.test.ts` ("resolvePiAgentDir").
+**Verification:** test — a unit test in `test/unit/model_runtime.test.ts`.
 
 ### REQ-022 — Settings changed at runtime
 
@@ -934,6 +980,126 @@ The settings in the configuration file SHALL also be changeable through control 
 
 **Verification:** test — `test/unit/role_catalog.test.ts`, `test/service/role_prompt_extension.test.ts`,
 `test/service/instruction_files.test.ts`.
+
+### REQ-023 — Signing in to a model provider
+
+The daemon SHALL sign the instance in to a model provider into its own pi agent folder (REQ-021), and into no other
+folder, through the operations of Interfaces, "Exposed: the model sign-in operations" (product owner, 2026-12-13,
+CR-010):
+
+- The sign-in offers every provider the pinned `pi-ai` offers, with the sign-in methods it offers, OAuth and API key.
+- A sign-in, a sign-out and a default-model write are refused `invalid_input` for an external folder, with a reason
+  that says the folder is external and is managed with pi.
+- pi saves the credential to the own folder's `auth.json`, in pi's own format, when its login finishes. The sign-in
+  then asks for the default model, from the models the provider makes available, and then its thinking level, and
+  writes them to the own folder's `settings.json`. When a default model is already set, the first choice is "keep the
+  current default", which keeps the default and its thinking level and asks no thinking level. When the provider
+  makes no model available, the sign-in asks neither prompt, leaves `settings.json` as it was, and ends
+  `signed_in`.
+- A sign-in that ends at the default-model or thinking-level prompt, by a cancel, the idle limit, a replacing start
+  or a daemon stop, keeps the credential pi saved, so the provider is signed in. `settings.json` stays as it was, and
+  the sign-in ends `cancelled`. The daemon never removes or rewrites `auth.json` to undo the saved credential.
+- The instance runs at most one sign-in at a time. A second sign-in replaces the first, which ends `cancelled`.
+- A sign-in with no new step and no answer for the idle limit ends `cancelled`. The idle limit is 10 minutes, a value
+  the daemon is started with so that a test can start it with a shorter one. A daemon stop ends a running sign-in.
+- The sign-in's addresses, codes and prompts go only to the callers of that sign-in's operations, never on the feed,
+  in the database or in a log. No step and no operation result holds an answer.
+- A sign-out removes the provider's credential from the own folder. Signing out the provider of the default model also
+  removes the default model: new work for a seat with no model then waits with the no-model notice (S-001 REQ-027),
+  and a seat that already took up the default keeps it, like any seat value (S-001 REQ-027, AC-003.7).
+- `models.default.set` sets the default model and thinking level in the own folder, and refuses a model of a provider
+  the own folder holds no credential for and a thinking level the model doesn't support.
+- A sign-in, a sign-out and a default-model write take effect in `daemon.status` and in waiting work before the
+  operation reports success, with no wait for the next reading of the folder.
+
+Each scenario below runs on a fake provider.
+
+#### AC-023.1 — An OAuth sign-in with a device code
+
+- **Given:** a ready daemon on its own pi agent folder with no credential
+- **When:** an OAuth sign-in with a device code is started, the code is entered at the fake provider, and the
+  default model and thinking level are chosen
+- **Then:** the sign-in ends `signed_in`; the own folder's `auth.json` holds the credential, owner-only;
+  `models.providers.list` shows the provider signed in, and `daemon.status` gives the chosen default model
+
+**Verification:** test — a service test on a fake provider.
+
+#### AC-023.2 — An OAuth sign-in answered with a pasted redirect address
+
+- **Given:** a ready daemon on its own pi agent folder
+- **When:** an OAuth sign-in is started and its `manual_code` prompt is answered with the redirect address
+- **Then:** the sign-in ends `signed_in`
+
+**Verification:** test — a service test on a fake provider.
+
+#### AC-023.3 — An API-key sign-in
+
+- **Given:** a ready daemon on its own pi agent folder
+- **When:** an API-key sign-in is started and its `secret` prompt is answered with a key
+- **Then:** the sign-in ends `signed_in`, and no step and no operation result holds the key
+
+**Verification:** test — a service test on a fake provider.
+
+#### AC-023.4 — Keep the current default
+
+- **Given:** a ready daemon whose own pi agent folder names a default model and thinking level
+- **When:** a sign-in reaches the default-model prompt, once answered with "keep the current default" and once with
+  another model and a thinking level
+- **Then:** the first option of the prompt is "keep the current default"; keeping it leaves the default and its
+  thinking level as they were, and the other choice replaces them
+
+**Verification:** test — a service test on a fake provider.
+
+#### AC-023.5 — A sign-in that ends without signing in
+
+- **Given:** a ready daemon on its own pi agent folder
+- **When:** a sign-in is cancelled, one is refused by pi, one is replaced by a second start, one passes the idle limit
+  (the daemon started with a short one) and one is ended by a daemon stop, each before the credential is saved; and
+  another sign-in is cancelled at the default-model prompt, after pi saved the credential
+- **Then:** each of the first five leaves `auth.json` and `settings.json` as they were and ends `cancelled`, or
+  `failed` with pi's message for the refusal; the last keeps the credential in `auth.json`, leaves `settings.json` as
+  it was and ends `cancelled`, and `models.providers.list` shows the provider signed in
+
+**Verification:** test — a service test on a fake provider.
+
+#### AC-023.6 — A sign-out
+
+- **Given:** a ready daemon whose own pi agent folder holds credentials for two providers, the default model being of
+  one of them
+- **When:** the other provider is signed out, then the default model's provider is signed out, and new work is
+  submitted to a seat with no model
+- **Then:** each sign-out removes its provider's credential; the second also removes the default model,
+  `daemon.status` reports no default model, and the new work waits with the no-model notice
+
+**Verification:** test — a service test on a fake provider.
+
+#### AC-023.7 — Setting the default model
+
+- **Given:** a ready daemon whose own pi agent folder holds a credential for one provider
+- **When:** `models.default.set` is called with a model of that provider and a thinking level it supports, with a
+  model of a provider that isn't signed in, and with a thinking level the model doesn't support
+- **Then:** the first sets the default model and thinking level; the other two are refused `invalid_input` and change
+  nothing
+
+**Verification:** test — a service test on a fake provider.
+
+#### AC-023.8 — The providers offered
+
+- **Given:** a ready daemon on its own, empty pi agent folder
+- **When:** `models.providers.list` is called
+- **Then:** it names exactly the providers, with their sign-in methods, that the pinned `pi-ai` offers on an empty
+  folder
+
+**Verification:** test — a service test on a fake provider.
+
+#### AC-023.9 — A provider with no model available
+
+- **Given:** the instance's own pi agent folder, and a fake provider that makes no model available
+- **When:** a sign-in to that provider is started and pi saves its credential
+- **Then:** the sign-in asks no default-model prompt and no thinking-level prompt and ends `signed_in`; `auth.json`
+  holds the credential, and `settings.json` is as it was before the sign-in
+
+**Verification:** test, unit — `test/unit/signin_session.test.ts`.
 
 ## Quality Requirements
 
@@ -1023,25 +1189,38 @@ loses a committed change. The bound is 1000 undelivered deltas.
 
 ### REQ-018 — Service account credentials
 
-Models and their credentials MUST come from the service account's pi agent login and model registry, used in place.
-The daemon writes nothing into pi agent's agent folder except token refreshes made by the login itself, under pi
-agent's own lock, so a person's pi under the same account and the daemon never log each other out. Every other
+Models and their credentials MUST come from the pi agent folder the instance uses (REQ-021). Into an external folder
+the daemon writes nothing except token refreshes made by the login itself, under pi agent's own lock, so a person's pi
+under the same account and the daemon never log each other out. Into its own folder it writes only the model
+credentials and the default model and thinking level a team member sets or removes through The Intern (REQ-023), and
+the login's token refreshes. A model credential a team member gives The Intern SHALL never be logged, put on the feed,
+given back in an operation result, or stored anywhere but the own folder. Every other
 credential the-intern acts with (mail, wiki, repositories, other hosts) is the service account's, in that account's
 usual places, with one exception: the instance keeps the passwords and client secrets a team member gives it for
 the accounts it connects to, and the OAuth tokens it obtains for them, in its owner-only secrets store (S-009
 REQ-002, REQ-020). Mail accounts are the only such accounts today; a later spec that adds another kind of account
-keeps its secrets in the same store. No other credential is copied into the instance's directories, and no
-credential is kept in the database or anywhere else.
+keeps its secrets in the same store. No other credential is copied into the instance's directories, which hold
+credentials only in the secrets store and the own pi agent folder, and no credential is kept in the database or
+anywhere else.
 
-#### AC-018.1 — The pi agent folder is untouched
+#### AC-018.1 — An external pi agent folder is untouched
 
-- **Given:** an isolated pi agent folder with credentials
-- **When:** a daemon runs and is stopped
-- **Then:** every file in the folder is byte-identical apart from the login's own token file, no `auth.json` is created
-  where there was none, and no credential string appears in the database, or in the instance directories outside
-  the secrets store (S-009 REQ-020)
+- **Given:** an isolated external pi agent folder with credentials
+- **When:** a daemon runs, a sign-in, a sign-out and a default-model write are called, and the daemon is stopped
+- **Then:** the sign-in, the sign-out and the default-model write are refused; every file in the folder is
+  byte-identical apart from the login's own token file, no `auth.json` is created where there was none, and no
+  credential string appears in the database, or in the instance directories outside the secrets store (S-009 REQ-020)
 
 **Verification:** test — `test/service/credentials.test.ts`, `test/unit/model_runtime.test.ts`.
+
+#### AC-018.2 — A model credential stays in the own folder
+
+- **Given:** a ready daemon on its own pi agent folder and a fake provider
+- **When:** a team member signs in with an API key
+- **Then:** the key is in the own folder's `auth.json`, mode `0600`, and in none of the database, the daemon's log,
+  the instance feed, an export, and any file of the instance directories outside the own folder and the secrets store
+
+**Verification:** test — a service test on a fake provider.
 
 ## Configuration Requirements
 
@@ -1061,20 +1240,23 @@ credential is kept in the database or anywhere else.
   - **Constraints:** absolute paths. Owner-only directories owned by the service account.
   - **Missing:** the XDG defaults, created owner-only. An unsafe existing directory stops startup.
 - **pi agent folder.**
-  - **What:** where the pi agent login, settings and models are read.
-  - **Where:** pi agent's own default, including its `PI_CODING_AGENT_DIR` override (**Contract**: pi agent's
-    variable name).
-  - **Constraints:** read-only for the daemon, apart from the login's token refresh (REQ-018). Tests always point it
-    at an isolated folder.
+  - **What:** where the pi agent login, settings and models are read. It is of two kinds: the instance's own folder,
+    which the daemon writes through The Intern's sign-in (REQ-023), and an external folder, which the team manages
+    with pi (REQ-018, REQ-021).
+  - **Where:** the own folder is `<state dir>/pi-agent/`; an external folder is the one `PI_CODING_AGENT_DIR` names
+    when it names another path (**Contract**: pi agent's variable name). The variable unset or empty means the own
+    folder (REQ-021).
+  - **Constraints:** an external folder is read-only for the daemon, apart from the login's token refresh; the own
+    folder is written only as REQ-018 states (REQ-018). Tests always point it at an isolated folder.
   - **Missing:** a missing login, or settings that name no default model, doesn't stop the daemon. A role with no
     configured model then has no model, its work waits for one with the no-model notice, and the status operation says
-    that there is no default model and how to sign in to pi (REQ-003; S-001 REQ-003, REQ-027). Once the folder names a
-    default model, the running daemon notices it at its next reading of the folder, without a restart (S-001 REQ-027).
-    When it stops naming one while the daemon runs, the daemon notices that at its next reading too: a role with no
-    configured model has no model again, and the status operation reports that there is no default model again. A
-    model configured for a role
-    that can't be resolved still stops startup at step 5 (S-001 Configuration Requirements). With a login that names a
-    model but fails, model requests fail with an error the agent run shows.
+    that there is no default model and how to sign in through The Intern, or, for an external folder, that it is managed
+    with pi (REQ-003; S-001 REQ-003, REQ-027). Once the folder names a default model, the running daemon notices it at
+    its next reading of the folder, without a restart (S-001 REQ-027). When it stops naming one while the daemon runs,
+    the daemon notices that at its next reading too: a role with no configured model has no model again, and the status
+    operation reports that there is no default model again. A model configured for a role that can't be resolved still
+    stops startup at step 5 (S-001 Configuration Requirements). With a login that names a model but fails, model
+    requests fail with an error the agent run shows.
 - **Fake model (test only).**
   - **What:** runs the daemon on the fake model with no network, for deterministic tests. A second test-only switch
     sets a smaller worker-thread count, so tests can fill every worker thread.
@@ -1083,8 +1265,9 @@ credential is kept in the database or anywhere else.
   - **Missing:** the real models.
 
 Built-in constants, not configurable: 32 worker threads and an invocation depth cap of 10 (REQ-009), the 10-second stop
-bound for shutdown and storage failures (REQ-005, REQ-007), and a submission wait of at most 5 minutes (REQ-012). S-001
-records the two capacity constants by amendment.
+bound for shutdown and storage failures (REQ-005, REQ-007), a submission wait of at most 5 minutes (REQ-012), and a
+sign-in wait of at most 5 minutes, like the submission wait (REQ-023). S-001 records the two capacity constants by
+amendment.
 
 ## Assumptions and Dependencies
 
@@ -1093,8 +1276,10 @@ records the two capacity constants by amendment.
   aren't replay-safe. The daemon relies on these instead of recovery code of its own (ADR-001); host writes during a
   running turn are queued (ADR-003). A pi-durable upgrade that changes them needs a review of REQ-001, REQ-005, REQ-007,
   REQ-008 and REQ-010.
-- **pi agent login, settings and model registry** of the service account (the `pi-coding-agent` package). The login
-  refreshes its own token under its own lock (REQ-018).
+- **pi agent login, settings and model registry** of the pi agent folder in use (REQ-021) (the `pi-coding-agent`
+  package). The login refreshes its own token under its own lock (REQ-018).
+- **Assumption, confirmed in pi-coding-agent 1.4.0 (ADR-018):** pi runs every provider's sign-in, OAuth and API key,
+  with no pi command line (REQ-023).
 - **Platforms.** Linux x64 and Apple silicon macOS, with the XDG base directories as resolved in REQ-006. The
   supervisor registration with systemd and launchd comes from S-000's Installation and service setup (REQ-004); until
   it exists, live acceptance test 3 can't run.
@@ -1111,7 +1296,7 @@ records the two capacity constants by amendment.
 ## Success Criteria
 
 1. Every requirement's acceptance scenarios pass in `npm test` on the fake model, with an isolated instance, an
-   isolated pi agent folder and no network, including the kill-and-restart scenarios (REQ-001 to REQ-022).
+   isolated pi agent folder and no network, including the kill-and-restart scenarios (REQ-001 to REQ-023).
 2. Live acceptance test 1: the daemon starts under the account running the test, answers a prompt in the lead
    conversation of a test job, and leaves `~/.pi` unchanged apart from a token refresh (REQ-002, REQ-003, REQ-012,
    REQ-018). Measured by `npm run test:live` (`test/live/live_daemon.ts`) against a real model.
@@ -1127,7 +1312,7 @@ records the two capacity constants by amendment.
 
 Delivered: phases 1 to 5 are implemented, apart from live acceptance test 3, which waits for Installation's
 supervisor registration. Phase 6 comes with CR-002 and the v0.19 amendment, and phase 7 with CR-006 and the v0.23
-amendment.
+amendment. Phase 8 comes with CR-010 and the v0.25 amendment.
 
 | Phase | What | Depends On |
 |---|---|---|
@@ -1138,6 +1323,7 @@ amendment.
 | 5 | Supervision: storage-failure exit, shutdown bound, live tests 2 and 3 with the installed supervisor registration | Phases 1–4, the bootstrap plan's supervisor registration |
 | 6 | Startup with no model, the no-default-model notice in the status, and noticing a default model that appears or disappears while the daemon runs (CR-002) | Phases 1–5 |
 | 7 | The default model in `daemon.status` (`defaultModel`) and the read operation `usage.list` (CR-006) | Phase 6 |
+| 8 | The instance's own pi agent folder and signing in to model providers through The Intern (CR-010) | Phase 7 |
 
 S-001 phase 1 needs phases 1 to 3 of this spec. S-001 phase 4 needs phase 4.
 
@@ -1188,3 +1374,6 @@ The two design questions CR-002 left to its Feature Architecture are resolved:
 | 2026-12-03 | v0.22. Interfaces, REQ-003, AC-003.3 and Configuration Requirements: a default model that appears or disappears is noticed at the daemon's next reading of the pi agent folder (S-001 REQ-027), in place of "within 30 seconds". REQ-005, AC-005.2, AC-005.3 and AC-007.1: the criteria name the stop bound, a value the daemon is started with, in place of 10 seconds; AC-005.3 is verified on a shorter bound by the order of events. No behaviour changes. | Product owner, 2026-12-03, after the test review of 2026-12-02: a requirement that names a duration says whether it is a period the product keeps, an order of events or a speed budget, so that no test measures or waits out wall-clock time. | The test rewrite on `chore/testable-timing-requirements` |
 | 2026-12-04 | spec-truth reconciliation — PASS | S-002 v0.22 checked after CR-004's reconciliation against ed00f06d, 00b87523 and d6c9d10e: the stop bound is 10 s by default and only a test shortens it, and overrunning it logs an error and exits 1 (REQ-005, AC-005.3 on a shorter bound by the order of events); the outbox's wait at stop follows it; no drift | none |
 | 2026-12-10 | v0.23. Two read additions for S-006's Status page and Usage report (CR-006). The change-request's approved statement: "`daemon.status` gains `defaultModel`: the default model's `provider/id` and thinking level, or `null` when pi agent names none"; "New read operation `usage.list {limit}`: the `limit` conversations that cost most, each with its usage, and `count`, the number of conversations with any usage. `limit` is a positive integer, 20 when not given. Conversations are ordered by cost, highest first; equal costs by total tokens, highest first, then by conversation id"; another value of `limit` is refused as invalid input. REQ-003 changed and new AC-003.4: the status operation gives the default model, or `null`. REQ-012 changed and new AC-012.8: the read operation that lists the conversations that cost most, its input rule and its order. Interfaces (the `daemon.status` row and a new `usage.list` row) and Implementation Order (phase 7) follow. No existing operation, caller or answer field changes; no identifier retired. | CR-006, approved by the product owner on 2026-12-10 (the Architect's findings F1 and F2), with the Architect's pass of the same day. | CR-006's tasks |
+| 2026-12-13 | v0.24. One owner for the job lifecycle (CR-008). Interfaces, "Exposed: the service operation catalogue", the `instructions.restore` row changed: "Restore the common prompt, the job-lifecycle instructions or a shipped role's instructions (S-008 REQ-003)". No identifier added, changed or retired. | CR-008, approved by the product owner on 2026-12-13: "`instructions.restore` takes `job-lifecycle` beside `common` and the shipped role names, and restores both shipped files of `instructions/job-lifecycle/`." | CR-008's tasks |
+| 2026-12-13 | v0.25. Signing in to model providers through The Intern (CR-010). Added: REQ-023 "Signing in to a model provider" with AC-023.1 to AC-023.8; AC-018.2; Interfaces, "Exposed: the model sign-in operations", and catalogue rows for `models.providers.list`, `models.signin.start`, `models.signin.wait`, `models.signin.answer`, `models.signin.cancel`, `models.signout` and `models.default.set`. Changed: REQ-018 (the folder in use; an external folder written only by token refreshes; the own folder written only through The Intern; a model credential stays in the own folder) and AC-018.1 (an external folder, the writes refused); REQ-021 and AC-021.2 (`PI_CODING_AGENT_DIR`, or `<state dir>/pi-agent/` when unset or empty; own or external); REQ-006 (the state directory holds the own folder `pi-agent`, owner-only); REQ-003 and AC-003.3 (the status names The Intern's sign-in, or says an external folder is managed with pi, and says whether the folder is the own one); REQ-012 (a Models bullet; the sign-in wait of at most 5 minutes); the `daemon.status` row; Interfaces, Consumed; Definitions; journeys 1 and 7; Configuration Requirements, pi agent folder; Assumptions; Success Criteria 1; Implementation Order phase 8. No identifier retired. | CR-010, approved by the product owner on 2026-12-13: "we should sign in through the intern. We give the option to use an existing pi installation credentials, but the-intern shall not explain how to login there." and "the-intern does not modify the existing pi folder. It shall keep its own pi folder if it needs to. … The authentication of pi is kept internally but giving the option for the user to use an existing pi folder external to the-intern." No migration code for an existing instance: "don't write anything in the code to migrate a previous version instance. … We only notify what the user shall expect to be broken in the release." | CR-010's tasks |
+| 2026-12-14 | v0.26. REQ-023 states what a sign-in does when the provider makes no model available: it asks neither the default-model prompt nor the thinking-level prompt, leaves `settings.json` as it was, and ends `signed_in`. Added AC-023.9 "A provider with no model available". No identifier changed or retired; no behaviour changes. | CR-010; spec-truth reconciliation (completion mode), 2026-12-14: REQ-023 said the sign-in asks for the default model "from the models the provider makes available" and not what happens when there is none. The built sign-in (`src/models/signin.ts`, `chooseDefault`) asks no prompt and ends `signed_in`; the spec is brought in line with it. | T-706 (unit test of AC-023.9) |

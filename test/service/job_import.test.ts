@@ -276,6 +276,7 @@ describe("the import step", () => {
     it("migrates an imported version 2 file to the current version at its next start, with its jobs intact", async () => {
         const { file, jobs } = await exportedFile();
         const older = new DatabaseSync(file);
+        older.exec("ALTER TABLE intern_jobs DROP COLUMN hold");
         older.exec("DROP TABLE intern_component_schema");
         older.exec("DROP TABLE IF EXISTS intern_mail_intake");
         older.exec("DROP TABLE IF EXISTS intern_mail_messages");
@@ -485,7 +486,12 @@ describe("the import step", () => {
 
         assert.equal(meanwhile, 1);
         assert.ok(lines.some((line) => /step=3/.test(line) && line.includes(`pid ${process.pid}`)));
-        assert.deepEqual((await readdir(target.stateDir)).sort(), ["secrets", STARTUP_REPORT_FILE, DATABASE_NAME]);
+        assert.deepEqual((await readdir(target.stateDir)).sort(), [
+            "pi-agent",
+            "secrets",
+            STARTUP_REPORT_FILE,
+            DATABASE_NAME,
+        ]);
     });
 
     it("releases the lock after a refusal", async () => {

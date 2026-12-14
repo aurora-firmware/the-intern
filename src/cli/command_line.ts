@@ -91,7 +91,7 @@ export function commandUsage(command: CommandSpec): string {
     return `${lines.join("\n")}\n`;
 }
 
-function groupUsage(group: string, commands: readonly CommandSpec[]): string {
+export function groupUsage(group: string, commands: readonly CommandSpec[]): string {
     const lines = [`Usage: bob ${group} <command> [options]`, "", "Commands:"];
     for (const command of commands.filter((candidate) => candidate.group === group)) {
         lines.push(`${pad(command.verb)}${command.summary}`);

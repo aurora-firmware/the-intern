@@ -40,6 +40,8 @@ export const instructionsFolderPath = (dataDir: string): string => join(dataDir,
 export const commonPromptPath = (dataDir: string): string => join(instructionsFolderPath(dataDir), "common.md");
 export const roleInstructionPath = (dataDir: string, role: string): string =>
     join(instructionsFolderPath(dataDir), "roles", `${role}.md`);
+export const jobLifecyclePath = (dataDir: string, name: "lead" | "part"): string =>
+    join(instructionsFolderPath(dataDir), "job-lifecycle", `${name}.md`);
 export const skillsFolderPath = (dataDir: string): string => join(dataDir, "skills");
 export const manifestPath = (dataDir: string): string => join(dataDir, "shipped-files.json");
 
@@ -231,6 +233,34 @@ export function restoreShippedFile(options: {
         await runFileRestore(options.dataDir, options.shippedRoot, options.relativePath);
         if (options.announce !== undefined)
             options.store.announce(join(options.dataDir, options.relativePath), options.announce);
+    });
+}
+
+async function runFilesRestore(dataDir: string, shippedRoot: string, prefix: string): Promise<string[]> {
+    const files = (await listShippedFiles(shippedRoot)).filter((file) => file.relativePath.startsWith(prefix));
+    if (files.length === 0) throw new NotShippedError(prefix);
+    const manifest = await readManifest(dataDir);
+    for (const file of files) await writeCopy(dataDir, file);
+    const recorded = { ...manifest.files };
+    for (const file of files) recorded[file.relativePath] = file.hash;
+    await writeManifestFiles(dataDir, recorded);
+    return files.map((file) => file.relativePath);
+}
+
+/** Restores every shipped file under the prefix in one step of the queue: the manifest is written once. */
+export function restoreShippedFiles(options: {
+    dataDir: string;
+    shippedRoot: string;
+    store: FileStore;
+    prefix: string;
+    announce?: FileChangeKind;
+}): Promise<void> {
+    return options.store.enqueue(async () => {
+        const restored = await runFilesRestore(options.dataDir, options.shippedRoot, options.prefix);
+        const { announce } = options;
+        if (announce !== undefined) {
+            for (const relativePath of restored) options.store.announce(join(options.dataDir, relativePath), announce);
+        }
     });
 }
 

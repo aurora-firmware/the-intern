@@ -1,8 +1,8 @@
 /**
  * The Status page's health conditions (S-006 REQ-011): whether anything needs a team member, as one of three outcomes,
  * and each condition, blocking or a warning. It decides from the answer of `daemon.status` and the mail accounts of
- * `mail.accounts.list`, and holds the sign-in steps of the no-default-model condition as text and code parts, so the
- * page shows commands as code with no backtick characters. It imports only a type, so Node tests it without a DOM.
+ * `mail.accounts.list`, and carries the status's message in the no-default-model condition. It imports only a type,
+ * so Node tests it without a DOM.
  */
 import type { MailAccountView, MailStatus } from "./mail.ts";
 
@@ -10,18 +10,16 @@ import type { MailAccountView, MailStatus } from "./mail.ts";
 export type HealthInput = {
     phase: string;
     defaultModel: { model: string; thinkingLevel?: string } | null;
-    noDefaultModel: { piAgentDir: string } | null;
+    noDefaultModel: { message: string } | null;
 };
 
 export type HealthCondition = { severity: "blocking" | "warning" } & (
     | { kind: "phase"; phase: string }
-    | { kind: "no_default_model"; piAgentDir: string | null }
+    | { kind: "no_default_model"; message: string | null }
     | { kind: "mail_account"; name: string; accountKind: "owned" | "monitored"; status: MailStatus; href: "#/mail" }
 );
 
 export type Health = { outcome: "nothing" | "warnings" | "blocking"; conditions: HealthCondition[] };
-
-export type SignInPart = { text: string } | { code: string };
 
 const NEEDS_A_TEAM_MEMBER: readonly MailStatus[] = ["failing", "needs_sign_in"];
 
@@ -35,7 +33,7 @@ export const healthOf = (status: HealthInput, accounts: readonly MailAccountView
         conditions.push({
             severity: "blocking",
             kind: "no_default_model",
-            piAgentDir: status.noDefaultModel?.piAgentDir ?? null,
+            message: status.noDefaultModel?.message ?? null,
         });
     }
     for (const account of accounts) {
@@ -57,16 +55,3 @@ export const healthOf = (status: HealthInput, accounts: readonly MailAccountView
           : "nothing";
     return { outcome, conditions };
 };
-
-/** The no-default-model sign-in steps; joined, their text is the daemon's `noDefaultModel.message` without backticks. */
-export const signInSteps = (piAgentDir: string): SignInPart[] => [
-    { text: "pi agent names no default model in " },
-    { code: piAgentDir },
-    { text: ". Run " },
-    { code: "pi" },
-    { text: ", sign in with " },
-    { code: "/login" },
-    { text: ", and choose a default model with " },
-    { code: "/model" },
-    { text: " when pi asks. Roles that have their own model still run." },
-];

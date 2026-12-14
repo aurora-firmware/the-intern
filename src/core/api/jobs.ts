@@ -1,6 +1,6 @@
 /** The job, conversation and role types a component handles, and the core's refusals it tells apart. */
 export { HostInvalidKeyError } from "../../host/idempotency.ts";
-export { ConversationClosedError, JobDoneError } from "../../host/job_section.ts";
+export { ConversationClosedError, JobDoneError, JobHeldError } from "../../host/job_section.ts";
 export type { SteerInput } from "../../host/steering.ts";
 export {
     JobChangeRefusedError,

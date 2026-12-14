@@ -16,7 +16,7 @@ The Intern ships three roles:
 
 | Role  | What it is for                                                                                          |
 | ----- | ------------------------------------------------------------------------------------------------------- |
-| `bob` | Leads jobs. It is the default lead: a job starts with `bob` unless its source names another role. `bob` defines the job (goal, needs, plan and definition of done), asks for what is missing, then does the work itself, hands it to a better-suited role or invokes other agents for parts of it, and finally verifies the result against the definition of done. When another agent invokes it for a part of a job, it carries out the part to completion and reports back, with a shipped skill that describes how. |
+| `bob` | Leads jobs. It is the default lead: a job starts with `bob` unless its source names another role. As a lead, `bob` does the work itself, hands it to a better-suited role or invokes other agents for parts of it, and checks their reports. How every lead defines, asks, verifies and completes a job comes from `lead.md`, which you can edit; an agent invoked for a part carries it out as `part.md` says. See [Skills and instructions](skills_and_instructions.md#the-internal-folder). |
 | `desk` | Assists team members in the [front desk](front_desk.md). It answers questions about the work from jobs, conversations, status and usage, turns every request for real work into a job instead of doing it, reports the new job's short number, sets up and runs schedules, and passes answers and steering to a job's conversations when a team member asks. |
 | `triage` | Leads the triage job of an email that reaches an owned mail account. See [The `triage` role](#the-triage-role). |
 
@@ -50,8 +50,8 @@ and hyphens, in at most 40 characters in all.
 | ---------------- | ----------------------------------------------------------------------------- | ---------------------------------------- |
 | `tools`          | A list of tool names: `read`, `write`, `edit`, `bash` and `mail`.              | None for your own roles: required. For `bob`, `read`, `write`, `edit` and `bash`. For `desk`, an empty list. For `triage`, `read` and `mail`. |
 | `skills`         | A list of skill names. It is the set of skills an agent starts with.           | An empty list. For a shipped role, the defaults of the running version, listed in [The internal folder](skills_and_instructions.md#the-internal-folder). |
-| `model`          | The role's default model, written `provider/id`.                               | The default model of the service account's pi login. |
-| `thinking_level` | The role's default thinking level. It must be one the model supports.          | The default thinking level of the pi login. |
+| `model`          | The role's default model, written `provider/id`.                               | The default model of the pi agent folder the instance uses. |
+| `thinking_level` | The role's default thinking level. It must be one the model supports.          | The default thinking level of the pi agent folder the instance uses. |
 | `workspace`      | The absolute path of the role's default workspace. It must be registered.      | The role's own workspace, described below. |
 
 In a job, every role is also offered `handoff`, `invoke` and `steer` (see [Sharing a job](#sharing-a-job)) and the job
@@ -222,6 +222,9 @@ verification, and is the only agent that completes it. Other agents work on part
 When a lead stops with the job still In progress and nothing left to wait for, The Intern reminds it once and then
 blocks the job, or blocks it at once when it has no definition of done. [A Blocked job](jobs.md#a-blocked-job) gives
 the rules, and what happens when you stop the lead.
+
+The lead's part of the job comes from `lead.md`, which is in every lead's prompt, and an invoked agent's part comes
+from `part.md`, which it gets with its job prompt.
 
 Every role carries the job tools, as [The `[roles.<name>]` tables](#the-roles-name-tables) lists.
 [Giving, following and answering jobs](jobs.md) describes jobs in full.

@@ -856,7 +856,7 @@ describe("what a scheduled run's lead is told", { timeout: TEST_TIMEOUT_MS }, ()
         assert.match(first, /read_schedule_runs/);
         assert.match(first, /earlier scheduled runs/i);
         assert.ok(first.indexOf("Run nightly.") < first.indexOf("scheduled run of the schedule entry"));
-        assert.ok(first.indexOf("scheduled run of the schedule entry") < first.indexOf("You are the lead"));
+        assert.ok(!first.includes("You are the lead"));
         const results = last.filter((message) => message.role === "toolResult").map((message) => message.text);
         assert.match(results[0] ?? "", /S-1/);
         assert.match(results[1] ?? "", /Nothing to back up\./);

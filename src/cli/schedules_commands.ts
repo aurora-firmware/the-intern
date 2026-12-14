@@ -21,7 +21,7 @@ const ENTRY_OPTIONS: Record<string, OptionSpec> = {
     request: { type: "string", description: "The request of each scheduled run." },
     role: { type: "string", description: "The role of the run's lead." },
     model: { type: "string", description: "The model of the run's lead." },
-    "thinking-level": { type: "string", description: "The thinking level of the run's lead." },
+    thinking: { type: "string", description: "The thinking level of the run's lead." },
     workspace: { type: "string", description: "The workspace of the run." },
 };
 
@@ -31,7 +31,7 @@ const INPUT_OF_OPTION = {
     request: "request",
     role: "role",
     model: "model",
-    "thinking-level": "thinkingLevel",
+    thinking: "thinkingLevel",
     workspace: "workspace",
 } as const;
 

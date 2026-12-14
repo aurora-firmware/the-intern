@@ -4,7 +4,7 @@
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { createNoticeWatcher, noticesOfJob } from "../../src/client/desk_notices.ts";
+import { createNoticeWatcher, isFrontDeskOrigin, noticesOfJob } from "../../src/client/desk_notices.ts";
 
 type Entry = { at: string; field: string; old: unknown; new: unknown };
 type FakeJob = {
@@ -55,7 +55,7 @@ function fakeWorld(jobs: FakeJob[]) {
         assert.equal(record.frontDesk, true);
         const matching = jobs.filter(
             (entry) =>
-                entry.request.origin.frontDesk !== undefined &&
+                isFrontDeskOrigin(entry.request.origin) &&
                 (record.status === undefined || entry.status === record.status),
         );
         const from = record.cursor === undefined ? 0 : Number(record.cursor);
@@ -67,6 +67,10 @@ function fakeWorld(jobs: FakeJob[]) {
     const gets = () => calls.filter((call) => call.name === "jobs.get").map((call) => call.input.job);
     return { invoke, calls, gets };
 }
+
+const DESK_RUN = { kind: "schedule", entry: "daily", fireTime: T1, onDemand: { wayIn: "web", frontDesk: "c-1" } };
+const MEMBER_RUN = { kind: "schedule", entry: "daily", fireTime: T1, onDemand: { wayIn: "web" } };
+const FIRED_RUN = { kind: "schedule", entry: "daily", fireTime: T1 };
 
 const statusDelta = (number: string, to: string) => ({
     type: "job_status_changed",
@@ -114,6 +118,49 @@ describe("createNoticeWatcher delta", () => {
 
         assert.deepEqual(created, [[], []]);
         assert.deepEqual(changed, [[], []]);
+        assert.deepEqual(gets(), []);
+    });
+
+    it("returns Blocked and Done notices for a scheduled run the front desk started, each once (ac_1)", async () => {
+        const created = makeJob("S-1", "to_do", T2, DESK_RUN);
+        const jobs: FakeJob[] = [];
+        const { invoke } = fakeWorld(jobs);
+        const watcher = createNoticeWatcher(invoke);
+        await watcher.start();
+        jobs.push(created);
+        await watcher.delta({ type: "job_created", job: created });
+
+        block(created, T3, "Which folder?");
+        const blocked = await watcher.delta(statusDelta("S-1", "blocked"));
+        complete(created, T4);
+        const done = await watcher.delta(doneDelta("S-1"));
+
+        assert.deepEqual(summary(blocked), ["S-1 blocked"]);
+        assert.equal(blocked[0]?.reason, "Which folder?");
+        assert.deepEqual(summary(done), ["S-1 done"]);
+    });
+
+    it("returns no notice for a run a team member started or the schedule fired (ac_2)", async () => {
+        const member = makeJob("S-2", "to_do", T2, MEMBER_RUN);
+        const fired = makeJob("S-3", "to_do", T2, FIRED_RUN);
+        const { invoke, gets } = fakeWorld([fired, member]);
+        const watcher = createNoticeWatcher(invoke);
+        await watcher.start();
+
+        await watcher.delta({ type: "job_created", job: member });
+        await watcher.delta({ type: "job_created", job: fired });
+        block(member, T3, "x");
+        block(fired, T3, "y");
+        const blocked = [
+            await watcher.delta(statusDelta("S-2", "blocked")),
+            await watcher.delta(statusDelta("S-3", "blocked")),
+        ];
+        complete(member, T4);
+        complete(fired, T4);
+        const done = [await watcher.delta(doneDelta("S-2")), await watcher.delta(doneDelta("S-3"))];
+
+        assert.deepEqual(blocked, [[], []]);
+        assert.deepEqual(done, [[], []]);
         assert.deepEqual(gets(), []);
     });
 
@@ -272,5 +319,21 @@ describe("createNoticeWatcher catchUp", () => {
         await watcher.catchUp();
 
         assert.deepEqual(gets().sort(), ["J-2", "J-3", "J-4"]);
+    });
+});
+
+describe("isFrontDeskOrigin", () => {
+    it("is true for a request with frontDesk and a run whose onDemand has frontDesk, false for the rest (ac_3)", () => {
+        assert.deepEqual(
+            [
+                DESK,
+                DESK_RUN,
+                { kind: "request", wayIn: "web" },
+                MEMBER_RUN,
+                FIRED_RUN,
+                { kind: "follow_up", jobId: "J-1", conversationId: "c-1" },
+            ].map(isFrontDeskOrigin),
+            [true, true, false, false, false, false],
+        );
     });
 });

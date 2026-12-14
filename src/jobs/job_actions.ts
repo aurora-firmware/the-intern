@@ -5,7 +5,7 @@
  * conversation of the job, and the hook runs again after the closed marks, before the aborts.
  */
 import type { ServiceContext } from "../daemon/daemon.ts";
-import { hasQueuedUserInput, type SubmittedInput } from "../host/conversation_control.ts";
+import { abortConversation, hasQueuedUserInput, type SubmittedInput } from "../host/conversation_control.ts";
 import {
     abortAfterFailedClose,
     abortJobConversations,
@@ -46,7 +46,8 @@ async function activeInvocationOf(ctx: ServiceContext, jobId: string): Promise<s
 
 /**
  * Blocks the job with the reason, then parks its lead conversation to wait for an answer. The question text, the block
- * tool's mail text, goes to the job store's status-change hooks, which may refuse the block or write with it.
+ * tool's mail text, goes to the job store's status-change hooks, which may refuse the block or write with it. A
+ * `hold` is the daemon's held block at a lead's turn end: the line is the reason.
  */
 export async function blockJob(
     deps: JobActionDeps,
@@ -54,6 +55,7 @@ export async function blockJob(
     reason: string,
     author: JobAuthor,
     questionText?: string,
+    hold?: { line: string; then: "resume" },
 ): Promise<Job> {
     const { ctx, options } = deps;
     const job = await ctx.jobStore.getJob(jobId);
@@ -69,6 +71,7 @@ export async function blockJob(
             ...(activeInvocation !== undefined && { activeInvocation }),
             ...(blockedAfterEntry !== null && { blockedAfterEntry }),
             ...(questionText !== undefined && { questionText }),
+            ...(hold !== undefined && { hold }),
         },
         author,
     );
@@ -162,18 +165,38 @@ function logFinishFailure(ctx: ServiceContext, jobId: string, what: string, erro
 
 type JobAnswerInput = { text: string; stagedFiles?: string[] };
 
+async function heldCompleteInput(
+    ctx: ServiceContext,
+    jobId: string,
+): Promise<{ activeInvocation?: string; blockedAfterEntry?: string }> {
+    const activeInvocation = await activeInvocationOf(ctx, jobId);
+    const leadId = await leadConversationOf(ctx.host, jobId);
+    const blockedAfterEntry = leadId === undefined ? null : await ctx.host.readNewestEntryId(leadId);
+    return {
+        ...(activeInvocation !== undefined && { activeInvocation }),
+        ...(blockedAfterEntry !== null && { blockedAfterEntry }),
+    };
+}
+
 // The answer's staged files are the caller's to keep until the commit: a refusal or failure before it removes them.
 async function writeFinish(
-    ctx: ServiceContext,
+    deps: JobActionDeps,
     action: "complete" | "cancel",
     jobId: string,
     justification: string,
     author: JobAuthor,
     answer?: JobAnswerInput,
 ): Promise<Job> {
+    const { ctx } = deps;
     try {
         const job = await ctx.jobStore.getJob(jobId);
-        const input = { justification, ...(answer !== undefined && { answer }) };
+        // A complete that a hook holds is a block, so it has the block's guard and the block's entry (S-004 REQ-005).
+        const heldCompleteGuard = () => heldCompleteInput(ctx, job.id);
+        const input = {
+            justification,
+            ...(action === "complete" && { heldCompleteGuard }),
+            ...(answer !== undefined && { answer }),
+        };
         return await ctx.jobStore.applyAction(job.id, action, input, author);
     } catch (error) {
         await ctx.jobStore.removeStagedAnswerFiles(answer?.stagedFiles ?? []).catch((removeError: unknown) => {
@@ -181,6 +204,20 @@ async function writeFinish(
         });
         throw error;
     }
+}
+
+// A held completion: the job is Blocked, so the lead parks as after a block. A lead that called its own tool ends its
+// run at the call; for a team member's call the lead's run is aborted, with no stop mark, so the job keeps its reason.
+async function holdCompletion(deps: JobActionDeps, held: Job, ownConversationId?: string): Promise<Job> {
+    const { ctx, options } = deps;
+    await options.afterWrite?.("job-blocked", held.id);
+    const leadId = await leadConversationOf(ctx.host, held.id);
+    if (leadId === undefined) return held;
+    await parkConversation(ctx.host, leadId, { waitingFor: "answer", continueOn: "each" });
+    if (ownConversationId === undefined && (await ctx.host.conversationInfo(leadId))?.busy) {
+        await abortConversation(ctx.host, leadId);
+    }
+    return held;
 }
 
 async function finishJob(
@@ -192,11 +229,21 @@ async function finishJob(
     ownConversationId?: string,
     answer?: JobAnswerInput,
 ): Promise<Job> {
+    const done = await writeFinish(deps, action, jobId, justification, author, answer);
+    if (done.status === "blocked") return holdCompletion(deps, done, ownConversationId);
+    return closeDoneJob(deps, action, done, ownConversationId);
+}
+
+// The job is Done, so a failure after the write must still abort what it can. A lead's own tool call does not
+// fail on it: that would drop `terminate` and start another model turn. A team member's call fails `internal`
+// with the original error. Repair rule 4 finishes what failed at the next start.
+async function closeDoneJob(
+    deps: JobActionDeps,
+    action: "complete" | "cancel",
+    done: Job,
+    ownConversationId?: string,
+): Promise<Job> {
     const { ctx } = deps;
-    const done = await writeFinish(ctx, action, jobId, justification, author, answer);
-    // The job is Done, so a failure after the write must still abort what it can. A lead's own tool call does not
-    // fail on it: that would drop `terminate` and start another model turn. A team member's call fails `internal`
-    // with the original error. Repair rule 4 finishes what failed at the next start.
     const failures: CloseFailures = { hook: [], aborts: [] };
     try {
         await closeAfterFinish(deps, action, done.id, failures, ownConversationId);
@@ -210,6 +257,20 @@ async function finishJob(
     }
     if (ownConversationId === undefined && failures.aborts.length > 0) throw failures.aborts[0];
     return done;
+}
+
+/**
+ * Releases a held job by a team member naming a mail account (S-009 REQ-003). A held completion is then Done, and its
+ * conversations are closed after the commit as any complete's are; a job held with `block` or `resume` stays Blocked.
+ */
+export async function releaseJob(
+    deps: JobActionDeps,
+    jobId: string,
+    mailAccount: string,
+    author: JobAuthor,
+): Promise<Job> {
+    const released = await deps.ctx.jobStore.releaseHold(jobId, mailAccount, author);
+    return released.status === "done" ? closeDoneJob(deps, "complete", released) : released;
 }
 
 /**

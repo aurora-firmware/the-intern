@@ -5,6 +5,7 @@
  * storage failure runs the shutdown without closing the host and settles with 1. `runDaemon` never throws.
  */
 
+import type { Provider } from "@earendil-works/pi-ai";
 import { type Accounts, createAccounts } from "../accounts/accounts.ts";
 import { type Admission, createAdmission } from "../admission/admission.ts";
 import { createAdmissionGate } from "../admission/admission_extension.ts";
@@ -33,10 +34,12 @@ import {
     type JobStore,
     migrateJobStore,
 } from "../jobs/job_store.ts";
-import { createModelRuntime, type InternModels, resolvePiAgentDir } from "../models/model_runtime.ts";
+import { createModelRuntime, type InternModels, resolvePiAgentFolder } from "../models/model_runtime.ts";
+import { createSignIn, type SignIn } from "../models/signin.ts";
 import { conversationControlOperations } from "../service/conversation_control_operations.ts";
 import { conversationReadOperations } from "../service/conversation_read_operations.ts";
 import { feedOperations } from "../service/feed_operations.ts";
+import { modelSignInOperations } from "../service/model_signin_operations.ts";
 import { type Catalogue, createCatalogue, type DaemonPhase, type Operation } from "../service/operations.ts";
 import { runtimeReadOperations } from "../service/runtime_read_operations.ts";
 import { type StatusSources, statusOperation } from "../service/status_operation.ts";
@@ -67,6 +70,7 @@ export type ServiceContext = CoreApi & {
     host: HarnessHost;
     admission: Admission;
     models: InternModels;
+    signIn: SignIn;
     feed: ObservationFeed;
     instanceFeed: InstanceFeed;
     status: StatusSources;
@@ -88,6 +92,8 @@ export type DaemonComponent = ComponentShape<ServiceContext> & {
 };
 
 export type DaemonOptions = CoreParts & {
+    /** Providers a test registers on every pi `ModelRuntime`; `bob serve` never sets it. */
+    testProviders?: readonly Provider[];
     flags: InstanceDirFlags & { verbose?: boolean };
     env: NodeJS.ProcessEnv;
     homeDir: string;
@@ -224,7 +230,7 @@ export function runDaemon(options: DaemonOptions): RunningDaemon {
     let reportWrites: Promise<void> = Promise.resolve();
 
     const { dirs, failure: pathFailure } = resolveDirs(options);
-    const piAgentDir = resolvePiAgentDir(options.env);
+    const folder = resolvePiAgentFolder(options.env, dirs.stateDir);
     const status: StatusSources = {
         phase: () => phase,
         startedAt,
@@ -232,7 +238,7 @@ export function runDaemon(options: DaemonOptions): RunningDaemon {
         dirs,
         admission: () => admission?.state() ?? { capacity: workerThreadCount, active: [], waiting: [] },
         components: () => Object.assign({}, ...components.map((component) => component.status?.() ?? {})),
-        noDefaultModel: () => (modelRuntime?.noDefaultModel() ? { piAgentDir } : null),
+        noDefaultModel: () => (modelRuntime?.noDefaultModel() ? { piAgentDir: folder.path, own: folder.isOwn } : null),
         defaultModel: () => modelRuntime?.defaultChoice() ?? null,
     };
     // The operations are rejected by phase until ready, so the context is complete by the time any of them runs.
@@ -243,6 +249,7 @@ export function runDaemon(options: DaemonOptions): RunningDaemon {
             statusOperation,
             ...conversationReadOperations,
             ...runtimeReadOperations,
+            ...modelSignInOperations,
             ...conversationControlOperations,
             ...feedOperations,
             ...(options.operations ?? []),
@@ -317,17 +324,21 @@ export function runDaemon(options: DaemonOptions): RunningDaemon {
 
     async function openModelRuntime(): Promise<{
         models: InternModels;
+        signIn: SignIn;
         host: HarnessHost;
         gateAdmission: Admission;
         jobStore: JobStore;
     }> {
         const models = await createModelRuntime({
-            piAgentDir,
+            folder,
+            providers: options.testProviders,
             readPeriodMs: timings.piAgentReadPeriodMs,
             onReadError: (error) => logger.error("could not read the pi agent folder again", { cause: error.message }),
         });
         undoStack.push(() => models.close());
         modelRuntime = models;
+        const signIn = createSignIn({ models, idleMs: timings.signInIdleMs, logger });
+        undoStack.push(() => signIn.stop());
         const gate = createAdmissionGate();
         const host = await openHarnessHost({
             databaseFile: dirs.databaseFile,
@@ -355,7 +366,7 @@ export function runDaemon(options: DaemonOptions): RunningDaemon {
         const jobStore = createJobStore(options.wrapJobDatabase?.(jobDatabase) ?? jobDatabase, {
             onWriteFailure: (error) => void exitAfterFailure("job store write failed; the daemon exits", error),
         });
-        return { models, host, gateAdmission, jobStore };
+        return { models, signIn, host, gateAdmission, jobStore };
     }
 
     async function runComponents(hook: "checkModels" | "ensureWorkspaces" | "repair" | "afterResume"): Promise<void> {
@@ -410,6 +421,7 @@ export function runDaemon(options: DaemonOptions): RunningDaemon {
                 host: runtime.host,
                 admission: runtime.gateAdmission,
                 models: runtime.models,
+                signIn: runtime.signIn,
                 jobStore: runtime.jobStore,
                 config: store,
                 feed,

@@ -5,6 +5,7 @@
 import { randomUUID } from "node:crypto";
 import type { CoreJobs } from "../core/api/component.ts";
 import type { JobAuthor, JobTransaction, MailHistoryEntry } from "../core/api/jobs.ts";
+import { type HeldMail, heldMailLine } from "./mail_model.ts";
 
 // The SQL of a job store transaction, which every function but `markAccountRemoved` needs alone.
 type SqlExecutor = Pick<JobTransaction, "run" | "get" | "all">;
@@ -17,6 +18,7 @@ export type OutboxState =
     | "sent"
     | "held_back"
     | "refused"
+    | "held"
     | "account_removed"
     | "may_not_have_gone_out";
 
@@ -315,16 +317,72 @@ async function outboxRowsOfJob(tx: SqlExecutor, job: string, states: readonly Ou
     return rows.map(toOutbox);
 }
 
-/** Turns the account's `owed` rows `account_removed`, each with its history entry by the daemon. */
-async function markAccountRemoved(tx: JobTransaction, account: string, address: string): Promise<void> {
+type OwingJob = { status: string; letter: string; n: number; mail_account: string | null };
+
+const heldMailOf = (row: OutboxRow): HeldMail => ({
+    kind: row.kind === "result" || row.kind === "question" ? row.kind : "email",
+    recipients: row.recipients,
+});
+
+/**
+ * Settles the account's removal (S-009 REQ-003): records each of its jobs that isn't Done, then, for each job that owes
+ * mail through it, holds the `owed` rows of a job that came by the account and turns the others `account_removed`, each
+ * row with its history entry by the daemon. A Blocked job is held with them. Returns the short numbers of the Done
+ * jobs whose reply it held.
+ */
+async function markAccountRemoved(tx: JobTransaction, account: string, address: string): Promise<string[]> {
+    await tx.run(
+        `INSERT OR IGNORE INTO intern_mail_removed_jobs (job, account, address)
+         SELECT id, ?, ? FROM intern_jobs WHERE mail_account = ? AND status <> 'done'`,
+        account,
+        address,
+        account,
+    );
+    const rowsOfJob = new Map<string, OutboxRow[]>();
     for (const row of await rowsInState(tx, "owed", account)) {
-        await setOutboxState(tx, row.id, "account_removed");
-        await tx.addMailHistory(
-            row.job,
-            { mail: "account_removed", from: address, to: row.recipients, subject: row.subject ?? "" },
-            { kind: "daemon" },
-        );
+        rowsOfJob.set(row.job, [...(rowsOfJob.get(row.job) ?? []), row]);
     }
+    const heldResultReplies: string[] = [];
+    for (const [job, rows] of rowsOfJob) {
+        const owing = await tx.get<OwingJob>(
+            "SELECT status, letter, n, mail_account FROM intern_jobs WHERE id = ?",
+            job,
+        );
+        const cameByAccount = owing?.mail_account === account;
+        for (const row of rows) {
+            await setOutboxState(tx, row.id, cameByAccount ? "held" : "account_removed");
+            await tx.addMailHistory(
+                row.job,
+                { mail: "account_removed", from: address, to: row.recipients, subject: row.subject ?? "" },
+                { kind: "daemon" },
+            );
+        }
+        if (!cameByAccount || owing === undefined) continue;
+        if (owing.status === "blocked") await tx.holdBlocked(job, heldMailLine(account, rows.map(heldMailOf)));
+        if (owing.status === "done") heldResultReplies.push(`${owing.letter}-${owing.n}`);
+    }
+    return heldResultReplies;
+}
+
+/** The names of the accounts that the jobs not Done came by. */
+async function accountsOfOpenJobs(tx: SqlExecutor): Promise<string[]> {
+    const rows = await tx.all<{ mail_account: string }>(
+        "SELECT DISTINCT mail_account FROM intern_jobs WHERE mail_account IS NOT NULL AND status <> 'done'",
+    );
+    return rows.map((row) => row.mail_account);
+}
+
+/**
+ * Releases the job's held mail (S-009 REQ-003): its `held` rows turn `owed` with the named account, and its
+ * removed-account record goes.
+ */
+async function releaseHeldMail(tx: SqlExecutor, job: string, account: string): Promise<void> {
+    await tx.run(
+        "UPDATE intern_mail_outbox SET state = 'owed', account = ? WHERE job = ? AND state = 'held'",
+        account,
+        job,
+    );
+    await tx.run("DELETE FROM intern_mail_removed_jobs WHERE job = ?", job);
 }
 
 /** The job's newest question row that wasn't held back, or undefined. */
@@ -361,6 +419,8 @@ export function bindMailStore(tx: JobTransaction) {
         rowsInState: (state: OutboxState, account?: string) => rowsInState(tx, state, account),
         outboxRowsOfJob: (job: string, states: readonly OutboxState[]) => outboxRowsOfJob(tx, job, states),
         markAccountRemoved: (account: string, address: string) => markAccountRemoved(tx, account, address),
+        accountsOfOpenJobs: () => accountsOfOpenJobs(tx),
+        releaseHeldMail: (job: string, account: string) => releaseHeldMail(tx, job, account),
         newestQuestion: (job: string) => newestQuestion(tx, job),
         emailRowsOf: (job: string) => emailRowsOf(tx, job),
     };

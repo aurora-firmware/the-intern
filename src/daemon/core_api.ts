@@ -9,6 +9,7 @@ import { settingsResultOnce } from "../host/idempotency.ts";
 import { readConversationMeta } from "../host/seating.ts";
 import { steerConversation } from "../host/steering.ts";
 import type { JobsComponent } from "../jobs/jobs_component.ts";
+import { addTurnEndHook } from "../jobs/turn_end_rule.ts";
 import { createJob, leadConversationOf } from "../service/job_operations.ts";
 import type { ServiceContext } from "./daemon.ts";
 
@@ -42,6 +43,7 @@ export function createCoreApi(ctx: ServiceContext, parts: CoreParts): CoreApiPar
             read: (work) => ctx.jobStore.read(work),
             onStatusChange: (hook) => ctx.jobStore.onStatusChange(hook),
             onRead: (hook) => ctx.jobStore.onRead(hook),
+            onTurnEnd: (hook) => addTurnEndHook(ctx.jobStore, hook),
             resultOnce: (input, create) => settingsResultOnce(ctx.host, input, create),
         },
         conversations: {

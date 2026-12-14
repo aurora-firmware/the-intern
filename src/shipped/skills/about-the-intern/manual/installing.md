@@ -38,17 +38,17 @@ it also prints this line. Add it to your shell's startup file:
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
-Installing doesn't sign in to pi, create a configuration file or add a mail account. Do these yourself, as the
-service account.
+Installing doesn't sign in to a model provider, create a configuration file or add a mail account. Do these yourself,
+as the service account.
 
-## Sign in to pi
+## Sign in to a model provider
 
-The service starts and answers without a pi login, so you can register it first and sign in afterwards. Sign in with
-pi as the account that runs the service, as [Models and the pi login](running_the_intern.md#models-and-the-pi-login)
-describes: pi's command line is installed on its own, and its documentation says how to sign in. To add mail
-accounts afterwards, see [Email](email.md).
+The service starts and answers without a sign-in, so you can register it first and sign in afterwards. After
+`bob service install`, sign in with `bob models signin <provider>` or on the Models page of the web interface, as
+[Models and signing in](running_the_intern.md#models-and-signing-in) describes. You don't use pi's `/login` or
+`/model`. To add mail accounts afterwards, see [Email](email.md).
 
-Until pi's settings name a default model, the service runs with no default model:
+Until a default model exists, the service runs with no default model:
 
 - An agent of a role that has no model of its own doesn't run. A message you send and a job you start are accepted and
   wait, with a notice that there is no default model.
@@ -70,9 +70,10 @@ The command registers The Intern with the operating system, starts it and waits 
 when the machine starts, with nobody logged in, runs as your account and restarts after a failure. On Linux it is a
 systemd user service, and on macOS a launchd service.
 
-When pi's settings name no default model, the service still starts. The command then exits 0 and prints "The service is
-running, but there is no default model: pi agent's settings name none. Run `pi`, sign in with /login, and choose a
-default model with /model when pi asks." Sign in to pi, as the previous section describes.
+When no default model exists, the service still starts. The command then exits 0 and prints "The service is
+running, but there is no default model. Sign in to a model provider with `bob models signin <provider>` or on the
+Models page of the web interface." Sign in as the previous section describes. When the registration holds an external
+pi agent folder, the notice names that folder and says it is managed with pi, with a link to pi's documentation.
 
 The command asks for admin rights only for the step the machine needs them for. On Linux, that is turning on
 lingering, which lets your account's service run at boot; if it is on already, nothing is asked. On a Mac, registering
@@ -87,11 +88,16 @@ directory.
 
 ### Which directories the service uses
 
-The registration fixes the instance directories, the pi login folder and the `PATH` that `bob service install` finds in
-its environment: the default folders, or the ones your environment variables and `PI_CODING_AGENT_DIR` choose. The
+The registration fixes the instance directories, the pi agent folder and the `PATH` that `bob service install` finds in
+its environment: the default folders, or the ones your environment variables choose. The pi agent folder is the one
+`PI_CODING_AGENT_DIR` names when it is set, and otherwise The Intern's own, `pi-agent` in the state directory. The
 service runs with them whatever its supervisor's environment holds. Agents' `bash` finds commands on that `PATH`, so a
 tool you install later in a folder that isn't on it isn't found. `bob upgrade`, `bob rollback` and `bob uninstall` act
 on them too, not on those of the shell you run them from.
+
+An external pi agent folder is one you manage with pi, not The Intern: see pi's documentation at
+<https://docs.pi.dev>. The `bob models` commands that change a folder refuse an external one, as
+[Models and signing in](running_the_intern.md#models-and-signing-in) says.
 
 To change them, set the new environment, then run `bob service remove` and `bob service install` again. Run on its
 own, `bob service install` again only points the registration at the current version and changes nothing else.
@@ -99,7 +105,8 @@ own, `bob service install` again only points the registration at the current ver
 ### Check the service
 
 Run `bob service status` to see whether the service is registered, whether it starts at boot, whether it runs, which
-version it runs and which directories and pi login folder it uses. It exits 0 in every state.
+version it runs and which directories and pi agent folder it uses. It shows whether that folder is The Intern's own or
+an external one (`piAgentDirOwn` in `--json`). It exits 0 in every state.
 [Install, upgrade and remove](commands.md#install-upgrade-and-remove) lists the fields of its `--json` output.
 
 ### Remove the service
@@ -188,11 +195,12 @@ bob uninstall
 ```
 
 The command removes the service, the program folder and the `bob` link, and turns lingering off again when
-`bob service install` turned it on. It never touches your pi login. It asks "Keep the instance's data?", where yes is
-the default, and prints the paths of the directories it keeps. A new install and `bob service install` then find every
-job.
+`bob service install` turned it on. It never touches an external pi agent folder. It asks "Keep the instance's data?",
+where yes is the default, and prints the paths of the directories it keeps. A new install and
+`bob service install` then find every job.
 
-- `--remove-data` removes the instance's directories without asking, with the upgrades folder inside them.
+- `--remove-data` removes the instance's directories without asking, with the upgrades folder inside them. The own pi
+  agent folder, `pi-agent` in the state directory, goes with them, and the sign-ins in it.
 - Without a terminal, the command keeps the data unless you give `--remove-data`.
 - `--yes` answers the question with yes, so it keeps the data.
 

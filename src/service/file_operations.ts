@@ -84,6 +84,7 @@ const kindOf = (path: string, allowed: AllowedSet): FileChangeKind | undefined =
     if (isBelow(path, allowed.instructions)) {
         const inside = relative(allowed.instructions, path);
         if (inside === "common.md") return "common";
+        if (inside.startsWith(`job-lifecycle${sep}`)) return "job-lifecycle";
         return inside.startsWith(`roles${sep}`) ? "role" : "instructions";
     }
     return allowed.skillFolders.some((folder) => isBelow(path, folder)) ? "skill" : undefined;

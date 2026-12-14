@@ -31,7 +31,7 @@ cut; read the rest with `read` when you have it, and otherwise say that the page
 - `manual/commands.md`: every `bob` command with its arguments, options, JSON output and exit codes.
 - `manual/web_interface.md`: the web interface: the board, the job page and the other pages, and the actions they offer.
 - `manual/running_the_intern.md`: running the service: starting it, where it keeps its files, backups and restores, the
-  configuration file, models and the pi login, reaching it over the network and who can use it.
+  configuration file, models and signing in to model providers, reaching it over the network and who can use it.
 - `manual/installing.md`: installing, setting up the service, upgrading, rolling back and removing.
 
 Pick the page by the question. A question about doing something at the command line usually needs `manual/commands.md`

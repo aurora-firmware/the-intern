@@ -1,10 +1,13 @@
+import { mkdir, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
+import { join } from "node:path";
 import { describe, it } from "node:test";
 import type { Page } from "playwright-core";
 import { composeMessage } from "../../src/mail/mime.ts";
 import { launchBrowser, pageUrl } from "../support/browser.ts";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import { TEST_CA_FILE } from "../support/fake_mail_server.ts";
+import { createFakeSignInProviders } from "../support/fake_sign_in_provider.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { startMailRig } from "../support/mail_rig.ts";
 import {
@@ -82,6 +85,7 @@ const pagesToOpen = (job: Job): PageToOpen[] => [
     { name: "Roles", path: "/ui/#/roles", ready: "main .role-card" },
     { name: "Role", path: "/ui/#/roles/bob", ready: "main .role" },
     { name: "Workspaces", path: "/ui/#/workspaces", ready: "main .workspace-register" },
+    { name: "Models on an external folder", path: "/ui/#/models", ready: "main .models .models-folder" },
     { name: "Status", path: "/ui/#/status", ready: "main .status" },
     { name: "Usage report", path: "/ui/#/usage", ready: "main .usage-row" },
     { name: "Schedules", path: "/ui/#/schedules", ready: "main .schedule" },
@@ -108,6 +112,29 @@ const pagesToOpen = (job: Job): PageToOpen[] => [
     ...jobFormPages(job.number),
     ...scheduleFormPages(),
 ];
+
+/** A daemon on The Intern's own pi agent folder with a signed-in fake provider, so the Models page offers its actions. */
+async function startOwnFolder(): Promise<number> {
+    const env = await createHermeticEnv();
+    const fake = createFakeSignInProviders();
+    const folder = join(env.stateDir, "pi-agent");
+    await mkdir(folder, { recursive: true, mode: 0o700 });
+    await writeFile(join(folder, "auth.json"), JSON.stringify({ [fake.ids.apiKey]: { type: "api_key", key: "k" } }), {
+        mode: 0o600,
+    });
+    const daemon = startDaemon({
+        hermetic: env,
+        turnEndRule: false,
+        networkListener: true,
+        signInProviders: true,
+        ownPiAgentFolder: true,
+    });
+    await daemon.ready;
+    return daemon.networkPort();
+}
+
+/** Presses Change, so the default model's form shows. */
+const openDefaultModelForm = (page: Page) => page.locator("main .models .models-change").click({ timeout: WAIT_MS });
 
 const MAIL_ACCOUNT = { name: "work", address: "work@example.test", password: "work-secret" };
 const MAIL_CLOCK = "2026-03-02T09:00:00.000Z";
@@ -259,6 +286,44 @@ describe("contrast and keyboard use in chrome", () => {
         }
 
         t.assert.deepEqual(strays, []);
+    });
+
+    it("reaches 4.5:1 on the Models page of the own folder, with the default model's form open", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const port = await startOwnFolder();
+        const browser = await launchBrowser(t, "chrome");
+        if (browser === undefined) return;
+        const page = await browser.newPage();
+        const own = {
+            name: "Models",
+            path: "/ui/#/models",
+            ready: "main .models .models-change",
+            open: openDefaultModelForm,
+        };
+
+        t.assert.deepEqual(await contrastFound(page, port, [own]), []);
+    });
+
+    it("reaches each control of the Models page of the own folder with the keyboard alone, the focus visible", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const port = await startOwnFolder();
+        const browser = await launchBrowser(t, "chrome");
+        if (browser === undefined) return;
+        const page = await browser.newPage();
+        await page.goto(pageUrl(port, "/ui/#/models"));
+        await page.waitForSelector("main .models .models-change", { timeout: WAIT_MS });
+        const faults: string[] = [];
+
+        faults.push(...(await tabTo(page, "main .models .models-signout")));
+        faults.push(...(await tabTo(page, "main .models .models-change")));
+        await page.keyboard.press("Enter");
+        faults.push(...(await tabTo(page, 'main .models select[name="model"]')));
+        faults.push(...(await tabTo(page, 'main .models select[name="thinkingLevel"]')));
+        faults.push(...(await tabTo(page, 'main .models .models-change-form [type="submit"]')));
+
+        t.assert.deepEqual(faults, []);
     });
 
     it("reaches 4.5:1 on the Mail page and a job that came by email", { timeout: TEST_TIMEOUT_MS }, async (t) => {

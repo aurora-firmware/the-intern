@@ -10,6 +10,7 @@ import { BoardPage } from "./pages/board.ts";
 import { DeskPage } from "./pages/desk.ts";
 import { JobPage } from "./pages/job.ts";
 import { MailPage } from "./pages/mail.ts";
+import { ModelsPage } from "./pages/models.ts";
 import { RolesPage } from "./pages/roles.ts";
 import { SchedulesPage } from "./pages/schedules.ts";
 import { StatusPage } from "./pages/status.ts";
@@ -18,7 +19,7 @@ import { WorkspacesPage } from "./pages/workspaces.ts";
 
 type PageName = Exclude<Route["page"], "unknown" | "role">;
 
-/** The headings of the pages until each page's own task adds its content. */
+/** The headings of the pages. */
 const PAGE_HEADINGS: Record<PageName, string> = {
     board: "Board",
     job: "Job",
@@ -27,6 +28,7 @@ const PAGE_HEADINGS: Record<PageName, string> = {
     workspaces: "Workspaces",
     schedules: "Schedules",
     mail: "Mail",
+    models: "Models",
     status: "Status",
     usage: "Usage report",
 };
@@ -54,6 +56,7 @@ const showRoute = (route: Route) => {
         route.page === "workspaces" ? h(WorkspacesPage, { feed }) : null,
         route.page === "schedules" ? h(SchedulesPage, { feed }) : null,
         route.page === "mail" ? h(MailPage, { feed }) : null,
+        route.page === "models" ? h(ModelsPage, { feed }) : null,
         route.page === "status" ? h(StatusPage, { feed }) : null,
         route.page === "usage" ? h(UsagePage, { feed }) : null,
         route.page === "job" ? h(JobPage, { feed, number: route.number, key: route.number }) : null,

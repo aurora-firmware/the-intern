@@ -8,7 +8,7 @@
 import type { ServiceContext } from "../daemon/daemon.ts";
 import { hasInputSince, hasQueuedUserInput, hasSubmissionWithRequestId } from "../host/conversation_control.ts";
 import { continueWithHeld, parkConversation, unparkConversation } from "../host/invocation.ts";
-import { markJobConversationsForAbort } from "../host/repair_abort.ts";
+import { markConversationsForAbort, markJobConversationsForAbort } from "../host/repair_abort.ts";
 import { readConversationMeta } from "../host/seating.ts";
 import {
     leadRefusedJustification,
@@ -207,6 +207,17 @@ async function applyRule4(deps: JobActionDeps, listed: Job, known: JobConversati
     return markJobConversationsForAbort(ctx.host, listed.id);
 }
 
+/**
+ * A held job's lead never runs (S-004 REQ-018 as CR-011 amends it): its unfinished run is marked for abort, as rule 4's
+ * aborts are, and nothing is closed, so its inbox, held messages and park stay as they are. Writes no `repair` entry:
+ * marking a run that already ended does nothing, so the mark is safe to repeat.
+ */
+async function markHeldLead(deps: JobActionDeps, listed: Job, leadId: string | undefined): Promise<string[]> {
+    if (listed.hold === undefined || leadId === undefined) return [];
+    await markConversationsForAbort(deps.ctx.host, [leadId]);
+    return [leadId];
+}
+
 /** What the repair leaves for the daemon to do once the host has resumed. */
 export type RepairOutcome = {
     marked: string[];
@@ -264,7 +275,7 @@ export async function repairJobs(deps: JobActionDeps): Promise<RepairOutcome> {
     for (const job of jobs) {
         const { id } = job;
         const known = index.get(id) ?? { isUnsettled: false, idleClosedIds: [] };
-        const heldDelivery = await applyRule3(deps, id, known.leadId);
+        const heldDelivery = job.hold === undefined ? await applyRule3(deps, id, known.leadId) : undefined;
         if (heldDelivery !== undefined) pendingHeldDeliveries.push(heldDelivery);
         const { leadId, marked: markedByRule1, pending } = await applyRule1(deps, id, known.leadId);
         marked.push(...markedByRule1);
@@ -272,6 +283,7 @@ export async function repairJobs(deps: JobActionDeps): Promise<RepairOutcome> {
         if (leadId !== undefined) leads.set(id, leadId);
         if (heldDelivery === undefined) await applyRule2(deps, id, leadId);
         marked.push(...(await applyRule4(deps, job, known)));
+        marked.push(...(await markHeldLead(deps, job, leadId)));
     }
     const pendingReminders: PendingReminder[] = [];
     if (deps.options.turnEndRule === false) {

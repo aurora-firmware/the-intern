@@ -30,7 +30,12 @@ export type MailDecision =
     | { kind: "none" }
     | { kind: "mail_text_required" }
     | { kind: "owe"; row: OwedMail }
-    | { kind: "not_sent" };
+    | { kind: "not_sent" }
+    /**
+     * The job's mail account was removed: the job holds the mail it owes (S-009 REQ-003). `row`, if any, is the new mail,
+     * written `held`; `line` is the account line over all the job's held mail; `address` is the removed account's.
+     */
+    | { kind: "hold"; row?: OwedMail; line: string; address: string };
 
 /** The email details `jobs.get` returns for a job that came by email (S-004 Interfaces). */
 export type JobEmail = {
@@ -55,6 +60,16 @@ export type MailPolicy = {
     forBlock(ask: MailAsk): Promise<MailDecision>;
     forComplete(ask: MailAsk): Promise<MailDecision>;
     emailDetails(job: Job): Promise<JobEmail | undefined>;
+    /**
+     * The account line that holds an In progress job at its lead's turn end, when the job holds mail of a removed
+     * account (S-009 REQ-003); undefined when it holds none. A policy without it never holds a job there.
+     */
+    forTurnEnd?(job: Job): Promise<string | undefined>;
+    /**
+     * Refuses, with `JobChangeRefusedError`, an account a team member names to release a held job's mail unless it is
+     * in the configuration file, owned, with an SMTP host. A policy without it accepts any account.
+     */
+    forResume?(job: Job, account: string): void;
     /** Called after the commit of a job write that owes mail, so the sender can take the row. */
     committed(): void;
 };
@@ -70,6 +85,20 @@ export class MailTextRequiredError extends JobChangeRefusedError {
     }
 }
 
+// Writes the new mail of a hold as a `held` row, with the `account_removed` entry its removal would have written.
+const heldRowWriter =
+    (row: OwedMail, address: string): NonNullable<JobStatusChangeWork["write"]> =>
+    async (tx, job) => {
+        const mail = mailTxOf(tx);
+        const stored = await mail.insertOutbox({ ...row, job: job.id });
+        await mail.setOutboxState(stored.id, "held");
+        await mail.addMailHistory(
+            job.id,
+            { mail: "account_removed", from: address, to: row.recipients, subject: row.subject },
+            { kind: "daemon" },
+        );
+    };
+
 // What the job write does for a decision: nothing, a refusal, the owed row with a wake-up, or the `not_sent` entry.
 function workOf(decision: MailDecision, change: MailAsk, policy: MailPolicy): JobStatusChangeWork | undefined {
     switch (decision.kind) {
@@ -83,6 +112,11 @@ function workOf(decision: MailDecision, change: MailAsk, policy: MailPolicy): Jo
                     await mailTxOf(tx).insertOutbox({ ...decision.row, job: job.id });
                 },
                 committed: () => policy.committed(),
+            };
+        case "hold":
+            return {
+                hold: { line: decision.line },
+                ...(decision.row !== undefined && { write: heldRowWriter(decision.row, decision.address) }),
             };
         case "not_sent":
             return {
@@ -99,12 +133,26 @@ function workOf(decision: MailDecision, change: MailAsk, policy: MailPolicy): Jo
     }
 }
 
+// The release of a held job's mail: its `held` rows turn `owed` with the named account, in the release's transaction.
+function releaseWork(job: Job, mailAccount: string, policy: MailPolicy): JobStatusChangeWork {
+    policy.forResume?.(job, mailAccount);
+    return {
+        write: (tx, held) => mailTxOf(tx).releaseHeldMail(held.id, mailAccount),
+        committed: () => policy.committed(),
+    };
+}
+
 /**
- * Registers the policy as the jobs' status-change hook, asked for a block and a completion, and as their read hook,
- * which adds `email` to a job that came by email. Returns the function that removes both.
+ * Registers the policy as the jobs' status-change hook, asked for a block and a completion, as their read hook,
+ * which adds `email` to a job that came by email, and as their turn-end hook, which holds an In progress job that
+ * holds mail of a removed account. Returns the function that removes them.
  */
-export function registerMailPolicy(jobs: Pick<CoreJobs, "onStatusChange" | "onRead">, policy: MailPolicy): () => void {
-    const removeStatusHook = jobs.onStatusChange(async ({ action, job, author, text }) => {
+export function registerMailPolicy(
+    jobs: Pick<CoreJobs, "onStatusChange" | "onRead"> & Partial<Pick<CoreJobs, "onTurnEnd">>,
+    policy: MailPolicy,
+): () => void {
+    const removeStatusHook = jobs.onStatusChange(async ({ action, job, author, text, mailAccount }) => {
+        if (action === "resume" && mailAccount !== undefined) return releaseWork(job, mailAccount, policy);
         if (action !== "block" && action !== "complete") return undefined;
         const ask: MailAsk = { job, author, mailText: text };
         const decision = await (action === "block" ? policy.forBlock(ask) : policy.forComplete(ask));
@@ -115,8 +163,13 @@ export function registerMailPolicy(jobs: Pick<CoreJobs, "onStatusChange" | "onRe
         const email = await policy.emailDetails(job);
         return email === undefined ? undefined : { email };
     });
+    const removeTurnEndHook = jobs.onTurnEnd?.(async (job) => {
+        const line = await policy.forTurnEnd?.(job);
+        return line === undefined ? undefined : { line };
+    });
     return () => {
         removeStatusHook();
         removeReadHook();
+        removeTurnEndHook?.();
     };
 }

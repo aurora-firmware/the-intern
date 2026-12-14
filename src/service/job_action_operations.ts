@@ -5,8 +5,9 @@
 import type { ServiceContext } from "../daemon/daemon.ts";
 import { ConversationClosedError } from "../host/job_section.ts";
 import { type SteerInput, steerConversation } from "../host/steering.ts";
-import { cancelJob, completeJob, resumeJob } from "../jobs/job_actions.ts";
-import { blockResumeCount, type JobAuthor, resumeRequestId } from "../jobs/job_model.ts";
+import { cancelJob, completeJob, releaseJob, resumeJob } from "../jobs/job_actions.ts";
+import { JobChangeRefusedError } from "../jobs/job_hooks.ts";
+import { blockResumeCount, type JobAuthor, resumeRefusal, resumeRequestId } from "../jobs/job_model.ts";
 import type { Job } from "../jobs/job_store.ts";
 import type { JobsComponentOptions } from "../jobs/jobs_component.ts";
 import { leadConversationOf } from "./job_operations.ts";
@@ -24,7 +25,7 @@ import { defineOperation, type Operation, ServiceError } from "./operations.ts";
 /** What the lead receives when a team member resumes the job without text. */
 export const RESUMED_NOTE = "A team member resumed the job.";
 
-type ResumeInput = { job: string; text?: string };
+type ResumeInput = { job: string; text?: string; mailAccount?: string };
 type FinishInput = { job: string; justification: string };
 type CompleteInput = FinishInput & { answer?: string };
 
@@ -39,6 +40,7 @@ function parseResume(raw: unknown): ResumeInput {
     const record = asRecord(raw);
     const input: ResumeInput = { job: requireString(record, "job") };
     if (record.text !== undefined) input.text = requireString(record, "text");
+    if (record.mailAccount !== undefined) input.mailAccount = requireString(record, "mailAccount");
     return input;
 }
 
@@ -68,6 +70,16 @@ async function steerRefusingClosed(ctx: ServiceContext, leadId: string, input: S
     }
 }
 
+// A hook's refusal of the change is the caller's: `invalid_input` unless the hook said `conflict`.
+async function refusingHook<T>(action: Promise<T>): Promise<T> {
+    try {
+        return await refusing(action);
+    } catch (error) {
+        if (error instanceof JobChangeRefusedError) throw new ServiceError(error.code, error.message);
+        throw error;
+    }
+}
+
 export function jobActionOperations(options: JobsComponentOptions) {
     const resume = defineOperation<ServiceContext, ResumeInput, Job>({
         name: "jobs.resume",
@@ -79,6 +91,18 @@ export function jobActionOperations(options: JobsComponentOptions) {
             const job = await refusing(ctx.jobStore.getJob(input.job));
             if (job.status !== "blocked") {
                 throw new ServiceError("conflict", `Job ${job.number} is not Blocked, so it cannot resume`);
+            }
+            const refusal = resumeRefusal({
+                status: job.status,
+                ...(job.hold !== undefined && { hold: job.hold }),
+                ...(input.mailAccount !== undefined && { mailAccount: input.mailAccount }),
+                ...(input.text !== undefined && { text: input.text }),
+            });
+            if (refusal !== undefined) throw new ServiceError(refusal.code, refusal.reason);
+            // Release first, input after: a held lead takes no input, and a hook may refuse the account.
+            if (job.hold !== undefined && input.mailAccount !== undefined) {
+                const released = await refusingHook(releaseJob({ ctx, options }, job.id, input.mailAccount, author));
+                if (job.hold.then !== "resume") return released;
             }
             const leadId = await leadConversationOf(ctx.host, job.id);
             if (leadId !== undefined) {

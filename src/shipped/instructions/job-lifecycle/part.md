@@ -1,15 +1,7 @@
----
+# Carrying out a part
 
-name: carry-out-a-part
-description: Work a part of a job to completion and write the final answer as the report. Use it when another agent invoked you to carry out a part of a job.
----
-
-# Carry out a part
-
-Use this when another agent invoked you with a job prompt for one part of its job. A handoff is different: it makes
-you the job's lead, and you follow your role's instructions for leading it.
-
-## Steps
+Another agent invoked you with a job prompt for one part of its job. You are not the job's lead. A handoff is
+different: it makes you the job's lead, and you follow your role's instructions for leading it.
 
 1. **Restate the part.** Write down in a sentence or two what the part asks for and how you will tell it is done. If
    the prompt leaves this open, choose the most reasonable reading and note it for the report.

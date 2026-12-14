@@ -1,9 +1,7 @@
-/** The Status page's health conditions (S-006 REQ-011): which conditions apply, the outcome, and the sign-in steps. */
+/** The Status page's health conditions (S-006 REQ-011): which conditions apply, the outcome, and the status's message. */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { createCatalogue } from "../../src/service/operations.ts";
-import { type StatusSources, statusOperation } from "../../src/service/status_operation.ts";
-import { type HealthInput, healthOf, signInSteps } from "../../web/ui/model/health.ts";
+import { type HealthInput, healthOf } from "../../web/ui/model/health.ts";
 import type { MailAccountView, MailStatus } from "../../web/ui/model/mail.ts";
 
 const READY_STATUS: HealthInput = {
@@ -50,17 +48,17 @@ describe("healthOf", () => {
         });
     }
 
-    it("blocks with the no-default-model condition and the folder, ac_011_2", () => {
-        const health = healthOf({ ...READY_STATUS, defaultModel: null, noDefaultModel: { piAgentDir: "/pi" } }, []);
+    it("blocks with the no-default-model condition and the status's message, ac_011_2", () => {
+        const health = healthOf({ ...READY_STATUS, defaultModel: null, noDefaultModel: { message: "Sign in." } }, []);
         assert.deepEqual(health, {
             outcome: "blocking",
-            conditions: [{ severity: "blocking", kind: "no_default_model", piAgentDir: "/pi" }],
+            conditions: [{ severity: "blocking", kind: "no_default_model", message: "Sign in." }],
         });
     });
 
-    it("gives a null folder when the status names none, ac_011_2", () => {
+    it("gives a null message when the status names none, ac_011_2", () => {
         const health = healthOf({ ...READY_STATUS, defaultModel: null }, []);
-        assert.deepEqual(health.conditions, [{ severity: "blocking", kind: "no_default_model", piAgentDir: null }]);
+        assert.deepEqual(health.conditions, [{ severity: "blocking", kind: "no_default_model", message: null }]);
     });
 
     for (const status of ["failing", "needs_sign_in"] as const) {
@@ -105,39 +103,5 @@ describe("healthOf", () => {
             health.conditions.map((condition) => condition.severity),
             ["blocking", "warning", "blocking"],
         );
-    });
-});
-
-describe("signInSteps", () => {
-    const daemonMessage = async (piAgentDir: string): Promise<string> => {
-        const status: StatusSources = {
-            phase: () => "ready",
-            startedAt: new Date(0),
-            versions: { intern: "1", pi: "1" },
-            dirs: { configDir: "", stateDir: "", dataDir: "", runtimeDir: "" } as StatusSources["dirs"],
-            admission: () => ({ capacity: 1, active: [], waiting: [] }),
-            noDefaultModel: () => ({ piAgentDir }),
-        };
-        const catalogue = createCatalogue([statusOperation], {
-            context: { status },
-            phase: () => "ready",
-            logger: { error: () => {}, info: () => {}, debug: () => {} },
-        });
-        const result = (await catalogue.invoke("daemon.status", {}, { actor: { kind: "team_member" } })) as {
-            noDefaultModel: { message: string };
-        };
-        return result.noDefaultModel.message;
-    };
-
-    it("reads, joined, as the daemon's message without its backticks, ac_011_2", async () => {
-        const joined = signInSteps("/home/x/.pi/agent")
-            .map((part) => ("text" in part ? part.text : part.code))
-            .join("");
-        assert.equal(joined, (await daemonMessage("/home/x/.pi/agent")).replaceAll("`", ""));
-    });
-
-    it("gives the folder, pi, /login and /model as code parts, ac_011_2", () => {
-        const codes = signInSteps("/pi").flatMap((part) => ("code" in part ? [part.code] : []));
-        assert.deepEqual(codes, ["/pi", "pi", "/login", "/model"]);
     });
 });

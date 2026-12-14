@@ -7,7 +7,7 @@
 import type { AccountClock, Credential } from "../core/api/accounts.ts";
 import type { CoreApi } from "../core/api/component.ts";
 import type { Logger } from "../core/api/daemon.ts";
-import { ConversationClosedError, JobDoneError } from "../core/api/jobs.ts";
+import { ConversationClosedError, JobDoneError, JobHeldError } from "../core/api/jobs.ts";
 import type { Caller } from "../core/api/operations.ts";
 import { type ImapConnection, openImap } from "./imap_client.ts";
 import { type MailAccount, type MailRoute, requestText, routeFor, threadParentOf } from "./mail_model.ts";
@@ -139,9 +139,11 @@ async function route(session: Session, saved: MailMessageRow, parsed: ParsedMess
             );
             return { route: current, job: created.id };
         } catch (error) {
-            if (current !== "input" || !(error instanceof ConversationClosedError || error instanceof JobDoneError)) {
-                throw error;
-            }
+            const isRefusedInput =
+                error instanceof ConversationClosedError ||
+                error instanceof JobDoneError ||
+                error instanceof JobHeldError;
+            if (current !== "input" || !isRefusedInput) throw error;
             current = "related";
         }
     }

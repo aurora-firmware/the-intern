@@ -18,6 +18,7 @@ import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
 import { DEFAULT_LEAD_ROLE } from "../../src/roles/shipped_roles.ts";
 import type { Caller } from "../../src/service/operations.ts";
 import { deferCleanup } from "./cleanup.ts";
+import { systemTextOf } from "./fake_model.ts";
 import { createHermeticEnv, type HermeticEnv } from "./hermetic_env.ts";
 import { runTestDaemon } from "./in_process_daemon.ts";
 import { scaled } from "./time_scale.ts";
@@ -77,6 +78,8 @@ export async function start(leadSteps: LeadStep[], restartedEnv?: HermeticEnv) {
     deferCleanup(() => fake.unregister());
     const summary = { requests: 0, isAborted: false };
     const turns = { count: 0 };
+    /** The system text of each model request but the compaction's own, oldest first. */
+    const requestPrompts: string[] = [];
     const hold = { isAborted: false };
     const heldAgents = { requests: 0, aborted: 0 };
     let releaseSummary = (): void => {};
@@ -103,6 +106,7 @@ export async function start(leadSteps: LeadStep[], restartedEnv?: HermeticEnv) {
             await Promise.race([summaryGate, isAborted]);
             return fauxAssistantMessage("the summary");
         }
+        requestPrompts.push(systemTextOf(context));
         const first = context.messages.find((message) => message.role === "user");
         if (first !== undefined && textOf(first.content).includes(HELD_AGENT_PROMPT)) {
             heldAgents.requests++;
@@ -178,6 +182,7 @@ export async function start(leadSteps: LeadStep[], restartedEnv?: HermeticEnv) {
         seat: () => jobs.options.agents.runtime().catalog.seatFor(DEFAULT_LEAD_ROLE),
         summary,
         turns,
+        requestPrompts,
         hold,
         heldAgents,
         logs,

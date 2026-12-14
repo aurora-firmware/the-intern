@@ -11,7 +11,7 @@ import { createSkillsComponent } from "../../src/skills/skills_component.ts";
 import type { FakeReply, FakeTranscript } from "../support/fake_model.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
-import { startSkillsRig } from "../support/skills_rig.ts";
+import { type SkillsRig, startSkillsRig } from "../support/skills_rig.ts";
 import { scaled } from "../support/time_scale.ts";
 import { until } from "../support/wait.ts";
 
@@ -19,7 +19,7 @@ const WAIT_TIMEOUT_MS = scaled(10_000);
 const FOLDER_MODE = 0o700;
 const FILE_MODE = 0o600;
 const MODE_BITS = 0o777;
-const CARRY_OUT_SKILL = "skills/carry-out-a-part/SKILL.md";
+const COMMAND_LINE_SKILL = "skills/bob-command-line/SKILL.md";
 const ABOUT_SKILL = "skills/about-the-intern/SKILL.md";
 
 const TEAM_MEMBER: Caller = { actor: { kind: "team_member", wayIn: "command line" } };
@@ -100,13 +100,13 @@ describe("the internal folder at startup", () => {
         const shipped = await filesUnder(fixture.shippedRoot);
         const names = Object.keys(shipped);
         assert.ok(names.includes("instructions/common.md"));
-        assert.ok(names.includes(CARRY_OUT_SKILL));
+        assert.ok(names.includes(COMMAND_LINE_SKILL));
         for (const [name, text] of Object.entries(shipped)) {
             const path = join(fixture.env.dataDir, name);
             assert.equal(await readFile(path, "utf8"), text);
             assert.equal(await modeOf(path), FILE_MODE, `${name} mode`);
         }
-        for (const folder of ["instructions", "instructions/roles", "skills", "skills/carry-out-a-part"]) {
+        for (const folder of ["instructions", "instructions/roles", "skills", "skills/bob-command-line"]) {
             assert.equal(await modeOf(join(fixture.env.dataDir, folder)), FOLDER_MODE, `${folder} mode`);
         }
     });
@@ -115,7 +115,7 @@ describe("the internal folder at startup", () => {
         const fixture = await createFixture();
         const daemon = await fixture.start();
         const shippedBefore = await filesUnder(fixture.shippedRoot);
-        const edited = join(fixture.env.dataDir, CARRY_OUT_SKILL);
+        const edited = join(fixture.env.dataDir, COMMAND_LINE_SKILL);
         await writeFile(edited, "my own text\n");
 
         await restart(daemon, fixture);
@@ -300,6 +300,26 @@ describe("instructions.restore", () => {
     });
 });
 
+describe("instructions.restore of job-lifecycle", () => {
+    it("announces one files_changed delta of kind job-lifecycle for each of the two files (AC-003.5)", async () => {
+        const fixture = await createFixture();
+        const daemon = await fixture.start();
+        const folder = join(fixture.env.dataDir, "instructions/job-lifecycle");
+        await writeFile(join(folder, "lead.md"), "edited lead\n");
+        fixture.announced.length = 0;
+
+        await daemon.catalogue.invoke("instructions.restore", { name: "job-lifecycle" }, TEAM_MEMBER);
+
+        assert.deepEqual(
+            fixture.announced.toSorted((left, right) => left.path.localeCompare(right.path)),
+            [
+                { path: join(folder, "lead.md"), kind: "job-lifecycle" },
+                { path: join(folder, "part.md"), kind: "job-lifecycle" },
+            ],
+        );
+    });
+});
+
 describe("an edited skill file after a restart", () => {
     it("is the text a bob agent's skill call returns", async () => {
         const toolResults: string[] = [];
@@ -310,14 +330,14 @@ describe("an edited skill file after a restart", () => {
                 return "ok";
             }
             if (last?.text === "use it")
-                return { toolCall: { name: "skill", arguments: { name: "carry-out-a-part" } } };
+                return { toolCall: { name: "skill", arguments: { name: "bob-command-line" } } };
             return "ok";
         };
         const rig = await startSkillsRig({ reply });
         try {
             await writeFile(
-                join(rig.dirs.dataDir, CARRY_OUT_SKILL),
-                "---\nname: carry-out-a-part\ndescription: Carry.\n---\nHand-edited carry text.\n",
+                join(rig.dirs.dataDir, COMMAND_LINE_SKILL),
+                "---\nname: bob-command-line\ndescription: Command line.\n---\nHand-edited command line text.\n",
             );
 
             await rig.restart();
@@ -334,9 +354,104 @@ describe("an edited skill file after a restart", () => {
             });
             await until("the skill tool result", () => toolResults.length > 0, { timeoutMs: WAIT_TIMEOUT_MS });
 
-            assert.match(toolResults[0] as string, /Hand-edited carry text\./);
+            assert.match(toolResults[0] as string, /Hand-edited command line text\./);
         } finally {
             await rig.stop();
+        }
+    });
+});
+
+describe("an upgrade from a version that shipped carry-out-a-part (AC-003.4)", () => {
+    const RETIRED_SKILL = "skills/carry-out-a-part/SKILL.md";
+    const RETIRED_SKILL_TEXT = "---\nname: carry-out-a-part\ndescription: Carry.\n---\nShipped carry text.\n";
+    const JOB_LIFECYCLE = "instructions/job-lifecycle";
+    const BOB_SKILLS = '[roles.bob]\nskills = ["about-the-intern", "bob-command-line", "carry-out-a-part"]\n';
+
+    type Upgrade = { rig: SkillsRig; shippedRoot: string; dispose(): Promise<void> };
+
+    // Starts on the shipped tree of the earlier version: the retired skill and no job-lifecycle folder.
+    async function startOnEarlierVersion(): Promise<Upgrade> {
+        const scratch = await createHermeticEnv();
+        const shippedRoot = join(scratch.root, "shipped");
+        await cp(DEFAULT_SHIPPED_ROOT, shippedRoot, { recursive: true });
+        await rm(join(shippedRoot, JOB_LIFECYCLE), { recursive: true });
+        await mkdir(join(shippedRoot, "skills/carry-out-a-part"), { recursive: true });
+        await writeFile(join(shippedRoot, RETIRED_SKILL), RETIRED_SKILL_TEXT);
+        const rig = await startSkillsRig({ shippedRoot, configToml: BOB_SKILLS });
+        return {
+            rig,
+            shippedRoot,
+            async dispose() {
+                await rig.stop();
+                await scratch.dispose();
+            },
+        };
+    }
+
+    // Brings the shipped tree to this version: the job-lifecycle folder in, the retired skill out.
+    async function upgrade(earlier: Upgrade): Promise<void> {
+        await cp(join(DEFAULT_SHIPPED_ROOT, JOB_LIFECYCLE), join(earlier.shippedRoot, JOB_LIFECYCLE), {
+            recursive: true,
+        });
+        await rm(join(earlier.shippedRoot, "skills/carry-out-a-part"), { recursive: true });
+        await earlier.rig.restart();
+    }
+
+    const listBob = (rig: SkillsRig) =>
+        rig.invoke("skills.list", { role: "bob" }) as Promise<{ skills: { name: string }[]; missing: string[] }>;
+
+    it("adds lead.md and part.md and removes an unedited skill, which the role lists as missing while its agent starts", async () => {
+        const earlier = await startOnEarlierVersion();
+        try {
+            const dataDir = earlier.rig.dirs.dataDir;
+            assert.equal(await readFile(join(dataDir, RETIRED_SKILL), "utf8"), RETIRED_SKILL_TEXT);
+            await assert.rejects(stat(join(dataDir, JOB_LIFECYCLE)), { code: "ENOENT" });
+
+            await upgrade(earlier);
+
+            for (const name of ["lead.md", "part.md"]) {
+                const shipped = await readFile(join(DEFAULT_SHIPPED_ROOT, JOB_LIFECYCLE, name), "utf8");
+                assert.equal(await readFile(join(dataDir, JOB_LIFECYCLE, name), "utf8"), shipped);
+            }
+            await assert.rejects(stat(join(dataDir, "skills/carry-out-a-part")), { code: "ENOENT" });
+            const listing = await listBob(earlier.rig);
+            assert.deepEqual(listing.missing, ["carry-out-a-part"]);
+            assert.equal(
+                listing.skills.some((skill) => skill.name === "carry-out-a-part"),
+                false,
+            );
+            const job = (await earlier.rig.invoke("jobs.create", { text: "begin", role: "bob" })) as {
+                leadConversation: string;
+            };
+            await until(
+                "the first request of the role's agent",
+                async () => (await earlier.rig.systemPrompts(job.leadConversation)).length > 0,
+                { timeoutMs: WAIT_TIMEOUT_MS },
+            );
+        } finally {
+            await earlier.dispose();
+        }
+    });
+
+    it("adds lead.md and part.md and keeps an edited skill in the catalog, so the role lists nothing missing", async () => {
+        const earlier = await startOnEarlierVersion();
+        try {
+            const dataDir = earlier.rig.dirs.dataDir;
+            await writeFile(join(dataDir, RETIRED_SKILL), RETIRED_SKILL_TEXT.replace("Shipped", "My own"));
+
+            await upgrade(earlier);
+
+            await readFile(join(dataDir, JOB_LIFECYCLE, "lead.md"), "utf8");
+            await readFile(join(dataDir, JOB_LIFECYCLE, "part.md"), "utf8");
+            assert.match(await readFile(join(dataDir, RETIRED_SKILL), "utf8"), /My own carry text\./);
+            const listing = await listBob(earlier.rig);
+            assert.deepEqual(listing.missing, []);
+            assert.equal(
+                listing.skills.some((skill) => skill.name === "carry-out-a-part"),
+                true,
+            );
+        } finally {
+            await earlier.dispose();
         }
     });
 });

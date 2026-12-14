@@ -1,7 +1,7 @@
 ---
 id: S-005
 title: Command line
-version: '0.15'
+version: '0.19'
 status: approved  # draft | review | approved | superseded
 created: '2026-11-03'
 author: planner
@@ -39,7 +39,7 @@ of `docs/system_overview.html`. It adds these terms:
 | JSON output | What a data command prints with `--json`: the service's answer unchanged, one JSON value per line when following (REQ-003). |
 | Terminal | Standard input and output connected to a terminal (a TTY). |
 | Job's answer | The Answer of the shared vocabulary and S-004 REQ-025: the text a job's lead writes for the person who asked, with the files it attaches. This spec writes "the job's answer" for it, apart from the front desk's answers in the chat and from answering a Blocked job (REQ-005). |
-| Front desk notice | A notice `bob chat` shows when a job the front desk created is Done or Blocked. It is built from the instance feed and the jobs, not from the front desk's transcript, and the front desk agent doesn't see it (REQ-009). |
+| Front desk notice | A notice `bob chat` shows when a job the front desk created, or a scheduled run it started, is Done or Blocked. It is built from the instance feed and the jobs, not from the front desk's transcript, and the front desk agent doesn't see it (REQ-009). |
 
 ## Users and Journeys
 
@@ -54,9 +54,9 @@ Journeys, in priority order:
 
 1. **Talk to The Intern.** `bob chat` opens the front desk, shows its recent history and reads lines; a line typed while
    it is busy queues, Ctrl-C stops the current turn and drops the queued lines, naming them, Ctrl-D leaves, and the chat
-   reconnects when the daemon restarts. When a job the front desk created is Done or Blocked, the chat shows the job's
-   answer or its question (CR-004). Without a terminal it answers the lines piped to it and exits. Delivered by REQ-009,
-   REQ-010, REQ-015.
+   reconnects when the daemon restarts. When a job the front desk created, or a scheduled run it started, is Done or
+   Blocked, the chat shows the job's answer or its question (CR-004, CR-012). Without a terminal it answers the lines
+   piped to it and exits. Delivered by REQ-009, REQ-010, REQ-015.
 2. **Give and manage jobs directly.** `bob jobs create`, `list`, `show`, `update`, `answer`, `complete`, `cancel` and
    `relate`; jobs created here have the origin letter `C`, and `bob jobs show` prints the job's answer. Delivered by
    REQ-004, REQ-005.
@@ -64,7 +64,9 @@ Journeys, in priority order:
    instance, `bob status` and `bob usage`. Delivered by REQ-006, REQ-007, REQ-008, REQ-015.
 4. **Steer agents.** `bob conversations list`, `show`, `send`, `stop`, `reset`, `seat` and `compact`. Delivered by
    REQ-011.
-5. **Shape the team.** `bob roles`, `bob workspaces` and `bob models list`. Delivered by REQ-012.
+5. **Shape the team.** `bob roles`, `bob workspaces` and `bob models list`. Delivered by REQ-012. Sign the instance
+   in to a model provider, sign it out and set the default model with `bob models providers`, `signin`, `signout` and
+   `default`. Delivered by REQ-018.
 6. **Run and move the instance.** `bob serve`, `bob export` while the daemon runs and `bob import` while it is
    stopped. Delivered by REQ-013, REQ-014.
 7. **Script against `bob`.** Every data command takes `--json`, prints errors on standard error and exits with a
@@ -122,7 +124,7 @@ resolved by the service, S-004 REQ-002):
 | `bob jobs update <job>` | `jobs.update`: title, description, definition of done (S-004 REQ-004) | REQ-004 |
 | `bob jobs relate <job> <job>`, `bob jobs unrelate <job> <job>` | `jobs.relate`, `jobs.unrelate` (S-004 REQ-009) | REQ-004 |
 | `bob jobs complete <job> <justification>`, `bob jobs cancel <job> <justification>` | `jobs.complete`, `jobs.cancel` (S-004 REQ-005, REQ-007); `bob jobs complete --answer <text>` passes `jobs.complete`'s `answer`, the job's answer (S-004 REQ-025; S-009 REQ-015) | REQ-004 |
-| `bob jobs answer <job> <text>` | `jobs.get` for the lead conversation, then `conversations.submit` to it (S-001 REQ-020; S-004 REQ-006) | REQ-005 |
+| `bob jobs answer <job> <text>`, `bob jobs answer <job> [<text>] --mail-account <name>` | `jobs.get` for the lead conversation, then `conversations.submit` to it (S-001 REQ-020; S-004 REQ-006); with `--mail-account`, `jobs.resume` with `mailAccount` and the text, if any, in place of `conversations.submit` (S-009 REQ-003) | REQ-005 |
 | `bob jobs follow <job>` | `jobs.get`, `conversations.list` and `conversations.get` for the job's conversations, the instance feed filtered to the job, and the conversation feed and `conversations.entries` of each of its conversations (S-002 REQ-014; S-004 REQ-015); `jobs.get` and the "job done" delta carry the answer (S-004 REQ-025) | REQ-006 |
 | `bob follow` | the instance feed (S-002 REQ-014) | REQ-007 |
 | `bob status` | `daemon.status` (S-002 REQ-003) | REQ-008 |
@@ -140,6 +142,10 @@ resolved by the service, S-004 REQ-002):
 | `bob roles create`, `change`, `remove`, `restore` | `roles.create`, `roles.change`, `roles.remove`, `roles.restore` (S-001 REQ-003; S-002 REQ-022); a `change` that gives instructions calls `roles.list` first for the instructions' version token (S-008 REQ-007) | REQ-012 |
 | `bob workspaces list`, `register`, `unregister` | `workspaces.list`, `workspaces.register`, `workspaces.unregister` (S-001 REQ-018) | REQ-012 |
 | `bob models list` | `models.list` (S-002 REQ-012) | REQ-012 |
+| `bob models providers [--json]` | `models.providers.list` (S-002 REQ-023) | REQ-018 |
+| `bob models signin <provider> [--method <oauth\|api_key>] [--secret-stdin] [--model <provider/id>] [--thinking <level>]` | `models.providers.list` when `--method` is missing; `models.signin.start`, then `models.signin.wait` and `models.signin.answer` until the sign-in ends; `models.signin.cancel` on Ctrl-C and on a prompt nothing answers (S-002 REQ-023) | REQ-018 |
+| `bob models signout <provider> [--json]` | `models.signout` (S-002 REQ-023) | REQ-018 |
+| `bob models default <provider/id> --thinking <level> [--json]` | `models.default.set` (S-002 REQ-023) | REQ-018 |
 | `bob skills list`, `enable`, `disable`, `paths`, `add-path`, `remove-path`, `restore`; `bob instructions list`, `restore` | the `skills.*` and `instructions.*` operations, as S-008 Interfaces lists them | S-008 REQ-012 |
 | `bob mail list`, `show`, `create`, `change`, `signin`, `test`, `remove`; `bob mail notices`, `notices set`, `notices clear` | the `mail.accounts.*` and `mail.notices.*` operations, as S-009 Interfaces lists them | S-009 REQ-017 |
 | `bob export <file>` | `jobs.export`, with the file made absolute against the current directory (S-004 REQ-016) | REQ-013 |
@@ -147,9 +153,10 @@ resolved by the service, S-004 REQ-002):
 | `bob serve` | none: runs the daemon (S-002 Interfaces, the `bob serve` command) | REQ-014 |
 | `bob service install`, `remove`, `status`; `bob upgrade`, `bob rollback`, `bob uninstall` | none, apart from `daemon.status`: `bob service status` reads the running version with it, and the ready wait of `bob service install`, `bob upgrade` and `bob rollback` reads the phase and the version with it. S-010 Interfaces and REQ-004 to REQ-011 own them | S-010 |
 
-The names of the options other than `--json`, `--runtime-dir` and `--help`, and the layout of text output, are not
-contract; the tasks fix them and the manual's command reference records them (REQ-017). Every option a command takes
-maps to the input of the same meaning in the operation it calls.
+The names of the options other than `--json`, `--runtime-dir`, `--thinking`, `--help` and the options of the `bob
+models` rows above (REQ-018), and the layout of text output, are not contract; the tasks fix them and the manual's
+command reference records them (REQ-017). Every option a command takes maps to the input of the same meaning in the
+operation it calls.
 
 ### Exposed: conventions every group follows
 
@@ -158,12 +165,15 @@ maps to the input of the same meaning in the operation it calls.
 - `bob <group> <verb> [arguments] [options]`; the verbs `list`, `show`, `create`, `change` and `remove` where they
   apply.
 - `--json` on every data command; `--help` on `bob`, every group and every command.
+- `--thinking <value>` on every command that takes a thinking level.
 - `--runtime-dir <dir>`, else the environment variable `BOB_RUNTIME_DIR`, else the runtime directory S-002 REQ-006
   resolves, names the directory of the daemon's `bob.sock` (REQ-002).
 - Data on standard output; errors, notices and hints on standard error.
 - Exit codes: `0` success; `1` the service refused or failed, with its error code and message on standard error; `2`
   a usage error, or a reserved group; `3` the daemon can't be reached (REQ-003). `bob chat` without a terminal also
-  exits `1` when the front desk has no model, with the no-model notice on standard error (REQ-010).
+  exits `1` when the front desk has no model, with the no-model notice on standard error (REQ-010). `bob models signin`
+  also exits `1` when the sign-in ended `failed` or `cancelled`, Ctrl-C included, and, without a terminal, for a prompt
+  nothing answers or a provider with several methods and no `--method`, each named on standard error (REQ-018).
 - With `--json`, standard output holds the service's answer unchanged. A `show` command that calls several
   operations prints one JSON object keyed by operation name, each value that operation's answer unchanged (for
   example `{ "jobs.get": …, "jobs.worklog.list": …, "jobs.history.list": … }`). `bob usage` prints
@@ -209,8 +219,8 @@ Subscribe: snapshot, then deltas, printed as lines                              
   │        turn, queued lines dropped and named, chat stays open; Ctrl-D → exit 0            REQ-009
   ├─ chat with no model: the no-model notice, chat stays open; lines answered once a model
   │        is available                                                                      REQ-009
-  ├─ chat: a job the front desk created is Done or Blocked → a front desk notice;
-  │        at start, the notices rebuilt among the history by time                           REQ-009
+  ├─ chat: a job the front desk created, or a scheduled run it started, is Done or Blocked
+  │        → a front desk notice; at start, the notices rebuilt among the history by time    REQ-009
   ├─ chat without a terminal: submit each line, wait until it settles, print its answer,
   │        exit 0 at end of input; notices of jobs Done or Blocked meanwhile on
   │        standard error, none rebuilt                                                      REQ-010
@@ -236,6 +246,8 @@ Interfaces. `bob --help`, `bob <group> --help` and
 `bob <group> <verb> --help` SHALL print the usage of that level on standard output and exit 0. An unknown command or
 flag, or a missing argument, SHALL print the usage of the group concerned on standard error and exit 2. The reserved
 groups SHALL NOT appear in help; a command in one of them SHALL print that the group isn't available yet and exit 2.
+A command that takes a thinking level (a seat's, a role's default or a schedule entry's) SHALL take it as `--thinking`,
+in every group.
 
 #### AC-001.1 — Help at each level
 
@@ -261,6 +273,19 @@ groups SHALL NOT appear in help; a command in one of them SHALL print that the g
 - **Then:** it prints on standard error that knowledge isn't available yet and exits 2
 
 **Verification:** test — a service test running `bob` as a child process.
+
+#### AC-001.4 — One spelling of the thinking option
+
+- **Given:** `bob`
+- **When:** a team member runs `bob jobs create --help`, `bob conversations seat --help`, `bob roles create --help`,
+  `bob roles change --help`, `bob schedules create --help` and `bob schedules change --help`, then
+  `bob schedules create --thinking-level low` and `bob schedules change --thinking-level low` with the arguments each
+  otherwise needs
+- **Then:** each `--help` lists `--thinking`, and each command accepts it; each `--thinking-level` command prints the
+  `schedules` group's usage on standard error, prints nothing on standard output, calls no operation and exits 2
+
+**Verification:** test — a unit test of argument parsing over the command table, and a unit test of the
+`bob schedules` commands against the fake daemon socket.
 
 ### REQ-002 — Reaching the daemon
 
@@ -390,6 +415,11 @@ conversation is closed, so the service refuses the input `conflict` (S-001 REQ-0
 `not_found`. Either way the command exits 1 and prints the service's error. When `jobs.get` returns no
 `leadConversation`, the command submits nothing, prints that the job has no lead conversation and exits 1.
 
+`bob jobs answer <job> [<text>] --mail-account <name>` SHALL call `jobs.resume` with the account and the text, if any,
+in place of `conversations.submit`, and print that the job was resumed (S-009 REQ-003; CR-011). Without
+`--mail-account`, `<text>` stays required: a missing one is a usage error, exit 2, as REQ-001 states; with a text, a
+held job's refusal is printed and the command exits 1, as for any refusal.
+
 #### AC-005.1 — An answer resumes a Blocked job
 
 - **Given:** job `W-3` Blocked, its lead conversation parked
@@ -407,6 +437,18 @@ conversation is closed, so the service refuses the input `conflict` (S-001 REQ-0
   lead conversation, and the unknown one with `not_found`; no input is submitted
 
 **Verification:** test — a service test running `bob` as a child process on the fake model.
+
+#### AC-005.3 — Answering a held job
+
+- **Given:** job `E-7`, held for the removed account `intern` with its result reply, and job `E-8`, held for it at a
+  turn end
+- **When:** a team member runs `bob jobs answer E-7 "any news?"`, then `bob jobs answer E-7 --mail-account helpdesk`,
+  then `bob jobs answer E-8 "go on" --mail-account helpdesk`
+- **Then:** the first exits 1 with `conflict`; the second exits 0, the held reply is sent from `helpdesk`, and `E-7` is
+  Done; the third exits 0 and `E-8`'s lead's transcript holds "go on"
+
+**Verification:** test — a service test running `bob` as a child process on the fake model against the fake mail
+server.
 
 ### REQ-006 — Following a job
 
@@ -445,8 +487,9 @@ done, and agents starting and stopping runs, until the team member presses Ctrl-
 `bob status` SHALL print the daemon status (`daemon.status`: phase, versions, start time, instance directories,
 worker threads in use and waiting), and `bob usage` the usage per conversation and in total (`usage.get`). With
 `--json`, `bob usage` SHALL print one object that holds both, in the shape Interfaces names. While `daemon.status`
-reports that there is no default model (S-002 REQ-003), `bob status` SHALL print that notice and how to sign in to
-pi, and it SHALL print neither once the status stops reporting it.
+reports that there is no default model (S-002 REQ-003), `bob status` SHALL print that notice with the status's text,
+which names The Intern's sign-in, or, for an external pi agent folder, says that the folder is managed with pi, with a
+link to pi's documentation, and it SHALL print neither once the status stops reporting it.
 
 #### AC-008.1 — Status and usage
 
@@ -460,11 +503,13 @@ pi, and it SHALL print neither once the status stops reporting it.
 
 #### AC-008.2 — Status with no model
 
-- **Given:** a ready test daemon whose isolated pi agent folder names no default model
+- **Given:** a ready test daemon whose isolated pi agent folder names no default model, once as the instance's own
+  folder and once as an external folder
 - **When:** a team member runs `bob status` and `bob status --json`, then the folder comes to name the fake model as
   the default and, after the daemon's next reading of the folder (S-001 REQ-027), they run `bob status` again
-- **Then:** the first text says that there is no default model and how to sign in to pi, and exits 0; the JSON equals
-  the `daemon.status` answer; the last text, with no restart of the daemon, holds no such notice
+- **Then:** the first text says that there is no default model and names The Intern's sign-in for the own folder, or,
+  for the external folder, says that it is managed with pi, with a link to pi's documentation, and exits 0; the JSON
+  equals the `daemon.status` answer; the last text, with no restart of the daemon, holds no such notice
 
 **Verification:** test — a service test running `bob` as a child process.
 
@@ -491,8 +536,9 @@ open. It submits each line as above; the lines wait for a model in the front des
 stream once a model is available (product owner, 2026-11-24, CR-002).
 
 `bob chat` SHALL show a front desk notice for each job the front desk created with its create job tool, whose origin
-names the front desk (S-004 REQ-003, REQ-021), at the time the instance feed reports the job Done or Blocked (S-004
-REQ-015) (product owner, 2026-12-01, CR-004):
+names the front desk (S-004 REQ-003, REQ-021), and for each scheduled run the front desk started with its run tool
+(S-007 REQ-013), at the time the instance feed reports the job Done or Blocked (S-004 REQ-015) (product owner,
+2026-12-01, CR-004; 2026-12-13, CR-012):
 
 - A Done notice names the job by its short number and says how it ended, completed or cancelled, with the job's
   answer and each attached file's original path and size when it has one. A cancelled job, a job a team member
@@ -501,10 +547,10 @@ REQ-015) (product owner, 2026-12-01, CR-004):
   it, for every block of the job, the daemon's own blocks included.
 
 When it starts on a terminal, `bob chat` SHALL rebuild the notices from those jobs and show each in its place, by time,
-among the history entries it prints, so no notice is lost. A job a team member created directly, and a schedule run
-the front desk started, get no notice: their answers stay with the job (S-004 REQ-025). Nothing is written into the
-front desk's transcript, and the front desk takes no model turn for a notice (S-001 REQ-020). A team member answers a
-Blocked question by asking the front desk to pass the answer on (S-001 REQ-022).
+among the history entries it prints, so no notice is lost. A job a team member created directly, and a scheduled run
+a team member started or the schedule fired, get no notice: their answers stay with the job (S-004 REQ-025). Nothing
+is written into the front desk's transcript, and the front desk takes no model turn for a notice (S-001 REQ-020). A
+team member answers a Blocked question by asking the front desk to pass the answer on (S-001 REQ-022).
 
 #### AC-009.1 — A chat with a queued line
 
@@ -545,24 +591,28 @@ Blocked question by asking the front desk to pass the answer on (S-001 REQ-022).
 
 #### AC-009.5 — Notices of the front desk's jobs
 
-- **Given:** `bob chat` on a terminal, a front desk on the fake model that creates a job when asked, and a job a team
-  member creates directly with `bob jobs create`
+- **Given:** `bob chat` on a terminal, a front desk on the fake model that creates a job when asked and starts a
+  scheduled run when asked, and a job a team member creates directly with `bob jobs create`
 - **When:** the front desk creates `C-n`, its lead blocks it with a reason, a team member answers it, and its lead
-  completes it with a job's answer attaching a file; the direct job's lead completes it too
+  completes it with a job's answer attaching a file; the front desk starts a run `S-m` of a schedule entry, which
+  completes with a job's answer; the direct job's lead completes it too, and so does a run of the same entry started
+  with `bob schedules run`
 - **Then:** at the block the chat shows a Blocked notice for `C-n` with the reason, and at the completion a Done notice
-  saying it completed, with the job's answer and the file's original path and size; it shows no notice for the direct
-  job; the front desk's transcript holds no notice, and the front desk took no model turn after it created the job
+  saying it completed, with the job's answer and the file's original path and size; it shows a Done notice for `S-m`
+  saying it completed, with its job's answer; it shows no notice for the direct job or for the run started with
+  `bob schedules run`; the front desk's transcript holds no notice, and the front desk took no model turn after it
+  created the job or started the run
 
 **Verification:** test — a service test driving `bob chat` on a pseudo-terminal on the fake model.
 
 #### AC-009.6 — Notices rebuilt at start
 
 - **Given:** jobs the front desk created: one completed with a job's answer, one cancelled, one a team member
-  completed without one, and one Blocked
+  completed without one, and one Blocked; and a scheduled run the front desk started, completed with a job's answer
 - **When:** a team member runs `bob chat` on a terminal
 - **Then:** the history shows, each in its place by time among the front desk's entries, a Done notice saying completed
-  with the job's answer, a Done notice saying cancelled and one saying completed, both with none, and a Blocked notice
-  with the reason
+  with the job's answer, a Done notice saying cancelled and one saying completed, both with none, a Blocked notice
+  with the reason, and the run's Done notice saying completed with its job's answer
 
 **Verification:** test — a service test driving `bob chat` on a pseudo-terminal on the fake model.
 
@@ -574,8 +624,8 @@ a wait ends with the submission still unsettled (each wait lasts at most 5 minut
 the front desk's answer with `conversations.entries`, print it and, at the end of input, exit 0.
 
 Without a terminal, `bob chat` SHALL keep standard output for the front desk's answers (AC-010.1). It SHALL write to
-standard error, where notices go, the front desk notice (REQ-009) of each job the front desk created that is Done or
-Blocked while it runs, and SHALL rebuild none at start (CR-004).
+standard error, where notices go, the front desk notice (REQ-009) of each job the front desk created, and of each
+scheduled run it started, that is Done or Blocked while it runs, and SHALL rebuild none at start (CR-004, CR-012).
 
 When the front desk has no model (S-001 REQ-027), `bob chat` without a terminal SHALL submit every line of its input,
 each accepted into the front desk's transcript, without waiting for answers. It SHALL print the no-model notice once on
@@ -739,6 +789,71 @@ output and its exit statuses. It is not a data command and takes no `--json`.
 
 **Verification:** test — the existing `bob serve` service tests.
 
+### REQ-018 — Model provider sign-in commands
+
+`bob models providers`, `bob models signin`, `bob models signout` and `bob models default` SHALL call the operations of
+Interfaces (S-002 REQ-023) and follow the conventions every group follows (product owner, 2026-12-13, CR-010):
+
+- `bob models signin` prints each event on standard error: an address to open, a code with the address to enter it
+  at, a message and its links. `--secret-stdin` answers a `secret` prompt from standard input, and `--model` and
+  `--thinking` answer the default-model and thinking-level prompts, with or without a terminal.
+- On a terminal it asks each prompt no option answers: a line for `text` and `manual_code`, a numbered choice or an
+  option's `id` for `select`, and a `secret` without echo, never shown back. Without a terminal, such a prompt ends the
+  sign-in with `models.signin.cancel`, and the command exits 1 naming the prompt. Without `--model`, it stores the
+  credential, then exits 1 at the default-model prompt, with the provider signed in.
+- Without `--method`, it reads `models.providers.list`: a provider with one method uses it; with several, a terminal
+  asks with a numbered choice, and without one the command exits 1 naming the methods, before any sign-in starts.
+- Ctrl-C cancels the sign-in with `models.signin.cancel`, and the command exits 1.
+- `bob models signin` takes no `--json`. `bob models providers`, `signout` and `default` print the operation's answer
+  unchanged with `--json`. On `bob models default`, `--thinking` is required, and a missing one is a usage error.
+- Exit codes: `0` signed in, signed out or set; `1` the service refused or failed, the sign-in ended `failed` or
+  `cancelled` (Ctrl-C included), or, without a terminal, a prompt nothing answers or a provider with several methods
+  and no `--method`, naming it; `2` a usage error; `3` the daemon can't be reached.
+- A secret is never read from a flag or the environment (as S-009 REQ-017).
+
+Each scenario below runs `bob` as a child process against a test daemon on a fake provider.
+
+#### AC-018.1 — An API-key sign-in on a terminal
+
+- **Given:** a test daemon on its own pi agent folder, and `bob models signin` on a terminal
+- **When:** a team member signs in with an API key, typing the key and choosing the default model and thinking level
+- **Then:** the key is not echoed, the command asks for the default model and thinking level and exits 0, and
+  `bob models providers` shows the provider signed in
+
+**Verification:** test — a service test running `bob` as a child process.
+
+#### AC-018.2 — An OAuth sign-in with a device code
+
+- **Given:** a test daemon on its own pi agent folder
+- **When:** a team member runs `bob models signin` for an OAuth flow with a device code, and the fake provider reports
+  the code entered
+- **Then:** the command prints the code and its address, and exits 0
+
+**Verification:** test — a service test running `bob` as a child process.
+
+#### AC-018.3 — Without a terminal, and Ctrl-C
+
+- **Given:** a test daemon on its own pi agent folder
+- **When:** without a terminal, a team member runs `bob models signin` with `--secret-stdin`, `--model` and
+  `--thinking`; then without `--secret-stdin`; then with `--secret-stdin` and without `--model`; and, on a terminal,
+  presses Ctrl-C during a sign-in
+- **Then:** the first signs in and exits 0; the second exits 1 naming the secret prompt; the third stores the
+  credential and exits 1 naming the default-model prompt, and `bob models providers` shows the provider signed in; the
+  Ctrl-C cancels the sign-in and exits 1
+
+**Verification:** test — a service test running `bob` as a child process.
+
+#### AC-018.4 — Sign-out, default model, and an external folder
+
+- **Given:** a test daemon on its own pi agent folder with a signed-in provider, and a test daemon on an external pi
+  agent folder
+- **When:** a team member runs `bob models signout` and `bob models default` on the first, and `bob models signin`,
+  `signout` and `default` on the second
+- **Then:** on the own folder each changes the folder and exits 0; on the external folder each exits 1 with the reason
+  that the folder is managed with pi
+
+**Verification:** test — a service test running `bob` as a child process.
+
 ## Quality Requirements
 
 ### REQ-015 — Following survives restarts and lag
@@ -880,7 +995,7 @@ sense.
 ## Success Criteria
 
 1. Every command of Interfaces runs against a test daemon on the fake model with the result its acceptance scenarios
-   name, and `npm test` passes (REQ-001 to REQ-017).
+   name, and `npm test` passes (REQ-001 to REQ-018).
 2. For each group, `--json` output equals the answer of the operation it calls, and the exit codes are 0, 1, 2 and 3
    as REQ-003 states. Measured by `npm test`.
 3. Live check: `bob chat` on a real model creates a job through the front desk and prints its short number, and
@@ -889,9 +1004,9 @@ sense.
 4. The manual's command reference lists every command and option `bob --help` shows for each group (REQ-017).
    Measured by inspection.
 5. `bob chat` and `bob follow` survive a daemon restart without exiting (REQ-015). Measured by `npm test`.
-6. In `bob chat`, the job's answer of a job the front desk created appears when the job is Done, and again when `bob
-   chat` starts later; `bob jobs show` and `bob jobs follow` print a job's answer (REQ-004, REQ-006, REQ-009). Measured
-   by `npm test`.
+6. In `bob chat`, the job's answer of a job the front desk created, or of a scheduled run it started, appears when
+   the job is Done, and again when `bob chat` starts later; `bob jobs show` and `bob jobs follow` print a job's
+   answer (REQ-004, REQ-006, REQ-009). Measured by `npm test`.
 
 ## Implementation Order
 
@@ -904,6 +1019,7 @@ sense.
 | 5 | The command reference in the user manual, the live check and the spec map | Phases 1–4 |
 | 6 | `bob status` and `bob chat` with no default model, on a terminal and without one (CR-002) | Phases 1–5, S-001 phase 8, S-002 phase 6 |
 | 7 | A job's answer: `bob jobs show`, `bob jobs follow` and `bob jobs complete --answer`, and the front desk notices in `bob chat`, rebuilt at start and after a reconnect (CR-004) | Phase 6, S-004 phase 9 |
+| 8 | The model provider sign-in commands `bob models providers`, `signin`, `signout` and `default`, and `bob status` naming The Intern's sign-in (CR-010) | Phase 7, S-002 phase 8 |
 
 ## Open Questions
 
@@ -939,3 +1055,7 @@ whose seat's model is `null` (Interfaces, the `bob chat` row).
 | 2026-12-04 | spec-truth reconciliation — PASS | S-005 v0.14 checked after CR-004's reconciliation against ed00f06d (AC-008.2 restated), B-072 (a created job's origin is read from its request, so live notices show, AC-009.5), B-074 and B-080 (tests only) and B-079 (raw mode before the secret prompt, no interface change); no drift. Fixed waits B-075 deferred remain in bob_chat_notices and bob_restart tests, tracked as B-081 | none |
 | 2026-12-12 | v0.15. AC-011.2 seats a team role `helper` that the scenario creates, in place of the shipped role `gp`, which is retired (S-001 v0.22). No behaviour changes. | Product owner decision, 2026-12-12, outside the ai-team process: `gp` is retired (S-001 v0.22). | none |
 | 2026-12-12 | v0.15, same version. Interfaces: `bob jobs follow` no longer reads `jobs.history.list`. The command had printed, at the job's end, the status changes it missed while the daemon was away, read from the history; REQ-015 says missed instance-feed events are not replayed, and the command now follows it. No requirement changed. | Product owner decision, 2026-12-12: the code follows the spec. | none |
+| 2026-12-13 | v0.16. One spelling of the thinking option (CR-009). Interfaces, the closing paragraph of "Exposed: the `bob` commands": `--thinking` joins `--json`, `--runtime-dir` and `--help` as a contract option name. Interfaces, "Exposed: conventions every group follows": new bullet, `--thinking <value>` on every command that takes a thinking level. REQ-001 changed: a command that takes a thinking level (a seat's, a role's default or a schedule entry's) takes it as `--thinking`, in every group. Added: AC-001.4. No identifier retired. | CR-009, approved by the product owner on 2026-12-13: "The product owner decided in a review that the command line spells the thinking level option one way: `--thinking`. … After the change, `bob schedules create` and `bob schedules change` take `--thinking <value>`, with the same meaning: the thinking level of the run's lead. … `--thinking-level` is dropped, with no alias … `--thinking` becomes a contract option name of the command line, like `--json`, `--runtime-dir` and `--help`." | CR-009's tasks |
+| 2026-12-13 | v0.17. The front desk notices of the scheduled runs it started (CR-012). REQ-009 changed: `bob chat` shows a front desk notice for each job the front desk created with its create job tool and for each scheduled run the front desk started with its run tool (S-007 REQ-013); a job a team member created directly, and a scheduled run a team member started or the schedule fired, get none. AC-009.5 and AC-009.6 changed: they gain the run case, a Done notice for a run the front desk started, live and rebuilt at start, and none for a run started with `bob schedules run`. REQ-010 changed: without a terminal, `bob chat` writes to standard error the notice of each job the front desk created, and of each scheduled run it started, that is Done or Blocked while it runs. AC-010.5 unchanged. Definitions (Front desk notice), journey 1, Workflow (the chat line) and Success Criterion 6 follow. No identifier added or retired. | CR-012, approved by the product owner on 2026-12-13: "A scheduled run the front desk starts with its run tool (S-007 REQ-013) gets the front desk notices that a job the front desk created with `create_job` gets today (S-006 REQ-008, S-005 REQ-009) … A run a team member starts with `bob schedules run` or the Schedules page, and a run the schedule fires itself, get no notice." | CR-012's tasks |
+| 2026-12-13 | v0.18. Answering a job held for a removed mail account (CR-011). REQ-005 changed: `bob jobs answer <job> [<text>] --mail-account <name>` calls `jobs.resume` with the account and the text, if any, in place of `conversations.submit`, and prints that the job was resumed; without `--mail-account`, `<text>` stays required, a missing one a usage error (exit 2), and a held job's refusal is printed with exit 1. Interfaces, the `bob jobs answer` row follows. Added: AC-005.3. No identifier retired. | CR-011, approved by the product owner on 2026-12-13: "the command line: `bob jobs answer <job> [<text>] --mail-account <name>` calls `jobs.resume` with the account and the text, if any, in place of `conversations.submit`" | CR-011's tasks |
+| 2026-12-13 | v0.19. Model provider sign-in commands (CR-010). Added: REQ-018 "Model provider sign-in commands" with AC-018.1 to AC-018.4; the `bob models providers`, `signin`, `signout` and `default` rows of the commands table; their options join the contract names; the exit-code convention names the cases where `bob models signin` exits `1`. Changed: REQ-008 and AC-008.2 (`bob status` prints the status's text, naming The Intern's sign-in, or the external pi agent folder with a link to pi's documentation); journey 5; Success Criteria 1; Implementation Order phase 8. No identifier retired. | CR-010, approved by the product owner on 2026-12-13: "we should sign in through the intern. We give the option to use an existing pi installation credentials, but the-intern shall not explain how to login there." and "the-intern does not modify the existing pi folder. It shall keep its own pi folder if it needs to. … The authentication of pi is kept internally but giving the option for the user to use an existing pi folder external to the-intern." | CR-010's tasks |

@@ -23,7 +23,12 @@ import { HostNotFoundError } from "../host/conversation_control.ts";
 import { toConversationId } from "../host/conversation_id.ts";
 import type { HarnessHost } from "../host/harness_host.ts";
 import { createInvokedConversations, InvocationDepthError, type InvocationRequest } from "../host/invocation.ts";
-import { ConversationClosedError, inOpenConversation, isConversationClosed } from "../host/job_section.ts";
+import {
+    ConversationClosedError,
+    inOpenConversation,
+    isConversationClosed,
+    JobHeldError,
+} from "../host/job_section.ts";
 import { firstWaitingEntryId, markWaiting } from "../host/model_wait.ts";
 import {
     type ContextMode,
@@ -42,6 +47,8 @@ export const COORDINATION_EXTENSION_NAME = "intern.coordination";
 export type CoordinationOptions = {
     host(): HarnessHost;
     runtime(): AgentsRuntime;
+    /** The text of the job-lifecycle instructions' `part.md`, read afresh at each call. */
+    partInstructions(): Promise<string | undefined>;
 };
 
 type HandoffArguments = {
@@ -279,12 +286,13 @@ const invokeTool = (options: CoordinationOptions) =>
             const invokingId = String(api.conversationId);
             const meta = await readConversationMeta(options.host(), invokingId);
             if (meta === undefined) throw new Error(`Conversation ${invokingId} is not a seated conversation`);
+            const partText = await options.partInstructions();
             const isParked = args.then === "parked";
             try {
                 const ids = await createInvokedConversations(options.host(), {
                     invokingId,
                     callId: api.callId,
-                    agents: requests,
+                    agents: partText === undefined ? requests : requests.map((agent) => ({ ...agent, partText })),
                     actor: { kind: "agent", conversationId: invokingId, role: meta.seat.role },
                     ...(isParked && { parked: PARK_ON_EACH_REPORT }),
                 });
@@ -345,7 +353,11 @@ const steerTool = (options: CoordinationOptions) =>
                         : `The message was sent to conversation ${conversationId}.`,
                 );
             } catch (error) {
-                if (error instanceof HostNotFoundError || error instanceof ConversationClosedError)
+                if (
+                    error instanceof HostNotFoundError ||
+                    error instanceof ConversationClosedError ||
+                    error instanceof JobHeldError
+                )
                     return textResult(`The steer was refused: ${error.message}`, true);
                 throw error;
             }
