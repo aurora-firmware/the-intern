@@ -8,6 +8,7 @@
 import { type ComponentChild, h } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { RefusalMessage } from "../components/refusal.ts";
+import { type SignInMethodChoice, SignInPanel } from "../components/signin_panel.ts";
 import { type FeedConnection, pageClient } from "../feed_connection.ts";
 import { providerOf } from "../model/provider_logos.ts";
 
@@ -15,7 +16,7 @@ import { providerOf } from "../model/provider_logos.ts";
 const PI_DOCUMENTATION_URL = "https://docs.pi.dev";
 const PERIODIC_READ_MS = 10_000;
 
-type ProviderView = { id: string; name: string; signedIn: boolean };
+type ProviderView = { id: string; name: string; signedIn: boolean; methods: SignInMethodChoice[] };
 type DefaultModel = { model: string; thinkingLevel: string };
 type ProvidersView = {
     folder: { path: string; own: boolean };
@@ -55,19 +56,22 @@ const Providers = ({
     view,
     isBusy,
     onSignOut,
+    onSignInEnded,
 }: {
     view: ProvidersView;
     isBusy: boolean;
     onSignOut: (provider: string) => void;
-}) =>
-    h(
+    onSignInEnded: () => void;
+}) => {
+    const [signingIn, setSigningIn] = useState<string | undefined>();
+    return h(
         "section",
         { class: "models-providers" },
         h("header", { class: "status-section-heading" }, h("h3", null, "Providers")),
         h(
             "ul",
             { class: "card" },
-            view.providers.map(({ id, name, signedIn }) =>
+            view.providers.map(({ id, name, signedIn, methods }) =>
                 h(
                     "li",
                     { key: id, "data-provider": id, "data-signed-in": String(signedIn) },
@@ -87,10 +91,32 @@ const Providers = ({
                               "Sign out",
                           )
                         : null,
+                    view.folder.own && methods.length > 0 && signingIn !== id
+                        ? h(
+                              "button",
+                              {
+                                  type: "button",
+                                  class: "button button-outline models-signin",
+                                  "aria-label": `Sign in to ${name}`,
+                                  onClick: () => setSigningIn(id),
+                              },
+                              "Sign in",
+                          )
+                        : null,
+                    signingIn === id
+                        ? h(SignInPanel, {
+                              provider: id,
+                              name,
+                              methods,
+                              onEnded: onSignInEnded,
+                              onClose: () => setSigningIn(undefined),
+                          })
+                        : null,
                 ),
             ),
         ),
     );
+};
 
 const choiceOf = (models: ModelSummary[], model: string, thinkingLevel: string): DefaultModel => {
     const summary = models.find((each) => each.model === model) ?? models[0];
@@ -274,6 +300,7 @@ export const ModelsPage = ({ feed }: { feed: FeedConnection | null | undefined }
                       view: loaded.providers,
                       isBusy,
                       onSignOut: (provider) => void act(() => pageClient().invoke("models.signout", { provider })),
+                      onSignInEnded: () => void reload.current(),
                   }),
                   h(DefaultModelSection, {
                       key: "default",
