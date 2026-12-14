@@ -338,7 +338,7 @@ describe("the mail repair at startup", () => {
         assert.deepEqual(Buffer.from(parsed.attachments[0]?.content as Uint8Array), content);
     });
 
-    it("removes the intake row of a removed account, turns its owed rows account_removed and never sends them (AC-3)", {
+    it("removes the intake row of a removed account, holds its jobs' owed rows and never sends them (AC-3)", {
         timeout: TEST_TIMEOUT_MS,
     }, async () => {
         // The fake server knows only `work`; `other` stays configured and fails its login, which this test ignores.
@@ -356,7 +356,7 @@ describe("the mail repair at startup", () => {
 
         const without = await startDaemon(rig, true);
 
-        const [removed] = await rowsIn(without.ctx, "account_removed");
+        const [removed] = await rowsIn(without.ctx, "held");
         assert.equal(removed?.account, "work");
         assert.equal((await rowsIn(without.ctx, "owed")).length, 0);
         assert.equal(await readMail(without.ctx.jobStore, (tx) => tx.readIntake("work")), undefined);
@@ -377,7 +377,7 @@ describe("the mail repair at startup", () => {
         });
 
         assert.equal(rig.server.received().length, 1);
-        assert.equal((await rowsIn(added.ctx, "account_removed")).length, 1);
+        assert.equal((await rowsIn(added.ctx, "held")).length, 1);
         assert.equal((await rowsIn(added.ctx, "owed")).length, 0);
     });
 

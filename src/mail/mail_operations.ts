@@ -224,7 +224,7 @@ export function mailOperations({ accounts, secrets, accountStatus, control }: Ma
             }),
     });
 
-    const removeOperation = defineOperation<CoreApi, { name: string }, Record<string, never>>({
+    const removeOperation = defineOperation<CoreApi, { name: string }, { heldResultReplies: string[] }>({
         name: "mail.accounts.remove",
         kind: "control",
         parse: parseName,
@@ -245,9 +245,9 @@ export function mailOperations({ accounts, secrets, accountStatus, control }: Ma
                 });
                 await accounts.removeAccount(accountKey(name));
                 // The sender only takes `owed` rows, so an account added again under the name never sends these.
-                await writeMail(jobs, (tx) => tx.markAccountRemoved(name, address));
+                const heldResultReplies = await writeMail(jobs, (tx) => tx.markAccountRemoved(name, address));
                 control.stopAccount(name);
-                return {};
+                return { heldResultReplies };
             }),
     });
 

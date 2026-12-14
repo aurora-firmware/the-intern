@@ -9,7 +9,7 @@ import { COMPONENT_SCHEMAS } from "../../src/cli/component_schemas.ts";
 import type { ServiceContext } from "../../src/daemon/daemon.ts";
 import { openHostDatabase } from "../../src/host/harness_host.ts";
 import { createJobStore, type JobStore, migrateJobStore } from "../../src/jobs/job_store.ts";
-import type { MailAccount } from "../../src/mail/mail_model.ts";
+import { heldMailLine, type MailAccount } from "../../src/mail/mail_model.ts";
 import { type MailOperationsDeps, mailOperations } from "../../src/mail/mail_operations.ts";
 import { mailAccountSection } from "../../src/mail/mail_section.ts";
 import { readMail, writeMail } from "../../src/mail/mail_store.ts";
@@ -43,6 +43,8 @@ const owedRow = (job: string, key: string, name = "work") => ({
     references: null,
 });
 
+const lead = { kind: "agent", conversationId: "lead-1", role: "lead" } as const;
+
 async function start() {
     const env = await createHermeticEnv();
     const db = await openHostDatabase(join(env.dataDir, "bob.sqlite"));
@@ -68,13 +70,48 @@ async function start() {
     };
     const remove = async (name: string) => {
         const operation = mailOperations(deps).find((candidate) => candidate.name === "mail.accounts.remove");
-        await operation?.run(ctx, { name } as never, {} as never);
+        return (await operation?.run(ctx, { name } as never, {} as never)) as { heldResultReplies: string[] };
     };
-    return { store, remove, stopped, accountNamed: (name: string) => accounts.find((entry) => entry.name === name) };
+    // A job that came by the `work` account, moved to the status given, with its owed mail row.
+    const jobOfAccount = async (status: "in_progress" | "blocked" | "done", kind = "question", key = "mail:1") => {
+        const { job } = await store.insertJob({
+            letter: "E",
+            requestText: "a request",
+            origin: { kind: "request", wayIn: "email" },
+            leadStart: { role: "lead" },
+            email: { account: "work", savedId: `saved-${key}` },
+        });
+        await store.applyAction(job.id, "start", {}, { kind: "daemon" });
+        if (status === "blocked") {
+            await store.applyAction(job.id, "block", { blockedReason: "Which schema?" }, lead);
+        }
+        if (status === "done") {
+            await store.applyAction(
+                job.id,
+                "complete",
+                { justification: "done", definitionOfDone: "done when done", answer: { text: "Here." } },
+                lead,
+            );
+        }
+        await writeMail(store, (tx) => tx.insertOutbox({ ...owedRow(job.id, key), kind }));
+        return job;
+    };
+    const mailEntries = async (number: string) =>
+        (await store.listHistory(number, {})).entries
+            .filter((entry) => entry.field === "mail")
+            .map((entry) => entry.new as { mail: string; from: string; text: string });
+    return {
+        store,
+        remove,
+        stopped,
+        jobOfAccount,
+        mailEntries,
+        accountNamed: (name: string) => accounts.find((entry) => entry.name === name),
+    };
 }
 
 describe("removing a mail account with owed mail", () => {
-    it("turns each owed row account_removed with a history entry and leaves other accounts' rows (AC-1, AC-4)", async () => {
+    it("turns the owed rows of a job that did not come by the account account_removed with a history entry and leaves other accounts' rows (AC-4)", async () => {
         const { store, remove } = await start();
         const { job } = await store.insertJob({
             letter: "E",
@@ -105,6 +142,84 @@ describe("removing a mail account with owed mail", () => {
             assert.equal((entry.new as { mail: string; from: string }).mail, "account_removed");
             assert.equal((entry.new as { from: string }).from, "work@example.test");
         }
+    });
+
+    it("holds a Blocked job's owed question and the job behind the account line (AC-1)", async () => {
+        const { store, remove, jobOfAccount, mailEntries } = await start();
+        const job = await jobOfAccount("blocked");
+
+        await remove("work");
+
+        const row = await readMail(store, (tx) => tx.outboxByKey("mail:1"));
+        assert.equal(row?.state, "held");
+        const held = await store.getJob(job.id);
+        const line = heldMailLine("work", [{ kind: "question", recipients: ["ann@example.org"] }]);
+        assert.equal(held?.status, "blocked");
+        assert.equal(held?.blockedReason, `Which schema?\n\n${line}`);
+        // biome-ignore lint/suspicious/noThenProperty: `then` is the field name S-004 gives the job's hold
+        assert.deepEqual(held?.hold, { line, then: "block" });
+        const [entry] = await mailEntries(job.number);
+        assert.equal(entry?.text, "not sent: account removed");
+        const history = (await store.listHistory(job.number, {})).entries;
+        const reason = history.find(
+            (candidate) => candidate.field === "blockedReason" && candidate.new === held?.blockedReason,
+        );
+        assert.deepEqual(reason?.author, { kind: "daemon" });
+    });
+
+    it("holds a Done job's owed result reply, leaves it Done and returns its number (AC-2)", async () => {
+        const { store, remove, jobOfAccount, mailEntries } = await start();
+        const job = await jobOfAccount("done", "result", "result:1");
+
+        const result = await remove("work");
+
+        assert.deepEqual(result, { heldResultReplies: [job.number] });
+        assert.equal((await readMail(store, (tx) => tx.outboxByKey("result:1")))?.state, "held");
+        const after = await store.getJob(job.id);
+        assert.equal(after?.status, "done");
+        assert.equal(after?.hold, undefined);
+        assert.equal((await mailEntries(job.number)).at(-1)?.text, "not sent: account removed");
+    });
+
+    it("holds an In progress job's owed email and leaves the job In progress (AC-3)", async () => {
+        const { store, remove, jobOfAccount, mailEntries } = await start();
+        const job = await jobOfAccount("in_progress", "email", "email:1");
+
+        const result = await remove("work");
+
+        assert.deepEqual(result, { heldResultReplies: [] });
+        assert.equal((await readMail(store, (tx) => tx.outboxByKey("email:1")))?.state, "held");
+        const after = await store.getJob(job.id);
+        assert.equal(after?.status, "in_progress");
+        assert.equal(after?.hold, undefined);
+        assert.equal((await mailEntries(job.number)).at(-1)?.text, "not sent: account removed");
+    });
+
+    it("records the removal for each of the account's jobs that isn't Done, once (AC-5)", async () => {
+        const { store, remove, jobOfAccount } = await start();
+        const running = await jobOfAccount("in_progress", "email", "email:1");
+        const blocked = await jobOfAccount("blocked", "question", "question:1");
+        const done = await jobOfAccount("done", "result", "result:1");
+
+        await remove("work");
+
+        const records = await store.read((tx) =>
+            tx.all<{ job: string; account: string; address: string }>(
+                "SELECT job, account, address FROM intern_mail_removed_jobs ORDER BY job",
+            ),
+        );
+        assert.deepEqual(
+            records.map((record) => ({ ...record })),
+            [running, blocked]
+                .map((job) => ({ job: job.id, account: "work", address: "work@example.test" }))
+                .sort((a, b) => a.job.localeCompare(b.job)),
+        );
+        assert.equal(
+            records.some((record) => record.job === done.id),
+            false,
+        );
+        assert.equal((await store.getJob(running.id))?.status, "in_progress");
+        assert.equal((await store.getJob(blocked.id))?.status, "blocked");
     });
 
     it("keeps the account's jobs and stops its intake, sender and tools' connection (AC-2)", async () => {
