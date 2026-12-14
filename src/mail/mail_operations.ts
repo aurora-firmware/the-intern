@@ -191,6 +191,7 @@ export function mailOperations({ accounts, secrets, accountStatus, control }: Ma
                     }
                     return [...current, account];
                 });
+                await writeMail(ctx.jobs, (tx) => tx.recordAccountKind(created.name, created.kind));
                 return { account: view(created) };
             }),
     });
