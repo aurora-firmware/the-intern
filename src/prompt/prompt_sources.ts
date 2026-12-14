@@ -52,6 +52,16 @@ export async function readCommonPrompt(options: {
     return common.text;
 }
 
+/** The text of the job-lifecycle instructions' `part.md`, read at each call; a missing or empty file is reported. */
+export async function readPartInstructions(options: {
+    dataDir: string;
+    diagnostics: DiagnosticLog;
+}): Promise<string | undefined> {
+    const part = await readPromptFile(jobLifecyclePath(options.dataDir, "part"));
+    options.diagnostics.report(problemsOf(part));
+    return part.text;
+}
+
 /** Reads every part of a seated conversation's prompt, in parallel, and reports what it left out. */
 export async function readPromptParts(options: PromptPartsOptions): Promise<PromptParts> {
     const { meta, dataDir, searchPaths, defaultsOf, diagnostics } = options;
