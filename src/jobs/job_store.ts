@@ -267,6 +267,12 @@ export type JobStore = {
     relate(a: string, b: string, author: JobAuthor): Promise<{ a: Job; b: Job }>;
     unrelate(a: string, b: string, author: JobAuthor): Promise<{ a: Job; b: Job }>;
     applyAction(ref: string, action: JobAction, input: ActionInput, author: JobAuthor): Promise<Job>;
+    /**
+     * Releases a held job by a team member naming a mail account (S-009 REQ-003): asks the status-change hooks with the
+     * action `resume` and the account, then in one write runs their work, sets the job's mail account, clears the hold
+     * and does what the hold's `then` says. A job that isn't held is refused `conflict`.
+     */
+    releaseHold(ref: string, mailAccount: string, author: JobAuthor): Promise<Job>;
     /** Writes a kept file's row with no position and size 0, and returns its id (S-004 REQ-025). */
     stageAnswerFile(jobRef: string, path: string): Promise<string>;
     /** Writes the next chunk of a staged file and adds its length to the size, in a write of its own (at most 1 MiB). */
@@ -1309,6 +1315,62 @@ async function applyActionIn(
     return { value, changes: [change, ...hookChanges] };
 }
 
+/** The status changes of a held complete's release: the team member's resume, then the complete by its author. */
+async function completeHeldIn(tx: HostSqlExecutor, row: JobRow, hold: JobHold, author: JobAuthor, at: string) {
+    const completion = hold.completion as NonNullable<JobHold["completion"]>;
+    await tx.run(
+        "UPDATE intern_jobs SET status = 'done', blocked_reason = NULL, blocked_after_entry = NULL, " +
+            "resolution_kind = 'completed', resolution_justification = ?, done_at = ? WHERE id = ?",
+        completion.justification,
+        at,
+        row.id,
+    );
+    await addHistory(tx, row.id, { at, author, field: "status", old: "blocked", new: "in_progress" });
+    await addHistory(tx, row.id, { at, author, field: "blockedReason", old: row.blocked_reason, new: null });
+    await addHistory(tx, row.id, { at, author: completion.author, field: "status", old: "in_progress", new: "done" });
+    const resolution: Resolution = { kind: "completed", justification: completion.justification };
+    await addHistory(tx, row.id, { at, author: completion.author, field: "resolution", old: null, new: resolution });
+    await writeChange(tx, row.id, at, "completed");
+}
+
+async function releaseHoldIn(
+    tx: HostSqlExecutor,
+    ref: string,
+    mailAccount: string,
+    author: JobAuthor,
+    works: readonly JobStatusChangeWork[],
+): Promise<Written<Job>> {
+    const row = await findRow(tx, ref);
+    if (row.status !== "blocked" || row.hold === null) {
+        refuse({ code: "conflict", message: `release refused: job ${formatNumber(row.letter, row.n)} is not held` });
+    }
+    const hold = JSON.parse(row.hold) as JobHold;
+    const at = new Date().toISOString();
+    const number = formatNumber(row.letter, row.n);
+    const hookChanges: JobChange[] = [];
+    await writeHookWork(tx, row, works, hookChanges);
+    await tx.run(
+        "UPDATE intern_jobs SET mail_account = ?, hold = NULL, updated_at = ? WHERE id = ?",
+        mailAccount,
+        at,
+        row.id,
+    );
+    const changes: JobChange[] = [];
+    if (hold.then === "complete") {
+        await completeHeldIn(tx, row, hold, author, at);
+        const done = await toJob(tx, await findRow(tx, row.id));
+        const change: JobChange = { type: "job_done", number, resolution: done.resolution as Resolution };
+        if (done.answer !== undefined) change.answer = done.answer;
+        changes.push(change);
+    } else if (hold.then === "block") {
+        const reason = hold.reason ?? "";
+        await tx.run("UPDATE intern_jobs SET blocked_reason = ? WHERE id = ?", reason, row.id);
+        await addHistory(tx, row.id, { at, author, field: "blockedReason", old: row.blocked_reason, new: reason });
+        changes.push({ type: "job_changed", number, fields: { blockedReason: reason } });
+    }
+    return { value: await toJob(tx, await findRow(tx, row.id)), changes: [...changes, ...hookChanges] };
+}
+
 export function createJobStore(db: HostDatabase, options: JobStoreOptions = {}): JobStore {
     const listeners = new Set<(change: JobChange) => void>();
     const statusHooks = new Set<JobStatusHook>();
@@ -1334,6 +1396,7 @@ export function createJobStore(db: HostDatabase, options: JobStoreOptions = {}):
         action: JobAction,
         input: ActionInput,
         author: JobAuthor,
+        mailAccount?: string,
     ): Promise<JobStatusChangeWork[]> => {
         const hooks = [...statusHooks];
         if (hooks.length === 0) return [];
@@ -1348,7 +1411,13 @@ export function createJobStore(db: HostDatabase, options: JobStoreOptions = {}):
         const text = changeTextOf(action, input);
         const works: JobStatusChangeWork[] = [];
         for (const hook of hooks) {
-            const work = await hook({ action, job, author, ...(text !== undefined && { text }) });
+            const work = await hook({
+                action,
+                job,
+                author,
+                ...(text !== undefined && { text }),
+                ...(mailAccount !== undefined && { mailAccount }),
+            });
             if (work !== undefined) works.push(work);
         }
         return works;
@@ -1458,6 +1527,12 @@ export function createJobStore(db: HostDatabase, options: JobStoreOptions = {}):
             const written =
                 isHeld && input.heldCompleteGuard ? { ...input, ...(await input.heldCompleteGuard()) } : input;
             const job = await write((tx) => applyActionIn(tx, ref, action, written, author, works));
+            for (const work of works) afterCommit(() => work.committed?.());
+            return job;
+        },
+        async releaseHold(ref, mailAccount, author) {
+            const works = await askStatusHooks(ref, "resume", {}, author, mailAccount);
+            const job = await write((tx) => releaseHoldIn(tx, ref, mailAccount, author, works));
             for (const work of works) afterCommit(() => work.committed?.());
             return job;
         },

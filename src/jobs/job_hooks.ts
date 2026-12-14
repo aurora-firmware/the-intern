@@ -33,6 +33,8 @@ export type JobStatusChange = {
      * Undefined when the call gave none.
      */
     text?: string;
+    /** The mail account a team member names to release a held job: only for the action `resume` of a held job. */
+    mailAccount?: string;
 };
 
 /** What a hook adds to a status change it allows. */
@@ -60,13 +62,18 @@ export type JobStatusHook = (change: JobStatusChange) => Promise<JobStatusChange
 /** Returns the fields to add to the job `jobs.get` returns, or undefined to add none. */
 export type JobReadHook = (job: Job) => Promise<Readonly<Record<string, unknown>> | undefined>;
 
-/** A status change a hook refused before anything was written. It is the caller's refusal, not a failed write. */
+/**
+ * A status change a hook refused before anything was written. It is the caller's refusal, not a failed write. The
+ * `code` is the service refusal an operation answers with: `invalid_input` unless the hook says `conflict`.
+ */
 export class JobChangeRefusedError extends Error {
     readonly jobId: string;
+    readonly code: "conflict" | "invalid_input";
 
-    constructor(jobId: string, message: string) {
+    constructor(jobId: string, message: string, code: "conflict" | "invalid_input" = "invalid_input") {
         super(message);
         this.name = "JobChangeRefusedError";
         this.jobId = jobId;
+        this.code = code;
     }
 }
