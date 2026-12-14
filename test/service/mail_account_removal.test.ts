@@ -15,6 +15,7 @@ import { COMPONENT_SCHEMAS } from "../../src/cli/component_schemas.ts";
 import type { DaemonComponent, ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { openHostDatabase } from "../../src/host/harness_host.ts";
+import { readConversationMeta } from "../../src/host/seating.ts";
 import { createJobStore, type JobStore, migrateJobStore } from "../../src/jobs/job_store.ts";
 import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
 import { createMailComponent } from "../../src/mail/mail_component.ts";
@@ -23,10 +24,11 @@ import { type MailOperationsDeps, mailOperations } from "../../src/mail/mail_ope
 import { mailAccountSection } from "../../src/mail/mail_section.ts";
 import { emailJobFields, readMail, writeMail } from "../../src/mail/mail_store.ts";
 import { createToolConnections, MailToolRefusal } from "../../src/mail/tool_connection.ts";
-import { createJob } from "../../src/service/job_operations.ts";
+import { DEFAULT_LEAD_ROLE } from "../../src/roles/shipped_roles.ts";
+import { createJob, leadConversationOf } from "../../src/service/job_operations.ts";
 import type { Caller } from "../../src/service/operations.ts";
 import { deferCleanup } from "../support/cleanup.ts";
-import { startFakeMailServer } from "../support/fake_mail_server.ts";
+import { type FakeMailServer, startFakeMailServer } from "../support/fake_mail_server.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
@@ -281,7 +283,8 @@ const LEAD_STEPS_UNTIL_ANSWER = [
 ] as const;
 
 type Call = { name: string; arguments: Record<string, unknown> };
-type Step = { calls: Call[] } | { hold: Promise<unknown> };
+// A hold waits, then the lead goes on with `afterwards`, or with the step after the hold when it has none.
+type Step = { calls: Call[] } | { hold: Promise<unknown>; afterwards?: Step };
 type JobView = { id: string; status: string };
 
 const calls = (...named: Call[]): Step => ({ calls: named });
@@ -315,6 +318,8 @@ async function startDaemonWorld(scripts: Record<string, Step[]>, options: { turn
     const holds = { reached: 0 };
     // How many requests each scripted job's lead has made.
     const requests: Record<string, number> = {};
+    // The text of the newest tool result each scripted conversation has been given.
+    const toolResults: Record<string, string> = {};
     const respond: FauxResponseFactory = async (context, streamOptions) => {
         fake.appendResponses([respond]);
         const first = context.messages.find((message) => message.role === "user");
@@ -322,15 +327,17 @@ async function startDaemonWorld(scripts: Record<string, Step[]>, options: { turn
         const key = Object.keys(scripts).find((candidate) => text.includes(candidate));
         if (key === undefined) return fauxAssistantMessage("done");
         requests[key] = (requests[key] ?? 0) + 1;
+        const lastMessage = context.messages.at(-1);
+        if (lastMessage?.role === "toolResult") toolResults[key] = textOf(lastMessage.content);
         const replies = context.messages.filter((m) => m.role === "assistant").length;
         let step = (scripts[key] as Step[])[replies];
-        // A hold waits, then the lead goes on with the step after it.
         if (step !== undefined && "hold" in step) {
+            const afterwards = step.afterwards;
             holds.reached += 1;
             // An abort ends the held request, as it ends a real one.
             const isAborted = new Promise((resolve) => streamOptions?.signal?.addEventListener("abort", resolve));
             await Promise.race([step.hold, isAborted]);
-            step = (scripts[key] as Step[])[replies + 1];
+            step = afterwards ?? (scripts[key] as Step[])[replies + 1];
         }
         if (step === undefined || "hold" in step) return fauxAssistantMessage("finished");
         return fauxAssistantMessage(
@@ -386,13 +393,43 @@ async function startDaemonWorld(scripts: Record<string, Step[]>, options: { turn
         timeoutMs: WAIT_MS,
     });
     const ctx = captured as ServiceContext;
+    // The jobs `heldJobOf` has returned, so a second call finds the next one.
+    const seen = new Set<string>();
     const invoke = (op: string, input: unknown) => daemon.catalogue.invoke(op, input, webCaller);
     return {
         server,
         ctx,
         holds,
         requests,
+        toolResults,
         invoke,
+        // Adds an owned account that sends through the fake server, as the team member's `mail.accounts.create` does.
+        createAccount: (name: string, on: FakeMailServer, address: string, extra: Record<string, unknown> = {}) =>
+            invoke("mail.accounts.create", {
+                name,
+                kind: "owned",
+                address,
+                imap_host: "127.0.0.1",
+                imap_port: on.imapPort,
+                imap_security: "none",
+                smtp_host: "127.0.0.1",
+                smtp_port: on.smtpPort,
+                smtp_security: "none",
+                auth: "password",
+                password: PASSWORD,
+                ...extra,
+            }),
+        untilReady: (name: string) =>
+            until(
+                `the account ${name} to be ready`,
+                async () => {
+                    const { accounts } = (await invoke("mail.accounts.list", {})) as {
+                        accounts: { name: string; status: string }[];
+                    };
+                    return accounts.find((candidate) => candidate.name === name)?.status === "ready" ? true : undefined;
+                },
+                { timeoutMs: WAIT_MS },
+            ),
         jobOptions: jobs.options,
         // The job of an email with the subject, once it is In progress with the lead's request held.
         async heldJobOf(subject: string): Promise<JobView> {
@@ -405,7 +442,9 @@ async function startDaemonWorld(scripts: Record<string, Step[]>, options: { turn
                 timeoutMs: WAIT_MS,
             });
             const { jobs: listed } = (await invoke("jobs.list", {})) as { jobs: JobView[] };
-            return listed.find((job) => job.status === "in_progress") as JobView;
+            const job = listed.find((candidate) => candidate.status === "in_progress" && !seen.has(candidate.id));
+            seen.add((job as JobView).id);
+            return job as JobView;
         },
         untilBlocked: (id: string) =>
             until(
@@ -427,7 +466,7 @@ async function startDaemonWorld(scripts: Record<string, Step[]>, options: { turn
             ),
         outbox: (id: string) =>
             readMail(ctx.jobStore, (tx) =>
-                tx.outboxRowsOfJob(id, ["owed", "sending", "sent", "held", "account_removed"]),
+                tx.outboxRowsOfJob(id, ["owed", "sending", "sent", "held", "held_back", "account_removed"]),
             ),
         history: async (id: string) => (await ctx.jobStore.listHistory(id, { limit: 100 })).entries,
     };
@@ -679,5 +718,280 @@ describe("an In progress job holds its owed mail at its lead's turn end", { time
         // biome-ignore lint/suspicious/noThenProperty: `then` is the field name S-004 gives the job's hold
         assert.deepEqual(stopped.hold, { line: question, then: "resume" });
         assert.equal(world.requests["Running work"], 1);
+    });
+});
+
+const OTHER = "other@example.test";
+const REPORT = "The report is made.";
+
+/** A second fake mail server with the owned address `other@example.test`, for the account a team member names. */
+async function startOtherServer(): Promise<FakeMailServer> {
+    const server = await startFakeMailServer();
+    server.addAccount({ address: OTHER, login: OTHER, password: PASSWORD });
+    return server;
+}
+
+// A job whose lead completed with a result reply while `intern` was removed: Blocked, with the completion held.
+async function heldCompletion(world: DaemonWorld, release: () => void, subject = "Make the report") {
+    const job = await world.heldJobOf(subject);
+    await world.invoke("mail.accounts.remove", { name: "intern" });
+    release();
+    return world.untilBlocked(job.id);
+}
+
+const heldCompletionScript = (hold: Promise<unknown>): Record<string, Step[]> => ({
+    "Make the report": [
+        calls({ name: "mark_request", arguments: { marked: true } }),
+        untilAnswerSteps(),
+        { hold },
+        completeWith(REPORT),
+    ],
+});
+
+const refusedWith = (code: string) => (error: unknown) => (error as { code?: string }).code === code;
+
+describe("naming an account releases a held job's mail", { timeout: TEST_TIMEOUT_MS }, () => {
+    it("leaves a held job Blocked with its hold when the removed account is added again (AC-1)", async () => {
+        const { promise: hold, resolve: release } = Promise.withResolvers<void>();
+        const world = await startDaemonWorld(heldCompletionScript(hold));
+        const blocked = await heldCompletion(world, release);
+
+        await world.createAccount("intern", world.server, OWNED);
+        await world.untilReady("intern");
+
+        const after = await world.ctx.jobStore.getJob(blocked.id);
+        assert.equal(after.status, "blocked");
+        assert.deepEqual(after.hold, blocked.hold);
+        assert.deepEqual(
+            (await world.outbox(blocked.id)).map((row) => row.state),
+            ["held"],
+        );
+        assert.deepEqual(world.server.received(), []);
+    });
+
+    it("refuses a monitored, removed, unknown or SMTP-less account and leaves the job Blocked with its hold (AC-2)", async () => {
+        const { promise: hold, resolve: release } = Promise.withResolvers<void>();
+        const world = await startDaemonWorld(heldCompletionScript(hold));
+        const blocked = await heldCompletion(world, release);
+        const monitored = { kind: "monitored", address: "watch@example.test", imap_host: "127.0.0.1" };
+        await world.invoke("mail.accounts.create", {
+            name: "watch",
+            ...monitored,
+            imap_port: world.server.imapPort,
+            imap_security: "none",
+            auth: "password",
+            password: PASSWORD,
+        });
+        const withoutSmtp = {
+            name: "nosmtp",
+            kind: "owned",
+            address: "nosmtp@example.test",
+            imap_host: "127.0.0.1",
+            imap_port: world.server.imapPort,
+            imap_security: "none",
+            auth: "password",
+            password: PASSWORD,
+        };
+        await world.invoke("mail.accounts.create", withoutSmtp);
+
+        for (const name of ["watch", "intern", "ghost", "nosmtp"]) {
+            await assert.rejects(
+                world.invoke("jobs.resume", { job: blocked.id, mailAccount: name }),
+                refusedWith("invalid_input"),
+                name,
+            );
+        }
+
+        const after = await world.ctx.jobStore.getJob(blocked.id);
+        assert.equal(after.status, "blocked");
+        assert.deepEqual(after.hold, blocked.hold);
+        assert.deepEqual(
+            (await world.outbox(blocked.id)).map((row) => row.state),
+            ["held"],
+        );
+    });
+
+    it("sends the held reply once from intern added again and completes the job with no model turn (AC-3)", async () => {
+        const { promise: hold, resolve: release } = Promise.withResolvers<void>();
+        const world = await startDaemonWorld(heldCompletionScript(hold));
+        const blocked = await heldCompletion(world, release);
+        const requestsBefore = world.requests["Make the report"];
+        await world.createAccount("intern", world.server, OWNED);
+        await world.untilReady("intern");
+
+        await world.invoke("jobs.resume", { job: blocked.id, mailAccount: "intern" });
+
+        const done = await world.untilDone(blocked.id);
+        await until("the reply to be sent", () => (world.server.received().length > 0 ? true : undefined), {
+            timeoutMs: WAIT_MS,
+        });
+        const [mail, ...others] = world.server.received();
+        assert.deepEqual(others, []);
+        assert.deepEqual(mail?.envelope.to, [ANA]);
+        const raw = mail?.raw.toString("utf8") ?? "";
+        assert.match(raw, new RegExp(REPORT));
+        assert.match(raw, /In-Reply-To: <Make-the-report@example\.test>/);
+        assert.deepEqual(done.answer?.text, REPORT);
+        assert.equal(done.hold, undefined);
+        assert.deepEqual(
+            (await world.outbox(blocked.id)).map((row) => row.state),
+            ["sent"],
+        );
+        assert.equal(world.requests["Make the report"], requestsBefore);
+    });
+
+    it("sends the held reply from another owned account and sends nothing from intern (AC-3)", async () => {
+        const { promise: hold, resolve: release } = Promise.withResolvers<void>();
+        const other = await startOtherServer();
+        const world = await startDaemonWorld(heldCompletionScript(hold));
+        const blocked = await heldCompletion(world, release);
+        await world.createAccount("other", other, OTHER);
+        await world.untilReady("other");
+
+        await world.invoke("jobs.resume", { job: blocked.id, mailAccount: "other" });
+
+        await world.untilDone(blocked.id);
+        await until("the reply to be sent", () => (other.received().length > 0 ? true : undefined), {
+            timeoutMs: WAIT_MS,
+        });
+        assert.equal(other.received().length, 1);
+        assert.match(other.received()[0]?.raw.toString("utf8") ?? "", new RegExp(`From: ${OTHER}`));
+        assert.deepEqual(world.server.received(), []);
+    });
+
+    it("holds back a reply to a sender the named account doesn't allow, with its notice (AC-3, REQ-012)", async () => {
+        const { promise: hold, resolve: release } = Promise.withResolvers<void>();
+        const other = await startOtherServer();
+        const world = await startDaemonWorld(heldCompletionScript(hold));
+        const blocked = await heldCompletion(world, release);
+        await world.createAccount("other", other, OTHER, { allow: ["@example.net"] });
+        await world.untilReady("other");
+        await world.invoke("mail.notices.set", { to: "ops@example.test", from: "other" });
+
+        await world.invoke("jobs.resume", { job: blocked.id, mailAccount: "other" });
+
+        await world.untilDone(blocked.id);
+        await until("the notice to be sent", () => (other.received().length > 0 ? true : undefined), {
+            timeoutMs: WAIT_MS,
+        });
+        assert.deepEqual(
+            other.received().map((mail) => mail.envelope.to),
+            [["ops@example.test"]],
+        );
+        const rows = await world.outbox(blocked.id);
+        assert.deepEqual(
+            rows.filter((row) => row.key.startsWith("result:")).map((row) => row.state),
+            ["held_back"],
+        );
+        assert.deepEqual(world.server.received(), []);
+    });
+
+    it("sends the owed mail of a blocked and of a completing In progress job, each once (AC-4)", async () => {
+        const holds = { blocking: Promise.withResolvers<void>(), completing: Promise.withResolvers<void>() };
+        const other = await startOtherServer();
+        const world = await startDaemonWorld({
+            "Blocking work": [
+                { hold: holds.blocking.promise },
+                calls({ name: "block_job", arguments: { reason: "needs a server", mailText: "Which server?" } }),
+            ],
+            "Completing work": [untilAnswerSteps(), { hold: holds.completing.promise }, completeWith("All done.")],
+        });
+        const blocking = await world.heldJobOf("Blocking work");
+        const completing = await world.heldJobOf("Completing work");
+        await insertOwedQuestion(world, blocking.id, "question:owed:blocking");
+        await insertOwedQuestion(world, completing.id, "question:owed:completing");
+        await world.createAccount("other", other, OTHER);
+        await world.untilReady("other");
+        await world.invoke("mail.accounts.remove", { name: "intern" });
+        holds.blocking.resolve();
+        holds.completing.resolve();
+        await world.untilBlocked(blocking.id);
+        await world.untilBlocked(completing.id);
+
+        await world.invoke("jobs.resume", { job: blocking.id, mailAccount: "other" });
+        await world.invoke("jobs.resume", { job: completing.id, mailAccount: "other" });
+
+        await world.untilDone(completing.id);
+        await until("the three mails to be sent", () => (other.received().length >= 3 ? true : undefined), {
+            timeoutMs: WAIT_MS,
+        });
+        const first = await world.ctx.jobStore.getJob(blocking.id);
+        assert.equal(first.status, "blocked");
+        assert.equal(first.blockedReason, "needs a server");
+        assert.equal(first.hold, undefined);
+        const texts = other.received().map((mail) => mail.raw.toString("utf8"));
+        assert.equal(texts.length, 3);
+        assert.equal(texts.filter((text) => text.includes("Which server?")).length, 1);
+        assert.equal(texts.filter((text) => text.includes("Owed text")).length, 2);
+        for (const job of [blocking, completing]) {
+            assert.ok((await world.outbox(job.id)).every((row) => row.state === "sent"));
+        }
+        assert.deepEqual(world.server.received(), []);
+    });
+});
+
+describe("a held completion has the block's guard, and a held job holds the rest", { timeout: TEST_TIMEOUT_MS }, () => {
+    it("refuses a completion while an invoked agent runs and holds it once the agent has ended (AC-5)", async () => {
+        const holds = {
+            lead: Promise.withResolvers<void>(),
+            leadRun: Promise.withResolvers<void>(),
+            invoked: Promise.withResolvers<void>(),
+        };
+        const world = await startDaemonWorld({
+            "Make the report": [
+                calls({ name: "mark_request", arguments: { marked: true } }),
+                untilAnswerSteps({
+                    name: "invoke",
+                    arguments: {
+                        agents: [{ role: DEFAULT_LEAD_ROLE, contextMode: "clean", jobPrompt: "Invoked work" }],
+                        // biome-ignore lint/suspicious/noThenProperty: `then` is the invoke tool's parameter name
+                        then: "steerable",
+                    },
+                }),
+                { hold: holds.lead.promise, afterwards: completeWith(REPORT) },
+                { hold: holds.leadRun.promise },
+            ],
+            "Invoked work": [{ hold: holds.invoked.promise }],
+        });
+        const job = await world.heldJobOf("Make the report");
+        await until(
+            "the lead and the invoked agent to wait",
+            () => (world.requests["Make the report"] === 3 && world.requests["Invoked work"] === 1 ? true : undefined),
+            { timeoutMs: WAIT_MS },
+        );
+        await insertOwedQuestion(world, job.id, "question:owed:report");
+        await world.invoke("mail.accounts.remove", { name: "intern" });
+
+        holds.lead.resolve();
+        await until("the lead to get the refusal", () => (world.requests["Make the report"] === 4 ? true : undefined), {
+            timeoutMs: WAIT_MS,
+        });
+        assert.match(world.toolResults["Make the report"] ?? "", /invocation \S+ is still running/);
+        await assert.rejects(
+            world.invoke("jobs.complete", { job: job.id, justification: "Internal: done", answer: "It is done." }),
+            refusedWith("invalid_input"),
+        );
+        assert.equal((await world.ctx.jobStore.getJob(job.id)).status, "in_progress");
+
+        holds.invoked.resolve();
+        const leadConversation = (await leadConversationOf(world.ctx.host, job.id)) as string;
+        await until(
+            "the invoked agent's report to reach the lead",
+            async () =>
+                (await readConversationMeta(world.ctx.host, leadConversation))?.awaiting.length === 0
+                    ? true
+                    : undefined,
+            { timeoutMs: WAIT_MS },
+        );
+        await world.invoke("jobs.complete", { job: job.id, justification: "Internal: done", answer: "It is done." });
+
+        const blocked = await world.untilBlocked(job.id);
+        assert.equal(blocked.answer, undefined);
+        await until(
+            "the lead's run to end",
+            async () => ((await world.ctx.host.conversationInfo(leadConversation))?.busy === false ? true : undefined),
+            { timeoutMs: WAIT_MS },
+        );
+        assert.equal(world.requests["Make the report"], 4);
     });
 });

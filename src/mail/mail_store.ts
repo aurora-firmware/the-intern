@@ -364,6 +364,19 @@ async function markAccountRemoved(tx: JobTransaction, account: string, address: 
     return heldResultReplies;
 }
 
+/**
+ * Releases the job's held mail (S-009 REQ-003): its `held` rows turn `owed` with the named account, and its
+ * removed-account record goes.
+ */
+async function releaseHeldMail(tx: SqlExecutor, job: string, account: string): Promise<void> {
+    await tx.run(
+        "UPDATE intern_mail_outbox SET state = 'owed', account = ? WHERE job = ? AND state = 'held'",
+        account,
+        job,
+    );
+    await tx.run("DELETE FROM intern_mail_removed_jobs WHERE job = ?", job);
+}
+
 /** The job's newest question row that wasn't held back, or undefined. */
 async function newestQuestion(tx: SqlExecutor, job: string): Promise<OutboxRow | undefined> {
     const row = await tx.get<OutboxColumns>(
@@ -398,6 +411,7 @@ export function bindMailStore(tx: JobTransaction) {
         rowsInState: (state: OutboxState, account?: string) => rowsInState(tx, state, account),
         outboxRowsOfJob: (job: string, states: readonly OutboxState[]) => outboxRowsOfJob(tx, job, states),
         markAccountRemoved: (account: string, address: string) => markAccountRemoved(tx, account, address),
+        releaseHeldMail: (job: string, account: string) => releaseHeldMail(tx, job, account),
         newestQuestion: (job: string) => newestQuestion(tx, job),
         emailRowsOf: (job: string) => emailRowsOf(tx, job),
     };

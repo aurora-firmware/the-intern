@@ -65,6 +65,11 @@ export type MailPolicy = {
      * account (S-009 REQ-003); undefined when it holds none. A policy without it never holds a job there.
      */
     forTurnEnd?(job: Job): Promise<string | undefined>;
+    /**
+     * Refuses, with `JobChangeRefusedError`, an account a team member names to release a held job's mail unless it is
+     * in the configuration file, owned, with an SMTP host. A policy without it accepts any account.
+     */
+    forResume?(job: Job, account: string): void;
     /** Called after the commit of a job write that owes mail, so the sender can take the row. */
     committed(): void;
 };
@@ -128,6 +133,15 @@ function workOf(decision: MailDecision, change: MailAsk, policy: MailPolicy): Jo
     }
 }
 
+// The release of a held job's mail: its `held` rows turn `owed` with the named account, in the release's transaction.
+function releaseWork(job: Job, mailAccount: string, policy: MailPolicy): JobStatusChangeWork {
+    policy.forResume?.(job, mailAccount);
+    return {
+        write: (tx, held) => mailTxOf(tx).releaseHeldMail(held.id, mailAccount),
+        committed: () => policy.committed(),
+    };
+}
+
 /**
  * Registers the policy as the jobs' status-change hook, asked for a block and a completion, as their read hook,
  * which adds `email` to a job that came by email, and as their turn-end hook, which holds an In progress job that
@@ -137,7 +151,8 @@ export function registerMailPolicy(
     jobs: Pick<CoreJobs, "onStatusChange" | "onRead"> & Partial<Pick<CoreJobs, "onTurnEnd">>,
     policy: MailPolicy,
 ): () => void {
-    const removeStatusHook = jobs.onStatusChange(async ({ action, job, author, text }) => {
+    const removeStatusHook = jobs.onStatusChange(async ({ action, job, author, text, mailAccount }) => {
+        if (action === "resume" && mailAccount !== undefined) return releaseWork(job, mailAccount, policy);
         if (action !== "block" && action !== "complete") return undefined;
         const ask: MailAsk = { job, author, mailText: text };
         const decision = await (action === "block" ? policy.forBlock(ask) : policy.forComplete(ask));
