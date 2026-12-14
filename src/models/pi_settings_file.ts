@@ -10,7 +10,10 @@ import type { ModelChoice, PiAgentFolder } from "./model_runtime.ts";
 
 const DEFAULT_KEYS = ["defaultProvider", "defaultModel", "defaultThinkingLevel"] as const;
 
-/** Reads `settings.json`: `{}` when it is missing or holds no object; fails with the reason when it cannot be read or parsed. */
+/**
+ * Reads `settings.json`: `{}` when it is missing or holds no object; fails with the reason when it cannot be read or
+ * parsed.
+ */
 export async function readPiSettings(settingsPath: string): Promise<Record<string, unknown>> {
     let text: string;
     try {

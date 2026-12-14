@@ -2,8 +2,8 @@
  * The model runtime (S-002 Model runtime): models and credentials come from the service account's pi agent folder and
  * are used in place (S-002 REQ-018, ADR-002 decision 5). The folder is only read here, except that the own folder's
  * default model is written through `writeDefault` and pi's credential store writes logins and OAuth refreshes to
- * `auth.json` under its own lock. The folder is read again once every reading period, 10 seconds unless a test starts the daemon with a shorter one (S-001 REQ-027, ADR-014 decision 6). No
- * pi-durable import.
+ * `auth.json` under its own lock. The folder is read again once every reading period, 10 seconds unless a test starts
+ * the daemon with a shorter one (S-001 REQ-027, ADR-014 decision 6). No pi-durable import.
  */
 import { stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -34,7 +34,10 @@ export type InternModels = {
     readonly folder: PiAgentFolder;
     /** Reads the folder now; resolves once its own reading is done, after any reading already running. */
     readNow(): Promise<void>;
-    /** Sets the default model and thinking level in the own folder's settings, or removes them; fails for an external folder. */
+    /**
+     * Sets the default model and thinking level in the own folder's settings, or removes them; fails for an external
+     * folder.
+     */
     writeDefault(choice: ModelChoice | null): Promise<void>;
     close(): Promise<void>;
 };
