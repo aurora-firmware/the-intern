@@ -5,6 +5,7 @@
  * storage failure runs the shutdown without closing the host and settles with 1. `runDaemon` never throws.
  */
 
+import type { Provider } from "@earendil-works/pi-ai";
 import { type Accounts, createAccounts } from "../accounts/accounts.ts";
 import { type Admission, createAdmission } from "../admission/admission.ts";
 import { createAdmissionGate } from "../admission/admission_extension.ts";
@@ -88,6 +89,8 @@ export type DaemonComponent = ComponentShape<ServiceContext> & {
 };
 
 export type DaemonOptions = CoreParts & {
+    /** Providers a test registers on every pi `ModelRuntime`; `bob serve` never sets it. */
+    testProviders?: readonly Provider[];
     flags: InstanceDirFlags & { verbose?: boolean };
     env: NodeJS.ProcessEnv;
     homeDir: string;
@@ -323,6 +326,7 @@ export function runDaemon(options: DaemonOptions): RunningDaemon {
     }> {
         const models = await createModelRuntime({
             folder,
+            providers: options.testProviders,
             readPeriodMs: timings.piAgentReadPeriodMs,
             onReadError: (error) => logger.error("could not read the pi agent folder again", { cause: error.message }),
         });

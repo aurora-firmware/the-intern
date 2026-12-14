@@ -4,6 +4,8 @@ import { readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { promisify } from "node:util";
+import { InMemoryModelsStore } from "@earendil-works/pi-ai";
+import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { createModelRuntime, type InternModels, resolvePiAgentFolder } from "../../src/models/model_runtime.ts";
 import { createFakeSignInProviders } from "../support/fake_sign_in_provider.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
@@ -614,21 +616,19 @@ describe("model runtime test providers", () => {
     });
 
     it("registers_no_provider_beyond_the_pinned_pi_ai_ones_without_test_providers_ac_3", async () => {
-        const fake = createFakeSignInProviders();
-        const withFakes = await createModelRuntime({
-            folder: { path: hermetic.piAgentDir, isOwn: true },
-            schedule: timer.schedule,
-            providers: fake.providers,
+        const bare = await ModelRuntime.create({
+            authPath: join(hermetic.piAgentDir, "auth.json"),
+            modelsPath: join(hermetic.piAgentDir, "models.json"),
+            allowModelNetwork: false,
+            modelsStore: new InMemoryModelsStore(),
         });
-        const fakeIds: string[] = Object.values(fake.ids);
-        const expected = providerIds(withFakes).filter((id) => !fakeIds.includes(id));
-        await withFakes.close();
+        const expected = bare.getProviders().map((provider) => provider.id);
         runtime = await createModelRuntime({
             folder: { path: hermetic.piAgentDir, isOwn: true },
             schedule: timer.schedule,
         });
-        assert.deepEqual(providerIds(runtime), expected);
         assert.ok(expected.length > 0, "pi-ai's own providers are there");
+        assert.deepEqual(providerIds(runtime), expected);
         await writeFile(join(hermetic.piAgentDir, "settings.json"), JSON.stringify({ steeringMode: "all" }));
         await timer.fire();
         assert.deepEqual(providerIds(runtime), expected, "a new runtime after a reading adds none either");
