@@ -29,14 +29,22 @@ async function markLiveTasks(host: HarnessHost, conversationIds: string[]): Prom
 }
 
 /**
+ * Marks the running work of the conversations for abort and closes nothing: their inboxes, held messages and parks stay
+ * as they are. Never resumes scheduling and never waits for a run to end.
+ */
+export async function markConversationsForAbort(host: HarnessHost, conversationIds: string[]): Promise<void> {
+    await abortRunningCompactions(host, conversationIds);
+    await markLiveTasks(host, conversationIds);
+}
+
+/**
  * Closes the job's conversations, then marks their running work for abort. The closing commit already settles every
  * queued item of their inboxes, so no queued input remains to withdraw. Never resumes scheduling and never waits for a
  * run to end. Returns the conversations, for `waitForMarkedConversations`.
  */
 export async function markJobConversationsForAbort(host: HarnessHost, jobId: string): Promise<string[]> {
     const ofJob = await closeJobConversations(host, jobId);
-    await abortRunningCompactions(host, ofJob);
-    await markLiveTasks(host, ofJob);
+    await markConversationsForAbort(host, ofJob);
     return ofJob;
 }
 
