@@ -300,6 +300,26 @@ describe("instructions.restore", () => {
     });
 });
 
+describe("instructions.restore of job-lifecycle", () => {
+    it("announces one files_changed delta of kind job-lifecycle for each of the two files (AC-003.5)", async () => {
+        const fixture = await createFixture();
+        const daemon = await fixture.start();
+        const folder = join(fixture.env.dataDir, "instructions/job-lifecycle");
+        await writeFile(join(folder, "lead.md"), "edited lead\n");
+        fixture.announced.length = 0;
+
+        await daemon.catalogue.invoke("instructions.restore", { name: "job-lifecycle" }, TEAM_MEMBER);
+
+        assert.deepEqual(
+            fixture.announced.toSorted((left, right) => left.path.localeCompare(right.path)),
+            [
+                { path: join(folder, "lead.md"), kind: "job-lifecycle" },
+                { path: join(folder, "part.md"), kind: "job-lifecycle" },
+            ],
+        );
+    });
+});
+
 describe("an edited skill file after a restart", () => {
     it("is the text a bob agent's skill call returns", async () => {
         const toolResults: string[] = [];
