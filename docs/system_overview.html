@@ -344,9 +344,9 @@ svg .ln.s1 { stroke: var(--s1); } svg .ln.s2 { stroke: var(--s2); } svg .ln.dash
         <tr><td>Skipped fire</td><td>A fire that created no job, recorded with its due time and reason (S-007).</td></tr>
         <tr><td>Run history</td><td>A schedule entry's scheduled runs and skipped fires, newest first (S-007).</td></tr>
         <tr><td>Skill</td><td>A folder holding a <code>SKILL.md</code> file whose frontmatter gives a name and a description, plus any bundled files, in the shared Agent Skills format. (S-008)</td></tr>
-        <tr><td>Instruction file</td><td>A markdown file whose text goes into an agent's system prompt: the common prompt, a role's instructions, or a workspace's <code>AGENTS.md</code> or <code>CLAUDE.md</code>. (S-008)</td></tr>
+        <tr><td>Instruction file</td><td>A markdown file whose text goes into an agent's system prompt, or, for the job-lifecycle instructions' <code>part.md</code>, is delivered with an invoked agent's job prompt: the common prompt, the job-lifecycle instructions, a role's instructions, or a workspace's context file: the <code>AGENTS.md</code> or <code>CLAUDE.md</code> file, or the other name pi agent reads in its place, of the workspace or one of its parent folders. (S-008)</td></tr>
         <tr><td>Common prompt</td><td>The instruction file every agent gets first, whatever its role. It replaces the fixed preamble. (S-008)</td></tr>
-        <tr><td>Shipped content</td><td>The common prompt, the shipped roles' instructions and the shipped skills, as the installed package carries them. (S-008)</td></tr>
+        <tr><td>Shipped content</td><td>The common prompt, the job-lifecycle instructions, the shipped roles' instructions and the shipped skills, as the installed package carries them. (S-008)</td></tr>
         <tr><td>Internal folder</td><td>The folder under the instance's data directory that holds the live copy of the shipped content and the team roles' instruction files. (S-008)</td></tr>
         <tr><td>Skill search path</td><td>A folder of skills the team names in the configuration. (S-008)</td></tr>
         <tr><td>Skill catalog</td><td>Every skill found in the internal folder and the skill search paths, resolved by name. (S-008)</td></tr>
