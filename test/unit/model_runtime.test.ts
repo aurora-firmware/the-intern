@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
+import { promisify } from "node:util";
 import { createModelRuntime, type InternModels, resolvePiAgentFolder } from "../../src/models/model_runtime.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const MODELS_JSON = {
     providers: {
@@ -430,6 +434,100 @@ describe("model runtime reading period (S-001 AC-027.8)", () => {
         assert.equal(errors.length, 1);
         await timer.advance(2 * PERIOD_MS);
         assert.equal(errors.length, 3);
+    });
+});
+
+describe("model runtime writing and reading at once", () => {
+    let hermetic: HermeticEnv;
+    let runtime: InternModels | undefined;
+    let timer: ReturnType<typeof createManualTimer>;
+    let errors: Error[];
+    const settingsPath = () => join(hermetic.piAgentDir, "settings.json");
+
+    async function open(isOwn = true): Promise<InternModels> {
+        runtime = await createModelRuntime({
+            folder: { path: hermetic.piAgentDir, isOwn },
+            schedule: timer.schedule,
+            onReadError: (error) => errors.push(error),
+        });
+        return runtime;
+    }
+
+    beforeEach(async () => {
+        hermetic = await createHermeticEnv();
+        timer = createManualTimer();
+        errors = [];
+        await writeFile(join(hermetic.piAgentDir, "models.json"), JSON.stringify(MODELS_JSON));
+        await writeFile(settingsPath(), JSON.stringify({ steeringMode: "all" }));
+    });
+
+    afterEach(async () => {
+        await runtime?.close();
+        runtime = undefined;
+        await hermetic.dispose();
+    });
+
+    it("exposes_the_folder_it_was_opened_on", async () => {
+        const models = await open();
+        assert.deepEqual(models.folder, { path: hermetic.piAgentDir, isOwn: true });
+    });
+
+    it("reports_the_written_default_after_read_now_resolves_without_the_period_passing_ac_4", async () => {
+        const models = await open();
+        assert.equal(models.noDefaultModel(), true);
+        await models.writeDefault({ model: "fixture/thinking-model", thinkingLevel: "high" });
+        await models.readNow();
+        assert.deepEqual(models.defaultChoice(), { model: "fixture/thinking-model", thinkingLevel: "high" });
+        assert.equal(models.noDefaultModel(), false);
+    });
+
+    it("reports_no_default_after_read_now_follows_a_null_write_ac_4", async () => {
+        const models = await open();
+        await models.writeDefault({ model: "fixture/plain-model" });
+        await models.readNow();
+        await models.writeDefault(null);
+        await models.readNow();
+        assert.equal(models.defaultChoice(), undefined);
+        assert.equal(models.noDefaultModel(), true);
+    });
+
+    it("refuses_to_write_a_default_into_an_external_folder_and_changes_nothing_ac_3", async () => {
+        const models = await open(false);
+        const before = await snapshotFolder(hermetic.piAgentDir);
+        await assert.rejects(models.writeDefault({ model: "fixture/plain-model" }), /external/);
+        assert.deepEqual(await snapshotFolder(hermetic.piAgentDir), before);
+    });
+
+    it("gives_the_own_folder_a_file_credential_store_so_a_login_creates_auth_json", async () => {
+        await rm(join(hermetic.piAgentDir, "auth.json"), { force: true });
+        const models = await open();
+        await models.models.login(
+            "openai",
+            "api_key",
+            { prompt: async () => "typed-key", notify: () => {} },
+            undefined,
+        );
+        const stored = JSON.parse(await readFile(join(hermetic.piAgentDir, "auth.json"), "utf8"));
+        assert.equal(stored.openai.key, "typed-key");
+    });
+
+    it("starts_the_reading_of_read_now_only_after_a_running_timer_reading_ends_ac_5", async () => {
+        const models = await open();
+        // settings.json becomes a named pipe: a reading blocks on it until a writer gives it a whole file. A reading
+        // that overlapped another would find the pipe already drained and fail with a parse error.
+        await rm(settingsPath());
+        await promisify(execFile)("mkfifo", [settingsPath()]);
+        const provide = (settings: object) => writeFile(settingsPath(), JSON.stringify(settings));
+
+        const timerReading = timer.fire();
+        const nowReading = models.readNow();
+        await provide({ defaultProvider: "fixture", defaultModel: "plain-model" });
+        await timerReading;
+        assert.deepEqual(models.defaultChoice(), { model: "fixture/plain-model" });
+        await provide({ defaultProvider: "fixture", defaultModel: "thinking-model" });
+        await until("the readNow reading ends", () => nowReading.then(() => true), { timeoutMs: scaled(10_000) });
+        assert.deepEqual(models.defaultChoice(), { model: "fixture/thinking-model" });
+        assert.deepEqual(errors, []);
     });
 });
 
