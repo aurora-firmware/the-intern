@@ -8,6 +8,7 @@ import { launchBrowser, pageUrl } from "../support/browser.ts";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import { createFakeSignInProviders, FAKE_AUTH_URL, FAKE_DEVICE_CODE } from "../support/fake_sign_in_provider.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
+import { holdNextRead } from "../support/hold_read.ts";
 import { pageUntil } from "../support/page_wait.ts";
 import { scaled } from "../support/time_scale.ts";
 import { until } from "../support/wait.ts";
@@ -162,5 +163,32 @@ describe("signing in on the Models page in chrome", () => {
             { timeoutMs: WAIT_MS, pollMs: POLL_MS },
         );
         await pageUntil(page, () => document.querySelector("main .models .signin-panel") === null);
+    });
+
+    it("cancels the sign-in when the panel is closed before the service has answered the start (REQ-028)", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const opened = await openModels(t);
+        if (opened === undefined) return;
+        const { daemon, page } = opened;
+        const held = await holdNextRead(page, await daemon.networkPort(), "models.signin.start");
+        await openPanel(page, fake.ids.deviceCode);
+        await held.isRead;
+        await page.click(`${PANEL} .signin-close`);
+        const answered = page.waitForResponse((response) => response.url().endsWith("/operations/models.signin.start"));
+
+        held.release();
+
+        const session = ((await (await answered).json()) as { result: { session: string } }).result.session;
+        await until(
+            "the session to end cancelled",
+            async () => {
+                const state = (await daemon.invoke("models.signin.wait", { session, after: 0, timeoutMs: 0 })) as {
+                    state: string;
+                };
+                return state.state === "cancelled" || undefined;
+            },
+            { timeoutMs: WAIT_MS, pollMs: POLL_MS },
+        );
     });
 });
