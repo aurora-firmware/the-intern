@@ -212,15 +212,26 @@ describe("the model sign-in operations", () => {
 
             const listed = await rig.providers();
 
-            assert.deepEqual(
-                listed.providers.map(({ id }) => id).sort(),
-                reference
-                    .current()
-                    .getProviders()
-                    .map(({ id }) => id)
-                    .sort(),
-            );
+            const expected = reference
+                .current()
+                .getProviders()
+                .map(({ id, name, auth }) => ({
+                    id,
+                    name,
+                    methods: [
+                        ...(auth.oauth ? [{ method: "oauth", name: auth.oauth.name }] : []),
+                        ...(auth.apiKey?.login ? [{ method: "api_key" }] : []),
+                    ],
+                }))
+                .sort((a, b) => a.id.localeCompare(b.id));
             const byId = new Map(listed.providers.map((provider) => [provider.id, provider]));
+            assert.deepEqual(
+                listed.providers
+                    .map(({ id, name, methods }) => ({ id, name, methods }))
+                    .sort((a, b) => a.id.localeCompare(b.id)),
+                expected,
+                "every provider, with its methods, as the reference runtime has them",
+            );
             assert.deepEqual(byId.get(rig.fake.ids.deviceCode)?.methods, [
                 { method: "oauth", name: "Fake device code" },
             ]);
