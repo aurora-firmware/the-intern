@@ -1,8 +1,9 @@
 import { existsSync } from "node:fs";
 import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
 import type { Page } from "playwright-core";
+import { DEFAULT_SHIPPED_ROOT, shippedFileStates } from "../../src/skills/internal_folder.ts";
 import { launchBrowser, pageUrl } from "../support/browser.ts";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
@@ -510,7 +511,7 @@ describe("the Roles page in chrome", () => {
 });
 
 const SECTION = "main .skills-instructions";
-const SKILL = "carry-out-a-part";
+const SKILL = "bob-command-line";
 const shippedSkill = `${SECTION} .shipped-skill[data-skill="${SKILL}"]`;
 
 type PathEntry = { path: string };
@@ -561,7 +562,7 @@ describe("the Skills and instructions section of the Roles page in chrome", () =
         const listed = (await daemon.invoke("skills.list", { role: "bob" })) as { skills: SkillEntry[] };
         const skill = listed.skills.find((entry) => entry.name === SKILL);
         if (skill === undefined) throw new Error(`${SKILL} is not shipped`);
-        await writeFile(join(skill.path, "SKILL.md"), "---\nname: carry-out-a-part\ndescription: mine\n---\n\nMine.\n");
+        await writeFile(join(skill.path, "SKILL.md"), `---\nname: ${SKILL}\ndescription: mine\n---\n\nMine.\n`);
         const browser = await launchBrowser(t, "chrome");
         if (browser === undefined) return;
         const page = await browser.newPage();
@@ -645,6 +646,87 @@ describe("the Skills and instructions section of the Roles page in chrome", () =
         await pageUntil(page, `document.activeElement?.matches('${editor} .file-edit') === true`);
         t.assert.equal(await page.locator(`${editor} textarea`).count(), 0);
         t.assert.doesNotMatch((await page.locator(`${editor} .file-view`).textContent()) ?? "", /Typed and dropped/);
+    });
+
+    describe("the job-lifecycle instructions", () => {
+        const LIFECYCLE = `${SECTION} .job-lifecycle`;
+        const fileBox = (name: string) => `${LIFECYCLE} .lifecycle-file[data-file="${name}"]`;
+
+        /** The data folder of the daemon, read from where `instructions.list` puts the common prompt. */
+        async function dataFolderOf(daemon: DaemonProcess): Promise<string> {
+            const listing = (await daemon.invoke("instructions.list", { role: "bob" })) as {
+                files: { kind: string; path: string }[];
+            };
+            const common = listing.files.find((file) => file.kind === "common");
+            if (common === undefined) throw new Error("the instructions list holds no common prompt");
+            return dirname(dirname(common.path));
+        }
+
+        const lifecycleState = async (dataDir: string, name: string) =>
+            (await shippedFileStates({ dataDir, shippedRoot: DEFAULT_SHIPPED_ROOT }))[
+                `instructions/job-lifecycle/${name}`
+            ];
+
+        it("saves an edited lead.md to the job-lifecycle folder and restores it, not edited (S-008 AC-013.4)", {
+            timeout: TEST_TIMEOUT_MS,
+        }, async (t) => {
+            const { daemon, port } = await startServer();
+            const dataDir = await dataFolderOf(daemon);
+            const leadPath = join(dataDir, "instructions", "job-lifecycle", "lead.md");
+            const shipped = await readFile(leadPath, "utf8");
+            const browser = await launchBrowser(t, "chrome");
+            if (browser === undefined) return;
+            const page = await browser.newPage();
+            await openRoles(page, port);
+
+            await page.click(`${fileBox("lead.md")} .file-open`);
+            await page.click(`${fileBox("lead.md")} .file-edit`);
+            await page.fill(`${fileBox("lead.md")} textarea`, "LEAD-EDIT-5521\n");
+            await page.click(`${fileBox("lead.md")} .file-save`);
+
+            await until(
+                "lead.md to hold the saved text",
+                async () => (await readFile(leadPath, "utf8")) === "LEAD-EDIT-5521\n",
+                {
+                    timeoutMs: WAIT_MS,
+                    pollMs: POLL_MS,
+                },
+            );
+            t.assert.equal((await lifecycleState(dataDir, "lead.md"))?.edited, true);
+
+            await page.click(`${LIFECYCLE} .restore-job-lifecycle`);
+
+            await until(
+                "lead.md to hold the shipped text",
+                async () => (await readFile(leadPath, "utf8")) === shipped,
+                {
+                    timeoutMs: WAIT_MS,
+                    pollMs: POLL_MS,
+                },
+            );
+            t.assert.equal((await lifecycleState(dataDir, "lead.md"))?.edited, false);
+        });
+
+        it("offers part.md with an Open button that shows the file (S-008 REQ-013)", {
+            timeout: TEST_TIMEOUT_MS,
+        }, async (t) => {
+            const { daemon, port } = await startServer();
+            const dataDir = await dataFolderOf(daemon);
+            const partPath = join(dataDir, "instructions", "job-lifecycle", "part.md");
+            const browser = await launchBrowser(t, "chrome");
+            if (browser === undefined) return;
+            const page = await browser.newPage();
+            await openRoles(page, port);
+
+            await page.click(`${fileBox("part.md")} .file-open`);
+
+            await page.waitForSelector(
+                `${fileBox("part.md")} .file-editor[data-path=${JSON.stringify(partPath)}] .file-view`,
+                {
+                    timeout: WAIT_MS,
+                },
+            );
+        });
     });
 
     it("shows the roles once the service answers again after the first read was unavailable (B-086, S-006 REQ-014)", {
