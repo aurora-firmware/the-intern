@@ -18,6 +18,23 @@ To check a bundle by hand, download it with its `.sha256` file and run `sha256su
 macOS on Apple silicon is released like Linux, but it isn't yet verified on a real Mac. Its behaviour is covered by
 unit tests only.
 
+## In 0.23.1
+
+Fixes. A job created from an email gets one reply, a page whose first view never arrives shows the connection banner
+and reconnects, a mail account's kind can't be changed by editing `config.toml`, and the Schedules page names each
+entry first.
+
+- **One reply to an email.** The triage lead no longer mails the sender what was asked for before it hands the job
+  on. The result reply is the one mail the sender gets for a request, with the kept files attached.
+- **A page whose feed brings nothing.** A page waited without limit for its first view of the instance and stayed
+  blank when that view never came. If no view arrives within 10 seconds, the page now shows the connection banner and
+  connects again.
+- **A mail account's kind.** Editing an account's `kind` in `config.toml` by hand is refused at the next start, with an
+  error naming the file, the account and the key, as `bob mail change` refuses it. Remove the account and add it
+  again to change its kind. The Intern records each account's kind at its first start of 0.23.1.
+- **The Schedules page.** Each entry's card shows the entry's name as its main text, with the sentence of when it
+  runs and its cron under it.
+
 ## In 0.23.0
 
 The Intern signs in to model providers itself, the lifecycle of a job is one editable file, a removed mail account
