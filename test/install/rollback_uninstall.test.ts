@@ -343,13 +343,50 @@ describe("bob uninstall --yes --remove-data without a terminal", () => {
         }
     });
 
-    test("the service was on the external folder, so the state directory held no pi-agent of its own, ac_010_2", () => {
+    test("the service was registered on the external folder, ac_010_2", () => {
         assert.equal(instance.status.piAgentDir, piAgentDir);
-        assert.equal(existsSync(join(instance.stateDir, "pi-agent")), false);
+        assert.notEqual(instance.status.piAgentDir, join(instance.stateDir, "pi-agent"));
     });
 
     test("the external pi agent folder is unchanged, ac_010_2", () => {
         assert.ok(Object.keys(piAgentBefore).length > 0, "the pi agent folder held no file");
         assert.deepEqual(filesOf(piAgentDir), piAgentBefore);
+    });
+});
+
+describe("bob uninstall --yes --remove-data for a service on the instance's own pi agent folder", () => {
+    let ownDir: string;
+    let stateDir: string;
+    let uninstalled: RunResult;
+    let markerBefore: boolean;
+
+    before(async () => {
+        await cleanUpInstall([root]);
+        const installed = await runInstallScript("base", ["--version", FIRST_VERSION]);
+        assert.equal(installed.status, 0, outputOf(installed));
+        const service = await runAs(installedBob(), ["service", "install"]);
+        assert.equal(service.status, 0, outputOf(service));
+        const status = await serviceStatus();
+        stateDir = status.stateDir ?? "";
+        ownDir = join(stateDir, "pi-agent");
+        assert.equal(status.piAgentDir, ownDir);
+        await mkdir(ownDir, { recursive: true, mode: OWNER_ONLY_DIR_MODE });
+        await writeFile(join(ownDir, "marker.json"), "{}", { mode: OWNER_ONLY_FILE_MODE });
+        markerBefore = existsSync(join(ownDir, "marker.json"));
+        uninstalled = await runAs(installedBob(), ["uninstall", "--yes", "--remove-data"]);
+    });
+
+    after(async () => {
+        await cleanUpInstall([root]);
+    });
+
+    test("the own folder held a file before the uninstall, so its removal shows, ac_010_2", () => {
+        assert.equal(markerBefore, true);
+    });
+
+    test("it exits 0, and the state directory is gone with the own folder in it, ac_010_2", () => {
+        assert.equal(uninstalled.status, 0, outputOf(uninstalled));
+        assert.equal(existsSync(stateDir), false, `${stateDir} remains`);
+        assert.equal(existsSync(ownDir), false, `${ownDir} remains`);
     });
 });
