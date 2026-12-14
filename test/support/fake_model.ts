@@ -73,7 +73,7 @@ function toFakeTranscript(context: TranscriptContext): FakeTranscript {
     );
 }
 
-function systemTextOf(context: TranscriptContext): string {
+export function systemTextOf(context: TranscriptContext): string {
     return context.messages
         .flatMap((message) =>
             message.role === "system"

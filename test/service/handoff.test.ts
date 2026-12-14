@@ -217,9 +217,11 @@ describe("the handoff tool", () => {
             async () => (await started.context(conversationId)).some((e) => e.kind === "pi.assistant"),
             { timeoutMs: WAIT_MS },
         );
-        const contextTexts = JSON.stringify(await started.context(conversationId));
-        assert.ok(!contextTexts.includes("first input"));
-        assert.ok(JSON.stringify(await started.entries(conversationId)).includes("first input"));
+        // Only the inputs: the system prompt of a lead holds lead.md, whose text also speaks of a "first input".
+        const inputTexts = (entries: { kind: string; data: unknown }[]) =>
+            JSON.stringify(entries.filter((entry) => entry.kind === "pi.user"));
+        assert.ok(!inputTexts(await started.context(conversationId)).includes("first input"));
+        assert.ok(inputTexts(await started.entries(conversationId)).includes("first input"));
         const records = (await started.entries(conversationId)).filter((entry) => entry.kind === SEAT_RECORD_KIND);
         const last = records.at(-1)?.data as { contextMode: string; note: string };
         assert.equal(last.contextMode, "clean");

@@ -40,6 +40,8 @@ export const instructionsFolderPath = (dataDir: string): string => join(dataDir,
 export const commonPromptPath = (dataDir: string): string => join(instructionsFolderPath(dataDir), "common.md");
 export const roleInstructionPath = (dataDir: string, role: string): string =>
     join(instructionsFolderPath(dataDir), "roles", `${role}.md`);
+export const jobLifecyclePath = (dataDir: string, name: "lead" | "part"): string =>
+    join(instructionsFolderPath(dataDir), "job-lifecycle", `${name}.md`);
 export const skillsFolderPath = (dataDir: string): string => join(dataDir, "skills");
 export const manifestPath = (dataDir: string): string => join(dataDir, "shipped-files.json");
 

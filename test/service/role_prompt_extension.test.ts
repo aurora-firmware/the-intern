@@ -11,7 +11,7 @@ import { openHarnessHost } from "../../src/host/harness_host.ts";
 import { changeSeat, createSeatedConversation, type JobLinks, type SeatActor } from "../../src/host/seating.ts";
 import { createRolePromptExtension, ROLE_PROMPT_EXTENSION_NAME } from "../../src/prompt/role_prompt_extension.ts";
 import type { Seat } from "../../src/roles/role_model.ts";
-import { commonPromptPath, roleInstructionPath } from "../../src/skills/internal_folder.ts";
+import { commonPromptPath, jobLifecyclePath, roleInstructionPath } from "../../src/skills/internal_folder.ts";
 import { createDiagnosticLog, type DiagnosticLog } from "../../src/skills/skill_discovery.ts";
 import { deferCleanup } from "../support/cleanup.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
@@ -19,6 +19,7 @@ import { scaled } from "../support/time_scale.ts";
 
 const WAIT_MS = scaled(10_000);
 const COMMON = "COMMON-TEXT";
+const LEAD = "LEAD-TEXT";
 const job: JobLinks = { jobId: "job-1", isLead: true, origin: { kind: "request", wayIn: "cli" }, depth: 0 };
 const actor: SeatActor = { kind: "team_member", wayIn: "cli" };
 
@@ -60,6 +61,8 @@ async function createFixture() {
     const dataDir = join(env.root, "data");
     await mkdir(join(dataDir, "instructions", "roles"), { recursive: true });
     await writeFile(commonPromptPath(dataDir), COMMON);
+    await mkdir(join(dataDir, "instructions", "job-lifecycle"), { recursive: true });
+    await writeFile(jobLifecyclePath(dataDir, "lead"), LEAD);
     const prompts: string[] = [];
     const fake = registerFauxProvider();
     const answer: FauxResponseFactory = async (context) => {
@@ -256,6 +259,20 @@ describe("the role prompt extension", () => {
         assert.match(logged[0].message, /common\.md/);
     });
 
+    it("leaves out a missing lead.md of a lead, logs one diagnostic naming it and still answers (AC-3)", async () => {
+        const { prompts, logged, dataDir, seatFor, say, seatConversation } = await createFixture();
+        await rm(jobLifecyclePath(dataDir, "lead"));
+        const id = await seatConversation(await seatFor("developer"));
+
+        await say(id);
+
+        assert.equal(prompts.length, 1);
+        assert.equal(prompts[0].includes("intern-lead-duty"), false);
+        assert.match(prompts[0], /Instructions of developer\./);
+        assert.equal(logged.length, 1);
+        assert.match(logged[0].message, /job-lifecycle\/lead\.md/);
+    });
+
     it("reads the parts once for the sections of one request", async () => {
         const { reports, seatFor, say, seatConversation } = await createFixture();
         const id = await seatConversation(await seatFor("developer"));
@@ -284,7 +301,7 @@ describe("the role prompt extension", () => {
         await say(id);
 
         assert.match(prompts[0], /intern-lead-duty/);
-        assert.match(prompts[0], /definition of done/);
+        assert.match(prompts[0], new RegExp(LEAD));
         assert.match(prompts[1], /intern-lead-duty/);
         assert.match(prompts[1], /Instructions of reviewer\./);
     });

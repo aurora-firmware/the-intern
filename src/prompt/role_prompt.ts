@@ -4,19 +4,7 @@ import type { CatalogSkill } from "../skills/skill_resolution.ts";
 export type PromptSection = { key: string; text: string };
 
 type JobToolName = (typeof JOB_TOOL_NAMES)[number];
-const UPDATE_JOB: JobToolName = "update_job";
-const BLOCK_JOB: JobToolName = "block_job";
-const COMPLETE_JOB: JobToolName = "complete_job";
 const READ_SCHEDULE_RUNS: JobToolName = "read_schedule_runs";
-
-// The lead's first duty (S-004 REQ-008). One constant, so the prompt section and the lead's first input say the same.
-export const LEAD_DUTY = [
-    "You are the lead of this job. Your first duty is to make sure the job has a definition of done.",
-    `If it has none, write one with ${UPDATE_JOB}.`,
-    `If you can't write one, block the job with ${BLOCK_JOB} and give the reason.`,
-    `Before you complete the job with ${COMPLETE_JOB}, check the result against the definition of done`,
-    "and state the evidence in the justification.",
-].join(" ");
 
 // What a scheduled run's lead is told about its origin (S-007 REQ-010). A pure function of the entry name, so the first
 // input is the same each time it is built.
@@ -39,6 +27,8 @@ export type PromptParts = {
     common?: string;
     role?: string;
     isLead: boolean;
+    /** The text of the job-lifecycle instructions' `lead.md`, read for a lead; none when the file gave no text. */
+    leadDuty?: string;
     workspace: string;
     contextFiles: { path: string; content: string }[];
     skills: CatalogSkill[];
@@ -82,7 +72,7 @@ export function renderPromptSections(parts: PromptParts): PromptSection[] {
     const candidates: PromptSection[] = [
         { key: "intern-common", text: parts.common ?? "" },
         { key: "intern-role", text: parts.role ?? "" },
-        { key: "intern-lead-duty", text: parts.isLead ? LEAD_DUTY : "" },
+        { key: "intern-lead-duty", text: parts.isLead ? (parts.leadDuty ?? "") : "" },
         { key: "intern-workspace-context", text: renderWorkspaceContext(parts.workspace, parts.contextFiles) },
         { key: "intern-skills", text: parts.skills.length === 0 ? "" : renderSkillListing(parts.skills) },
     ];
