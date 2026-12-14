@@ -18,7 +18,7 @@ import { readMail } from "../../src/mail/mail_store.ts";
 import type { Caller } from "../../src/service/operations.ts";
 import { deferCleanup } from "./cleanup.ts";
 import { type FakeMailServer, startFakeMailServer } from "./fake_mail_server.ts";
-import { createHermeticEnv } from "./hermetic_env.ts";
+import { createHermeticEnv, type HermeticEnv } from "./hermetic_env.ts";
 import { runTestDaemon } from "./in_process_daemon.ts";
 import { scaled } from "./time_scale.ts";
 import { until } from "./wait.ts";
@@ -54,18 +54,25 @@ const textOf = (content: unknown): string =>
  */
 export async function startDaemonWorld(
     scripts: Record<string, Step[]>,
-    options: { turnEndRule?: boolean; hasDesk?: boolean } = {},
+    options: {
+        turnEndRule?: boolean;
+        hasDesk?: boolean;
+        restartOf?: { env: HermeticEnv; server: FakeMailServer };
+    } = {},
 ) {
-    const env = await createHermeticEnv();
-    const server = await startFakeMailServer();
-    server.addAccount({ address: OWNED, login: OWNED, password: PASSWORD });
-    await writeFile(
-        join(env.configDir, "config.toml"),
-        `[[mail_account]]\nname = "intern"\nkind = "owned"\naddress = "${OWNED}"\n` +
-            `imap_host = "127.0.0.1"\nimap_port = ${server.imapPort}\nimap_security = "none"\n` +
-            `smtp_host = "127.0.0.1"\nsmtp_port = ${server.smtpPort}\nsmtp_security = "none"\n` +
-            `auth = "password_command"\npassword_command = ["printf", "%s", "${PASSWORD}"]\n`,
-    );
+    // A restart keeps the files and the mail server of the world it follows, and the configuration file as the test left it.
+    const env = options.restartOf?.env ?? (await createHermeticEnv());
+    const server = options.restartOf?.server ?? (await startFakeMailServer());
+    if (options.restartOf === undefined) {
+        server.addAccount({ address: OWNED, login: OWNED, password: PASSWORD });
+        await writeFile(
+            join(env.configDir, "config.toml"),
+            `[[mail_account]]\nname = "intern"\nkind = "owned"\naddress = "${OWNED}"\n` +
+                `imap_host = "127.0.0.1"\nimap_port = ${server.imapPort}\nimap_security = "none"\n` +
+                `smtp_host = "127.0.0.1"\nsmtp_port = ${server.smtpPort}\nsmtp_security = "none"\n` +
+                `auth = "password_command"\npassword_command = ["printf", "%s", "${PASSWORD}"]\n`,
+        );
+    }
     const fake = registerFauxProvider({ models: [{ id: "model-one", reasoning: true }] });
     deferCleanup(() => fake.unregister());
     // How many lead requests the `hold` steps have held.
@@ -144,14 +151,23 @@ export async function startDaemonWorld(
             return runtime.models;
         },
     });
-    await until("intake to watch the inbox", () => (log.join("").includes("mail intake watching") ? true : undefined), {
-        timeoutMs: WAIT_MS,
-    });
+    // With the account removed from the file, intake watches no inbox: the daemon is ready once it has started.
+    await until(
+        "the daemon to start",
+        () =>
+            log.join("").includes(options.restartOf === undefined ? "mail intake watching" : " INFO ready")
+                ? true
+                : undefined,
+        { timeoutMs: WAIT_MS },
+    );
     const ctx = captured as ServiceContext;
     // The jobs `heldJobOf` has returned, so a second call finds the next one.
     const seen = new Set<string>();
     const invoke = (op: string, input: unknown) => daemon.catalogue.invoke(op, input, webCaller);
     return {
+        env,
+        daemon,
+        log,
         server,
         ctx,
         holds,
