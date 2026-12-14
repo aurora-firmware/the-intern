@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it, mock } from "node:test";
-import type { AuthEvent, AuthInteraction } from "@earendil-works/pi-ai";
+import { type AuthEvent, type AuthInteraction, createProvider } from "@earendil-works/pi-ai";
 import type { LogFields } from "../../src/daemon/logger.ts";
 import { createModelRuntime, type InternModels } from "../../src/models/model_runtime.ts";
 import { createSignIn, type SignIn, type SignInState } from "../../src/models/signin.ts";
@@ -385,6 +385,50 @@ describe("the sign-in session", () => {
             assert.equal(cancelled.state, "cancelled");
             assert.equal((await readJson("auth.json"))[fake.ids.apiKey].key, SECRET);
             assert.equal(await readFile(settingsPath, "utf8"), before);
+        });
+
+        it("ends_signed_in_with_no_prompt_and_settings_as_they_were_when_the_provider_has_no_model_ac_5", async () => {
+            const noModelId = "fake-no-model";
+            const noModel = createProvider({
+                id: noModelId,
+                name: "Fake no model",
+                auth: {
+                    apiKey: {
+                        name: "Fake no model",
+                        login: async (interaction) => ({
+                            type: "api_key",
+                            key: await interaction.prompt({ type: "secret", message: "API key" }),
+                        }),
+                        resolve: async ({ credential }) =>
+                            credential?.key === undefined ? undefined : { auth: { apiKey: credential.key } },
+                    },
+                },
+                models: [],
+                api: {
+                    stream: () => {
+                        throw new Error("The provider answers no model request.");
+                    },
+                    streamSimple: () => {
+                        throw new Error("The provider answers no model request.");
+                    },
+                },
+            });
+            models = await createModelRuntime({
+                folder: { path: hermetic.piAgentDir, isOwn: true },
+                schedule: () => () => {},
+                providers: [noModel],
+            });
+            const settingsPath = join(hermetic.piAgentDir, "settings.json");
+            const before = await readFile(settingsPath, "utf8");
+            const session = open(models);
+            const started = session.start(noModelId, "api_key");
+            await untilStep(session, started, 0);
+            await session.answer(started.session, 1, SECRET);
+            const ended = await untilStep(session, started, 1);
+            assert.equal(ended.state, "signed_in");
+            assert.equal(ended.steps.length, 1, "no default-model and no thinking-level prompt");
+            assert.equal(await readFile(settingsPath, "utf8"), before);
+            assert.equal((await readJson("auth.json"))[noModelId].key, SECRET);
         });
     });
 
