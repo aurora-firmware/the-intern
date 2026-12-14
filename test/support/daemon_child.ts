@@ -34,6 +34,7 @@ import { createJob, type JobView } from "../../src/service/job_operations.ts";
 import { type Caller, defineOperation, ServiceError, type ServiceErrorCode } from "../../src/service/operations.ts";
 import { NETWORK_STATE_OPERATION, RESUME_MARKER, type StartDaemonOptions } from "./daemon_process.ts";
 import { createFakeModel, type FakeReply, type FakeTranscript } from "./fake_model.ts";
+import { createFakeSignInProviders } from "./fake_sign_in_provider.ts";
 import { HELPER_ROLE } from "./helper_role.ts";
 import { withoutPartText } from "./part_text.ts";
 import { createTestClock, type TestClock } from "./schedule_rig.ts";
@@ -755,6 +756,7 @@ async function main(): Promise<void> {
         logger,
         ...(testClock && { clock: testClock }),
     });
+    const signIn = switches.signInProviders ? createFakeSignInProviders() : undefined;
     const daemon = runDaemon({
         agents,
         jobs,
@@ -805,6 +807,7 @@ async function main(): Promise<void> {
         accounts,
         ...(switches.workerThreads !== undefined && { workerThreadCount: switches.workerThreads }),
         ...(switches.timings && { timings: switches.timings }),
+        ...(signIn && { testProviders: signIn.providers }),
         ...(fake && { prepareModels: (runtime: InternModels) => modelsWithFake(runtime, fake) }),
         openStorage: async (database) => {
             const storage = failingOnDemand(await SqliteStorage.open(database), storageSwitch);
@@ -814,16 +817,20 @@ async function main(): Promise<void> {
 
     currentPhase = () => daemon.phase();
 
-    process.on("message", async (message: Request | { release: true } | { releaseRuns: true }) => {
-        if ("release" in message) return hold.resolve();
-        if ("releaseRuns" in message) return runGate.resolve();
-        const { id, op, input } = message;
-        try {
-            send({ id, result: await daemon.catalogue.invoke(op, input, TEAM_MEMBER) });
-        } catch (error) {
-            send({ id, error: errorFields(error) });
-        }
-    });
+    process.on(
+        "message",
+        async (message: Request | { release: true } | { releaseRuns: true } | { deviceCodeEntered: true }) => {
+            if ("release" in message) return hold.resolve();
+            if ("deviceCodeEntered" in message) return signIn?.reportDeviceCodeEntered();
+            if ("releaseRuns" in message) return runGate.resolve();
+            const { id, op, input } = message;
+            try {
+                send({ id, result: await daemon.catalogue.invoke(op, input, TEAM_MEMBER) });
+            } catch (error) {
+                send({ id, error: errorFields(error) });
+            }
+        },
+    );
 
     let isStopping = false;
     const requestStop = () => {

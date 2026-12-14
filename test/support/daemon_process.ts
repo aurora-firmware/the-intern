@@ -168,6 +168,10 @@ export type StartDaemonOptions = {
     oauthEndpoints?: ProviderEndpoints;
     /** Durations the daemon is started with in place of the built-in ones, such as `SHORT_READ_PERIOD_MS`. */
     timings?: Partial<Timings>;
+    /** Starts the child without `PI_CODING_AGENT_DIR`, so the daemon uses its own pi agent folder, `<state dir>/pi-agent`. */
+    ownPiAgentFolder?: boolean;
+    /** Gives the daemon the fake sign-in providers (`fake_sign_in_provider.ts`); `reportDeviceCodeEntered()` drives them. */
+    signInProviders?: boolean;
 };
 
 export type DaemonProcess = {
@@ -177,6 +181,8 @@ export type DaemonProcess = {
     release(): void;
     /** Lets the held answers through, now and from then on: those of the gated scripts and of `holdSlowAnswers`. */
     releaseRuns(): void;
+    /** With `signInProviders`: tells the fake device-code flow the code was entered, so a login waiting for it completes. */
+    reportDeviceCodeEntered(): void;
     /** The port the network listener is in use on; rejects when it listens on none. */
     networkPort(): Promise<number>;
     stderr(): string;
@@ -209,6 +215,12 @@ function directoryFlags(hermetic: HermeticEnv): string[] {
     ];
 }
 
+function childEnv(options: StartDaemonOptions): NodeJS.ProcessEnv {
+    if (!options.ownPiAgentFolder) return options.hermetic.env;
+    const { PI_CODING_AGENT_DIR: _external, ...own } = options.hermetic.env;
+    return own;
+}
+
 function childSwitches(options: StartDaemonOptions): string {
     const { hermetic: _hermetic, ...switches } = options;
     return JSON.stringify(switches);
@@ -220,7 +232,7 @@ function childSwitches(options: StartDaemonOptions): string {
  */
 export function startDaemon(options: StartDaemonOptions): DaemonProcess {
     const child = fork(CHILD_ENTRY, [childSwitches(options), ...directoryFlags(options.hermetic)], {
-        env: options.hermetic.env,
+        env: childEnv(options),
         cwd: options.hermetic.root,
         stdio: ["ignore", "ignore", "pipe", "ipc"],
     });
@@ -295,6 +307,7 @@ export function startDaemon(options: StartDaemonOptions): DaemonProcess {
         invoke,
         release: () => child.send({ release: true }),
         releaseRuns: () => child.send({ releaseRuns: true }),
+        reportDeviceCodeEntered: () => child.send({ deviceCodeEntered: true }),
         networkPort: async () => {
             const state = (await invoke(NETWORK_STATE_OPERATION, {})) as { port?: number };
             if (state.port === undefined) throw new Error("The daemon child has no network port in use");
