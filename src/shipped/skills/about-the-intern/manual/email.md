@@ -8,7 +8,8 @@ set one up, how to sign in with Google or Microsoft, and what The Intern does wi
 
 Each account has a kind. You choose it when you create the account, and you can't change it. To change the kind,
 remove the account and add it again; mail the account still owes is then never sent (see
-[Change, test and remove an account](#change-test-and-remove-an-account)).
+[Change, test and remove an account](#change-test-and-remove-an-account)). Adding an owned account again as
+`monitored` doesn't unblock the jobs that its removal held, because a monitored account can't send.
 
 | Kind        | Whose mailbox | What The Intern does with it |
 | ----------- | ------------- | ---------------------------- |
@@ -81,11 +82,32 @@ service doesn't start. See [The configuration file](running_the_intern.md#the-co
 | `bob mail show <name>`     | Show one account's settings, allowlist, triage role, status and last error. |
 | `bob mail change <name>`   | Change an account. `--allow` adds an entry, `--disallow` removes one, and `--new-secret` reads a new password or client secret. |
 | `bob mail test <name>`     | Log in to the account's IMAP server and, when it has one, its SMTP server. It sends nothing. |
-| `bob mail remove <name>`   | Remove the account, its secrets and its intake. Its jobs and their saved mail stay. Mail it still owes, such as a reply with a job's answer or a question, is never sent, even if you add the account again. |
+| `bob mail remove <name>`   | Remove the account, its secrets and its intake. Its jobs and their saved mail stay. Mail it still owes is held, as [Remove an owned account](#remove-an-owned-account) says. |
 
 The [Command reference](commands.md#mail) lists every option and what each command prints. A change applies at once and
 is written to `config.toml` first. A change of `address`, `imap_host` or `login` starts the account afresh: mail
 already in its inbox at the next connection is left alone.
+
+### Remove an owned account
+
+Removing an owned account blocks no job at once. A job that came by the account's email and still owes mail through it,
+such as a reply with its answer or a question to its sender, is handled as follows:
+
+- A job that needs to send through the account blocks when it does, for example when its lead blocks it with a question
+  for the sender or completes it. Its mail is held as written. The Blocked reason says which account was removed and
+  what mail the job owes, and asks you to name an owned account that can send, or to cancel the job.
+- The job waits until you name an owned account that has an SMTP host. Adding the removed account again doesn't resume
+  it. Name the account on the Job page or with `bob jobs answer <job> --mail-account <name>`; see
+  [Answer a held job](jobs.md#answer-a-held-job). The held mail then goes out from that account, after its allowlist
+  has checked each recipient.
+- A job that didn't come by the account's email, such as a job you created with `bob jobs create`, never has its mail
+  sent through the removed account. Its owed mail is dropped, and its history gets an `account_removed` entry.
+- A Done job's held result reply is never sent. `bob mail remove` and the Mail page name each such job by its short
+  number.
+
+An account that you remove by editing `config.toml` gets the same handling at
+the next start. The log names each Done job whose result reply it held. The handling runs once for each job, so a
+later start does it no second time.
 
 ### The status of an account
 

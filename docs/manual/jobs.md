@@ -246,7 +246,9 @@ Each job has two records. You read both with `jobs.get`, or page them with `jobs
   - `refused`: an email the mail server permanently refused, with the server's message. A result reply too large for
     The Intern to store is refused by The Intern instead, never sent, and its entry says "refused by The Intern: too
     large to store".
-  - `account_removed`: an email owed but never sent because its account was removed.
+  - `account_removed`: an email owed but not sent because its account was removed. For a job that came by the
+    account's email, it is held until you name an account (see [Answer a held job](#answer-a-held-job)). For a job
+    that didn't, and for a result reply of a Done job, it is never sent.
   - `not_sent`: a result reply not sent because the job was completed with the request mark and no answer. The entry
     says "result reply not sent: no answer".
 
@@ -398,6 +400,29 @@ curl --unix-socket "$SOCKET" -X POST -H 'Content-Type: application/json' \
 
 The job becomes In progress and the lead continues with your text. Without `text`, the lead gets a note that a team
 member resumed the job. `jobs.resume` on a job that isn't Blocked is refused as `conflict`.
+
+### Answer a held job
+
+Removing an owned mail account holds the mail its jobs owe (see [Remove an owned
+account](email.md#remove-an-owned-account)). A job that is held is Blocked, and its Blocked reason names the removed
+account and the mail it owes. A held job takes no input until you release it: a message to its lead, from the Job page,
+`bob jobs answer`, the front desk or `conversations.submit`, is refused as `conflict`. Release it by naming an owned
+account that has an SMTP host:
+
+- On the Job page, choose the account in **Mail account** and press **Send**. When the job goes on after the release,
+  the form also has your answer and the button reads **Send answer and resume**.
+- On the command line, run `bob jobs answer <job> --mail-account <name>`, with the text of your answer after the job
+  when the job goes on. It prints `<number> resumed`.
+- With `jobs.resume`, give `job` and `mailAccount`, and `text` when the job goes on.
+
+The held mail goes out from the account you named, and the job goes on as it was held to do: a job whose lead
+completed it becomes Done, a job whose lead blocked it stays Blocked with the lead's reason, and a job that was in
+progress continues with your text. A text sent to a job whose release doesn't continue the lead is refused as
+`invalid_input`. Without `mailAccount`, `jobs.resume` on a held job is refused as `conflict`. Adding the removed account
+again doesn't release a job. You can also cancel a held job.
+
+A reply by email to a held job's thread reaches no lead. It becomes a new triage job related to the held job, as a
+reply to a Done job does.
 
 ### Complete or cancel a job
 
