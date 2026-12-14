@@ -1,6 +1,6 @@
 /**
- * The schedule entry cards and forms of the Schedules page (S-007 REQ-012). Each card reads its cron as a sentence when
- * one fits, with the cron under it, shows the next due time the service gives and how long until it, and draws the
+ * The schedule entry cards and forms of the Schedules page (S-007 REQ-012). Each card names its entry and reads its cron
+ * as a sentence when one fits, with the cron beside it, shows the next due time the service gives and how long until it, and draws the
  * recent run history as dots linked to the Job pages, each dot's status and time also in text. Edit opens the entry's
  * form, Run now starts a run, and Remove asks once. The service owns the rules; its refusal shows in the card or form
  * it concerns. While the service can't be reached every action is disabled and typed text stays (S-006 REQ-013,
@@ -245,7 +245,7 @@ export const RunLegend = () =>
         ),
     );
 
-/** The entry read out: its cron as a sentence when one fits, its name and cron, its request and the values it sets. */
+/** The entry read out: its name, its cron as a sentence when one fits with the cron, its request and the values it sets. */
 const EntrySummary = ({ entry }: { entry: Entry }) => {
     const sentence = cronSentence(entry.cron);
     const browserOffset = -new Date(entry.nextDueTime).getTimezoneOffset();
@@ -253,18 +253,14 @@ const EntrySummary = ({ entry }: { entry: Entry }) => {
     return h(
         "div",
         { class: "schedule-what" },
-        h(
-            "h3",
-            { class: "schedule-when" },
-            sentence ?? cron,
-            sentence !== undefined && isServiceClockElsewhere(entry.nextDueTime, browserOffset)
-                ? h("span", { class: "caption schedule-clock" }, " (service machine time)")
-                : null,
-        ),
+        h("h3", { class: "schedule-name" }, h("code", { "data-verbatim": "" }, entry.name)),
         h(
             "p",
-            { class: "caption schedule-name" },
-            h("code", { "data-verbatim": "" }, entry.name),
+            { class: "caption schedule-cadence" },
+            sentence ?? cron,
+            sentence !== undefined && isServiceClockElsewhere(entry.nextDueTime, browserOffset)
+                ? h("span", { class: "schedule-clock" }, " (service machine time)")
+                : null,
             sentence === undefined ? null : [" · cron ", cron],
         ),
         h("p", { class: "schedule-request", "data-verbatim": "" }, entry.request),
