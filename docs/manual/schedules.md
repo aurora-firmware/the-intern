@@ -81,9 +81,9 @@ running keeps its role, model, thinking level and workspace.
 
 Select **Schedules** in the sidebar, or open `/ui/#/schedules`. The page shows one card for each entry:
 
-- When the entry runs, as a sentence such as "Every day at 02:00" or "Every Monday at 07:30", with the entry's name and
-  cron below it. A cron that no short sentence fits shows as the cron itself. The sentence uses the service machine's
-  clock; when your browser's clock differs, the sentence says "(service machine time)".
+- The entry's name, and under it when the entry runs, as a sentence such as "Every day at 02:00" or "Every Monday at
+  07:30", with the cron beside it. A cron that no short sentence fits shows as the cron itself. The sentence uses the
+  service machine's clock; when your browser's clock differs, the sentence says "(service machine time)".
 - The request, and the role, model, thinking level and workspace the entry sets.
 - The next due time, and how long until it.
 - The ten most recent items of the run history, newest first, as coloured dots: Done, In progress, Blocked, To do and

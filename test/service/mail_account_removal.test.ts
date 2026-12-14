@@ -605,10 +605,15 @@ describe("naming an account releases a held job's mail", { timeout: TEST_TIMEOUT
         assert.match(raw, /In-Reply-To: <Make-the-report@example\.test>/);
         assert.deepEqual(done.answer?.text, REPORT);
         assert.equal(done.hold, undefined);
-        assert.deepEqual(
-            (await world.outbox(blocked.id)).map((row) => row.state),
-            ["sent"],
+        const sentRows = await until(
+            "the outbox row to be marked sent",
+            async () => {
+                const states = (await world.outbox(blocked.id)).map((row) => row.state);
+                return states.length === 1 && states[0] === "sent" ? states : undefined;
+            },
+            { timeoutMs: WAIT_MS },
         );
+        assert.deepEqual(sentRows, ["sent"]);
         assert.equal(world.requests["Make the report"], requestsBefore);
     });
 
@@ -696,7 +701,11 @@ describe("naming an account releases a held job's mail", { timeout: TEST_TIMEOUT
         assert.equal(texts.filter((text) => text.includes("Which server?")).length, 1);
         assert.equal(texts.filter((text) => text.includes("Owed text")).length, 2);
         for (const job of [blocking, completing]) {
-            assert.ok((await world.outbox(job.id)).every((row) => row.state === "sent"));
+            await until(
+                "the outbox rows to be marked sent",
+                async () => ((await world.outbox(job.id)).every((row) => row.state === "sent") ? true : undefined),
+                { timeoutMs: WAIT_MS },
+            );
         }
         assert.deepEqual(world.server.received(), []);
     });
@@ -823,9 +832,11 @@ describe("a job held for a removed account takes no other input (AC-003.7)", { t
             refusedWith("conflict"),
         );
         steerHold.resolve();
-        await until("the steerer's run to go on after the steer", () => world.requests["Steer the report"] === 2, {
-            timeoutMs: WAIT_MS,
-        });
+        await until(
+            "the steerer to be given the steer's result",
+            () => world.toolResults["Steer the report"] !== undefined,
+            { timeoutMs: WAIT_MS },
+        );
         assert.match(world.toolResults["Steer the report"] ?? "", /^The steer was refused:/);
         assert.ok((world.toolResults["Steer the report"] ?? "").includes(blocked.hold?.line ?? "no line"));
         const { conversationId: deskId } = (await world.invoke("desk.get", {})) as { conversationId: string };

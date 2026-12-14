@@ -12,12 +12,16 @@ import { describe, it } from "node:test";
 import { createAccountStatusHub } from "../../src/accounts/account_status.ts";
 import { createSecretsStore } from "../../src/accounts/secrets_store.ts";
 import { createAccountsLayer } from "../../src/accounts/sign_in.ts";
+import { COMPONENT_SCHEMAS } from "../../src/cli/component_schemas.ts";
 import { loadConfig } from "../../src/config/config_file.ts";
 import { createConfigStore } from "../../src/config/config_writer.ts";
 import { DEFAULT_TIMINGS } from "../../src/daemon/constants.ts";
 import type { ServiceContext } from "../../src/daemon/daemon.ts";
+import { openHostDatabase } from "../../src/host/harness_host.ts";
+import { createJobStore, migrateJobStore } from "../../src/jobs/job_store.ts";
 import { mailOperations } from "../../src/mail/mail_operations.ts";
 import { mailAccountSection, mailSection } from "../../src/mail/mail_section.ts";
+import { deferCleanup } from "../support/cleanup.ts";
 import { startFakeMailServer } from "../support/fake_mail_server.ts";
 import { startFakeOAuthProvider } from "../support/fake_oauth_provider.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
@@ -62,7 +66,12 @@ async function startWorld(options: { toml?: string } = {}) {
             stopAccount: () => {},
         },
     });
-    const ctx = { config, timings: DEFAULT_TIMINGS, roles: { exists: () => true } } as unknown as ServiceContext;
+    // The operations record and forget an account's kind in the job store, as the daemon's context provides it.
+    const db = await openHostDatabase(join(env.dataDir, "bob.sqlite"));
+    deferCleanup(() => db.close());
+    await migrateJobStore(db, COMPONENT_SCHEMAS);
+    const jobs = createJobStore(db);
+    const ctx = { config, jobs, timings: DEFAULT_TIMINGS, roles: { exists: () => true } } as unknown as ServiceContext;
     const call = async (name: string, input: Record<string, unknown>): Promise<unknown> => {
         const operation = operations.find((candidate) => candidate.name === name);
         if (operation === undefined) return assert.fail(`no operation ${name}`);

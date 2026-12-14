@@ -123,7 +123,8 @@ async function deskConversation(daemon: RunningDaemon): Promise<string> {
 
 async function startWorld(): Promise<World> {
     const env: HermeticEnv = await createHermeticEnv();
-    const folder = await mkdtemp(join(tmpdir(), "bob-desk-notices-"));
+    // The folder name ends in "s-2", which a case-insensitive match of the job number S-2 would find in every file path.
+    const folder = await mkdtemp(join(tmpdir(), "bob-desk-notices-s-2-"));
     deferCleanup(() => rm(folder, { recursive: true, force: true }));
     const file = join(folder, "report.txt");
     await writeFile(file, FILE_CONTENT);
@@ -265,6 +266,10 @@ async function holdReads(page: Page, port: number, operation: string): Promise<(
 
 const noticeOf = (page: Page, text: string) => page.getByRole("listitem").filter({ hasText: text });
 
+/** The list items that name the job number as a whole word, with its case: `S-2` is not in `notices-2` or `S-20`. */
+const noticesNaming = (page: Page, number: string) =>
+    page.getByRole("listitem").filter({ hasText: new RegExp(`(?<![\\w-])${number}(?![\\w-])`) });
+
 describe("the front desk's notices on the Front desk page in chrome", () => {
     it("shows a Blocked notice and then a Done notice with the answer and file, and downloads the file", {
         timeout: TEST_TIMEOUT_MS,
@@ -317,7 +322,7 @@ describe("the front desk's notices on the Front desk page in chrome", () => {
         await waitForJobStatus(() => statusOf(world, answered), "done");
         await noticeOf(page, `${answered.number} completed`).waitFor({ timeout: WAIT_MS });
 
-        t.assert.equal(await noticeOf(page, direct.number).count(), 0);
+        t.assert.equal(await noticesNaming(page, direct.number).count(), 0);
         const { entries } = (await invoke(world, "conversations.entries", {
             conversationId: world.desk,
             limit: 500,
@@ -351,7 +356,7 @@ describe("the front desk's notices on the Front desk page in chrome", () => {
         const later = await createByFrontDesk(world, ANSWERED);
         await noticeOf(page, `${later.number} completed`).waitFor({ timeout: WAIT_MS });
         t.assert.notEqual(byTeamMember.number, run.number);
-        t.assert.equal(await noticeOf(page, byTeamMember.number).count(), 0);
+        t.assert.equal(await noticesNaming(page, byTeamMember.number).count(), 0);
         t.assert.equal(await noticeOf(page, `${run.number} completed`).count(), 1);
     });
 

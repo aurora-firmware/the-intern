@@ -218,6 +218,20 @@ async function removeIntakeExcept(tx: SqlExecutor, accounts: readonly string[]):
     await tx.run(`DELETE FROM intern_mail_intake WHERE account NOT IN (${marks})`, ...accounts);
 }
 
+/** The kind recorded for each account at its last start. */
+async function accountKinds(tx: SqlExecutor): Promise<Map<string, string>> {
+    const rows = await tx.all<{ account: string; kind: string }>("SELECT account, kind FROM intern_mail_account_kind");
+    return new Map(rows.map((row) => [row.account, row.kind]));
+}
+
+async function recordAccountKind(tx: SqlExecutor, account: string, kind: string): Promise<void> {
+    await tx.run("INSERT OR REPLACE INTO intern_mail_account_kind (account, kind) VALUES (?, ?)", account, kind);
+}
+
+async function forgetAccountKind(tx: SqlExecutor, account: string): Promise<void> {
+    await tx.run("DELETE FROM intern_mail_account_kind WHERE account = ?", account);
+}
+
 async function addThread(
     tx: SqlExecutor,
     row: { messageId: string; job: string; direction: ThreadDirection },
@@ -409,6 +423,9 @@ export function bindMailStore(tx: JobTransaction) {
         readIntake: (account: string) => readIntake(tx, account),
         writeIntake: (account: string, record: IntakeRecord) => writeIntake(tx, account, record),
         removeIntakeExcept: (accounts: readonly string[]) => removeIntakeExcept(tx, accounts),
+        accountKinds: () => accountKinds(tx),
+        recordAccountKind: (account: string, kind: string) => recordAccountKind(tx, account, kind),
+        forgetAccountKind: (account: string) => forgetAccountKind(tx, account),
         addThread: (row: { messageId: string; job: string; direction: ThreadDirection }) => addThread(tx, row),
         jobsOfMessageIds: (messageIds: readonly string[]) => jobsOfMessageIds(tx, messageIds),
         insertOutbox: (row: NewOutboxRow) => insertOutbox(tx, row),

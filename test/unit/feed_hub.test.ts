@@ -176,6 +176,70 @@ describe("createFeedHub connection state", () => {
     });
 });
 
+describe("createFeedHub first snapshot bound", () => {
+    it("tells_every_tab_the_connection_is_lost_after_10_seconds_without_a_snapshot_and_subscribes_again_after_1_second", async () => {
+        const { instanceFeeds, timers, tab } = setup();
+        const [a, b] = [tab(), tab()];
+        a.send({ type: "instance" });
+        b.send({ type: "follow", conversationIds: [] });
+        await flush();
+        await timers.advance(9999);
+        assert.deepEqual(connections(a.messages), []);
+        assert.equal(instanceFeeds[0]?.signal?.aborted, false);
+        await timers.advance(1);
+        assert.deepEqual(connections(a.messages), [false]);
+        assert.deepEqual(connections(b.messages), [false]);
+        assert.equal(instanceFeeds[0]?.signal?.aborted, true);
+        await timers.advance(999);
+        assert.equal(instanceFeeds.length, 1);
+        await timers.advance(1);
+        assert.equal(instanceFeeds.length, 2);
+    });
+
+    it("tells_no_tab_the_connection_is_lost_when_the_snapshot_comes_before_the_bound", async () => {
+        const { instanceFeeds, timers, tab } = setup();
+        const a = tab();
+        a.send({ type: "instance" });
+        await timers.advance(9999);
+        instanceFeeds[0]?.send({ item: { snapshot: {} } });
+        await timers.advance(30_000);
+        assert.deepEqual(connections(a.messages), [true]);
+        assert.equal(instanceFeeds.length, 1);
+        assert.equal(instanceFeeds[0]?.signal?.aborted, false);
+    });
+
+    it("keeps_the_connection_when_the_feed_is_silent_after_its_snapshot_for_longer_than_the_bound", async () => {
+        const { instanceFeeds, timers, tab } = setup();
+        const a = tab();
+        a.send({ type: "instance" });
+        await flush();
+        instanceFeeds[0]?.send({ item: { snapshot: {} } });
+        await timers.advance(120_000);
+        assert.deepEqual(connections(a.messages), [true]);
+        assert.equal(instanceFeeds.length, 1);
+    });
+
+    it("bounds_the_stream_opened_by_a_change_of_the_followed_set_too", async () => {
+        const { conversationFeeds, timers, tab } = setup();
+        const a = tab();
+        a.send({ type: "follow", conversationIds: ["c-1"] });
+        await timers.advance(100);
+        conversationFeeds[0]?.send(snapshot("c-1"));
+        await flush();
+        a.send({ type: "follow", conversationIds: ["c-1", "c-2"] });
+        await timers.advance(100);
+        assert.equal(conversationFeeds.length, 2);
+        await timers.advance(9999);
+        assert.deepEqual(connections(a.messages), [true]);
+        await timers.advance(1);
+        assert.deepEqual(connections(a.messages), [true, false]);
+        assert.equal(conversationFeeds[1]?.signal?.aborted, true);
+        await timers.advance(1000);
+        assert.equal(conversationFeeds.length, 3);
+        assert.deepEqual(conversationFeeds[2]?.ids, ["c-1", "c-2"]);
+    });
+});
+
 describe("createFeedHub status check", () => {
     it("calls_daemon_status_every_10_seconds", async () => {
         const { timers, status, tab } = setup();
@@ -194,18 +258,20 @@ describe("createFeedHub status check", () => {
         ["takes_over_5_seconds", () => new Promise<unknown>(() => {})],
     ] as [string, () => Promise<unknown>][]) {
         it(`treats_the_connection_as_lost_when_daemon_status_${name}`, async () => {
-            const { timers, status, tab } = setup();
+            const { instanceFeeds, timers, status, tab } = setup();
             const a = tab();
             a.send({ type: "instance" });
+            await flush();
+            instanceFeeds[0]?.send({ item: { snapshot: {} } });
             status.answer = answer;
             await timers.advance(10_000);
             if (name === "takes_over_5_seconds") {
-                assert.deepEqual(connections(a.messages), []);
+                assert.deepEqual(connections(a.messages), [true]);
                 await timers.advance(4999);
-                assert.deepEqual(connections(a.messages), []);
+                assert.deepEqual(connections(a.messages), [true]);
                 await timers.advance(1);
             }
-            assert.deepEqual(connections(a.messages), [false]);
+            assert.deepEqual(connections(a.messages), [true, false]);
         });
     }
 

@@ -57,8 +57,12 @@ type Rig = {
     until(description: string, condition: () => boolean | Promise<boolean>): Promise<void>;
 };
 
-async function startRig(configToml: (env: HermeticEnv) => string, before?: (env: HermeticEnv) => Promise<void>) {
-    const env = await createHermeticEnv();
+async function startRig(
+    configToml: (env: HermeticEnv) => string,
+    before?: (env: HermeticEnv) => Promise<void>,
+    sameInstanceAs?: Rig,
+) {
+    const env = sameInstanceAs?.env ?? (await createHermeticEnv());
     await writeFile(join(env.configDir, "config.toml"), configToml(env));
     await before?.(env);
     let logs = "";
@@ -128,6 +132,11 @@ async function startRig(configToml: (env: HermeticEnv) => string, before?: (env:
     };
     return rig;
 }
+
+const monitoredToml = (server: FakeMailServer): string =>
+    accountToml(server)
+        .replace('kind = "owned"', 'kind = "monitored"')
+        .replace(/smtp_.*\n/g, "");
 
 const statusOf = async (rig: Rig, name: string): Promise<string | undefined> =>
     (await rig.status()).mailAccounts.find((account) => account.name === name)?.status;
@@ -264,5 +273,101 @@ describe("the mail component at startup", () => {
 
         await rig.until("the connection to close", () => slowServer.openConnections() === 0);
         assert.equal(imapServer.openConnections(), 0);
+    });
+
+    describe("a hand edit of an account's kind (S-009 REQ-001, REQ-002)", () => {
+        const stoppedAfterReady = async (toml: string): Promise<Rig> => {
+            const first = await startRig(() => toml);
+            await first.until("the account to be ready", async () => (await statusOf(first, "work")) === "ready");
+            assert.equal(await first.daemon.stop(), 0);
+            return first;
+        };
+
+        it("stops the next start naming the file, the account and the key for owned changed to monitored", async () => {
+            const server = await mailServer();
+            const first = await stoppedAfterReady(accountToml(server));
+
+            const second = await startRig(() => monitoredToml(server), undefined, first);
+
+            assert.equal(await second.daemon.exited, 1);
+            assert.match(second.logs(), /config\.toml/);
+            assert.match(second.logs(), /mail_account\.work\.kind/);
+            assert.match(second.logs(), /bob mail remove` or the Mail page, or start once without its section/);
+        });
+
+        it("stops the next start for monitored changed to owned", async () => {
+            const server = await mailServer();
+            const first = await stoppedAfterReady(monitoredToml(server));
+
+            const second = await startRig(() => accountToml(server), undefined, first);
+
+            assert.equal(await second.daemon.exited, 1);
+            assert.match(second.logs(), /mail_account\.work\.kind/);
+        });
+
+        it("starts an account removed by hand and added again with another kind", async () => {
+            const server = await mailServer();
+            const first = await stoppedAfterReady(accountToml(server));
+            const removed = await startRig(() => "", undefined, first);
+            await removed.until("the daemon to be ready", () => removed.daemon.phase() === "ready");
+            assert.equal(await removed.daemon.stop(), 0);
+
+            const again = await startRig(() => monitoredToml(server), undefined, removed);
+
+            await again.until("the account to be ready", async () => (await statusOf(again, "work")) === "ready");
+        });
+
+        it("starts an account removed with mail.accounts.remove and created again with another kind", async () => {
+            const server = await mailServer();
+            const first = await startRig(() => accountToml(server));
+            await first.until("the account to be ready", async () => (await statusOf(first, "work")) === "ready");
+            const invoke = (name: string, input: unknown) =>
+                first.daemon.catalogue.invoke(name, input, { actor: { kind: "team_member", wayIn: "command line" } });
+            await invoke("mail.accounts.remove", { name: "work" });
+            await invoke("mail.accounts.create", {
+                name: "work",
+                kind: "monitored",
+                address: ADDRESS,
+                imap_host: "127.0.0.1",
+                imap_port: server.imapPort,
+                imap_security: "none",
+                auth: "password_command",
+                password_command: [process.execPath, "-e", `process.stdout.write('${PASSWORD}')`],
+            });
+            assert.equal(await first.daemon.stop(), 0);
+
+            const second = await startRig(() => monitoredToml(server), undefined, first);
+
+            await second.until("the account to be ready", async () => (await statusOf(second, "work")) === "ready");
+        });
+
+        it("stops the next start for an account created with mail.accounts.create and hand-edited before any restart", async () => {
+            const server = await mailServer();
+            const first = await startRig(() => "");
+            await first.until("the daemon to be ready", () => first.daemon.phase() === "ready");
+            await first.daemon.catalogue.invoke(
+                "mail.accounts.create",
+                {
+                    name: "work",
+                    kind: "owned",
+                    address: ADDRESS,
+                    imap_host: "127.0.0.1",
+                    imap_port: server.imapPort,
+                    imap_security: "none",
+                    smtp_host: "127.0.0.1",
+                    smtp_port: server.smtpPort,
+                    smtp_security: "none",
+                    auth: "password_command",
+                    password_command: [process.execPath, "-e", `process.stdout.write('${PASSWORD}')`],
+                },
+                { actor: { kind: "team_member", wayIn: "command line" } },
+            );
+            assert.equal(await first.daemon.stop(), 0);
+
+            const second = await startRig(() => monitoredToml(server), undefined, first);
+
+            assert.equal(await second.daemon.exited, 1);
+            assert.match(second.logs(), /mail_account\.work\.kind/);
+        });
     });
 });

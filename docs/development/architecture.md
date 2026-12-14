@@ -123,7 +123,7 @@ an error exit, and unfinished work resumes from its checkpoints.
   history, Related links, keys, changes, answer files) migrate through `JOB_MIGRATIONS` in `src/jobs/job_store.ts`,
   whose count is `JOB_SCHEMA_VERSION`, kept in `intern_schema`. A component that owns tables declares `schema: {
   version, migrations }` on its `ComponentDefinition`, and its version is its row in `intern_component_schema
-  (component, version)`. Email's four `intern_mail_*` tables are Email's (`src/mail/mail_schema.ts`), and the skipped
+  (component, version)`. Email's `intern_mail_*` tables are Email's (`src/mail/mail_schema.ts`), and the skipped
   fires are Schedules' `intern_schedules_skips` (`src/schedules/schedules_schema.ts`). Core migration 9 creates
   `intern_component_schema`, so a release from before the decision, which reads only `intern_schema`, refuses every
   file written after it.
@@ -580,8 +580,9 @@ shows next to the action, and the typed text stays.
   column holds them, and whether an agent is running. Both come from the instance view the shared worker keeps and
   sends to every tab (ADR-007 decision 11), so a tab opened at any time shows them at once with no read of its own, and
   the pages other specs add get them through the shell. A tab draws its page only once the first view has arrived,
-  so page content never shows without the count and the marker (AC-024.2); a tab that is disconnected or could not
-  reach the feed draws at once, with its connection banner (`web/ui/app.ts`). The worker sends that first view as soon
+  so page content never shows without the count and the marker (AC-024.2); a tab that is disconnected, or could not
+  reach the feed (including a feed that brought no snapshot within ADR-007 decision 6's 10-second bound), draws at
+  once, with its connection banner (`web/ui/app.ts`). The worker sends that first view as soon
   as it has a snapshot, and only the changes after it wait for the 100 ms gather (`web/ui/feed_hub.ts`).
 - **Job page.** `jobs.get`, then history and worklog, then `conversations.invocations` from the lead for the tree of
   agents. Each conversation shows in its own collapsible section, under its role's name. A `conversation_created` delta
@@ -1624,10 +1625,14 @@ account status when it is created, before any hook runs.
   exists, `notice_from` names an owned account with an SMTP host, and `notice_to` is no owned account's address
   (REQ-013), each failure a `ConfigError` naming the key. The operations make the same checks inside
   `ConfigStore.update`, where they read both sections.
-- **Step 7, `repair`.** Before `host.resume()`: each outbox row left `sending` turns `may_not_have_gone_out` with its
-  history entry; the intake rows of accounts the file no longer holds are removed and their `owed` rows turn
-  `account_removed` with their history entries; each saved email whose copy folder is missing is written out
-  (ADR-011 decision 2).
+- **Step 7, `repair`.** Before `host.resume()`, first the kind check (REQ-001, REQ-002): Email's migration 3 adds
+  `intern_mail_account_kind (account, kind)`, the kind each account had when it was created or first started. An
+  account whose `kind` in the file differs from the stored one stops startup with a `ConfigError` naming the file and
+  `mail_account.<name>.kind`; an account with no stored kind has its kind recorded, and the stored kind of an account
+  the file no longer holds is forgotten, so an account removed by hand can come back with the other kind. Then each
+  outbox row left `sending` turns `may_not_have_gone_out` with its history entry; the intake rows of accounts the file
+  no longer holds are removed and their `owed` rows turn `account_removed` with their history entries; each saved
+  email whose copy folder is missing is written out (ADR-011 decision 2).
 - **Step 8, `start`.** The accounts layer removes the secret files of accounts the file no longer holds, then each
   account starts: an owned one connects for intake, a monitored one makes a login check, and each sender drains its
   owed rows once the account is ready.
@@ -1672,9 +1677,10 @@ one (Daemon internals, Start values for tests).
 `ConfigStore.update`, so the checks and the write are one step in the store's queue (REQ-003). Inside it: the
 fingerprint check and the rules, then the secret a call carries goes to the store, then the file is written. A crash
 after the secret and before the file leaves a secret no account holds, which step 8 removes. A remove writes the file,
-then removes the secret, then stops the account. The intake row records the account's identity (`imap_host`, `login`
-and `address`), so an account whose identity changed, by an operation or a hand edit, starts afresh at its next
-connection (REQ-003, REQ-006).
+then removes the secret, then stops the account. A create records the account's kind and a remove forgets it, in the
+mail tables, so the next start's kind check (Startup and stop, step 7) refuses a hand edit of `kind`. The intake row
+records the account's identity (`imap_host`, `login` and `address`), so an account whose identity changed, by an
+operation or a hand edit, starts afresh at its next connection (REQ-003, REQ-006).
 
 ### Intake
 
