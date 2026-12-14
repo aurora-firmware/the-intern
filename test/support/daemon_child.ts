@@ -35,6 +35,7 @@ import { type Caller, defineOperation, ServiceError, type ServiceErrorCode } fro
 import { NETWORK_STATE_OPERATION, RESUME_MARKER, type StartDaemonOptions } from "./daemon_process.ts";
 import { createFakeModel, type FakeReply, type FakeTranscript } from "./fake_model.ts";
 import { HELPER_ROLE } from "./helper_role.ts";
+import { withoutPartText } from "./part_text.ts";
 import { createTestClock, type TestClock } from "./schedule_rig.ts";
 import { createTestOperations, type StorageSwitch } from "./test_operations.ts";
 
@@ -62,7 +63,7 @@ const FAKE_MODEL_PRICE = { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.7
 const PRICED_MODEL_ENV = "BOB_TEST_PRICED_MODEL";
 
 function lastUserText(transcript: FakeTranscript): string {
-    return transcript.findLast((turn) => turn.role === "user")?.text ?? "";
+    return withoutPartText(transcript.findLast((turn) => turn.role === "user")?.text ?? "");
 }
 
 function hasToolResult(transcript: FakeTranscript): boolean {

@@ -14,6 +14,7 @@ import type { Caller } from "../../src/service/operations.ts";
 import { deferCleanup } from "../support/cleanup.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
+import { requestTextOf } from "../support/part_text.ts";
 import { scaled } from "../support/time_scale.ts";
 import { until } from "../support/wait.ts";
 
@@ -44,7 +45,7 @@ const systemText = (request: Request): string => {
     return [base, ...Object.values(sections)].join("\n");
 };
 // A lead's first input is the job's number, the Request text and the lead's duty, in separate paragraphs.
-const requestTextOf = (input: string | undefined): string | undefined => input?.split("\n\n")[1] ?? input;
+
 const isSummarization = (request: Request): boolean => systemText(request).includes("context summarization assistant");
 
 type Started = {
