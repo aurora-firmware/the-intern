@@ -124,10 +124,17 @@ const useSession = (provider: string, method: string | undefined, onEnded: () =>
         let id: string | undefined;
         let isRunning = false;
         const client = pageClient();
+        const cancel = (session: string) =>
+            void client.invoke("models.signin.cancel", { session }).catch(() => undefined);
         void (async () => {
             try {
                 let state = (await client.invoke("models.signin.start", { provider, method })) as Session;
                 id = state.session;
+                if (isClosed) {
+                    // The panel closed while the start was in flight, so the cleanup had no session to cancel.
+                    if (state.state === "running") cancel(id);
+                    return;
+                }
                 for (;;) {
                     isRunning = state.state === "running";
                     if (isClosed) return;
@@ -147,8 +154,7 @@ const useSession = (provider: string, method: string | undefined, onEnded: () =>
         })();
         return () => {
             isClosed = true;
-            if (id !== undefined && isRunning)
-                void client.invoke("models.signin.cancel", { session: id }).catch(() => undefined);
+            if (id !== undefined && isRunning) cancel(id);
         };
     }, [provider, method]);
     return { session, failure, setFailure };
