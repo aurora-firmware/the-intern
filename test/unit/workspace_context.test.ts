@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import type { ConversationMeta } from "../../src/host/seating.ts";
 import { readPromptParts } from "../../src/prompt/prompt_sources.ts";
 import type { Seat } from "../../src/roles/role_model.ts";
-import { commonPromptPath, roleInstructionPath } from "../../src/skills/internal_folder.ts";
+import { commonPromptPath, jobLifecyclePath, roleInstructionPath } from "../../src/skills/internal_folder.ts";
 import type { DiagnosticLog } from "../../src/skills/skill_discovery.ts";
 
 async function writeSkill(dir: string, name: string): Promise<void> {
@@ -88,12 +88,25 @@ describe("readPromptParts", () => {
     it("reads the common prompt, the role's file and the lead mark", async () => {
         await writeFile(commonPromptPath(dataDir), "common text");
         await writeFile(roleInstructionPath(dataDir, "writer"), "writer text");
+        await mkdir(dirname(jobLifecyclePath(dataDir, "lead")), { recursive: true });
+        await writeFile(jobLifecyclePath(dataDir, "lead"), "lead text");
 
         const parts = await read(metaOf({ isLead: true }));
 
         assert.equal(parts.common, "common text");
         assert.equal(parts.role, "writer text");
         assert.equal(parts.isLead, true);
+        assert.equal(parts.leadDuty, "lead text");
+        assert.deepEqual(reported, [[]]);
+    });
+
+    it("reads no lead.md for a conversation that is not a lead", async () => {
+        await writeFile(commonPromptPath(dataDir), "common text");
+        await writeFile(roleInstructionPath(dataDir, "writer"), "writer text");
+
+        const parts = await read(metaOf({ isLead: false }));
+
+        assert.equal(parts.leadDuty, undefined);
         assert.deepEqual(reported, [[]]);
     });
 
