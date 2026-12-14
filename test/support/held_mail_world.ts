@@ -14,8 +14,9 @@ import { createLogger } from "../../src/daemon/logger.ts";
 import { createDeskComponent } from "../../src/desk/desk_component.ts";
 import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
 import { createLocalSocketComponent } from "../../src/listeners/local_socket.ts";
+import { createNetworkListenerComponent } from "../../src/listeners/network_listener.ts";
 import { createMailComponent } from "../../src/mail/mail_component.ts";
-import { readMail } from "../../src/mail/mail_store.ts";
+import { readMail, writeMail } from "../../src/mail/mail_store.ts";
 import type { Caller } from "../../src/service/operations.ts";
 import { deferCleanup } from "./cleanup.ts";
 import { type FakeMailServer, startFakeMailServer } from "./fake_mail_server.ts";
@@ -60,6 +61,8 @@ export async function startDaemonWorld(
         hasDesk?: boolean;
         /** Serves `bob.sock`, so `bob` runs as a child process against the daemon. */
         hasSocket?: boolean;
+        /** Serves the web interface on a free port of the loopback address, which the world's `port` gives. */
+        hasNetworkListener?: boolean;
         restartOf?: { env: HermeticEnv; server: FakeMailServer };
     } = {},
 ) {
@@ -70,7 +73,8 @@ export async function startDaemonWorld(
         server.addAccount({ address: OWNED, login: OWNED, password: PASSWORD });
         await writeFile(
             join(env.configDir, "config.toml"),
-            `[[mail_account]]\nname = "intern"\nkind = "owned"\naddress = "${OWNED}"\n` +
+            (options.hasNetworkListener === true ? `[network]\naddress = "127.0.0.1"\nport = 1\n\n` : "") +
+                `[[mail_account]]\nname = "intern"\nkind = "owned"\naddress = "${OWNED}"\n` +
                 `imap_host = "127.0.0.1"\nimap_port = ${server.imapPort}\nimap_security = "none"\n` +
                 `smtp_host = "127.0.0.1"\nsmtp_port = ${server.smtpPort}\nsmtp_security = "none"\n` +
                 `auth = "password_command"\npassword_command = ["printf", "%s", "${PASSWORD}"]\n`,
@@ -129,6 +133,8 @@ export async function startDaemonWorld(
             captured = ctx;
         },
     };
+    const network =
+        options.hasNetworkListener === true ? createNetworkListenerComponent({ freePort: true }) : undefined;
     const daemon = runTestDaemon({
         agents,
         jobs,
@@ -144,6 +150,7 @@ export async function startDaemonWorld(
             probe,
             ...(desk ? [desk.component] : []),
             ...(options.hasSocket === true ? [createLocalSocketComponent()] : []),
+            ...(network ? [network] : []),
         ],
         operations: [...agents.operations, ...jobs.operations, ...(desk?.operations ?? [])],
         accounts,
@@ -171,11 +178,16 @@ export async function startDaemonWorld(
         { timeoutMs: WAIT_MS },
     );
     const ctx = captured as ServiceContext;
+    const port =
+        network === undefined
+            ? undefined
+            : await until("the network listener", () => network.address()?.port, { timeoutMs: WAIT_MS });
     // The jobs `heldJobOf` has returned, so a second call finds the next one.
     const seen = new Set<string>();
     const invoke = (op: string, input: unknown) => daemon.catalogue.invoke(op, input, webCaller);
     return {
         env,
+        port,
         daemon,
         log,
         server,
@@ -287,3 +299,38 @@ export const heldCompletionScript = (hold: Promise<unknown>): Record<string, Ste
 });
 
 export const refusedWith = (code: string) => (error: unknown) => (error as { code?: string }).code === code;
+
+const LEAD = { kind: "agent", conversationId: "lead-1", role: "lead" } as const;
+
+// A Done job that came by `intern`, with its result reply still owed.
+export async function doneJobOwingResultReply(world: DaemonWorld): Promise<string> {
+    const store = world.ctx.jobStore;
+    const { job } = await store.insertJob({
+        letter: "E",
+        requestText: "a request",
+        origin: { kind: "request", wayIn: "email" },
+        leadStart: { role: "lead" },
+        email: { account: "intern", savedId: "saved-1" },
+    });
+    await store.applyAction(job.id, "start", {}, { kind: "daemon" });
+    await store.applyAction(
+        job.id,
+        "complete",
+        { justification: "done", definitionOfDone: "done when done", answer: { text: "Here." } },
+        LEAD,
+    );
+    await writeMail(store, (tx) =>
+        tx.insertOutbox({
+            key: "result:1",
+            job: job.id,
+            account: "intern",
+            kind: "result",
+            recipients: ["ann@example.org"],
+            subject: "Result",
+            mailText: "Here.",
+            inReplyTo: null,
+            references: null,
+        }),
+    );
+    return job.number;
+}
