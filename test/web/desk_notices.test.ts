@@ -123,7 +123,8 @@ async function deskConversation(daemon: RunningDaemon): Promise<string> {
 
 async function startWorld(): Promise<World> {
     const env: HermeticEnv = await createHermeticEnv();
-    const folder = await mkdtemp(join(tmpdir(), "bob-desk-notices-"));
+    // The folder name ends in "s-2", which a case-insensitive match of the job number S-2 would find in every file path.
+    const folder = await mkdtemp(join(tmpdir(), "bob-desk-notices-s-2-"));
     deferCleanup(() => rm(folder, { recursive: true, force: true }));
     const file = join(folder, "report.txt");
     await writeFile(file, FILE_CONTENT);
