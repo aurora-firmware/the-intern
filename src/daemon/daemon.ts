@@ -35,9 +35,11 @@ import {
     migrateJobStore,
 } from "../jobs/job_store.ts";
 import { createModelRuntime, type InternModels, resolvePiAgentFolder } from "../models/model_runtime.ts";
+import { createSignIn, type SignIn } from "../models/signin.ts";
 import { conversationControlOperations } from "../service/conversation_control_operations.ts";
 import { conversationReadOperations } from "../service/conversation_read_operations.ts";
 import { feedOperations } from "../service/feed_operations.ts";
+import { modelSignInOperations } from "../service/model_signin_operations.ts";
 import { type Catalogue, createCatalogue, type DaemonPhase, type Operation } from "../service/operations.ts";
 import { runtimeReadOperations } from "../service/runtime_read_operations.ts";
 import { type StatusSources, statusOperation } from "../service/status_operation.ts";
@@ -68,6 +70,7 @@ export type ServiceContext = CoreApi & {
     host: HarnessHost;
     admission: Admission;
     models: InternModels;
+    signIn: SignIn;
     feed: ObservationFeed;
     instanceFeed: InstanceFeed;
     status: StatusSources;
@@ -246,6 +249,7 @@ export function runDaemon(options: DaemonOptions): RunningDaemon {
             statusOperation,
             ...conversationReadOperations,
             ...runtimeReadOperations,
+            ...modelSignInOperations,
             ...conversationControlOperations,
             ...feedOperations,
             ...(options.operations ?? []),
@@ -320,6 +324,7 @@ export function runDaemon(options: DaemonOptions): RunningDaemon {
 
     async function openModelRuntime(): Promise<{
         models: InternModels;
+        signIn: SignIn;
         host: HarnessHost;
         gateAdmission: Admission;
         jobStore: JobStore;
@@ -332,6 +337,8 @@ export function runDaemon(options: DaemonOptions): RunningDaemon {
         });
         undoStack.push(() => models.close());
         modelRuntime = models;
+        const signIn = createSignIn({ models, idleMs: timings.signInIdleMs, logger });
+        undoStack.push(() => signIn.stop());
         const gate = createAdmissionGate();
         const host = await openHarnessHost({
             databaseFile: dirs.databaseFile,
@@ -359,7 +366,7 @@ export function runDaemon(options: DaemonOptions): RunningDaemon {
         const jobStore = createJobStore(options.wrapJobDatabase?.(jobDatabase) ?? jobDatabase, {
             onWriteFailure: (error) => void exitAfterFailure("job store write failed; the daemon exits", error),
         });
-        return { models, host, gateAdmission, jobStore };
+        return { models, signIn, host, gateAdmission, jobStore };
     }
 
     async function runComponents(hook: "checkModels" | "ensureWorkspaces" | "repair" | "afterResume"): Promise<void> {
@@ -414,6 +421,7 @@ export function runDaemon(options: DaemonOptions): RunningDaemon {
                 host: runtime.host,
                 admission: runtime.gateAdmission,
                 models: runtime.models,
+                signIn: runtime.signIn,
                 jobStore: runtime.jobStore,
                 config: store,
                 feed,

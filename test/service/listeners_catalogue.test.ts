@@ -73,6 +73,16 @@ const STREAM_OPERATIONS: ReadonlyMap<string, RegExp> = new Map([
 const REMOVED_OPERATION = ["jobs", "startLead"].join(".");
 /** The test operations are not product operations; `test.failStorage` would break storage for the rest of the run. */
 const TEST_OPERATION_PREFIX = "test.";
+/**
+ * The operations on a sign-in session: they need the own pi agent folder and a running session, which this fixture's
+ * external folder refuses. `model_signin.test.ts` runs them on a daemon with an own folder.
+ */
+const SIGN_IN_SESSION_OPERATIONS = new Set([
+    "models.signin.start",
+    "models.signin.wait",
+    "models.signin.answer",
+    "models.signin.cancel",
+]);
 
 const JSON_HEADERS: OutgoingHttpHeaders = { "content-type": "application/json" };
 
@@ -356,6 +366,7 @@ const INPUT_BUILDERS: Record<string, InputBuilder> = {
     "usage.list": async () => ({ input: { limit: 5 } }),
     "tasks.live": async (_f, seed) => ({ input: { conversationId: seed.conversationId } }),
     "models.list": async () => ({ input: {} }),
+    "models.providers.list": async () => ({ input: {} }),
     "roles.list": async () => ({ input: {} }),
     "workspaces.list": async () => ({ input: {} }),
     "skills.list": async () => ({ input: { role: "bob" } }),
@@ -624,7 +635,12 @@ describe("catalogue through both listeners", () => {
         );
         const called = fixture.daemon.catalogue
             .list()
-            .filter(({ name }) => !STREAM_OPERATIONS.has(name) && !name.startsWith(TEST_OPERATION_PREFIX));
+            .filter(
+                ({ name }) =>
+                    !STREAM_OPERATIONS.has(name) &&
+                    !SIGN_IN_SESSION_OPERATIONS.has(name) &&
+                    !name.startsWith(TEST_OPERATION_PREFIX),
+            );
         const ordered = [...called.filter((op) => op.kind === "read"), ...called.filter((op) => op.kind === "control")];
 
         for (const { name, kind } of ordered) {
