@@ -17,8 +17,8 @@ import { type Job, JobNotFoundError, type JobStore } from "./job_store.ts";
 
 /** What the reminder asks of the lead. */
 export const REMINDER_TEXT =
-    "Your turn ended, but the job is still In progress. Continue the work, block the job with block_job if you " +
-    "cannot go on, or complete it with complete_job.";
+    "Your turn ended, but the job is still In progress. Follow the lead's duty in your instructions: continue the " +
+    "work, block the job with block_job, or complete it with complete_job.";
 
 /**
  * A component's turn-end hook: asked for an In progress job whose lead waits for nothing and was not stopped by a team
