@@ -74,7 +74,7 @@ const REMOVED_OPERATION = ["jobs", "startLead"].join(".");
 /** The test operations are not product operations; `test.failStorage` would break storage for the rest of the run. */
 const TEST_OPERATION_PREFIX = "test.";
 /**
- * The operations on a sign-in session: they need the own pi agent folder and a running session, which this fixture's
+ * The sign-in, sign-out and default-model operations: they need the own pi agent folder, which this fixture's
  * external folder refuses. `model_signin.test.ts` runs them on a daemon with an own folder.
  */
 const SIGN_IN_SESSION_OPERATIONS = new Set([
@@ -82,6 +82,8 @@ const SIGN_IN_SESSION_OPERATIONS = new Set([
     "models.signin.wait",
     "models.signin.answer",
     "models.signin.cancel",
+    "models.signout",
+    "models.default.set",
 ]);
 
 const JSON_HEADERS: OutgoingHttpHeaders = { "content-type": "application/json" };

@@ -1,5 +1,5 @@
 /**
- * The sign-in session (S-002 REQ-023, ADR-018 decision 3): the only module that calls pi's `login` and knows pi's
+ * The sign-in session (S-002 REQ-023, ADR-018 decision 3): the only module that calls pi's `login` and `logout` and knows pi's
  * `AuthInteraction`. One session at a time runs pi's login into the own folder, keeps its steps in memory for the
  * callers that read them, and then asks for the default model. An answer goes to pi's promise and is kept nowhere.
  */
@@ -56,6 +56,8 @@ export type SignIn = {
     /** Gives the value to the open prompt `prompt` (its step number). */
     answer(session: string, prompt: number, value: string): Promise<SignInState>;
     cancel(session: string): Promise<SignInState>;
+    /** Runs pi's `logout`, which removes the provider's credential from the own folder. */
+    signOut(provider: string): Promise<void>;
     /** Ends a running session `cancelled`: the daemon's stop hook. */
     stop(): Promise<void>;
 };
@@ -305,6 +307,9 @@ export function createSignIn(options: SignInOptions): SignIn {
             const session = find(id);
             end(session, "cancelled");
             return snapshot(session);
+        },
+        async signOut(provider) {
+            await models.current().logout(provider);
         },
         async stop() {
             if (current) end(current, "cancelled");

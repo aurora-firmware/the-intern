@@ -1,6 +1,6 @@
 /**
  * The model sign-in operations (S-002 REQ-023, ADR-018 decision 3): the providers pi offers and the sign-in session's
- * start, wait, answer and cancel. They act on the instance's own pi agent folder only. An error never echoes an input,
+ * start, wait, answer and cancel, the sign-out and the default model. They act on the instance's own pi agent folder only. An error never echoes an input,
  * since an answer may be a secret, and nothing of a session goes on the feed or in the database.
  */
 import { MAX_SUBMISSION_WAIT_MS } from "../daemon/constants.ts";
@@ -20,6 +20,9 @@ type StartInput = { provider: string; method: SignInMethod };
 type WaitInput = { session: string; after: number; timeoutMs: number };
 type AnswerInput = { session: string; prompt: number; value: string };
 type SessionRef = { session: string };
+type SignOutInput = { provider: string };
+type SignOutResult = { provider: string; defaultModelRemoved: boolean };
+type DefaultSetInput = { model: string; thinkingLevel: string };
 
 const METHODS: readonly SignInMethod[] = ["oauth", "api_key"];
 
@@ -64,6 +67,32 @@ function parseAnswerInput(raw: unknown): AnswerInput {
     return { ...parseSessionRef(raw), prompt, value };
 }
 
+function parseSignOutInput(raw: unknown): SignOutInput {
+    const { provider } = asRecord(raw);
+    if (typeof provider !== "string" || provider === "") throw new Error("provider must be a non-empty string");
+    return { provider };
+}
+
+function parseDefaultSetInput(raw: unknown): DefaultSetInput {
+    const { model, thinkingLevel } = asRecord(raw);
+    if (typeof model !== "string" || model === "") throw new Error("model must be a non-empty string");
+    if (typeof thinkingLevel !== "string" || thinkingLevel === "")
+        throw new Error("thinkingLevel must be a non-empty string");
+    return { model, thinkingLevel };
+}
+
+function refuseExternalFolder(models: InternModels): void {
+    if (!models.folder.isOwn)
+        throw new ServiceError(
+            "invalid_input",
+            "The pi agent folder in use is external and is managed with pi, so no sign-in can be made here.",
+        );
+}
+
+async function signedInProviders(models: InternModels): Promise<Set<string>> {
+    return new Set((await models.current().listCredentials()).map(({ providerId }) => providerId));
+}
+
 async function orServiceError<T>(work: Promise<T>): Promise<T> {
     try {
         return await work;
@@ -105,11 +134,7 @@ const signInStart = defineOperation<SignInContext, StartInput, SignInState>({
     kind: "control",
     parse: parseStartInput,
     async run({ models, signIn }, { provider, method }) {
-        if (!models.folder.isOwn)
-            throw new ServiceError(
-                "invalid_input",
-                "The pi agent folder in use is external and is managed with pi, so no sign-in can be made here.",
-            );
+        refuseExternalFolder(models);
         const offered = models
             .current()
             .getProviders()
@@ -142,6 +167,40 @@ const signInCancel = defineOperation<SignInContext, SessionRef, SignInState>({
     run: ({ signIn }, { session }) => orServiceError(signIn.cancel(session)),
 });
 
+const signOut = defineOperation<SignInContext, SignOutInput, SignOutResult>({
+    name: "models.signout",
+    kind: "control",
+    parse: parseSignOutInput,
+    async run({ models, signIn }, { provider }) {
+        refuseExternalFolder(models);
+        if (!(await signedInProviders(models)).has(provider))
+            throw new ServiceError("not_found", "The pi agent folder holds no credential for that provider.");
+        await signIn.signOut(provider);
+        const defaultModel = models.defaultChoice();
+        const defaultModelRemoved = defaultModel?.model.startsWith(`${provider}/`) === true;
+        if (defaultModelRemoved) await models.writeDefault(null);
+        await models.readNow();
+        return { provider, defaultModelRemoved };
+    },
+});
+
+const defaultSet = defineOperation<SignInContext, DefaultSetInput, ModelChoice>({
+    name: "models.default.set",
+    kind: "control",
+    parse: parseDefaultSetInput,
+    async run({ models }, choice) {
+        refuseExternalFolder(models);
+        const provider = choice.model.slice(0, Math.max(choice.model.indexOf("/"), 0));
+        if (!(await signedInProviders(models)).has(provider))
+            throw new ServiceError("invalid_input", "The provider of that model is not signed in.");
+        const checked = models.checkModelChoice(choice);
+        if (!checked.ok) throw new ServiceError("invalid_input", checked.reason);
+        await models.writeDefault(choice);
+        await models.readNow();
+        return choice;
+    },
+});
+
 // biome-ignore lint/suspicious/noExplicitAny: the operations have differing input and output types
 export const modelSignInOperations: readonly Operation<SignInContext, any, any>[] = [
     providersList,
@@ -149,4 +208,6 @@ export const modelSignInOperations: readonly Operation<SignInContext, any, any>[
     signInWait,
     signInAnswer,
     signInCancel,
+    signOut,
+    defaultSet,
 ];
