@@ -486,7 +486,12 @@ describe("the import step", () => {
 
         assert.equal(meanwhile, 1);
         assert.ok(lines.some((line) => /step=3/.test(line) && line.includes(`pid ${process.pid}`)));
-        assert.deepEqual((await readdir(target.stateDir)).sort(), ["secrets", STARTUP_REPORT_FILE, DATABASE_NAME]);
+        assert.deepEqual((await readdir(target.stateDir)).sort(), [
+            "pi-agent",
+            "secrets",
+            STARTUP_REPORT_FILE,
+            DATABASE_NAME,
+        ]);
     });
 
     it("releases the lock after a refusal", async () => {

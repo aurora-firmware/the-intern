@@ -14,6 +14,7 @@ const DIRS: InstanceDirs = {
     configFile: "/cfg/config.json",
     databaseFile: "/state/db.sqlite",
     secretsDir: "/state/secrets",
+    piAgentDir: "/state/pi-agent",
     mailDir: "/state/mail",
 };
 const STARTED_AT = new Date("2026-10-31T08:30:00.000Z");
