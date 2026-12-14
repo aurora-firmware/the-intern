@@ -6,7 +6,7 @@
  */
 import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { resolve } from "node:path";
 import type { CommandIo } from "../cli/command_line.ts";
 import { writeError, writeJson, writeLine } from "../cli/output.ts";
 import { acquireInstallLock, InstallLockRefusedError } from "../daemon/ownership.ts";
@@ -140,7 +140,7 @@ function newRecord(context: ServiceCommandContext, platform: Platform): ServiceR
         stateDir: dirs.stateDir,
         dataDir: dirs.dataDir,
         runtimeDir: dirs.runtimeDir,
-        piAgentDir: resolve(env.PI_CODING_AGENT_DIR || join(homeDir, ".pi", "agent")),
+        piAgentDir: env.PI_CODING_AGENT_DIR ? resolve(env.PI_CODING_AGENT_DIR) : dirs.piAgentDir,
         path: env.PATH ?? "",
         lingerTurnedOn: false,
     };
@@ -164,9 +164,23 @@ function notReadyReason(result: Extract<ReadyWaitResult, { ready: false }>): str
     return "the daemon didn't report ready";
 }
 
-const NO_DEFAULT_MODEL_NOTICE =
-    "The service is running, but there is no default model: pi agent's settings name none. Run `pi`, sign in with " +
-    "/login, and choose a default model with /model when pi asks.";
+/** True when the record's pi agent folder is the instance's own, `<state dir>/pi-agent`. */
+function isOwnPiAgentDir(record: ServiceRecord): boolean {
+    return resolve(record.piAgentDir) === resolve(record.stateDir, "pi-agent");
+}
+
+function noDefaultModelNotice(record: ServiceRecord): string {
+    if (isOwnPiAgentDir(record)) {
+        return (
+            "The service is running, but there is no default model. Sign in to a model provider with " +
+            "`bob models signin <provider>` or on the Models page of the web interface."
+        );
+    }
+    return (
+        `The service is running, but there is no default model in the pi agent folder ${record.piAgentDir}, ` +
+        "which is managed with pi: see pi's documentation at https://docs.pi.dev."
+    );
+}
 
 async function installSteps(context: ServiceCommandContext): Promise<number> {
     const { io, layout } = context;
@@ -190,7 +204,7 @@ async function installSteps(context: ServiceCommandContext): Promise<number> {
     await writeServiceRecord(layout, record);
     const result = await context.waitForReady(record);
     if (result.ready) {
-        if (result.noDefaultModel) writeError(io, NO_DEFAULT_MODEL_NOTICE);
+        if (result.noDefaultModel) writeError(io, noDefaultModelNotice(record));
         return 0;
     }
     writeError(
@@ -256,6 +270,7 @@ type StatusView = {
     dataDir: string | null;
     runtimeDir: string | null;
     piAgentDir: string | null;
+    piAgentDirOwn: boolean | null;
 };
 
 /**
@@ -299,6 +314,7 @@ async function statusView(context: ServiceCommandContext): Promise<StatusView> {
             dataDir: null,
             runtimeDir: null,
             piAgentDir: null,
+            piAgentDirOwn: null,
         };
     }
     const version = await versionWithin(context, record);
@@ -312,6 +328,7 @@ async function statusView(context: ServiceCommandContext): Promise<StatusView> {
         dataDir: record.dataDir,
         runtimeDir: record.runtimeDir,
         piAgentDir: record.piAgentDir,
+        piAgentDirOwn: isOwnPiAgentDir(record),
     };
 }
 
@@ -343,7 +360,10 @@ async function statusText(context: ServiceCommandContext, view: StatusView): Pro
         ["State directory", view.stateDir],
         ["Data directory", view.dataDir],
         ["Runtime directory", view.runtimeDir],
-        ["Pi agent folder", view.piAgentDir],
+        [
+            "Pi agent folder",
+            view.piAgentDir === null ? null : `${view.piAgentDir} (${view.piAgentDirOwn ? "own" : "external"})`,
+        ],
     ];
     for (const [label, value] of directories) if (value !== null) lines.push(`${label}: ${value}`);
     return lines;
