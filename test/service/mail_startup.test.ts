@@ -339,5 +339,34 @@ describe("the mail component at startup", () => {
 
             await second.until("the account to be ready", async () => (await statusOf(second, "work")) === "ready");
         });
+
+        it("stops the next start for an account created with mail.accounts.create and hand-edited before any restart", async () => {
+            const server = await mailServer();
+            const first = await startRig(() => "");
+            await first.until("the daemon to be ready", () => first.daemon.phase() === "ready");
+            await first.daemon.catalogue.invoke(
+                "mail.accounts.create",
+                {
+                    name: "work",
+                    kind: "owned",
+                    address: ADDRESS,
+                    imap_host: "127.0.0.1",
+                    imap_port: server.imapPort,
+                    imap_security: "none",
+                    smtp_host: "127.0.0.1",
+                    smtp_port: server.smtpPort,
+                    smtp_security: "none",
+                    auth: "password_command",
+                    password_command: [process.execPath, "-e", `process.stdout.write('${PASSWORD}')`],
+                },
+                { actor: { kind: "team_member", wayIn: "command line" } },
+            );
+            assert.equal(await first.daemon.stop(), 0);
+
+            const second = await startRig(() => monitoredToml(server), undefined, first);
+
+            assert.equal(await second.daemon.exited, 1);
+            assert.match(second.logs(), /mail_account\.work\.kind/);
+        });
     });
 });
