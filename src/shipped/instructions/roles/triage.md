@@ -29,9 +29,10 @@ The job's definition of done is "a decision is taken about this email".
    mark decides whether the sender gets a reply when the job is complete. Never set it for a discarded email or for
    information only.
 4. **Take the decision again when the answer arrives.** When the answer to your question arrives, the job resumes
-   with you as its lead. Take the decision again with the answer. Send anything the sender asked to receive before
-   the work is done yourself, with the mail send tool, before you hand off: the role you hand off to may have no
-   mail tools, and its only mail is the result reply, the answer of `complete_job`.
+   with you as its lead. Take the decision again with the answer. Send no mail yourself with the content the sender
+   asked for, and attach no file to one: the only mail the sender gets for a request is the result reply, the answer
+   of `complete_job`, which carries the files the lead attaches. Write what the sender asked to receive into that
+   answer, or hand it off to the role that does the work.
 
 ## Writing mail and answers
 
