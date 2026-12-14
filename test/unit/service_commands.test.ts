@@ -176,6 +176,7 @@ describe("bob service status", () => {
             dataDir: null,
             runtimeDir: null,
             piAgentDir: null,
+            piAgentDirOwn: null,
         });
     });
 
@@ -197,7 +198,18 @@ describe("bob service status", () => {
             dataDir: "/r/data",
             runtimeDir: "/r/run",
             piAgentDir: "/r/pi",
+            piAgentDirOwn: false,
         });
+    });
+
+    it("gives piAgentDirOwn true when the record's pi agent folder is its state directory's pi-agent folder (AC-3)", async () => {
+        const { context, manager, io } = setup();
+        await writeServiceRecord(layout, recordOf({ piAgentDir: "/r/state/pi-agent" }));
+        manager.setState({ registered: true, startsAtBoot: true });
+
+        await runServiceStatus(context, { json: true });
+
+        assert.equal(JSON.parse(io.out()).piAgentDirOwn, true);
     });
 
     it("reports a registered service whose daemon doesn't answer as not running", async () => {
@@ -465,7 +477,46 @@ describe("bob service install", () => {
         assert.equal(io.out(), "");
     });
 
-    it("exits 0 and prints the no-default-model notice on standard error when the ready report has noDefaultModel true", async () => {
+    it("records the state directory's pi-agent folder when PI_CODING_AGENT_DIR is unset (AC-1)", async () => {
+        const { context } = setup();
+        delete context.io.env.PI_CODING_AGENT_DIR;
+
+        await runServiceInstall(context);
+
+        const record = await readServiceRecord(layout);
+        assert.equal(record?.piAgentDir, join(home, "xdg-state", "the-intern", "pi-agent"));
+    });
+
+    it("records the state directory's pi-agent folder when PI_CODING_AGENT_DIR is empty (AC-1)", async () => {
+        const { context } = setup();
+        context.io.env.PI_CODING_AGENT_DIR = "";
+
+        await runServiceInstall(context);
+
+        const record = await readServiceRecord(layout);
+        assert.equal(record?.piAgentDir, join(home, "xdg-state", "the-intern", "pi-agent"));
+    });
+
+    it("exits 0 and prints the own folder's notice pointing at The Intern's sign-in when there is no default model (AC-4)", async () => {
+        const { context, io } = setup({
+            waitForReady: async () => ({ ready: true, version: "1.2.0", noDefaultModel: true }),
+        });
+        delete context.io.env.PI_CODING_AGENT_DIR;
+
+        const status = await runServiceInstall(context);
+
+        assert.equal(status, 0);
+        assert.ok(
+            io.err().includes(
+                "The service is running, but there is no default model. Sign in to a model provider with " +
+                    "`bob models signin <provider>` or on the Models page of the web interface.",
+            ),
+        );
+        assert.doesNotMatch(io.err(), /\/login|\/model/);
+        assert.equal(io.out(), "");
+    });
+
+    it("prints the notice that an external folder is managed with pi, naming the folder, when there is no default model (AC-4)", async () => {
         const { context, io } = setup({
             waitForReady: async () => ({ ready: true, version: "1.2.0", noDefaultModel: true }),
         });
@@ -473,10 +524,26 @@ describe("bob service install", () => {
         const status = await runServiceInstall(context);
 
         assert.equal(status, 0);
-        assert.match(io.err(), /no default model/i);
-        assert.match(io.err(), /pi/);
-        assert.match(io.err(), /sign in|\/login/i);
-        assert.equal(io.out(), "");
+        assert.ok(
+            io.err().includes(
+                `The service is running, but there is no default model in the pi agent folder ${join(home, "pi")}, ` +
+                    "which is managed with pi: see pi's documentation at https://docs.pi.dev.",
+            ),
+        );
+        assert.doesNotMatch(io.err(), /\/login|\/model/);
+    });
+
+    it("decides the notice from the earlier record, not the environment, when run again (AC-2, AC-4)", async () => {
+        const { context, io } = setup({
+            waitForReady: async () => ({ ready: true, version: "1.2.0", noDefaultModel: true }),
+        });
+        delete context.io.env.PI_CODING_AGENT_DIR;
+        await writeServiceRecord(layout, recordOf());
+
+        await runServiceInstall(context);
+
+        assert.equal((await readServiceRecord(layout))?.piAgentDir, "/r/pi");
+        assert.match(io.err(), /no default model in the pi agent folder \/r\/pi, which is managed with pi/);
     });
 
     it("prints no no-default-model notice when the ready report has noDefaultModel false", async () => {
