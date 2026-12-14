@@ -68,6 +68,13 @@ const MAIL_MIGRATIONS: readonly string[] = [
         address TEXT NOT NULL
     );
     `,
+    // The kind each account had at its last start, which a hand edit of `config.toml` can't change (S-009 REQ-001).
+    `
+    CREATE TABLE intern_mail_account_kind (
+        account TEXT PRIMARY KEY,
+        kind TEXT NOT NULL
+    );
+    `,
 ];
 
 export const MAIL_SCHEMA: ComponentSchema = { version: MAIL_MIGRATIONS.length, migrations: MAIL_MIGRATIONS };

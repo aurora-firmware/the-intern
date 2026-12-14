@@ -54,6 +54,7 @@ describe("job schema version 6", () => {
             "SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'intern_mail_%'",
         );
         assert.deepEqual(names(tables), [
+            "intern_mail_account_kind",
             "intern_mail_intake",
             "intern_mail_messages",
             "intern_mail_outbox",

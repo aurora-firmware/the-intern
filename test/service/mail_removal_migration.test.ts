@@ -68,7 +68,9 @@ describe("an earlier version's removed-account mail", () => {
         // The file as that release wrote it: this release's later job and Email migrations undone, and the row it marked.
         const earlier = await openHostDatabase(path);
         await earlier.transaction(async (tx) => {
-            await tx.exec("ALTER TABLE intern_jobs DROP COLUMN hold; DROP TABLE intern_mail_removed_jobs;");
+            await tx.exec(
+                "ALTER TABLE intern_jobs DROP COLUMN hold; DROP TABLE intern_mail_removed_jobs; DROP TABLE intern_mail_account_kind;",
+            );
             await tx.run("UPDATE intern_schema SET version = ?", JOB_VERSION_BEFORE);
             await tx.run(
                 "UPDATE intern_component_schema SET version = ? WHERE component = 'mail'",
@@ -120,8 +122,8 @@ describe("an earlier version's removed-account mail", () => {
         deferCleanup(() => after.close());
         assert.equal(await readJobSchemaVersion(after), 11);
         assert.equal(JOB_SCHEMA_VERSION, 11);
-        assert.equal((await readComponentSchemaVersions(after)).get("mail"), 2);
-        assert.equal(MAIL_SCHEMA.version, 2);
+        assert.equal((await readComponentSchemaVersions(after)).get("mail"), 3);
+        assert.equal(MAIL_SCHEMA.version, 3);
         const rows = await after.all<{ state: string }>("SELECT state FROM intern_mail_outbox");
         assert.deepEqual(
             rows.map((row) => row.state),

@@ -191,6 +191,7 @@ export function mailOperations({ accounts, secrets, accountStatus, control }: Ma
                     }
                     return [...current, account];
                 });
+                await writeMail(ctx.jobs, (tx) => tx.recordAccountKind(created.name, created.kind));
                 return { account: view(created) };
             }),
     });
@@ -245,7 +246,10 @@ export function mailOperations({ accounts, secrets, accountStatus, control }: Ma
                 });
                 await accounts.removeAccount(accountKey(name));
                 // The sender only takes `owed` rows, so an account added again under the name never sends these.
-                const heldResultReplies = await writeMail(jobs, (tx) => tx.markAccountRemoved(name, address));
+                const heldResultReplies = await writeMail(jobs, async (tx) => {
+                    await tx.forgetAccountKind(name);
+                    return tx.markAccountRemoved(name, address);
+                });
                 control.stopAccount(name);
                 return { heldResultReplies };
             }),
