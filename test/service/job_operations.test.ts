@@ -11,7 +11,7 @@ import { createLogger } from "../../src/daemon/logger.ts";
 import { hasQueuedInput } from "../../src/host/conversation_control.ts";
 import { createSeatedConversation, readConversationMeta, SEAT_RECORD_KIND } from "../../src/host/seating.ts";
 import { createJobsComponent, type WritePoint } from "../../src/jobs/jobs_component.ts";
-import { LEAD_DUTY } from "../../src/prompt/role_prompt.ts";
+import { scheduledRunNotice } from "../../src/prompt/role_prompt.ts";
 import {
     type LeadStart,
     MAX_KEY_LENGTH,
@@ -184,6 +184,12 @@ async function waitForInputs(started: Started, conversationId: string, count: nu
         },
         { timeoutMs: WAIT_MS },
     );
+}
+
+// The text of the one user message a fake-model input records.
+function firstInputText(input: string | undefined): string | undefined {
+    const [message] = JSON.parse(input ?? "[]") as { content: string }[];
+    return message?.content;
 }
 
 // Returns the answer count once it reaches `count` or the wait ends.
@@ -365,9 +371,17 @@ describe("jobs.create", () => {
         assert.equal(meta?.seat.role, "bob");
         assert.equal(meta?.jobId, job.id);
         const inputs = await waitForInputs(started, job.leadConversation, 1);
-        assert.match(inputs[0] ?? "", /C-1/);
-        assert.match(inputs[0] ?? "", /rotate the staging TLS certificate/);
-        assert.ok((inputs[0] ?? "").includes(LEAD_DUTY));
+        assert.equal(firstInputText(inputs[0]), `C-1\n\n${text}`);
+    });
+
+    it("submits a scheduled run's first input as the number, the text and the scheduled run notice", async () => {
+        const started = await start();
+        const source: Caller = { actor: { kind: "job_source", source: "s" } };
+
+        const job = await started.create({ text, origin: scheduleOrigin }, source);
+
+        const inputs = await waitForInputs(started, job.leadConversation as string, 1);
+        assert.equal(firstInputText(inputs[0]), `S-1\n\n${text}\n\n${scheduledRunNotice(scheduleOrigin.entry)}`);
     });
 
     it("numbers jobs per letter of their way in", async () => {
