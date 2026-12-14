@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, it } from "node:test";
+import { MAX_RETRY_PAUSE_SECONDS } from "../../src/accounts/account_status.ts";
 import { type MailRig, startMailRig } from "../support/mail_rig.ts";
 import { scaled } from "../support/time_scale.ts";
 import { until } from "../support/wait.ts";
@@ -15,7 +16,9 @@ const WAIT_BOUND_MS = scaled(20_000);
 const OWNED_ADDRESS = "intern@example.test";
 const PASSWORD = "s3cret-pw";
 const CLOCK_START = Date.parse("2026-03-02T09:00:00.000Z");
-const CLOCK_STEP_MS = 2 * 60 * 60 * 1000;
+// The longest retry pause of a failing account, and under the access token's life less its refresh margin: one step
+// fires the retry, and the stored token is still fresh when the check uses it.
+const CLOCK_STEP_MS = MAX_RETRY_PAUSE_SECONDS * 1000;
 const DEVICE_POLL_STEP_MS = 10_000;
 
 type TestResult = { imap: { ok: boolean; message?: string }; smtp?: { ok: boolean; message?: string } };
@@ -53,29 +56,32 @@ function accountInput(rig: MailRig, name: string, extra: Record<string, unknown>
     };
 }
 
-async function statusOf(rig: MailRig, name: string): Promise<string | undefined> {
-    const { accounts } = (await rig.process().invoke("mail.accounts.list", {})) as {
-        accounts: { name: string; status: string }[];
-    };
-    return accounts.find((account) => account.name === name)?.status;
+type AccountView = { name: string; status: string; lastCheck?: string };
+
+async function viewOf(rig: MailRig, name: string): Promise<AccountView | undefined> {
+    const { accounts } = (await rig.process().invoke("mail.accounts.list", {})) as { accounts: AccountView[] };
+    return accounts.find((account) => account.name === name);
 }
 
 /**
- * The fake server accepts the access token the daemon stored, so the test tells it the token once it exists and moves the
- * mail clock past the retry pause until the account's login check passes.
+ * The fake server accepts the access token the daemon stored, so the test tells it the token once it exists. A check
+ * that ran before then left the account failing with its retry timer set; one clock step fires the timer, after the
+ * token is accepted and while it is fresh. The clock moves once for each failed check, never while a retry runs, so no
+ * step outlives the token.
  */
 async function waitReadyWithStoredToken(rig: MailRig, name: string): Promise<void> {
     let clock = CLOCK_START;
+    let steppedFor: string | undefined;
     await until(
         `account ${name} to be ready`,
         async () => {
             const token = await storedAccessToken(rig, name);
             if (token === undefined) return false;
             rig.server.acceptToken(OWNED_ADDRESS, token);
-            const { accounts } = (await rig.process().invoke("mail.accounts.list", {})) as {
-                accounts: { name: string; status: string }[];
-            };
-            if (accounts.find((account) => account.name === name)?.status === "ready") return true;
+            const view = await viewOf(rig, name);
+            if (view?.status === "ready") return true;
+            if (view?.status !== "failing" || view.lastCheck === steppedFor) return false;
+            steppedFor = view.lastCheck;
             clock += CLOCK_STEP_MS;
             await rig.setClock(new Date(clock));
             return false;
@@ -175,9 +181,13 @@ describe("mail.accounts.signin", () => {
         const firstToken = await until("the first token to be stored", () => storedAccessToken(rig, "work"), {
             timeoutMs: WAIT_BOUND_MS,
         });
-        await until("the account to fail its first check", async () => (await statusOf(rig, "work")) === "failing", {
-            timeoutMs: WAIT_BOUND_MS,
-        });
+        await until(
+            "the account to fail its first check",
+            async () => (await viewOf(rig, "work"))?.status === "failing",
+            {
+                timeoutMs: WAIT_BOUND_MS,
+            },
+        );
 
         await waitReadyWithStoredToken(rig, "work");
 
