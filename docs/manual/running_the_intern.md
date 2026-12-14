@@ -46,7 +46,7 @@ The Intern uses four directories, each in a folder named `the-intern`:
 | Directory | Holds                                    | Default                                                 |
 | --------- | ---------------------------------------- | ------------------------------------------------------- |
 | config    | `config.toml`, with no secret in it      | `$XDG_CONFIG_HOME/the-intern`, else `~/.config/the-intern` |
-| state     | the database, `the-intern.sqlite`, the secrets store in `secrets` and the saved mail in `mail` | `$XDG_STATE_HOME/the-intern`, else `~/.local/state/the-intern` |
+| state     | the database, `the-intern.sqlite`, the secrets store in `secrets`, the saved mail in `mail` and the pi agent folder in `pi-agent` | `$XDG_STATE_HOME/the-intern`, else `~/.local/state/the-intern` |
 | data      | the default workspaces of your roles, the internal folder and `shipped-files.json` | `$XDG_DATA_HOME/the-intern`, else `~/.local/share/the-intern` |
 | runtime   | the socket's directory and the `bob` launcher in `bin` | `$XDG_RUNTIME_DIR/the-intern`, else the `run` folder inside the state directory |
 
@@ -63,7 +63,7 @@ The data directory holds more than workspaces:
   Don't edit, move or delete it. See [The record of shipped files](skills_and_instructions.md#the-record-of-shipped-files).
 
 The state directory holds the database and other files The Intern keeps for itself, which change between versions.
-Two of them are yours to know about:
+Three of them are yours to know about:
 
 - **The secrets store.** The `secrets` folder holds the passwords, client secrets and sign-in tokens that team members
   give the instance for its [mail accounts](email.md). Only the service account can read it, like the database. No
@@ -74,6 +74,11 @@ Two of them are yours to know about:
   its attachments as files that agents read. The database is the only source of saved mail, and the folder is a copy.
   If an email's folder is missing, the service writes it again from the database at the next start. It never reads the
   copy back, so an edit to a file in a folder that is there stays as you left it and never reaches the database.
+
+- **The pi agent folder.** The `pi-agent` folder holds The Intern's own sign-ins to model providers and the default
+  model, in the files pi uses. Only the service account can read it, like the secrets store. You change it with
+  [`bob models signin`](#models-and-signing-in) and the other `bob models` commands, or on the Models page. The
+  [export](#copy-the-database-as-a-backup) doesn't hold it.
 
 The runtime directory holds `bin/bob`, a launcher that the service writes at every start. An agent's `bash` tool finds
 it first on `PATH`, so the `bob` an agent runs is the version of the running service and reaches this instance. Only
@@ -166,35 +171,88 @@ The file is `config.toml` in the config directory. It is optional: without it, T
 - After you edit the file by hand, The Intern refuses a change made through it until you restart the service, because
   it hasn't read your edit and would overwrite it. Restart, then make the change again.
 
-## Models and the pi login
+## Models and signing in
 
-Models and their logins come from the service account's pi login. The Intern uses it in place: it doesn't copy the
-credentials. Sign in with pi as the service account, and choose a default model there; pi's own documentation says
-how. pi's command line isn't part of The Intern: install it on its own.
+The Intern signs in to a model provider itself and keeps the sign-in in its own pi agent folder, `pi-agent` in the
+[state directory](#where-the-intern-keeps-its-files). You sign in through The Intern, not through pi's own command
+line. Only the service account can read the folder, like the database.
 
 Every other credential The Intern acts with, such as for a wiki, a repository or another host, is the service
-account's, in that account's usual places. The one exception is the mail account secrets in the
-[secrets store](#where-the-intern-keeps-its-files). The Intern copies no other credential into its directories.
+account's, in that account's usual places. The exceptions are the mail account secrets in the
+[secrets store](#where-the-intern-keeps-its-files) and the sign-ins to model providers in `pi-agent`. The Intern copies
+no other credential into its directories.
 
-The service starts and is reachable without a pi login. Until pi's settings name a default model, no agent of a role
-without its own model runs. That includes the [front desk](front_desk.md), which runs as the `desk` role with that
-role's defaults, unless you set a `model` for `desk` in `config.toml`. A message you send and a job you start are
-accepted and wait with a notice that there is no default model, and a schedule fire with no model is skipped. A role
-with a `model` of its own keeps running. `bob status`, the Status page and a banner on every web page say there is no
-default model.
+The service starts and is reachable without a sign-in. Until a default model exists, no agent of a role without its own
+model runs. That includes the [front desk](front_desk.md), which runs as the `desk` role with that role's defaults,
+unless you set a `model` for `desk` in `config.toml`. A message you send and a job you start are accepted and wait with
+a notice that there is no default model, and a schedule fire with no model is skipped. A role with a `model` of its own
+keeps running. `bob status`, the Status page and a banner on every web page say there is no default model.
 
-Sign in to fix it. The service notices the sign-in within 10 seconds, with no restart, and the waiting work runs in
-the order the service accepted it.
+### Sign in
 
-The service reads the pi agent folder, `~/.pi/agent` by default, or the folder `PI_CODING_AGENT_DIR` names. For
-`bob serve`, set the variable in the daemon's environment. A registered service takes the folder from its registration:
-to change it, set the variable, then run `bob service remove` and `bob service install`. See
-[Which directories the service uses](installing.md#which-directories-the-service-uses).
+Run `bob models providers` to see the providers, the folder in use and the default model. Then sign in to one:
+
+```
+bob models signin <provider>
+```
+
+You can also sign in on the Models page of the [web interface](web_interface.md#models). Either way, the sign-in goes
+through these steps:
+
+1. Choose the sign-in method, if the provider offers more than one: OAuth or an API key. The command takes it as
+   `--method oauth` or `--method api_key`.
+2. Follow what the sign-in shows. When it gives an address, open it in a browser. When it gives a code, enter it at the
+   address shown next to it. When it asks for a key or another value, type it. A key you type isn't shown back.
+   With `--secret-stdin`, the command reads the key from standard input.
+3. Choose the default model, from the models the provider offers, and then its thinking level. If a default model is
+   already set, the first choice is to keep it, which keeps its thinking level too. The command takes the choices as
+   `--model <provider/id>` and `--thinking <level>`.
+
+When the sign-in ends, the credential is saved and the default model applies at once, with no restart. The waiting work
+runs in the order the service accepted it. If you cancel at the choice of the default model or its thinking level, the
+provider stays signed in and the default stays as it was. Run `bob models default` to set it. Only one sign-in runs at
+a time: a new one replaces the one that is running.
+
+If the browser you use is on another machine, open the address there. When the sign-in finishes in that browser on an
+address that doesn't load, copy the redirect address from the browser's address bar, or the code the page shows, and
+paste it at the prompt of the command or the page.
+
+The Models page shows a warning before the first prompt of every sign-in: what you type there, including a key, crosses
+the network to the service as plain text. See [No login and no encryption](#reach-the-intern-over-the-network). For a
+key, the command line on the machine itself doesn't cross the network.
+
+### Sign out and set the default model
+
+- Run `bob models signout <provider>`, or choose Sign out on the Models page, to remove a provider's credential. If the
+  provider is the default model's, the default model is removed too, and new work waits with the notice that there is
+  no default model. An agent that already started with the default keeps using it.
+- Run `bob models default <provider/id> --thinking <level>`, or change the default on the Models page, to set the
+  default model and its thinking level. The provider of the model must be signed in, and the model must support the
+  thinking level.
+
+The commands are in the [Command reference](commands.md#models).
+
+### Use a pi agent folder of your own
+
+To use a folder you manage with pi, set `PI_CODING_AGENT_DIR` to it. The Intern then only reads it: it takes the
+default model and the sign-ins from the folder and writes nothing there. It refuses to sign in, sign out or set the
+default model there, saying the folder is external and is managed with pi. The Models page shows the folder and says
+the same, with no sign-in, sign-out or default-model action. Manage the folder with pi, as pi's own documentation
+describes: <https://docs.pi.dev>. This manual doesn't explain it.
+
+For `bob serve`, set the variable in the daemon's environment. A registered service takes the folder from its
+registration: to change it, set the variable, then run `bob service remove` and `bob service install`. See
+[Which directories the service uses](installing.md#which-directories-the-service-uses). A folder that the variable
+names as the `pi-agent` folder of the state directory is the own folder.
+
+The service reads the folder again every 10 seconds, so a sign-in or a default model you set there with pi shows with no
+restart.
 
 ## Pi agent settings that take effect
 
-The Intern reads `settings.json` in the pi agent folder. `defaultProvider` and `defaultModel`, which pi's `/model`
-writes, choose the default model, and `defaultThinkingLevel` its thinking level. The service reads these three again
+The Intern reads `settings.json` in the pi agent folder. `defaultProvider` and `defaultModel` choose the default model,
+and `defaultThinkingLevel` its thinking level. In the own folder, `bob models default` and the Models page write them;
+in an external folder, pi does. The service reads these three again
 every 10 seconds.
 
 Of the other settings, only those in the table below take effect, and the service reads them only at start: a change
