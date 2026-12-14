@@ -4,7 +4,7 @@ export const SHIPPED_ROLE_NAMES = ["bob", "desk", "triage"] as const;
 export const DEFAULT_LEAD_ROLE = "bob";
 
 const SKILLS_BY_ROLE: Record<(typeof SHIPPED_ROLE_NAMES)[number], string[]> = {
-    bob: ["about-the-intern", "bob-command-line", "carry-out-a-part"],
+    bob: ["about-the-intern", "bob-command-line"],
     desk: ["about-the-intern"],
     triage: ["about-the-intern"],
 };

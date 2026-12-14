@@ -29,7 +29,7 @@ describe("SHIPPED_ROLES", () => {
 
     it("gives bob, desk and triage the default skill names of S-008 REQ-001", () => {
         const skillsOf = (name: string) => SHIPPED_ROLES.find((role) => role.name === name)?.skills;
-        assert.deepEqual(skillsOf("bob"), ["about-the-intern", "bob-command-line", "carry-out-a-part"]);
+        assert.deepEqual(skillsOf("bob"), ["about-the-intern", "bob-command-line"]);
         assert.deepEqual(skillsOf("desk"), ["about-the-intern"]);
         assert.deepEqual(skillsOf("triage"), ["about-the-intern"]);
     });
