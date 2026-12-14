@@ -549,21 +549,25 @@ prints the skill as `list` does. With `--json` it prints that skill. A name that
 
 ## Instructions
 
-`<name>` is `common` or the name of a shipped role. No instructions command prints the text of a file.
+`<name>` is `common`, `job-lifecycle` or the name of a shipped role. No instructions command prints the text of a file.
 
 | Command | What it does |
 | --- | --- |
 | `bob instructions list` | List the instruction files of a role or a conversation. |
-| `bob instructions restore <name>` | Restore the common prompt or a shipped role's instructions to the installed version. |
+| `bob instructions restore <name>` | Restore the common prompt, a shipped role's instructions or the job-lifecycle instructions to the installed version. |
 
 `list` takes exactly one of `--role <value>` and `--conversation <value>`, as `bob skills list` does. It prints one
-line per file, in the order the prompt reads them, with its kind (`common`, `role` or `workspace`), its path and the
-marks `shipped`, `edited` and `missing`. With `--json` it prints an object with `files`, each with `kind`, `path`,
+line per file, in the order the prompt reads them, with its kind (`common`, `role`, `job-lifecycle` or `workspace`),
+its path and the marks `shipped`, `edited` and `missing`. For a conversation that leads a job it lists `lead.md`, of
+kind `job-lifecycle`, after the role's file. For a role, or a conversation that doesn't lead a job, it lists no
+job-lifecycle file. With `--json` it prints an object with `files`, each with `kind`, `path`,
 `shipped`, `edited` and `missing`.
 
 `restore` copies the installed version back, as in `bob instructions restore common` or
-`bob instructions restore reviewer`, and prints that file's line as `list` does. With `--json` it prints that file. A
-name that is neither `common` nor a shipped role exits 1.
+`bob instructions restore reviewer`, and prints one line per restored file, as `list` does. With
+`bob instructions restore job-lifecycle` it restores both job-lifecycle files, `lead.md` and `part.md`, and prints two
+lines; the other names print one. With `--json` it prints an object with `files`, the restored files, each as `list`
+gives it. A name that is none of `common`, `job-lifecycle` or a shipped role exits 1.
 
 ## Install, upgrade and remove
 
