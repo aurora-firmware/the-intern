@@ -450,7 +450,7 @@ describe("the files.read operation on an enabled skill's file", () => {
 
     it("returns the text and a version of a SKILL.md that is a symbolic link to a readable file outside the skill folder", async () => {
         rig = await startSkillsRig();
-        const file = join(rig.dirs.dataDir, "skills/carry-out-a-part/SKILL.md");
+        const file = join(rig.dirs.dataDir, "skills/bob-command-line/SKILL.md");
         const target = join(rig.dirs.root, "linked-skill.md");
         await rename(file, target);
         await symlink(target, file);
@@ -468,7 +468,7 @@ describe("the files.read operation on an enabled skill's file", () => {
         await writeFile(outside, "LINKED-NOTES\n");
         const folder = await writeSkill(skills, "notes-skill");
         await symlink(outside, join(folder, "notes.md"));
-        const rigFolder = join(rig.dirs.dataDir, "skills/carry-out-a-part");
+        const rigFolder = join(rig.dirs.dataDir, "skills/bob-command-line");
         await symlink(outside, join(rigFolder, "notes.md"));
         const id = await seatWith(["notes-skill"]);
 
@@ -489,7 +489,7 @@ describe("the files.read operation on an enabled skill's file", () => {
         await chmod(outside, 0o000);
         const folder = await writeSkill(skills, "secret-skill");
         await symlink(outside, join(folder, "secret.md"));
-        const rigFolder = join(rig.dirs.dataDir, "skills/carry-out-a-part");
+        const rigFolder = join(rig.dirs.dataDir, "skills/bob-command-line");
         await symlink(outside, join(rigFolder, "secret.md"));
         const id = await seatWith(["secret-skill"]);
 

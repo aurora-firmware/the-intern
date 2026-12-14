@@ -3,6 +3,7 @@ import { chmodSync, mkdirSync } from "node:fs";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, it } from "node:test";
+import { SHIPPED_ROLES } from "../../src/roles/shipped_roles.ts";
 import type { HermeticEnv } from "../support/hermetic_env.ts";
 import { type SkillsRig, startSkillsRig } from "../support/skills_rig.ts";
 
@@ -59,7 +60,9 @@ describe("the skills catalog of a role", () => {
         const about = named(desk, "about-the-intern");
         assert.equal(about.enabled, true);
         assert.equal(about.path, join(skillsFolder, "about-the-intern"));
-        for (const name of ["about-the-intern", "bob-command-line", "carry-out-a-part"]) {
+        const bobDefaults = SHIPPED_ROLES.find((role) => role.name === "bob")?.skills ?? [];
+        assert.ok(bobDefaults.length > 0, "bob has default skills");
+        for (const name of bobDefaults) {
             const skill = named(bob, name);
             assert.equal(skill.enabled, true);
             assert.equal(skill.path, join(skillsFolder, name));
@@ -70,17 +73,17 @@ describe("the skills catalog of a role", () => {
         const rig = await start({ configToml: searchPathsToml(["team-skills"]) });
         const teamSkills = join(rig.dirs.root, "team-skills");
         const workspace = join(rig.dirs.dataDir, "workspaces", "bob");
-        const pathCopy = await rig.writeSkill(teamSkills, "carry-out-a-part", "The team's copy.");
-        const workspaceCopy = await rig.writeSkill(join(workspace, ".pi", "skills"), "carry-out-a-part", "Mine.");
+        const pathCopy = await rig.writeSkill(teamSkills, "bob-command-line", "The team's copy.");
+        const workspaceCopy = await rig.writeSkill(join(workspace, ".pi", "skills"), "bob-command-line", "Mine.");
 
-        const skill = named(await listRole(rig, "bob"), "carry-out-a-part");
+        const skill = named(await listRole(rig, "bob"), "bob-command-line");
 
         assert.equal(skill.path, workspaceCopy);
         assert.deepEqual(skill.source, { kind: "workspace", path: join(workspace, ".pi", "skills") });
         assert.equal(skill.enabled, true);
         assert.deepEqual(
             skill.shadowed.map(({ path }) => path).sort(),
-            [pathCopy, join(rig.dirs.dataDir, "skills", "carry-out-a-part")].sort(),
+            [pathCopy, join(rig.dirs.dataDir, "skills", "bob-command-line")].sort(),
         );
         assert.deepEqual(skill.shadowed.map(({ source }) => source.kind).sort(), ["internal", "path"]);
     });
@@ -108,7 +111,7 @@ describe("the skills catalog of a role", () => {
         const rig = await start({
             configToml: searchPathsToml(
                 ["team-skills"],
-                '\n[roles.bob]\nskills = ["carry-out-a-part", "code-review"]\n',
+                '\n[roles.bob]\nskills = ["bob-command-line", "code-review"]\n',
             ),
         });
         const folder = await rig.writeSkill(join(rig.dirs.root, "team-skills"), "code-review", "Review code.");
@@ -119,17 +122,17 @@ describe("the skills catalog of a role", () => {
 
         const listing = await listRole(rig, "bob");
         assert.deepEqual(listing.missing, ["code-review"]);
-        assert.equal(named(listing, "carry-out-a-part").enabled, true);
+        assert.equal(named(listing, "bob-command-line").enabled, true);
     });
 
     it("lists a deleted shipped skill as edited and deleted", async () => {
         const rig = await start();
-        const folder = join(rig.dirs.dataDir, "skills", "carry-out-a-part");
+        const folder = join(rig.dirs.dataDir, "skills", "bob-command-line");
         await rm(folder, { recursive: true });
 
         await rig.restart();
 
-        const skill = named(await listRole(rig, "bob"), "carry-out-a-part");
+        const skill = named(await listRole(rig, "bob"), "bob-command-line");
         assert.equal(skill.deleted, true);
         assert.equal(skill.edited, true);
         assert.equal(skill.shipped, true);
