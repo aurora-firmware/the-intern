@@ -23,7 +23,12 @@ import { HostNotFoundError } from "../host/conversation_control.ts";
 import { toConversationId } from "../host/conversation_id.ts";
 import type { HarnessHost } from "../host/harness_host.ts";
 import { createInvokedConversations, InvocationDepthError, type InvocationRequest } from "../host/invocation.ts";
-import { ConversationClosedError, inOpenConversation, isConversationClosed } from "../host/job_section.ts";
+import {
+    ConversationClosedError,
+    inOpenConversation,
+    isConversationClosed,
+    JobHeldError,
+} from "../host/job_section.ts";
 import { firstWaitingEntryId, markWaiting } from "../host/model_wait.ts";
 import {
     type ContextMode,
@@ -345,7 +350,11 @@ const steerTool = (options: CoordinationOptions) =>
                         : `The message was sent to conversation ${conversationId}.`,
                 );
             } catch (error) {
-                if (error instanceof HostNotFoundError || error instanceof ConversationClosedError)
+                if (
+                    error instanceof HostNotFoundError ||
+                    error instanceof ConversationClosedError ||
+                    error instanceof JobHeldError
+                )
                     return textResult(`The steer was refused: ${error.message}`, true);
                 throw error;
             }

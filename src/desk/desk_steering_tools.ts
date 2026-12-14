@@ -7,7 +7,7 @@ import { Type } from "@earendil-works/pi-ai";
 import { defineTool, type ToolExecutionApi } from "@earendil-works/pi-durable";
 import { HostNotFoundError } from "../host/conversation_control.ts";
 import { abortWithAwaited } from "../host/invocation.ts";
-import { ConversationClosedError } from "../host/job_section.ts";
+import { ConversationClosedError, JobHeldError } from "../host/job_section.ts";
 import { readConversationMeta } from "../host/seating.ts";
 import { steerConversation } from "../host/steering.ts";
 import { textResult } from "./desk_state_tools.ts";
@@ -67,7 +67,11 @@ const sendToConversationTool = (options: DeskToolsOptions) =>
                         : `The message was sent to conversation ${args.conversationId}.`,
                 );
             } catch (error) {
-                if (error instanceof HostNotFoundError || error instanceof ConversationClosedError) {
+                if (
+                    error instanceof HostNotFoundError ||
+                    error instanceof ConversationClosedError ||
+                    error instanceof JobHeldError
+                ) {
                     return textResult(`send_to_conversation was refused: ${error.message}`, true);
                 }
                 throw error;
