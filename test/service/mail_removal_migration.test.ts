@@ -1,38 +1,33 @@
 /**
- * A file from the release before CR-011 (job schema version 10, Email schema version 1) that holds mail already marked
- * "not sent: account removed" (S-009 AC-003.9): the daemon migrates it, returns the job with no hold and leaves the
- * email unsent in the state `account_removed`, though its account is configured again.
+ * A file from the release before CR-011 (job schema version 10, Email schema version 1) that holds a Blocked job and
+ * its mail already marked "not sent: account removed" (S-009 AC-003.9): the daemon migrates it, returns the job with no
+ * hold and leaves the email unsent in the state `account_removed`, though its account is configured again.
  */
 import assert from "node:assert/strict";
-import { rm, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { openHostDatabase } from "../../src/host/harness_host.ts";
-import {
-    JOB_MIGRATIONS,
-    JOB_SCHEMA_VERSION,
-    readComponentSchemaVersions,
-    readJobSchemaVersion,
-} from "../../src/jobs/job_store.ts";
+import { JOB_SCHEMA_VERSION, readComponentSchemaVersions, readJobSchemaVersion } from "../../src/jobs/job_store.ts";
 import { MAIL_SCHEMA } from "../../src/mail/mail_schema.ts";
 import { deferCleanup } from "../support/cleanup.ts";
-import { startDaemon } from "../support/daemon_process.ts";
+import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import { startFakeMailServer, TEST_CA_FILE } from "../support/fake_mail_server.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
 import { until } from "../support/wait.ts";
 
-const TEST_TIMEOUT_MS = scaled(60_000);
+const TEST_TIMEOUT_MS = scaled(90_000);
 const WAIT_MS = scaled(20_000);
 const ADDRESS = "intern@example.test";
 const SENDER = "ana@example.test";
-const JOB_ID = "removed-job";
+const REASON = "block me";
 const AT = "2026-11-01T10:00:00.000Z";
 const JOB_VERSION_BEFORE = 10;
 const MAIL_VERSION_BEFORE = 1;
 
 describe("an earlier version's removed-account mail", () => {
-    it("migrates to the new schema versions, returns the job with no hold and leaves the email unsent (AC-1, S-009 AC-003.9)", {
+    it("migrates to the new schema versions, returns the Blocked job with no hold and leaves the email unsent (AC-1, S-009 AC-003.9)", {
         timeout: TEST_TIMEOUT_MS,
     }, async () => {
         const env = await createHermeticEnv();
@@ -45,54 +40,65 @@ describe("an earlier version's removed-account mail", () => {
                 `smtp_host = "127.0.0.1"\nsmtp_port = ${server.smtpPort}\nsmtp_security = "none"\n` +
                 `auth = "password_command"\npassword_command = ["printf", "%s", "pw"]\n`,
         );
+        await writeFile(
+            join(env.piAgentDir, "settings.json"),
+            JSON.stringify({ defaultProvider: "faux", defaultModel: "faux-1" }),
+        );
         const path = join(env.stateDir, "the-intern.sqlite");
+        const hermetic = { ...env, env: { ...env.env, NODE_EXTRA_CA_CERTS: TEST_CA_FILE } };
+        const start = (): DaemonProcess => startDaemon({ hermetic, script: "block-with-reason", turnEndRule: false });
+        const statusOf = async (child: DaemonProcess, conversationId: string) =>
+            ((await child.invoke("conversations.get", { conversationId })) as { status: string }).status;
 
-        // The file as the earlier release leaves it: its job and Email migrations only, and the row it marked.
+        // A Blocked job whose lead is parked, as the release before CR-011 leaves it; only a running daemon makes one.
+        const seed = start();
+        await seed.ready;
+        const created = (await seed.invoke("jobs.create", { text: REASON })) as {
+            id: string;
+            leadConversation: string;
+        };
+        await until("the lead to park", async () => (await statusOf(seed, created.leadConversation)) === "parked", {
+            timeoutMs: WAIT_MS,
+        });
+        const blockedReason = ((await seed.invoke("jobs.get", { job: created.id })) as { blockedReason: string })
+            .blockedReason;
+        seed.kill9();
+        await seed.exited;
+
+        // The file as that release wrote it: this release's later job and Email migrations undone, and the row it marked.
         const earlier = await openHostDatabase(path);
         await earlier.transaction(async (tx) => {
-            for (const [index, migration] of JOB_MIGRATIONS.slice(0, JOB_VERSION_BEFORE).entries()) {
-                await tx.exec(migration);
-                await tx.run(
-                    "INSERT INTO intern_schema (id, version) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET version = excluded.version",
-                    index + 1,
-                );
-            }
-            await tx.exec(MAIL_SCHEMA.migrations.slice(0, MAIL_VERSION_BEFORE).join("\n"));
+            await tx.exec("ALTER TABLE intern_jobs DROP COLUMN hold; DROP TABLE intern_mail_removed_jobs;");
+            await tx.run("UPDATE intern_schema SET version = ?", JOB_VERSION_BEFORE);
             await tx.run(
-                "INSERT INTO intern_component_schema (component, version) VALUES ('mail', ?)",
+                "UPDATE intern_component_schema SET version = ? WHERE component = 'mail'",
                 MAIL_VERSION_BEFORE,
             );
             await tx.run(
-                `INSERT INTO intern_jobs (id, letter, n, title, description, definition_of_done, status, resolution_kind,
-                    resolution_justification, request_text, origin, lead_start, created_at, updated_at, done_at,
-                    mail_account, request_mark, answer_text)
-                 VALUES (?, 'E', 1, 'A question by email', '', 'answered', 'done', 'completed', 'answered', 'a request',
-                    '{"kind":"request","wayIn":"email"}', '{"role":"lead"}', ?, ?, ?, 'intern', 'mark', 'Here it is.')`,
-                JOB_ID,
-                AT,
-                AT,
-                AT,
+                "UPDATE intern_jobs SET mail_account = 'intern', request_mark = 'mark' WHERE id = ?",
+                created.id,
             );
             await tx.run(
                 `INSERT INTO intern_mail_outbox (id, key, job, account, kind, recipients, subject, mail_text, state)
-                 VALUES ('row-1', 'reply:1', ?, 'intern', 'reply', ?, 'Re: Question', 'Here it is.', 'account_removed')`,
-                JOB_ID,
+                 VALUES ('row-1', 'question:1', ?, 'intern', 'question', ?, 'Question', 'Which schema?', 'account_removed')`,
+                created.id,
                 JSON.stringify([SENDER]),
             );
             await tx.run(
                 `INSERT INTO intern_history (job, sequence, at, author, field, old_value, new_value)
-                 VALUES (?, 1, ?, ?, 'mail', 'null', ?)`,
-                JOB_ID,
+                 SELECT ?, COALESCE(MAX(sequence), 0) + 1, ?, ?, 'mail', 'null', ? FROM intern_history WHERE job = ?`,
+                created.id,
                 AT,
                 JSON.stringify({ kind: "daemon" }),
                 JSON.stringify({ mail: "account_removed", from: ADDRESS, to: [SENDER], subject: "Question" }),
+                created.id,
             );
         });
         assert.equal(await readJobSchemaVersion(earlier), JOB_VERSION_BEFORE);
+        assert.equal((await readComponentSchemaVersions(earlier)).get("mail"), MAIL_VERSION_BEFORE);
         await earlier.close();
 
-        await rm(join(env.piAgentDir, "settings.json"), { force: true });
-        const child = startDaemon({ hermetic: { ...env, env: { ...env.env, NODE_EXTRA_CA_CERTS: TEST_CA_FILE } } });
+        const child = start();
         await child.ready;
         const accountStatus = async () =>
             (
@@ -103,8 +109,8 @@ describe("an earlier version's removed-account mail", () => {
             timeoutMs: WAIT_MS,
         });
 
-        const job = (await child.invoke("jobs.get", { job: "E-1" })) as { status: string; hold?: unknown };
-        assert.equal(job.status, "done");
+        const job = (await child.invoke("jobs.get", { job: created.id })) as { status: string; hold?: unknown };
+        assert.equal(job.status, "blocked");
         assert.equal("hold" in job, false);
         assert.equal(server.received().length, 0);
         child.kill9();
@@ -114,18 +120,19 @@ describe("an earlier version's removed-account mail", () => {
         deferCleanup(() => after.close());
         assert.equal(await readJobSchemaVersion(after), 11);
         assert.equal(JOB_SCHEMA_VERSION, 11);
-        const versions = await readComponentSchemaVersions(after);
-        assert.equal(versions.get("mail"), 2);
+        assert.equal((await readComponentSchemaVersions(after)).get("mail"), 2);
         assert.equal(MAIL_SCHEMA.version, 2);
         const rows = await after.all<{ state: string }>("SELECT state FROM intern_mail_outbox");
         assert.deepEqual(
             rows.map((row) => row.state),
             ["account_removed"],
         );
-        const held = await after.all<{ hold: string | null }>("SELECT hold FROM intern_jobs");
+        const held = await after.all<{ hold: string | null; blocked_reason: string | null }>(
+            "SELECT hold, blocked_reason FROM intern_jobs",
+        );
         assert.deepEqual(
-            held.map((row) => row.hold),
-            [null],
+            held.map((row) => [row.hold, row.blocked_reason]),
+            [[null, blockedReason]],
         );
     });
 });
