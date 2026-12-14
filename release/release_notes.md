@@ -18,18 +18,25 @@ To check a bundle by hand, download it with its `.sha256` file and run `sha256su
 macOS on Apple silicon is released like Linux, but it isn't yet verified on a real Mac. Its behaviour is covered by
 unit tests only.
 
-## One spelling of the thinking option
+## In 0.23.0
+
+The Intern signs in to model providers itself, the lifecycle of a job is one editable file, a removed mail account
+holds the mail its jobs still owe, and the front desk tells you when a scheduled run it started ends. Read the two
+"Upgrading from 0.22.0 or earlier" sections below before you upgrade: a registered service keeps pi's folder and
+refuses The Intern's sign-in until you register it again, and `carry-out-a-part` is retired.
+
+### One spelling of the thinking option
 
 `bob schedules create` and `bob schedules change` take `--thinking` in place of `--thinking-level`, which is gone.
 
-## The job lifecycle in one file
+### The job lifecycle in one file
 
 The lifecycle of a job as its lead lives it is now one editable file, `instructions/job-lifecycle/lead.md` in the
 data directory, and every lead's system prompt includes it. `instructions/job-lifecycle/part.md` replaces the retired
 `carry-out-a-part` skill: an agent that a lead invokes gets it with its job prompt. `bob`'s default skills are now
 `about-the-intern` and `bob-command-line`. `bob instructions restore job-lifecycle` restores both files.
 
-## Signing in to model providers through The Intern
+### Signing in to model providers through The Intern
 
 The Intern now signs in to model providers itself, from `bob models` and the new Models page of the web interface. It
 keeps the sign-in in a pi agent folder of its own, `pi-agent` in the state directory, and you don't need pi's command
@@ -39,18 +46,18 @@ a sign-in, and `bob models default` sets the default model.
 To keep managing the folder with pi, set `PI_CODING_AGENT_DIR` to it. The Intern then only reads that external folder:
 it refuses to sign in, sign out or set the default model there.
 
-## Upgrading from 0.22.0 or earlier: signing in moves to The Intern
+### A removed mail account holds the mail its jobs owe
 
-This release moves no sign-in and no default model from pi's default folder to The Intern's own folder. Nothing
-migrates. Expect this:
+Removing a mail account no longer drops the mail its jobs still owe. A job that came by the account's email and needs
+to send through it blocks when it does, and its mail is held as written. Name an owned account that can send, on the
+Job page or with `bob jobs answer <job> --mail-account <name>`, and the held mail goes out from it. `bob mail remove`
+and the Mail page name each Done job whose result reply was held and is never sent. A reply to a held job becomes a new
+triage job.
 
-- **A service registered by 0.22.0 or earlier.** Its registration keeps pi's default folder as an external folder. The
-  service keeps working on its pi login, and The Intern's sign-in is refused for it. To move it to its own folder, run
-  `bob service remove`, then `bob service install` in a shell that doesn't set `PI_CODING_AGENT_DIR`. The service then
-  has its own, empty folder and no model until you sign in with `bob models signin <provider>` or on the Models page.
-- **An instance started by hand without the variable**, such as the development instance. It uses its own, empty folder:
-  it has no model, and its work waits, until you sign in through The Intern or set `PI_CODING_AGENT_DIR` to use an
-  external folder.
+### Notices of the scheduled runs the front desk started
+
+When you ask the front desk to start a schedule entry's run, `bob chat` and the Front desk page show a notice when that
+run is Done or Blocked, as they do for the jobs the front desk creates.
 
 ## In 0.22.0
 
@@ -119,7 +126,20 @@ select **Edit**. Roles show as cards, each with its own page. A conversation rea
 that opens to its arguments and result. On the Front desk page, Enter sends and Shift+Enter starts a new line. The Mail
 page lists the accounts, warns while no account is owned, and opens the form that adds one on request.
 
-## Upgrading: the job lifecycle moves to `lead.md` and `part.md`
+## Upgrading from 0.22.0 or earlier: signing in moves to The Intern
+
+This release moves no sign-in and no default model from pi's default folder to The Intern's own folder. Nothing
+migrates. Expect this:
+
+- **A service registered by 0.22.0 or earlier.** Its registration keeps pi's default folder as an external folder. The
+  service keeps working on its pi login, and The Intern's sign-in is refused for it. To move it to its own folder, run
+  `bob service remove`, then `bob service install` in a shell that doesn't set `PI_CODING_AGENT_DIR`. The service then
+  has its own, empty folder and no model until you sign in with `bob models signin <provider>` or on the Models page.
+- **An instance started by hand without the variable**, such as the development instance. It uses its own, empty folder:
+  it has no model, and its work waits, until you sign in through The Intern or set `PI_CODING_AGENT_DIR` to use an
+  external folder.
+
+## Upgrading from 0.22.0 or earlier: the job lifecycle moves to `lead.md` and `part.md`
 
 The upgrade adds `lead.md` and `part.md` and removes the `carry-out-a-part` skill if you haven't edited it. An edited
 `carry-out-a-part` stays as a skill like any other. A role whose `skills` still names it starts, `bob skills list`
