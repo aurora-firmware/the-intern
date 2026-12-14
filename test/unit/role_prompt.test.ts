@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { JOB_TOOL_NAMES } from "../../src/jobs/job_model.ts";
 import {
-    LEAD_DUTY,
     type PromptParts,
     renderPromptSections,
     renderSkillListing,
@@ -10,18 +9,7 @@ import {
 } from "../../src/prompt/role_prompt.ts";
 import type { CatalogSkill } from "../../src/skills/skill_resolution.ts";
 
-describe("the lead duty and the scheduled run notice", () => {
-    it("names the definition of done, the reason, the evidence and the three tools", () => {
-        assert.match(LEAD_DUTY, /definition of done/);
-        assert.match(LEAD_DUTY, /reason/);
-        assert.match(LEAD_DUTY, /evidence/);
-        assert.match(LEAD_DUTY, /justification/);
-        for (const tool of ["update_job", "block_job", "complete_job"] as const) {
-            assert.ok(JOB_TOOL_NAMES.includes(tool), `${tool} is a job tool`);
-            assert.ok(LEAD_DUTY.includes(tool), tool);
-        }
-    });
-
+describe("the scheduled run notice and the lead duty section", () => {
     it("names the schedule entry, the read schedule runs tool and the earlier scheduled runs", () => {
         const notice = scheduledRunNotice("nightly-backup");
         assert.ok(notice.includes("nightly-backup"));
@@ -38,11 +26,15 @@ describe("the lead duty and the scheduled run notice", () => {
     it("renders the lead duty byte-identically on every request", () => {
         const first = renderPromptSections(makeParts({ isLead: true }));
         const second = renderPromptSections(makeParts({ isLead: true }));
-        const dutyOf = (sections: typeof first) => sections.find((section) => section.key === "intern-lead-duty")?.text;
-        assert.equal(dutyOf(first), dutyOf(second));
+        assert.equal(dutyOfSections(first), LEAD_TEXT);
+        assert.equal(dutyOfSections(first), dutyOfSections(second));
         assert.equal(JSON.stringify(first), JSON.stringify(second));
     });
 });
+
+const LEAD_TEXT = "Lead the job through its life.";
+const dutyOfSections = (sections: { key: string; text: string }[]) =>
+    sections.find((section) => section.key === "intern-lead-duty")?.text;
 
 function makeCatalogSkill(name: string, description = `${name} description`): CatalogSkill {
     return {
@@ -62,6 +54,7 @@ function makeParts(overrides: Partial<PromptParts> = {}): PromptParts {
         common: "Common text.",
         role: "Write clearly.",
         isLead: true,
+        leadDuty: LEAD_TEXT,
         workspace: "/work/space",
         contextFiles: [{ path: "/work/space/AGENTS.md", content: "Be careful." }],
         skills: [makeCatalogSkill("alpha")],
@@ -85,7 +78,7 @@ describe("renderPromptSections", () => {
         const sections = renderPromptSections(makeParts());
         assert.equal(sections[0]?.text, "Common text.");
         assert.equal(sections[1]?.text, "Write clearly.");
-        assert.equal(sections[2]?.text, LEAD_DUTY);
+        assert.equal(sections[2]?.text, LEAD_TEXT);
         assert.match(sections[3]?.text ?? "", /Your workspace is \/work\/space\./);
         assert.match(sections[3]?.text ?? "", /Be careful\./);
     });
@@ -100,8 +93,13 @@ describe("renderPromptSections", () => {
         assert.ok(!keysOf(makeParts({ role: "" })).includes("intern-role"));
     });
 
-    it("leaves out the lead duty for a member who is not the lead", () => {
+    it("leaves out the lead duty for a member who is not the lead, even when text is given (AC-4)", () => {
         assert.ok(!keysOf(makeParts({ isLead: false })).includes("intern-lead-duty"));
+    });
+
+    it("leaves out the lead duty when the lead's file gave no text", () => {
+        assert.ok(!keysOf(makeParts({ leadDuty: undefined })).includes("intern-lead-duty"));
+        assert.ok(!keysOf(makeParts({ leadDuty: "" })).includes("intern-lead-duty"));
     });
 
     it("leaves out the skills section when there is no skill", () => {
