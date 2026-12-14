@@ -258,18 +258,20 @@ describe("createFeedHub status check", () => {
         ["takes_over_5_seconds", () => new Promise<unknown>(() => {})],
     ] as [string, () => Promise<unknown>][]) {
         it(`treats_the_connection_as_lost_when_daemon_status_${name}`, async () => {
-            const { timers, status, tab } = setup();
+            const { instanceFeeds, timers, status, tab } = setup();
             const a = tab();
             a.send({ type: "instance" });
+            await flush();
+            instanceFeeds[0]?.send({ item: { snapshot: {} } });
             status.answer = answer;
             await timers.advance(10_000);
             if (name === "takes_over_5_seconds") {
-                assert.deepEqual(connections(a.messages), []);
+                assert.deepEqual(connections(a.messages), [true]);
                 await timers.advance(4999);
-                assert.deepEqual(connections(a.messages), []);
+                assert.deepEqual(connections(a.messages), [true]);
                 await timers.advance(1);
             }
-            assert.deepEqual(connections(a.messages), [false]);
+            assert.deepEqual(connections(a.messages), [true, false]);
         });
     }
 

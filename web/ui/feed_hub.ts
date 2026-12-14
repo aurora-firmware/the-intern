@@ -36,6 +36,8 @@ export type FeedHub = { receive(port: TabPort, message: TabMessage): void };
 
 const GATHER_MS = 100;
 const RETRY_MS = 1000;
+/** How long a subscription may stay open before its first snapshot arrives (decision 6); after it, silence is fine. */
+const FIRST_SNAPSHOT_MS = 10_000;
 const STATUS_INTERVAL_MS = 10_000;
 const STATUS_BOUND_MS = 5000;
 const LAGGING_REASON = "lagging";
@@ -69,7 +71,8 @@ async function nextStep(feed: Feed): Promise<IteratorResult<Item, { end: string 
 
 /**
  * Keeps one subscription open. A subscription that ends because this loop aborted it is a reopen. Any other end is
- * subscribed again: at once after `lagging`, otherwise after the retry delay, and the tabs are told it was lost.
+ * subscribed again: at once after `lagging`, otherwise after the retry delay, and the tabs are told it was lost. A
+ * subscription that brings no snapshot within `FIRST_SNAPSHOT_MS` is lost the same way.
  */
 function createFeedLoop({ setTimer, open, onItem, onLost }: FeedLoopOptions): FeedLoop {
     let controller: AbortController | undefined;
@@ -88,9 +91,15 @@ function createFeedLoop({ setTimer, open, onItem, onLost }: FeedLoopOptions): Fe
     };
     const run = async (signal: AbortSignal) => {
         const feed = open(signal);
+        const cancelBound = setTimer(() => {
+            onLost();
+            restart(RETRY_MS);
+        }, FIRST_SNAPSHOT_MS);
+        signal.addEventListener("abort", cancelBound, { once: true });
         let step = await nextStep(feed);
         while (step !== undefined && !step.done) {
             if (signal.aborted) return;
+            if ("snapshot" in step.value) cancelBound();
             onItem(step.value);
             step = await nextStep(feed);
         }
