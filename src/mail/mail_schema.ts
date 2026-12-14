@@ -59,6 +59,15 @@ const MAIL_MIGRATIONS: readonly string[] = [
         UNIQUE (key)
     );
     `,
+    // The jobs whose account was removed while they were not Done (S-009 REQ-003, CR-011): the mail policy holds their
+    // mail until a team member names an owned account.
+    `
+    CREATE TABLE intern_mail_removed_jobs (
+        job TEXT PRIMARY KEY,
+        account TEXT NOT NULL,
+        address TEXT NOT NULL
+    );
+    `,
 ];
 
 export const MAIL_SCHEMA: ComponentSchema = { version: MAIL_MIGRATIONS.length, migrations: MAIL_MIGRATIONS };

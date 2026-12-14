@@ -16,7 +16,7 @@ import type { DaemonComponent, ServiceContext } from "../../src/daemon/daemon.ts
 import { createLogger } from "../../src/daemon/logger.ts";
 import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
 import { createMailComponent } from "../../src/mail/mail_component.ts";
-import { readMail } from "../../src/mail/mail_store.ts";
+import { readMail, writeMail } from "../../src/mail/mail_store.ts";
 import { parseMessage } from "../../src/mail/mime.ts";
 import type { Caller } from "../../src/service/operations.ts";
 import { deferCleanup } from "../support/cleanup.ts";
@@ -69,6 +69,8 @@ async function start(scripts: Record<string, Step[]>, options: { notice?: string
     const fake = registerFauxProvider({ models: [{ id: "model-one", reasoning: true }] });
     deferCleanup(() => fake.unregister());
     const toolResults: { text: string; isError: boolean }[] = [];
+    // How many lead requests the `hold` steps have held, and how many of them an abort ended.
+    const holds = { reached: 0, aborted: 0 };
     const respond: FauxResponseFactory = async (context, streamOptions) => {
         fake.appendResponses([respond]);
         const first = context.messages.find((message) => message.role === "user");
@@ -81,7 +83,13 @@ async function start(scripts: Record<string, Step[]>, options: { notice?: string
         if (step === undefined) return fauxAssistantMessage("finished");
         if ("hold" in step) {
             // An abort ends the held request, as it ends a real one.
-            const isAborted = new Promise((resolve) => streamOptions?.signal?.addEventListener("abort", resolve));
+            holds.reached += 1;
+            const isAborted = new Promise((resolve) =>
+                streamOptions?.signal?.addEventListener("abort", () => {
+                    holds.aborted += 1;
+                    resolve(undefined);
+                }),
+            );
             await Promise.race([step.hold, isAborted]);
             return fauxAssistantMessage("done");
         }
@@ -148,6 +156,7 @@ async function start(scripts: Record<string, Step[]>, options: { notice?: string
         server,
         ctx,
         toolResults,
+        holds,
         jobList,
         invoke,
         job: async (id: string) => (await invoke("jobs.get", { job: id })) as JobView,
@@ -340,6 +349,42 @@ describe("questions by email", () => {
             [],
         );
         assert.deepEqual(await world.outboxRows(created.id), []);
+        assert.deepEqual(world.server.received(), []);
+    });
+
+    it("holds an In progress job's owed email at the account's removal and leaves its lead running (T-640 AC-3)", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async () => {
+        const { promise: hold, resolve: release } = Promise.withResolvers<void>();
+        const world = await start({ "E6 removal": [{ hold }] }, { turnEndRule: false });
+        const created = await emailJob(world, "E6 removal");
+        await until("the lead's request to be held", () => (world.holds.reached === 1 ? true : undefined), {
+            timeoutMs: WAIT_MS,
+        });
+        // Written without a wake, so the sender leaves the row owed.
+        await writeMail(world.ctx.jobStore, (tx) =>
+            tx.insertOutbox({
+                key: "email:1",
+                job: created.id,
+                account: "work",
+                kind: "email",
+                recipients: [ANA],
+                subject: "Hello",
+                mailText: "Here it is.",
+                inReplyTo: null,
+                references: null,
+            }),
+        );
+
+        const result = await world.invoke("mail.accounts.remove", { name: "work" });
+
+        assert.deepEqual(result, { heldResultReplies: [] });
+        const row = await readMail(world.ctx.jobStore, (tx) => tx.outboxByKey("email:1"));
+        assert.equal(row?.state, "held");
+        assert.equal((await world.job(created.id)).status, "in_progress");
+        assert.equal(world.holds.aborted, 0);
+        assert.equal(world.holds.reached, 1);
+        release();
         assert.deepEqual(world.server.received(), []);
     });
 });
