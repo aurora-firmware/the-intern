@@ -17,16 +17,19 @@ export const FAKE_AUTH_URL = "https://fake-sign-in.example/authorize";
 export const FAKE_VERIFICATION_URI = "https://fake-sign-in.example/device";
 
 export type FakeSignInProviders = {
-    /** The four providers, in the order: device code, manual code, refused, API key. */
+    /** The five providers, in the order: device code, manual code, refused, API key, browser redirect. */
     readonly providers: readonly Provider[];
     readonly ids: {
         readonly deviceCode: string;
         readonly manualCode: string;
         readonly refused: string;
         readonly apiKey: string;
+        readonly browserRedirect: string;
     };
     /** Tells the device-code flow that the code was entered; a login waiting for it completes. */
     reportDeviceCodeEntered(): void;
+    /** Tells the browser-redirect flow that the browser finished: the pasted-code prompt is withdrawn and the login completes. */
+    reportBrowserRedirect(): void;
 };
 
 function fakeModels(providerId: string): Model<"openai-completions">[] {
@@ -75,9 +78,11 @@ export function createFakeSignInProviders(): FakeSignInProviders {
         manualCode: "fake-manual-code",
         refused: "fake-refused",
         apiKey: "fake-api-key",
+        browserRedirect: "fake-browser-redirect",
     };
     let isCodeEntered = false;
     const waiting = new Set<() => void>();
+    const redirects = new Set<() => void>();
 
     const deviceCode = fakeProvider(ids.deviceCode, "Fake device code", {
         oauth: oauthWith("Fake device code", async (interaction) => {
@@ -143,12 +148,37 @@ export function createFakeSignInProviders(): FakeSignInProviders {
         },
     });
 
+    // Races a pasted code against the browser's redirect, as pi-ai's anthropic and openai-chatgpt flows do: the
+    // redirect withdraws the code prompt and completes the login.
+    const browserRedirect = fakeProvider(ids.browserRedirect, "Fake browser redirect", {
+        oauth: oauthWith("Fake browser redirect", async (interaction) => {
+            interaction.notify({ type: "auth_url", url: FAKE_AUTH_URL });
+            const withdrawn = new AbortController();
+            const redirected = new Promise<void>((resolve) => {
+                const done = () => {
+                    redirects.delete(done);
+                    withdrawn.abort();
+                    resolve();
+                };
+                redirects.add(done);
+            });
+            const pasted = interaction
+                .prompt({ type: "manual_code", message: "Paste the redirect address", signal: withdrawn.signal })
+                .catch(() => undefined);
+            await Promise.race([redirected, pasted]);
+            return oauthCredential();
+        }),
+    });
+
     return {
-        providers: [deviceCode, manualCode, refused, apiKey],
+        providers: [deviceCode, manualCode, refused, apiKey, browserRedirect],
         ids,
         reportDeviceCodeEntered() {
             isCodeEntered = true;
             for (const done of [...waiting]) done();
+        },
+        reportBrowserRedirect() {
+            for (const done of [...redirects]) done();
         },
     };
 }

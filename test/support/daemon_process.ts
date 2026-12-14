@@ -183,6 +183,8 @@ export type DaemonProcess = {
     releaseRuns(): void;
     /** With `signInProviders`: tells the fake device-code flow the code was entered, so a login waiting for it completes. */
     reportDeviceCodeEntered(): void;
+    /** With `signInProviders`: tells the fake browser-redirect flow the browser finished, so its pasted-code prompt is withdrawn. */
+    reportBrowserRedirect(): void;
     /** The port the network listener is in use on; rejects when it listens on none. */
     networkPort(): Promise<number>;
     stderr(): string;
@@ -308,6 +310,7 @@ export function startDaemon(options: StartDaemonOptions): DaemonProcess {
         release: () => child.send({ release: true }),
         releaseRuns: () => child.send({ releaseRuns: true }),
         reportDeviceCodeEntered: () => child.send({ deviceCodeEntered: true }),
+        reportBrowserRedirect: () => child.send({ browserRedirected: true }),
         networkPort: async () => {
             const state = (await invoke(NETWORK_STATE_OPERATION, {})) as { port?: number };
             if (state.port === undefined) throw new Error("The daemon child has no network port in use");

@@ -104,6 +104,24 @@ describe("bob models signin on a terminal", { skip: !hasScript(), timeout: TEST_
         assert.equal(await signedIn(daemon, provider), true);
     });
 
+    it("shows the default model prompt and exits 0 when the browser's redirect closes the manual code prompt (REQ-018)", async () => {
+        const { daemon, runtimeDir } = await start("own", { isSeeded: false });
+        const provider = fake.ids.browserRedirect;
+        const session = runInPty(["models", "signin", provider, "--method", "oauth"], { runtimeDir });
+
+        await session.waitFor("stderr", "Paste the redirect address: ");
+        daemon.reportBrowserRedirect();
+        await session.waitFor("stderr", "Choose the default model");
+        session.write(`${provider}/${THINKING_MODEL}\r`);
+        await session.waitFor("stderr", "Choose the thinking level");
+        session.write("1\r");
+        const status = await session.exited;
+
+        assert.equal(status, 0, session.stderr());
+        assert.equal(await signedIn(daemon, provider), true);
+        assert.equal((await providersOf(daemon)).defaultModel?.model, `${provider}/${THINKING_MODEL}`);
+    });
+
     it("cancels the sign-in and exits 1 on Ctrl-C while the device code is awaited (AC-018.3)", async () => {
         const { daemon, runtimeDir } = await start("own", { isSeeded: false });
         const provider = fake.ids.deviceCode;
