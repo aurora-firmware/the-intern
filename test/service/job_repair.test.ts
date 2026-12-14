@@ -360,7 +360,7 @@ describe("rule 1: a lead start cut short before its first input", () => {
         assert.deepEqual(await leadsOf(second.ctx, job.id), [createdLead]);
         await until("the lead's first run", () => rig.modelInputs.length === 1, { timeoutMs: WAIT_MS });
         assert.equal(rig.modelInputs[0]?.length, 1);
-        assert.match(rig.modelInputs[0]?.[0] ?? "", /^W-1\n\ndo it\n/);
+        assert.match(rig.modelInputs[0]?.[0] ?? "", /^W-1\n\ndo it$/);
         await until("In progress", async () => (await second.ctx.jobStore.getJob(job.id)).status === "in_progress", {
             timeoutMs: WAIT_MS,
         });
@@ -519,7 +519,7 @@ describe("rule 1: the first input of a lead that exists", () => {
         await until("In progress", async () => (await second.ctx.jobStore.getJob(job.id)).status === "in_progress", {
             timeoutMs: WAIT_MS,
         });
-        const leadInputs = rig.modelInputs.filter((inputs) => /^W-2\n\ndo it\n/.test(inputs[0] ?? ""));
+        const leadInputs = rig.modelInputs.filter((inputs) => /^W-2\n\ndo it$/.test(inputs[0] ?? ""));
         assert.equal(leadInputs.length, 1, "the lead of the repaired job runs once, on its first input");
         assert.deepEqual(rulesOf(await repairsOf(second.ctx, job.id)), [1]);
         heldCall.release();
@@ -572,7 +572,7 @@ describe("rule 1: the first input of a lead that exists, when the delivery after
 
         assert.equal(await hasSubmissionWithRequestId(third.ctx.host, leadId, `lead:${job.id}`), true);
         await until("the lead's first run", () => rig.modelInputs.length === 1, { timeoutMs: WAIT_MS });
-        assert.match(rig.modelInputs[0]?.[0] ?? "", /^W-1\n\ndo it\n/);
+        assert.match(rig.modelInputs[0]?.[0] ?? "", /^W-1\n\ndo it$/);
         assert.deepEqual(rulesOf(await repairsOf(third.ctx, job.id)), [1, 1]);
         await until("the lead to be idle", () => isIdle(third.ctx, leadId), { timeoutMs: WAIT_MS });
         assert.equal(rig.modelInputs.length, 1, "the first input is held once");
