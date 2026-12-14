@@ -405,9 +405,10 @@ member resumed the job. `jobs.resume` on a job that isn't Blocked is refused as 
 
 Removing an owned mail account holds the mail its jobs owe (see [Remove an owned
 account](email.md#remove-an-owned-account)). A job that is held is Blocked, and its Blocked reason names the removed
-account and the mail it owes. A held job takes no input until you release it: a message to its lead, from the Job page,
-`bob jobs answer`, the front desk or `conversations.submit`, is refused as `conflict`. Release it by naming an owned
-account that has an SMTP host:
+account and the mail it owes. A held job takes no input until you release it. A message of yours to its lead, with
+`bob jobs answer` without `--mail-account` or with `conversations.submit`, is refused as `conflict`, and so is
+`jobs.resume` without `mailAccount`. An agent's `steer` tool and the front desk's steering tool get an error result,
+and the run that called them goes on. Release the job by naming an owned account that has an SMTP host:
 
 - On the Job page, choose the account in **Mail account** and press **Send**. When the job goes on after the release,
   the form also has your answer and the button reads **Send answer and resume**.
