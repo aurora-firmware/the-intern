@@ -251,3 +251,24 @@ describe("a Job page that loses its connection, in chrome", () => {
         t.assert.equal(await page.locator(BANNER).count(), 0);
     });
 });
+
+describe("a page whose feed brings no first snapshot, in chrome", () => {
+    it("draws with the connection banner while the snapshot is missing, and shows the Blocked count when it returns (S-006 REQ-014)", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const rig = await startRig("echo", false);
+        const proxy = await startWebProxy();
+        const browser = await launchBrowser(t, "chrome", { proxyPort: proxy.port });
+        if (browser === undefined) return;
+        const page = await browser.newPage();
+
+        proxy.dropFeedEvents();
+        await page.goto(pageUrl(rig.port, "/ui/#/status"));
+        await page.waitForSelector("main .status", { timeout: WAIT_MS });
+        await waitForBanner(page, true);
+
+        proxy.forceFeedEnd("lagging");
+        await waitForBanner(page, false);
+        await page.waitForSelector(".needs-me .needs-count", { timeout: WAIT_MS });
+    });
+});
