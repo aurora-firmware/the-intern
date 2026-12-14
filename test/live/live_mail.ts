@@ -16,12 +16,12 @@ import { basename, join } from "node:path";
 import { parseArgs } from "node:util";
 import type { HistoryEntry } from "../../src/jobs/job_store.ts";
 import { parseMessage } from "../../src/mail/mime.ts";
-import { resolvePiAgentDir } from "../../src/models/model_runtime.ts";
 import type { JobView } from "../../src/service/job_operations.ts";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import { type FakeMailServer, startFakeMailServer } from "../support/fake_mail_server.ts";
 import type { HermeticEnv } from "../support/hermetic_env.ts";
 import { until, within } from "../support/wait.ts";
+import { resolvePiAgentDir } from "./pi_agent_dir.ts";
 
 const OWNER_ONLY_MODE = 0o700;
 const POLL_INTERVAL_MS = 500;

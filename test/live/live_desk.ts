@@ -13,12 +13,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { assistantText } from "../../src/cli/chat_screen.ts";
-import { resolvePiAgentDir } from "../../src/models/model_runtime.ts";
 import type { JobView } from "../../src/service/job_operations.ts";
 import { runBob } from "../support/bob_process.ts";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import type { HermeticEnv } from "../support/hermetic_env.ts";
 import { within } from "../support/wait.ts";
+import { resolvePiAgentDir } from "./pi_agent_dir.ts";
 
 const OWNER_ONLY_MODE = 0o700;
 const STOP_BOUND_MS = 30_000;
