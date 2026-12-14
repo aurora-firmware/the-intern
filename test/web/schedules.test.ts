@@ -98,6 +98,24 @@ describe("the Schedules page in chrome", () => {
         t.assert.equal(new URL(page.url()).hash, "#/schedules");
     });
 
+    it("shows the entry's name as its main text and the cadence as secondary text (S-007 REQ-001, REQ-012)", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const { port } = await startServer();
+        const browser = await launchBrowser(t, "chrome");
+        if (browser === undefined) return;
+        const page = await browser.newPage();
+
+        await page.goto(pageUrl(port, "/ui/#/schedules"));
+        await page.waitForSelector(entryCard, { timeout: WAIT_MS });
+
+        t.assert.equal(((await page.locator(`${entryCard} h3`).textContent()) ?? "").trim(), ENTRY);
+        t.assert.match(
+            (await page.locator(`${entryCard} .schedule-cadence`).textContent()) ?? "",
+            /Every day at 02:00/,
+        );
+    });
+
     it("shows a scheduled run, linked to its Job page, when it starts without a reload", {
         timeout: TEST_TIMEOUT_MS,
     }, async (t) => {

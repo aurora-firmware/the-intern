@@ -31,30 +31,26 @@
     gap: 0.5rem 1.25rem;
 }
 
-.schedule-when {
+.schedule-name {
     margin: 0;
     font-size: 1.375rem;
     font-weight: 700;
     line-height: 1.2;
 }
 
-.schedule-clock {
-    font-size: 0.875rem;
-    font-weight: 400;
-}
-
-.schedule-name,
+.schedule-cadence,
 .schedule-request {
     margin: 0.25rem 0 0;
 }
 
 .schedule-name,
+.schedule-cadence,
 .schedule-request,
 .schedule-skip-note {
     overflow-wrap: anywhere;
 }
 
-.schedule-name {
+.schedule-cadence {
     font-size: 0.875rem;
 }
 
