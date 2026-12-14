@@ -96,19 +96,19 @@ describe("converting an older role's skill paths at startup", () => {
     it("converts a path into the skill's name and adds its folder, keeping the sibling out of the catalog (AC-1, AC-2)", async () => {
         const started = await startWith(async (env) => {
             const folder = await makeSkill(env.root, "code-review");
-            await makeSkill(env.root, "carry-out-a-part");
-            return `[roles.reviewer]\ninstructions = "Review."\ntools = ["read"]\nskills = ["${folder}"]\n\n[roles.triage]\nskills = ["carry-out-a-part", "${folder}"]\n`;
+            await makeSkill(env.root, "bob-command-line");
+            return `[roles.reviewer]\ninstructions = "Review."\ntools = ["read"]\nskills = ["${folder}"]\n\n[roles.triage]\nskills = ["bob-command-line", "${folder}"]\n`;
         });
 
         const folder = join(started.env.root, "skills", "code-review");
         const text = await started.read();
         assert.match(text, new RegExp(`\\[skills\\]\\npaths = \\[ "${folder}" \\]`));
-        assert.equal(text.includes(join(started.env.root, "skills", "carry-out-a-part")), false);
+        assert.equal(text.includes(join(started.env.root, "skills", "bob-command-line")), false);
         const reviewer = started.agents.runtime().catalog.seatFor("reviewer");
         assert.deepEqual(reviewer.skills, ["code-review"]);
         assert.equal(await readFile(roleInstructionPath(started.env.dataDir, "reviewer"), "utf8"), "Review.");
         assert.deepEqual(started.agents.runtime().catalog.seatFor("triage").skills, [
-            "carry-out-a-part",
+            "bob-command-line",
             "code-review",
         ]);
     });
