@@ -37,15 +37,16 @@ async function openModels(t: TestContext): Promise<Opened | undefined> {
     if (browser === undefined) return undefined;
     const page = await browser.newPage();
     await page.goto(pageUrl(await daemon.networkPort(), "/ui/#/models"));
-    await page.waitForSelector(`${PAGE} [data-provider]`, { timeout: WAIT_MS });
+    await page.waitForSelector(`${PAGE} [data-provider-row]`, { timeout: WAIT_MS });
     return { daemon, page };
 }
 
-const openPanel = (page: Page, provider: string) => page.click(`${PAGE} [data-provider="${provider}"] .models-signin`);
+const openPanel = (page: Page, provider: string) =>
+    page.click(`${PAGE} [data-provider-row="${provider}"] .models-signin`);
 
 const isSignedIn = (page: Page, provider: string) =>
     page
-        .locator(`${PAGE} [data-provider="${provider}"]`)
+        .locator(`${PAGE} [data-provider-row="${provider}"]`)
         .getAttribute("data-signed-in")
         .then((value) => value === "true");
 

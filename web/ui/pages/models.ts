@@ -1,12 +1,13 @@
 /**
- * The Models page (S-006 REQ-028): the pi agent folder in use, the providers with Sign out, and the default model with
- * Change. For an external folder it shows the folder, says it is managed with pi and links to pi's documentation, with
- * no action. The page reads `models.providers.list` and `models.list` on opening, after its own sign-out or change of
+ * The Models page (S-006 REQ-028): the default model with Change and the pi agent folder in use, then the signed-in
+ * providers with Sign out and Replace, then the others with Sign in and a search. For an external folder it says the
+ * folder is managed with pi and links to pi's documentation, with no action. The page reads `models.providers.list` and `models.list` on opening, after its own sign-out or change of
  * the default, on each new instance snapshot and every 10 seconds, so a change made elsewhere shows with no reload.
  * The Status page reads on opening, so it shows the change too.
  */
-import { type ComponentChild, h } from "preact";
+import { Fragment, h } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
+import { byProvider, type ModelSummary, ProviderLogo, ProviderModels } from "../components/provider_models.ts";
 import { RefusalMessage } from "../components/refusal.ts";
 import { type SignInMethodChoice, SignInPanel } from "../components/signin_panel.ts";
 import { type FeedConnection, pageClient } from "../feed_connection.ts";
@@ -23,7 +24,6 @@ type ProvidersView = {
     defaultModel: DefaultModel | null;
     providers: ProviderView[];
 };
-type ModelSummary = { model: string; thinkingLevels: string[] };
 type Loaded = { providers: ProvidersView; models: ModelSummary[] };
 
 const readAll = async (): Promise<Loaded> => {
@@ -35,85 +35,187 @@ const readAll = async (): Promise<Loaded> => {
     return { providers, models };
 };
 
+/** The folder, folded away when it is the own one; an external one stays in view with how to manage it. */
 const Folder = ({ folder }: { folder: ProvidersView["folder"] }) =>
-    h(
-        "section",
-        { class: "card models-folder" },
-        h("h3", null, "pi agent folder"),
-        h("p", { "data-field": "folder", "data-verbatim": "" }, folder.path),
-        folder.own
-            ? h("p", { class: "caption", "data-field": "folder-kind" }, "The Intern's own folder.")
-            : h(
+    folder.own
+        ? h(
+              "details",
+              { class: "status-details models-folder" },
+              h("summary", null, "pi agent folder"),
+              h("p", { "data-field": "folder", "data-verbatim": "" }, folder.path),
+              h("p", { class: "caption", "data-field": "folder-kind" }, "The Intern's own folder."),
+          )
+        : h(
+              "div",
+              { class: "models-folder" },
+              h("h4", null, "pi agent folder"),
+              h("p", { "data-field": "folder", "data-verbatim": "" }, folder.path),
+              h(
                   "p",
                   { "data-field": "folder-kind" },
                   "This folder is managed with pi. See ",
                   h("a", { href: PI_DOCUMENTATION_URL, "data-field": "pi-docs" }, "pi's documentation"),
                   " to sign in, sign out or choose the default model.",
               ),
-    );
+          );
+
+/**
+ * A provider's Sign out and Replace, or its Sign in; nothing on an external folder, which is managed with pi. None shows
+ * while the provider's sign-in panel is open: a sign-out waits for a running sign-in of the same provider to end.
+ */
+const ProviderActions = ({
+    provider: { name, signedIn, methods },
+    isOwnFolder,
+    isBusy,
+    isSigningIn,
+    onSignOut,
+    onSignIn,
+}: {
+    provider: ProviderView;
+    isOwnFolder: boolean;
+    isBusy: boolean;
+    isSigningIn: boolean;
+    onSignOut: () => void;
+    onSignIn: () => void;
+}) =>
+    isOwnFolder
+        ? h(
+              "div",
+              { class: "models-provider-actions" },
+              signedIn && !isSigningIn
+                  ? h(
+                        "button",
+                        {
+                            type: "button",
+                            class: "button button-secondary models-signout",
+                            disabled: isBusy,
+                            "aria-label": `Sign out of ${name}`,
+                            onClick: onSignOut,
+                        },
+                        "Sign out",
+                    )
+                  : null,
+              methods.length > 0 && !isSigningIn
+                  ? h(
+                        "button",
+                        {
+                            type: "button",
+                            class: "button button-outline models-signin",
+                            "aria-label": signedIn ? `Replace the sign-in to ${name}` : `Sign in to ${name}`,
+                            onClick: onSignIn,
+                        },
+                        signedIn ? "Replace" : "Sign in",
+                    )
+                  : null,
+          )
+        : null;
+
+/** The models to show for a provider under the search `words`: all when its name matches, else the matching ones. */
+const modelsFound = ({ id, name }: ProviderView, models: ModelSummary[], words: string): ModelSummary[] | undefined => {
+    const matches = (text: string) => text.toLowerCase().includes(words);
+    if (matches(name) || matches(id)) return models;
+    const found = models.filter(({ model }) => matches(model));
+    return found.length === 0 ? undefined : found;
+};
 
 const Providers = ({
     view,
+    models,
     isBusy,
     onSignOut,
     onSignInEnded,
 }: {
     view: ProvidersView;
+    models: ModelSummary[];
     isBusy: boolean;
     onSignOut: (provider: string) => void;
     onSignInEnded: () => void;
 }) => {
-    const [signingIn, setSigningIn] = useState<string | undefined>();
+    // A row with an open panel stays in the list it was opened in: moving it would remount the panel, which cancels a
+    // sign-in still running after its credential was saved.
+    const [signingIn, setSigningIn] = useState<{ id: string; wasSignedIn: boolean } | undefined>();
+    const [search, setSearch] = useState("");
+    const words = search.trim().toLowerCase();
+    const modelsOf = byProvider(models);
+    const isListedSignedIn = ({ id, signedIn }: ProviderView) =>
+        signingIn?.id === id ? signingIn.wasSignedIn : signedIn;
+
+    const row = (provider: ProviderView, shown: ModelSummary[]) => {
+        const { id, name, signedIn, methods } = provider;
+        const isSigningIn = signingIn?.id === id;
+        return h(
+            "li",
+            { key: id, class: "models-provider", "data-provider-row": id, "data-signed-in": String(signedIn) },
+            h(ProviderModels, {
+                provider: id,
+                name,
+                models: shown,
+                defaultModel: view.defaultModel?.model ?? null,
+            }),
+            h(ProviderActions, {
+                provider,
+                isOwnFolder: view.folder.own,
+                isBusy,
+                isSigningIn,
+                onSignOut: () => onSignOut(id),
+                onSignIn: () => setSigningIn({ id, wasSignedIn: signedIn }),
+            }),
+            isSigningIn
+                ? h(SignInPanel, {
+                      provider: id,
+                      name,
+                      methods,
+                      onEnded: onSignInEnded,
+                      onClose: () => setSigningIn(undefined),
+                  })
+                : null,
+        );
+    };
+
+    const signedInRows = view.providers
+        .filter(isListedSignedIn)
+        .map((provider) => row(provider, modelsOf.get(provider.id) ?? []));
+    const otherRows = view.providers
+        .filter((provider) => !isListedSignedIn(provider))
+        .flatMap((provider) => {
+            const own = modelsOf.get(provider.id) ?? [];
+            // The search never takes away a row whose panel is open.
+            const shown = modelsFound(provider, own, words) ?? (signingIn?.id === provider.id ? own : undefined);
+            return shown === undefined ? [] : [row(provider, shown)];
+        });
+    const heading = (title: string, count: number) =>
+        h("h3", null, title, " ", h("span", { class: "models-count caption" }, String(count)));
+
     return h(
-        "section",
-        { class: "models-providers" },
-        h("header", { class: "status-section-heading" }, h("h3", null, "Providers")),
+        Fragment,
+        null,
         h(
-            "ul",
-            { class: "card" },
-            view.providers.map(({ id, name, signedIn, methods }) =>
-                h(
-                    "li",
-                    { key: id, "data-provider": id, "data-signed-in": String(signedIn) },
-                    h("strong", null, name),
-                    " ",
-                    h("span", { class: "caption" }, signedIn ? "Signed in" : "Not signed in"),
-                    signedIn && view.folder.own
-                        ? h(
-                              "button",
-                              {
-                                  type: "button",
-                                  class: "button button-secondary models-signout",
-                                  disabled: isBusy,
-                                  "aria-label": `Sign out of ${name}`,
-                                  onClick: () => onSignOut(id),
-                              },
-                              "Sign out",
-                          )
-                        : null,
-                    view.folder.own && methods.length > 0 && signingIn !== id
-                        ? h(
-                              "button",
-                              {
-                                  type: "button",
-                                  class: "button button-outline models-signin",
-                                  "aria-label": `Sign in to ${name}`,
-                                  onClick: () => setSigningIn(id),
-                              },
-                              "Sign in",
-                          )
-                        : null,
-                    signingIn === id
-                        ? h(SignInPanel, {
-                              provider: id,
-                              name,
-                              methods,
-                              onEnded: onSignInEnded,
-                              onClose: () => setSigningIn(undefined),
-                          })
-                        : null,
-                ),
+            "section",
+            { class: "models-providers", "data-providers": "signed-in" },
+            h("header", { class: "status-section-heading" }, heading("Signed in", signedInRows.length)),
+            signedInRows.length === 0
+                ? h("p", { class: "card models-none" }, "No provider is signed in.")
+                : h("ul", null, signedInRows),
+        ),
+        h(
+            "section",
+            { class: "models-providers", "data-providers": "other" },
+            h(
+                "header",
+                { class: "status-section-heading" },
+                heading("Other providers", otherRows.length),
+                h("input", {
+                    type: "search",
+                    class: "models-search",
+                    "aria-label": "Find a provider or model",
+                    placeholder: "Find a provider or model",
+                    value: search,
+                    onInput: (event: Event) => setSearch((event.target as HTMLInputElement).value),
+                }),
             ),
+            otherRows.length === 0
+                ? h("p", { class: "card models-none", role: "status" }, "No other provider or model matches.")
+                : h("ul", null, otherRows),
         ),
     );
 };
@@ -195,43 +297,48 @@ const DefaultModelSection = ({
     const signedIn = new Set(view.providers.filter((each) => each.signedIn).map((each) => each.id));
     const offered = models.filter((each) => signedIn.has(providerOf(each.model)));
     const current = view.defaultModel;
-    const body: ComponentChild[] = [
-        h(
-            "p",
-            { "data-field": "default-model" },
-            current === null ? "None" : h("code", null, current.model),
-            current === null ? null : h("span", { class: "caption" }, ` thinking ${current.thinkingLevel}`),
-        ),
-    ];
-    if (view.folder.own && !isChanging && offered.length > 0)
-        body.push(
-            h(
-                "button",
-                { type: "button", class: "button button-outline models-change", onClick: () => setIsChanging(true) },
-                "Change",
-            ),
-        );
-    if (isChanging)
-        body.push(
-            h(ChangeForm, {
-                models: offered,
-                current,
-                isBusy,
-                onSave: async (choice) => {
-                    if (await onSave(choice)) setIsChanging(false);
-                },
-                onCancel: () => setIsChanging(false),
-            }),
-        );
     return h(
         "section",
         { class: "models-default" },
         h("header", { class: "status-section-heading" }, h("h3", null, "Default model")),
-        h("div", { class: "card" }, body),
+        h(
+            "div",
+            { class: "card" },
+            h(
+                "div",
+                { class: "models-default-row" },
+                current === null ? null : h(ProviderLogo, { provider: providerOf(current.model) }),
+                h(
+                    "p",
+                    { "data-field": "default-model" },
+                    current === null ? "None" : h("code", null, current.model),
+                    current === null ? null : h("span", { class: "caption" }, ` thinking ${current.thinkingLevel}`),
+                ),
+                view.folder.own && !isChanging && offered.length > 0
+                    ? h(
+                          "button",
+                          { type: "button", class: "button models-change", onClick: () => setIsChanging(true) },
+                          "Change",
+                      )
+                    : null,
+            ),
+            isChanging
+                ? h(ChangeForm, {
+                      models: offered,
+                      current,
+                      isBusy,
+                      onSave: async (choice) => {
+                          if (await onSave(choice)) setIsChanging(false);
+                      },
+                      onCancel: () => setIsChanging(false),
+                  })
+                : null,
+            h(Folder, { folder: view.folder }),
+        ),
     );
 };
 
-/** The folder, the providers and the default model, kept current. */
+/** The default model, the folder and the providers, kept current. */
 export const ModelsPage = ({ feed }: { feed: FeedConnection | null | undefined }) => {
     const [loaded, setLoaded] = useState<Loaded | undefined>();
     const [failure, setFailure] = useState<{ error: unknown } | undefined>();
@@ -283,31 +390,27 @@ export const ModelsPage = ({ feed }: { feed: FeedConnection | null | undefined }
     return h(
         "div",
         { class: "models" },
-        h(
-            "p",
-            { class: "page-intro" },
-            "Which pi agent folder The Intern uses, the model providers and the default model.",
-        ),
+        h("p", { class: "page-intro" }, "The model The Intern works with, and the providers it can sign in to."),
         failure === undefined ? null : h(RefusalMessage, { error: failure.error }),
         loaded === undefined
             ? failure === undefined
                 ? h("p", { role: "status" }, "Reading…")
                 : null
             : [
-                  h(Folder, { key: "folder", folder: loaded.providers.folder }),
-                  h(Providers, {
-                      key: "providers",
-                      view: loaded.providers,
-                      isBusy,
-                      onSignOut: (provider) => void act(() => pageClient().invoke("models.signout", { provider })),
-                      onSignInEnded: () => void reload.current(),
-                  }),
                   h(DefaultModelSection, {
                       key: "default",
                       view: loaded.providers,
                       models: loaded.models,
                       isBusy,
                       onSave: (choice) => act(() => pageClient().invoke("models.default.set", choice)),
+                  }),
+                  h(Providers, {
+                      key: "providers",
+                      view: loaded.providers,
+                      models: loaded.models,
+                      isBusy,
+                      onSignOut: (provider) => void act(() => pageClient().invoke("models.signout", { provider })),
+                      onSignInEnded: () => void reload.current(),
                   }),
               ],
     );

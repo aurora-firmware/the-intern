@@ -49,12 +49,12 @@ async function start(kind: "own" | "external", port = true) {
 
 async function openModels(page: Page, port: number): Promise<void> {
     await page.goto(pageUrl(port, "/ui/#/models"));
-    await page.waitForSelector(`${PAGE} [data-provider]`, { timeout: WAIT_MS });
+    await page.waitForSelector(`${PAGE} [data-provider-row]`, { timeout: WAIT_MS });
 }
 
 const text = (page: Page, selector: string) => page.locator(`${PAGE} ${selector}`).textContent();
 const signedIn = (page: Page, id: string) =>
-    page.locator(`${PAGE} [data-provider="${id}"]`).getAttribute("data-signed-in");
+    page.locator(`${PAGE} [data-provider-row="${id}"]`).getAttribute("data-signed-in");
 const defaultOf = (daemon: DaemonProcess) =>
     daemon.invoke("models.providers.list", {}).then((list) => (list as Providers).defaultModel);
 
@@ -79,6 +79,83 @@ describe("the Models page on the own folder in chrome", () => {
         t.assert.equal((await defaultOf(daemon))?.model, `${KEPT}/plain-model`);
     });
 
+    it("lists each provider as on the Status page, with its models folded and the default marked", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const { daemon, port } = await start("own");
+        const browser = await launchBrowser(t, "chrome");
+        if (browser === undefined) return;
+        const page = await browser.newPage();
+        const models = (await daemon.invoke("models.list", {})) as { model: string }[];
+        const expected = models.map(({ model }) => model).filter((model) => model.startsWith(`${KEPT}/`));
+        await openModels(page, port);
+        const row = page.locator(`${PAGE} [data-provider-row="${KEPT}"]`);
+
+        t.assert.equal(await row.locator(".status-provider-count").textContent(), String(expected.length));
+        t.assert.equal(await row.locator(`summary [data-default="${KEPT}"]`).count(), 1);
+        t.assert.equal(await row.locator(".status-model").first().isVisible(), false);
+        await row.locator("summary").click();
+        await row.locator(".status-model").first().waitFor({ timeout: WAIT_MS });
+
+        const listed = await row
+            .locator(".status-model")
+            .evaluateAll((all) => all.map((each) => each.getAttribute("data-model")));
+        t.assert.deepEqual(listed, expected);
+        t.assert.equal(await row.locator(`.status-model [data-default="${KEPT}/plain-model"]`).count(), 1);
+    });
+
+    it("lists the signed-in providers apart from the others, and finds one of those by name or model", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const { port } = await start("own");
+        const browser = await launchBrowser(t, "chrome");
+        if (browser === undefined) return;
+        const page = await browser.newPage();
+        await openModels(page, port);
+        const rowsOf = (list: string) =>
+            page
+                .locator(`${PAGE} [data-providers="${list}"] [data-provider-row]`)
+                .evaluateAll((all) => all.map((each) => each.getAttribute("data-provider-row")));
+        const search = `${PAGE} [data-providers="other"] .models-search`;
+
+        t.assert.deepEqual((await rowsOf("signed-in")).sort(), [KEPT, OTHER].sort());
+        t.assert.equal((await rowsOf("other")).includes(fake.ids.manualCode), true);
+        await page.fill(search, fake.ids.manualCode.toUpperCase());
+        t.assert.deepEqual(await rowsOf("other"), [fake.ids.manualCode]);
+        await page.fill(search, "no such provider");
+        t.assert.deepEqual(await rowsOf("other"), []);
+        t.assert.equal((await rowsOf("signed-in")).length, 2);
+    });
+
+    it("keeps the sign-in running when its credential is saved before its last question, then moves the provider", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const { port } = await start("own");
+        const browser = await launchBrowser(t, "chrome");
+        if (browser === undefined) return;
+        const page = await browser.newPage();
+        const id = fake.ids.manualCode;
+        const panel = `${PAGE} .signin-panel`;
+        await openModels(page, port);
+        await page.click(`${PAGE} [data-provider-row="${id}"] .models-signin`);
+        await page.fill(`${panel} input[type="text"]`, "https://localhost/callback?code=fake");
+        await page.click(`${panel} [type="submit"]`);
+        // The credential is saved now, and the sign-in still asks for the default model.
+        await page.waitForSelector(`${panel} .signin-option`, { timeout: WAIT_MS });
+        const session = await page.locator(panel).getAttribute("data-session");
+
+        await page.waitForSelector(`${PAGE} [data-provider-row="${id}"][data-signed-in="true"]`, { timeout: WAIT_MS });
+
+        t.assert.equal(await page.locator(panel).getAttribute("data-session"), session);
+        t.assert.equal(await page.locator(`${PAGE} [data-provider-row="${id}"] .models-signout`).count(), 0);
+        await page.locator(`${panel} .signin-option`).first().click();
+        await page.locator(`${panel} [role="status"]`, { hasText: "Signed in to" }).waitFor({ timeout: WAIT_MS });
+        await page.click(`${panel} .signin-close`);
+        await page.waitForSelector(`${PAGE} [data-providers="signed-in"] [data-provider-row="${id}"]`, {
+            timeout: WAIT_MS,
+        });
+    });
+
     it("shows a sign-out on the Models page and the Status page with no reload (AC-028.2)", {
         timeout: TEST_TIMEOUT_MS,
     }, async (t) => {
@@ -88,13 +165,13 @@ describe("the Models page on the own folder in chrome", () => {
         const page = await browser.newPage();
         await openModels(page, port);
 
-        await page.click(`${PAGE} [data-provider="${KEPT}"] .models-signout`);
+        await page.click(`${PAGE} [data-provider-row="${KEPT}"] .models-signout`);
 
         await pageUntil(
             page,
             () =>
                 document
-                    .querySelector('main .models [data-provider="fake-api-key"]')
+                    .querySelector('main .models [data-provider-row="fake-api-key"]')
                     ?.getAttribute("data-signed-in") === "false",
         );
         t.assert.equal(await text(page, '[data-field="default-model"]'), "None");
@@ -169,7 +246,7 @@ describe("the Models page on the own folder in chrome", () => {
         await openModels(page, port);
         await daemon.invoke("models.signout", { provider: KEPT });
 
-        await page.click(`${PAGE} [data-provider="${KEPT}"] .models-signout`);
+        await page.click(`${PAGE} [data-provider-row="${KEPT}"] .models-signout`);
 
         await pageUntil(page, () =>
             document.querySelector("main .models .refusal")?.textContent?.includes("no credential"),
