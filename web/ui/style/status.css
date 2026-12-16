@@ -470,6 +470,119 @@
     color: var(--color-text-gray);
 }
 
+.status-provider-empty {
+    margin: 0;
+    padding: 0 0.875rem 0.875rem 3.25rem;
+    color: var(--color-text-gray);
+}
+
+/* The Models page: the same rows in a card each, with the provider's actions on the right */
+
+.models-providers > ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.models-provider {
+    display: flex;
+    flex-wrap: wrap;
+    margin-bottom: 0.5rem;
+    border: 1px solid var(--color-medium-gray);
+    border-radius: var(--radius-control);
+    background: var(--color-white);
+}
+
+.models-provider > .status-provider {
+    flex: 1 1 16rem;
+    min-width: 0;
+    margin: 0;
+    border: none;
+}
+
+/* As wide as Sign out and Sign in together, so the model counts line up whatever a row offers */
+.models-provider-actions {
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 0.5rem;
+    min-width: 12rem;
+    height: 2.75rem;
+    padding-right: 0.875rem;
+}
+
+.models-provider > .signin-panel {
+    flex: 1 1 100%;
+    margin: 0 0.875rem 0.875rem;
+}
+
+.models > section {
+    margin-bottom: 2rem;
+}
+
+.models-count {
+    margin-left: 0.25rem;
+}
+
+.models-search {
+    width: min(18rem, 100%);
+    min-height: 2.5rem;
+    padding: 0 0.75rem;
+}
+
+.models-none {
+    margin: 0;
+    color: var(--color-text-gray);
+}
+
+/* The default model's card: its provider's logo, the model and Change, then the form and the folder */
+
+.models-default > .card {
+    padding: 1.25rem;
+}
+
+.models-default-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem 1rem;
+}
+
+.models-default-row > .status-provider-logo {
+    width: 2.5rem;
+    height: 2.5rem;
+}
+
+.models-default-row > p {
+    flex: 1 1 12rem;
+    min-width: 0;
+    margin: 0;
+    font-size: 1.25rem;
+    overflow-wrap: anywhere;
+}
+
+.models-default-row code {
+    font-size: 1.125rem;
+}
+
+.models-change-form {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 0.75rem 1rem;
+    margin-top: 1rem;
+}
+
+.models-folder {
+    margin-top: 0.875rem;
+    overflow-wrap: anywhere;
+}
+
+.models-folder h4,
+.models-folder p {
+    margin: 0 0 0.25rem;
+}
+
 /* The Usage report: one folded row for each conversation, its figures on the right */
 
 .usage-rows {
@@ -531,6 +644,22 @@
 }
 
 @media (max-width: 40rem) {
+    .models-provider > .status-provider {
+        flex-basis: 100%;
+    }
+
+    .models-provider .status-provider > summary {
+        flex-wrap: wrap;
+    }
+
+    .models-provider-actions {
+        flex-wrap: wrap;
+        justify-content: flex-start;
+        min-width: 0;
+        height: auto;
+        padding: 0 0.875rem 0.625rem;
+    }
+
     .status-lamp-large {
         width: 3rem;
         height: 3rem;

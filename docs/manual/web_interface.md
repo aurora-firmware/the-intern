@@ -451,22 +451,29 @@ message and changes nothing.
 
 ## Models
 
-The Models page shows which pi agent folder The Intern uses, the model providers and the default model. You sign in to a
+The Models page shows the default model, the pi agent folder The Intern uses and the model providers. You sign in to a
 provider and choose the default model here, as with the [`bob models` commands](commands.md#models). It stays current
 without a reload: a change made elsewhere, such as by `bob models signout`, shows within 10 seconds.
 
-The **pi agent folder** card gives the path in use. For The Intern's own folder it says "The Intern's own folder."
+**Default model** gives the model and its thinking level, or "None". **Change** opens a form to choose a **Model** and
+a **Thinking level**; **Save** applies them and **Cancel** closes the form. The form offers only the models of the
+providers you are signed in to, and **Change** is missing when there are none. Open **pi agent folder** in the same card
+to see the path in use. For The Intern's own folder it says "The Intern's own folder."
 
-**Providers** lists each provider as "Signed in" or "Not signed in". A signed-in provider has **Sign out**. A provider
-that offers a sign-in has **Sign in**. **Default model** gives the model and its thinking level, or "None". **Change**
-opens a form to choose a **Model** and a **Thinking level**; **Save** applies them and **Cancel** closes the form. The
-form offers only the models of the providers you are signed in to, and **Change** is missing when there are none.
+The providers are in two lists. Each row gives the provider's logo, its name, how many models it has, and a "default"
+mark on the provider of the default model. Open a row to see its models and their thinking levels.
+
+- **Signed in** lists the providers you are signed in to. **Sign out** removes the sign-in, and **Replace** signs in
+  again, such as with a new key.
+- **Other providers** lists the rest. A provider that offers a sign-in has **Sign in**. Type in **Find a provider or
+  model** to shorten this list; a provider found by its models shows only the models that match.
 
 ### Sign in on the Models page
 
-**Sign in** opens a panel under the provider. Its first line is a warning: "The credentials you enter here are sent
-over the network to the daemon." The connection isn't encrypted, so enter a key only on a network you trust. The panel
-then follows the steps of the sign-in, as [Models and signing in](running_the_intern.md#models-and-signing-in) describes:
+**Sign in** or **Replace** opens a panel under the provider. Its first line is a warning: "The credentials you enter
+here are sent over the network to the daemon." The connection isn't encrypted, so enter a key only on a network you
+trust. The panel then follows the steps of the sign-in, as
+[Models and signing in](running_the_intern.md#models-and-signing-in) describes:
 
 - When the provider offers more than one method, you choose first: OAuth, with the provider's name, or **API key**.
 - An address shows as a link. Open it in a browser.
@@ -477,7 +484,7 @@ then follows the steps of the sign-in, as [Models and signing in](running_the_in
 - A choice shows as buttons. Select one.
 
 The panel says "Signed in to" the provider when the sign-in works, or shows the reason it failed. **Close** closes the
-panel. Closing it while a sign-in is running cancels the sign-in.
+panel, and the provider then moves to **Signed in**. Closing it while a sign-in is running cancels the sign-in.
 
 To sign in with a browser on another machine, open the address there. When the sign-in ends in that browser on an
 address that doesn't load, copy the redirect address from its address bar, or the code the page shows, and paste it
@@ -486,8 +493,8 @@ into the field of the panel. See [Models and signing in](running_the_intern.md#m
 ### An external pi agent folder
 
 When The Intern uses a pi agent folder that isn't its own, the page shows the folder's path and says "This folder is
-managed with pi", with a link to **pi's documentation**. It has no **Sign in**, **Sign out** or **Change**. Sign in and
-choose the default model with pi, as its documentation describes.
+managed with pi", with a link to **pi's documentation**. It has no **Sign in**, **Sign out**, **Replace** or
+**Change**. Sign in and choose the default model with pi, as its documentation describes.
 
 ## Status
 

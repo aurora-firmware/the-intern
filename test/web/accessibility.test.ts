@@ -316,12 +316,14 @@ describe("contrast and keyboard use in chrome", () => {
         await page.waitForSelector("main .models .models-change", { timeout: WAIT_MS });
         const faults: string[] = [];
 
-        faults.push(...(await tabTo(page, "main .models .models-signout")));
         faults.push(...(await tabTo(page, "main .models .models-change")));
         await page.keyboard.press("Enter");
         faults.push(...(await tabTo(page, 'main .models select[name="model"]')));
         faults.push(...(await tabTo(page, 'main .models select[name="thinkingLevel"]')));
         faults.push(...(await tabTo(page, 'main .models .models-change-form [type="submit"]')));
+        faults.push(...(await tabTo(page, "main .models .models-signout")));
+        faults.push(...(await tabTo(page, "main .models .models-search")));
+        faults.push(...(await tabTo(page, "main .models .models-signin")));
 
         t.assert.deepEqual(faults, []);
     });
