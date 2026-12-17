@@ -18,6 +18,18 @@ To check a bundle by hand, download it with its `.sha256` file and run `sha256su
 macOS on Apple silicon is released like Linux, but it isn't yet verified on a real Mac. Its behaviour is covered by
 unit tests only.
 
+## In 0.23.3
+
+The Models page shows what a team member needs first. It takes the place of 0.23.2, which was tagged without a bundle
+and can't be installed.
+
+- **The default model first.** The page starts with the default model and **Change**, with the pi agent folder folded
+  in the same card.
+- **Two lists of providers.** The providers you are signed in to are apart from the others. Each row gives the
+  provider's logo, its name and how many models it has, and opens to its models, as on the Status page. **Replace**
+  signs in again to a provider, such as with a new key.
+- **A search.** **Find a provider or model** shortens the list of the other providers.
+
 ## In 0.23.1
 
 Fixes. A job created from an email gets one reply, a page whose first view never arrives shows the connection banner
