@@ -80,6 +80,8 @@ No change on this page needs a restart. Only a hand edit of `config.toml` waits 
 
 ## Where skills come from
 
+To add a skill step by step, see [Adding roles and skills](adding_roles_and_skills.md#add-a-skill).
+
 A skill is a folder holding a `SKILL.md` file, in the shared Agent Skills format. The file starts with a `name` and a
 `description`; other frontmatter fields are ignored. An agent sees the skills in its catalog, which the service builds
 from three sources. From lowest to highest priority:

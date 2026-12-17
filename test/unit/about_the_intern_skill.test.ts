@@ -34,6 +34,7 @@ describe("the shipped about-the-intern skill", () => {
         const pages = await readdir(join(SKILL_FOLDER, "manual"));
         for (const page of [
             "skills_and_instructions.md",
+            "adding_roles_and_skills.md",
             "roles_and_agents.md",
             "commands.md",
             "web_interface.md",
