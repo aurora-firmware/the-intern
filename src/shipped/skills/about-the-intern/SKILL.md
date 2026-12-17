@@ -20,6 +20,8 @@ cut; read the rest with `read` when you have it, and otherwise say that the page
 
 - `manual/jobs.md`: what a job is, how it moves from To do to Done, and how a team member creates, follows, edits,
   answers and ends one.
+- `manual/adding_roles_and_skills.md`: step-by-step guides to add a role, add a skill and choose the skills of a role.
+  Follow it when you are asked to do one of these.
 - `manual/roles_and_agents.md`: the roles The Intern ships, how roles and workspaces are configured, and how agents
   share the work of a job.
 - `manual/schedules.md`: recurring work: schedule entries, due times and scheduled runs.

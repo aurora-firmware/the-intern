@@ -23,6 +23,11 @@ See [Email](email.md): the owned and monitored kinds of account, the `[[mail_acc
 `bob mail` commands, signing in with a password, Google or Microsoft, the allowlist and the notice address, triage and
 the request mark, the mail The Intern sends, the connection security choices and what an export leaves out.
 
+## Adding roles and skills
+
+See [Adding roles and skills](adding_roles_and_skills.md): step-by-step guides to add a role, add a skill and choose the
+skills of a role, yourself or through the front desk.
+
 ## Configuring roles
 
 See [Roles, workspaces and agents sharing a job](roles_and_agents.md): the shipped roles, the `roles` and

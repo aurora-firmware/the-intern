@@ -13,6 +13,7 @@ export default defineConfig({
             { text: "The Intern user manual", link: "/" },
             { text: "Running The Intern", link: "/running_the_intern" },
             { text: "Installing and upgrading", link: "/installing" },
+            { text: "Adding roles and skills", link: "/adding_roles_and_skills" },
             { text: "Roles, workspaces and agents sharing a job", link: "/roles_and_agents" },
             { text: "Skills and instructions", link: "/skills_and_instructions" },
             { text: "Schedules", link: "/schedules" },
