@@ -1,7 +1,7 @@
 ---
 id: S-006
 title: Web interface
-version: '0.20'
+version: '0.21'
 status: approved  # draft | review | approved | superseded
 created: '2026-11-06'
 author: planner
@@ -185,7 +185,7 @@ and this table names.
 | Every page | `daemon.status`, to check the connection and the version (ADR-007 decisions 6 and 9), and whether a default model is available, for the no-model banner (REQ-023); the instance feed (`GET /feed?scope=instance`), for the count of Blocked jobs and whether an agent is running (REQ-024); `conversations.get`, to learn a new conversation's job, lead flag and seat for the instance view the pages share (ADR-007 decision 11) | — |
 | Board | `jobs.list`, instance feed (`GET /feed?scope=instance`) | — |
 | Job page | `jobs.get`, `jobs.history.list`, `jobs.worklog.list`, `conversations.get`, `conversations.entries`, `conversations.invocations`, `models.list`, `roles.list`, `workspaces.list`, `mail.accounts.list` for a job held for a removed account (S-009 REQ-003), instance feed, the job's conversations on the shared stream (`GET /feed?scope=conversations`, S-003 REQ-006; ADR-007); for the Skills panel, `skills.list`, `instructions.list` and `files.read` (S-008 REQ-013) | `jobs.update`, `jobs.complete`, `jobs.cancel`, `jobs.resume`, `jobs.relate`, `jobs.unrelate`, `conversations.submit`, `conversations.abort`, `conversations.compact`, `conversations.reset`, `conversations.seat`; for the Skills panel, `skills.enable`, `skills.disable` and `files.write` (S-008 REQ-013); Download of a file of the job's answer through the answer file route (S-003 REQ-017) |
-| Front desk | `desk.get`, `conversations.entries`, `submissions.get`, conversation feed, which reaches the page on the shared stream (`GET /feed?scope=conversations`, S-003 REQ-006; ADR-007); for the front desk notices, the instance feed (S-004 REQ-015), `jobs.list` with `frontDesk` `true` and `jobs.get` (S-004 REQ-014, REQ-025); for the next schedule fires, `schedules.list` (S-007 REQ-009) | `conversations.submit`, `conversations.abort`, `jobs.create`; Download of a file of a job's answer through the answer file route (S-003 REQ-017) |
+| Front desk | `desk.get`, `conversations.entries`, `submissions.get`, conversation feed, which reaches the page on the shared stream (`GET /feed?scope=conversations`, S-003 REQ-006; ADR-007); for the front desk notices, the instance feed (S-004 REQ-015), `jobs.list` with `frontDesk` `true` and `jobs.get` (S-004 REQ-014, REQ-025); for the next schedule fires, `schedules.list` (S-007 REQ-009) | `conversations.submit`, `conversations.abort`, `conversations.reset`, `jobs.create`; Download of a file of a job's answer through the answer file route (S-003 REQ-017) |
 | Roles | `roles.list`, `models.list`, `workspaces.list`, instance feed; for the Skills panel and the Skills and instructions section, `skills.list`, `skills.paths.list`, `instructions.list` and `files.read` (S-008 REQ-013) | `roles.create`, `roles.change`, `roles.remove`, `roles.restore`; for the Skills panel and the Skills and instructions section, `skills.enable`, `skills.disable`, `skills.paths.add`, `skills.paths.remove`, `skills.restore`, `instructions.restore` and `files.write` (S-008 REQ-013) |
 | Workspaces | `workspaces.list`, instance feed | `workspaces.register`, `workspaces.unregister` |
 | Status | `daemon.status`, `usage.get`, `models.list`, `mail.accounts.list` (S-009 REQ-005), instance feed | Export download |
@@ -259,6 +259,7 @@ Front desk notices
     → a notice in the chat, no reload                                               REQ-008
   reload → notices rebuilt from the jobs, each in its place by time                 REQ-008
   reconnect or lagging feed → missed notices shown once                             REQ-014
+  Clear conversation → one confirmation → front desk reset, chat and notices empty  REQ-008
 
 Live following
   job page → current entries → live activity from the conversation feed             REQ-005
@@ -693,10 +694,15 @@ names the front desk (S-004 REQ-003, REQ-021), and for each scheduled run the fr
 - A Blocked notice names the job and gives its question: the job's Blocked reason, as the feed's status change carries
   it, for every block of the job, the daemon's own blocks included.
 
+The page SHALL let a team member clear the conversation, with one confirmation, while the front desk isn't answering.
+Clearing resets the front desk (S-001 REQ-024). The page SHALL show only the entries and the front desk notices since the
+front desk's last reset, whichever way in made it, after a reload too; the earlier entries stay stored (product owner,
+2026-12-17).
+
 After a reload the page SHALL rebuild the notices from those jobs and show each in its place, by time, among the front
-desk's entries it shows, so no notice is lost; the page holds no notice of its own (REQ-017). A job a team member
-created directly, and a scheduled run a team member started or the schedule fired, get no notice: their answers stay
-with the job (S-004 REQ-025). Nothing is written into the front desk's transcript, and the front desk takes no model
+desk's entries it shows, so no notice since the last reset is lost; the page holds no notice of its own (REQ-017). A
+job a team member created directly, and a scheduled run a team member started or the schedule fired, get no notice:
+their answers stay with the job (S-004 REQ-025). Nothing is written into the front desk's transcript, and the front desk takes no model
 turn for a notice (S-001 REQ-020). A team member answers a Blocked question by asking the front desk to pass the
 answer on (S-001 REQ-022).
 
@@ -762,6 +768,17 @@ answer on (S-001 REQ-022).
   with no reload, it shows the new entry's next fire first
 
 **Verification:** test — a browser test reading the page's text, not where it sits.
+
+#### AC-008.7 — Clear the conversation
+
+- **Given:** the Front desk page open, with messages, answers and a Done notice of a job the front desk created
+- **When:** a team member clears the conversation, declining the first confirmation and accepting the second, then sends
+  a message and reloads the page
+- **Then:** only the accepted clearing takes effect: the messages, the answers and the notice go from the page and stay
+  away after the reload, the new message and its answer show, and every earlier entry is stored; while the front desk
+  answers, the page offers no clearing
+
+**Verification:** test — browser tests.
 
 ### REQ-009 — Roles
 
@@ -1570,3 +1587,4 @@ Both were for the Architect, and Feature Architecture resolved them. Neither cha
 | 2026-12-13 | v0.19. Answering a job held for a removed mail account (CR-011). REQ-004 changed: the answer of a held job takes an owned account, chosen from those that can send, as `jobs.resume`'s `mailAccount`, with a text box only when the hold's `then` is `resume`. Interfaces: the answers Contract follows, and the Job page's reads gain `mail.accounts.list`. Added: AC-004.5. No identifier retired. | CR-011, approved by the product owner on 2026-12-13: "the web interface: the Job page's answer form of a held job shows a choice of the owned accounts that can send, required before the answer is sent, and a text box only when the job's lead continues." | CR-011's tasks |
 | 2026-12-13 | v0.20. The Models page (CR-010). Added: REQ-028 "The Models page" with AC-028.1 to AC-028.3; the `/ui/#/models` address and the Models row of Service calls consumed. Changed: REQ-001 and Definitions, "Page" (the Models page, with a sidebar link); REQ-011 and AC-011.2 (the no-default-model condition gives the status's text and links to the Models page); REQ-023 and AC-023.1 (the banner links to the Models page); Workflow's no-default-model lines; journey 9 ("Reach the service before signing in"), delivered by REQ-011, REQ-023, REQ-028; Implementation Order phase 10. No identifier retired. | CR-010, approved by the product owner on 2026-12-13: "we should sign in through the intern. We give the option to use an existing pi installation credentials, but the-intern shall not explain how to login there." and "the-intern does not modify the existing pi folder. It shall keep its own pi folder if it needs to. … The authentication of pi is kept internally but giving the option for the user to use an existing pi folder external to the-intern." The web warning notice: Resolved 6 of CR-010. | CR-010's tasks |
 | 2026-12-15 | spec-truth reconciliation — PASS | S-006 v0.20 checked after B-103 (ADR-007 decision 6: a feed with no snapshot within 10 s counts as a lost connection, within REQ-014, AC-014.2 and REQ-024), B-107 (Schedules entry shows its name as main text; S-006 fixes no layout), and B-100 and B-105 (test only); no drift | none |
+| 2026-12-17 | v0.21. Clearing the front desk's conversation. REQ-008 changed: the Front desk page lets a team member clear the conversation, with one confirmation, through `conversations.reset`, and shows only the entries and notices since the last reset; new AC-008.7. Interfaces, Service calls consumed, the Front desk row adds `conversations.reset`. Workflow (Front desk notices) follows. No identifier retired. The newest-first chat in a scrolling window under the message box, built with it, is layout, which the requirements leave open. | Product owner, 2026-12-17: "add a button to clear the conversation that would also clear the conversation I see in the page". The Architect's consistency review was not run. | None: built directly, at the product owner's request |

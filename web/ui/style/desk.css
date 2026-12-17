@@ -17,26 +17,15 @@
     padding: 0;
 }
 
-.desk-conversation {
-    display: flex;
-    flex-direction: column;
-    gap: 1rem;
-    padding: 1.25rem 1.5rem;
-}
-
-.desk-conversation details.activity {
-    margin: 0;
-}
-
-/* The message box at the foot of the chat card */
+/* The message box at the head of the chat card */
 
 .desk-compose {
     display: flex;
     flex-direction: column;
     gap: 0.5rem;
     padding: 1rem 1.5rem;
-    border-top: 1px solid var(--color-medium-gray);
-    border-radius: 0 0 var(--radius-card) var(--radius-card);
+    border-bottom: 1px solid var(--color-medium-gray);
+    border-radius: var(--radius-card) var(--radius-card) 0 0;
     background: #fbfbfd;
 }
 
@@ -57,7 +46,7 @@
     gap: 0.75rem;
 }
 
-.desk-compose-row .desk-hint {
+.desk .desk-hint {
     margin-right: auto;
     color: var(--color-text-secondary);
     font-size: 0.8125rem;
@@ -67,6 +56,42 @@
 .desk-stop {
     min-height: 2.75rem;
     padding: 0 1.375rem;
+}
+
+/* What Stop dropped and what the service refused, between the message box and the messages */
+
+.desk > .desk-dropped,
+.desk > .refusal {
+    margin: 1rem 1.5rem 0;
+}
+
+/* The messages: a window that scrolls, newest at its top */
+
+.desk-chat-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.75rem 1.5rem;
+}
+
+.desk-chat {
+    /* What the screen has left under the heading and the message box, so only this window scrolls. */
+    height: max(18rem, calc(100vh - 24.5rem));
+    overflow-y: auto;
+    padding: 0.25rem 1.5rem 1.25rem;
+    border-radius: 0 0 var(--radius-card) var(--radius-card);
+}
+
+.activity-chat {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+}
+
+.activity-empty {
+    margin: 0;
+    color: var(--color-text-secondary);
 }
 
 /* The side panel */

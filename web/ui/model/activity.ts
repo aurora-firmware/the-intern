@@ -25,6 +25,7 @@ const PREVIEW_LINES = 5;
 const PREVIEW_BYTES = 1024;
 const HELD_NOTICE = "held until it continues";
 const STEER_KIND = "intern.steer";
+const RESET_KIND = "pi.reset";
 const SEAT_KIND = "intern.seat";
 
 /** Compares ids as numbers: as strings, "10" would sort before "9". */
@@ -42,6 +43,16 @@ export const mergeEntries = (known: readonly ActivityEntry[], added: readonly Ac
         }
     }
     return [...byId.values()].sort((left, right) => compareIds(left.id, right.id));
+};
+
+/**
+ * The entries after the newest reset, and when that reset happened (`clearedAt`). With no reset it is every entry. The
+ * earlier entries stay stored; a page that clears with a reset leaves them out.
+ */
+export const sinceReset = (entries: readonly ActivityEntry[]): { shown: ActivityEntry[]; clearedAt?: number } => {
+    const reset = entries.findLastIndex((each) => each.kind === RESET_KIND);
+    const clearedAt = entries[reset]?.at;
+    return { shown: entries.slice(reset + 1), ...(clearedAt !== undefined && { clearedAt }) };
 };
 
 const newestId = (entries: readonly ActivityEntry[]): string | undefined =>

@@ -87,7 +87,7 @@ A notice isn't kept as a line of its own. The page and the command rebuild each 
 
 - **Reload and start.** After you reload the Front desk page, or when `bob chat` starts on a terminal, each notice from the
   time of the oldest front desk line shown on comes back in its place, by time, so none of the lines you see lacks its
-  notice.
+  notice. The page leaves out the notices from before the last reset.
 - **Reconnect.** After the daemon restarts, or after a feed lags and the page or `bob chat` subscribes again, the
   notices of the jobs that ended or blocked in between show once. A notice already shown doesn't show again.
 - **Without a terminal.** `bob chat` writes the notice of each job that reaches Blocked or Done while it runs to
@@ -97,13 +97,13 @@ A notice isn't kept as a line of its own. The page and the command rebuild each 
 ## On the web
 
 The [Front desk](web_interface.md#front-desk) page of the web interface shows the recent conversation with the front
-desk, with a message box at its foot: Enter or **Send** sends a message, Shift+Enter starts a new line, and **Stop**
-ends the current answer and drops the messages still queued. The page shows the notices of the jobs the front desk
+desk, newest first, under a message box: Enter or **Send** sends a message, Shift+Enter starts a new line, and **Stop**
+ends the current answer and drops the messages still queued. **Clear conversation** starts the front desk clean, see
+[Start with an empty context](#start-with-an-empty-context). The page shows the notices of the jobs the front desk
 created and the scheduled runs it started. A side panel shows the Blocked jobs, whether an agent is running, the next
 schedule fires and **+ Create a job directly**. The page has no conversation settings, no Redirect and no Skills
 panel: to compact the front desk's context now, run `bob conversations compact <id>` with the ID
-`bob conversations list` marks `front desk`, and to start it clean, see
-[Start with an empty context](#start-with-an-empty-context).
+`bob conversations list` marks `front desk`.
 
 ## Chat on a terminal
 
@@ -134,6 +134,11 @@ bob chat --reset
 earlier lines. The history stays stored and you can still read it. The conversation, its seat and its number don't
 change. A reset is the only way to start the front desk clean. Between resets, the daemon compacts a long context
 itself.
+
+On the Front desk page, **Clear conversation** does the same reset after one confirmation. The page shows only the
+messages and notices since the last reset, so a reset made with `bob chat --reset` empties it too. Every team member
+shares the front desk, so the page empties for all of them. To read the earlier lines, run
+`bob conversations show <id>`.
 
 ## Chat without a terminal
 

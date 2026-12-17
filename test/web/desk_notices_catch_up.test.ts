@@ -159,7 +159,7 @@ async function finishOneAndBlockOne(world: World): Promise<{ answered: Job; bloc
 
 async function openDesk(page: Page, port: number): Promise<void> {
     await page.goto(pageUrl(port, "/ui/#/desk"));
-    await page.waitForSelector("main details.activity");
+    await page.waitForSelector("main .activity-chat");
 }
 
 const noticeOf = (page: Page, text: string) => page.getByRole("listitem").filter({ hasText: text });

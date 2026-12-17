@@ -52,6 +52,8 @@ const BOX = "main .desk textarea";
 const SEND = "main .desk .desk-send";
 const STOP = "main .desk .desk-stop";
 const DROPPED = "main .desk .desk-dropped li";
+const CHAT = "main .desk .desk-chat";
+const CLEAR = "main .desk .desk-clear";
 const BANNER = ".connection-banner";
 
 type Job = { id: string; number: string };
@@ -80,7 +82,7 @@ const waitForAnswer = (page: Page, text: string) =>
 async function openDesk(page: Page, port: number): Promise<void> {
     await page.goto(pageUrl(port, "/ui/#/desk"));
     await page.waitForSelector(`${BOX}, main .error`);
-    await page.waitForSelector("main details.activity");
+    await page.waitForSelector("main .activity-chat");
 }
 
 async function sendMessage(page: Page, text: string): Promise<void> {
@@ -289,5 +291,84 @@ describe("the Front desk page in chrome", () => {
         await page.goto(pageUrl(port, "/ui/#/desk"));
 
         await page.waitForSelector("main .desk-send:not([disabled])", { timeout: WAIT_MS });
+    });
+
+    it("shows the newest message first, under the message box, in a window that scrolls", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const { port } = await startDesk("echo");
+        const browser = await launchBrowser(t, "chrome");
+        if (browser === undefined) return;
+        const page = await browser.newPage();
+        await openDesk(page, port);
+        const long = Array.from({ length: 15 }, (_, line) => `line ${line}`).join("\n");
+        for (const name of ["first", "second", "third"]) {
+            await sendMessage(page, `${name}\n${long}`);
+            await waitForAnswer(page, `echo: ${name}`);
+        }
+
+        const texts = await page.locator(`${CHAT} .activity-own`).allTextContents();
+        t.assert.deepEqual(
+            texts.map((text) => ["first", "second", "third"].find((name) => text.includes(name))),
+            ["third", "second", "first"],
+        );
+        const chat = page.locator(CHAT);
+        t.assert.equal(await chat.evaluate((node) => node.scrollHeight > node.clientHeight), true);
+        const boxTop = await page.locator(BOX).evaluate((node) => node.getBoundingClientRect().top);
+        t.assert.equal(await chat.evaluate((node, top) => node.getBoundingClientRect().top > top, boxTop), true);
+        t.assert.equal(await page.locator("main .desk details.activity").count(), 0);
+
+        await chat.evaluate((node) => {
+            node.scrollTop = node.scrollHeight;
+        });
+        await sendMessage(page, "fourth");
+        await pageUntil(page, `document.querySelector(${JSON.stringify(CHAT)}).scrollTop === 0`);
+    });
+
+    it("clears the conversation after one confirmation, on the page, after a reload and for the front desk", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const { daemon, port, desk } = await startDesk("echo");
+        const browser = await launchBrowser(t, "chrome");
+        if (browser === undefined) return;
+        const page = await browser.newPage();
+        await openDesk(page, port);
+        await sendMessage(page, "before");
+        await waitForAnswer(page, "echo: before");
+        const resets = async () => (await entriesOf(daemon, desk)).filter((entry) => entry.kind === "pi.reset").length;
+
+        await page.click(CLEAR);
+        await page.click("main .desk-clear-cancel");
+        t.assert.equal(await page.locator("dialog[open]").count(), 0);
+        t.assert.equal(await page.locator(`${CHAT} .activity-entry`).count(), 2);
+        t.assert.equal(await resets(), 0);
+
+        await page.click(CLEAR);
+        await page.click("main .desk-clear-confirm");
+        await pageUntil(page, `document.querySelector(${JSON.stringify(`${CHAT} .activity-entry`)}) === null`);
+        await page.locator(CHAT).getByText("No messages yet.").waitFor({ timeout: WAIT_MS });
+        t.assert.equal(await resets(), 1);
+        t.assert.equal(JSON.stringify(await entriesOf(daemon, desk)).includes("echo: before"), true);
+
+        await sendMessage(page, "after");
+        await waitForAnswer(page, "echo: after");
+        await page.reload();
+        await waitForAnswer(page, "echo: after");
+        t.assert.equal((await page.locator(CHAT).textContent())?.includes("before"), false);
+    });
+
+    it("offers no clearing while the front desk answers", { timeout: TEST_TIMEOUT_MS }, async (t) => {
+        const { daemon, port } = await startDesk("gated");
+        const browser = await launchBrowser(t, "chrome");
+        if (browser === undefined) return;
+        const page = await browser.newPage();
+        await openDesk(page, port);
+        await sendMessage(page, "question");
+        await page.waitForSelector(STOP, { timeout: WAIT_MS });
+
+        t.assert.equal(await page.locator(CLEAR).isDisabled(), true);
+
+        daemon.releaseRuns();
+        await page.waitForSelector(`${CLEAR}:not([disabled])`, { timeout: WAIT_MS });
     });
 });

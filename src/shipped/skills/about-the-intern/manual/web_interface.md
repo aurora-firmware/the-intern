@@ -235,17 +235,21 @@ The Front desk page has none of these settings. See [Front desk](#front-desk).
 
 ## Front desk
 
-The Front desk page shows the recent conversation with the [front desk](front_desk.md) and lets you send it messages, in
-the message box at the foot of the chat. Its answers appear as it writes them. A message you send while it is busy waits
-its turn. In the message box, Enter sends the message and Shift+Enter starts a new line; **Send** does the same as
-Enter.
+The Front desk page has a message box at the top and, under it, the recent conversation with the [front
+desk](front_desk.md) in a window that scrolls, newest message first. Its answers appear at the top of the window as it
+writes them. A message you send while it is busy waits its turn. In the message box, Enter sends the message and
+Shift+Enter starts a new line; **Send** does the same as Enter.
 
-The Front desk page has no conversation settings: no **Compact**, **Reset** or **Change seat**. It has no **Redirect**
+**Clear conversation** empties the window and the front desk's context, after one confirmation. The front desk then
+answers without remembering earlier messages, and the page stays empty after a reload, for every team member. Jobs don't
+change, and the earlier messages stay stored. You can't clear while the front desk answers: wait, or press **Stop**
+first. See [Start with an empty context](front_desk.md#start-with-an-empty-context).
+
+The Front desk page has no conversation settings: no **Compact** or **Change seat**. It has no **Redirect**
 and no **Skills** panel either. Those are on the [Job page](#conversation-settings-on-the-job-page), for a job's
 conversations only. The front desk compacts a long context by itself. To compact it now, run
 [`bob conversations compact <id>`](commands.md#bob-conversations-stop-id-reset-id-and-compact-id), with the ID that
-[`bob conversations list`](commands.md#bob-conversations-list) prints on the line marked `front desk`. To start it
-clean, run `bob chat --reset`. See [The front desk](front_desk.md).
+[`bob conversations list`](commands.md#bob-conversations-list) prints on the line marked `front desk`.
 
 While pi's settings name no default model, the front desk can't answer, unless you set a `model` for the `desk` role
 in `config.toml`. Then it keeps running. With no model, a message you send is accepted and waits, and the chat shows the

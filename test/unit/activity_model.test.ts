@@ -10,6 +10,7 @@ import {
     heldNotice,
     mergeEntries,
     seatRole,
+    sinceReset,
     toolOutcome,
     toolPreview,
 } from "../../web/ui/model/activity.ts";
@@ -36,6 +37,23 @@ const fakeConversation = (count: number) => {
     };
     return { reads, readPage };
 };
+
+describe("sinceReset", () => {
+    it("gives every entry when there is no reset", () => {
+        assert.deepEqual(sinceReset([entry(1), entry(2)]), { shown: [entry(1), entry(2)] });
+    });
+
+    it("gives only the entries after the newest of two resets, and that reset's time", () => {
+        const reset = (id: number, at: number) => entry(id, { kind: "pi.reset", at });
+        const { shown, clearedAt } = sinceReset([entry(1), reset(2, 20), entry(3), reset(4, 40), entry(5)]);
+        assert.deepEqual(idsOf(shown), ["5"]);
+        assert.equal(clearedAt, 40);
+    });
+
+    it("gives nothing when the newest entry is a reset", () => {
+        assert.deepEqual(sinceReset([entry(1), entry(2, { kind: "pi.reset" })]), { shown: [] });
+    });
+});
 
 describe("mergeEntries", () => {
     it("keeps an entry that arrives by a read and by a delta once", () => {
