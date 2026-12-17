@@ -96,7 +96,7 @@ async function openDesk(page: Page, port: number): Promise<void> {
     await page.waitForFunction(
         (selector) => {
             const button = document.querySelector(selector) as HTMLButtonElement | null;
-            return button !== null && !button.disabled && document.querySelector("main details.activity") !== null;
+            return button !== null && !button.disabled && document.querySelector("main .activity-chat") !== null;
         },
         SEND,
         waitOptions,
@@ -104,7 +104,7 @@ async function openDesk(page: Page, port: number): Promise<void> {
 }
 
 describe("the Front desk page with no model", () => {
-    it("shows a message with the notice after it, not as failed, and keeps the notice above the answer", {
+    it("shows a message and then the notice, not as failed, and keeps the notice before the answer, newest first", {
         timeout: TEST_TIMEOUT_MS,
     }, async (t) => {
         const rig = await startNoModelDaemon();
@@ -116,12 +116,12 @@ describe("the Front desk page with no model", () => {
         await page.fill(BOX, "hello desk");
         await page.click(SEND);
 
-        await waitForKinds(page, [STEER_KIND, NOTICE_KIND]);
+        await waitForKinds(page, [NOTICE_KIND, STEER_KIND]);
         await waitForText(page, `${ENTRY}[data-kind='${STEER_KIND}']`, "hello desk");
         assert.equal(await page.locator("main .desk-dropped, main .error").count(), 0);
 
         await nameDefaultModel(rig);
-        await waitForKinds(page, [STEER_KIND, NOTICE_KIND, "intern.seat", "pi.assistant"]);
+        await waitForKinds(page, ["pi.assistant", "intern.seat", NOTICE_KIND, STEER_KIND]);
         await waitForText(page, ".activity-assistant", "ok");
     });
 });

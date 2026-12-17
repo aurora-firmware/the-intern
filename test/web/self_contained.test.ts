@@ -64,7 +64,7 @@ const BOARD_WITH_JOBS: PageToOpen = { name: "Board", path: "/ui/#/", ready: "mai
 const pagesToOpen = (job: Job): PageToOpen[] => [
     BOARD_WITH_JOBS,
     { name: "Job", path: `/ui/#/jobs/${job.number}`, ready: "main .job-field" },
-    { name: "Front desk", path: "/ui/#/desk", ready: "main details.activity" },
+    { name: "Front desk", path: "/ui/#/desk", ready: "main .activity-chat" },
     { name: "Roles", path: "/ui/#/roles", ready: "main .role-card" },
     { name: "Role", path: "/ui/#/roles/bob", ready: "main .role" },
     { name: "Workspaces", path: "/ui/#/workspaces", ready: "main .workspace-register" },

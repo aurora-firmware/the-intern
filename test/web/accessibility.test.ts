@@ -81,7 +81,7 @@ async function openJobEditors(page: Page): Promise<void> {
 const pagesToOpen = (job: Job): PageToOpen[] => [
     { name: "Board", path: "/ui/#/", ready: "main .board-column .card" },
     { name: "Job", path: `/ui/#/jobs/${job.number}`, ready: 'main .job-field[data-field="blocked-reason"]' },
-    { name: "Front desk", path: "/ui/#/desk", ready: "main details.activity" },
+    { name: "Front desk", path: "/ui/#/desk", ready: "main .activity-chat" },
     { name: "Roles", path: "/ui/#/roles", ready: "main .role-card" },
     { name: "Role", path: "/ui/#/roles/bob", ready: "main .role" },
     { name: "Workspaces", path: "/ui/#/workspaces", ready: "main .workspace-register" },

@@ -1,6 +1,7 @@
 /**
- * The Front desk page (S-006 REQ-008): the front desk's recent conversation, kept current by the shared stream, and a
- * box to send it messages. A message waits its turn when the front desk is busy (busy mode `followUp`). Stop ends only
+ * The Front desk page (S-006 REQ-008): a box to send the front desk messages and, under it, its conversation since the
+ * last reset in a window that scrolls, newest first, kept current by the shared stream. Clear conversation resets the
+ * front desk after one confirmation, so the page and the front desk's context both start empty. A message waits its turn when the front desk is busy (busy mode `followUp`). Stop ends only
  * the chat turn, so it asks for no confirmation; the messages still queued are dropped, and the page names those it
  * sent. The activity is `ConversationActivity` with no `controls`: this page draws its own Stop. Beside the chat, a side
  * panel shows what needs a team member and whether an agent is running (REQ-024), the next schedule fires (REQ-008,
@@ -23,7 +24,7 @@ import { RefusalMessage } from "../components/refusal.ts";
 import { AgentMarker, Dot, instanceView } from "../components/shell.ts";
 import { DraftTextBox } from "../components/text_box.ts";
 import { type FeedConnection, pageClient } from "../feed_connection.ts";
-import type { ActivityEntry, EntriesPage } from "../model/activity.ts";
+import { type ActivityEntry, type EntriesPage, sinceReset } from "../model/activity.ts";
 import { droppedMessages, type SentMessage, unsettledMessages } from "../model/desk_queue.ts";
 import { createDraftStore, loadDraft } from "../model/drafts.ts";
 import { requestId } from "../model/request_id.ts";
@@ -79,8 +80,8 @@ const readStates = async (sent: readonly SentMessage[]): Promise<Map<string, str
 const FIRST_ENTRIES = { order: "descending", limit: 200 } as const;
 
 /**
- * The notices of the front desk's jobs (S-006 REQ-008): rebuilt at load from the jobs since the oldest entry shown, and
- * kept current from the instance feed by a watcher. The worker's first snapshot is usually sent before the page is
+ * The notices of the front desk's jobs (S-006 REQ-008): rebuilt at load from the jobs since the last reset or the
+ * oldest entry shown, and kept current from the instance feed by a watcher. The worker's first snapshot is usually sent before the page is
  * drawn, so the watcher starts with the page, reading the jobs as they are then, and takes every delta after. Each
  * later snapshot, which follows a feed that ended, has the watcher catch up on the jobs missed meanwhile; a start that
  * had failed runs again instead. Held by key, so a notice that both a rebuild and a delta give shows once.
@@ -141,7 +142,8 @@ const useDeskNotices = (
         const rebuild = async () => {
             const page = (await invoke("conversations.entries", { conversationId, ...FIRST_ENTRIES })) as EntriesPage;
             const oldestFirst: ActivityEntry[] = [...page.entries].reverse();
-            const found = await rebuildNotices(invoke, historyBound(oldestFirst, page.next === undefined));
+            const bound = sinceReset(oldestFirst).clearedAt ?? historyBound(oldestFirst, page.next === undefined);
+            const found = await rebuildNotices(invoke, bound);
             if (isClosed) return;
             add(found);
             watcher.current?.markShown(found);
@@ -246,7 +248,64 @@ const DeskSide = ({ feed }: { feed: FeedConnection | null | undefined }) =>
         ),
     );
 
-/** The front desk's conversation, the box that sends it a message, and Stop. */
+/**
+ * Clear conversation with its confirmation. A reset sent during an answer would land in the middle of it, so clearing
+ * waits until the front desk has finished or is stopped.
+ */
+const ClearButton = ({ isDisabled, onClear }: { isDisabled: boolean; onClear: () => void }) => {
+    const dialog = useRef<HTMLDialogElement>(null);
+    return h(
+        Fragment,
+        null,
+        h(
+            "button",
+            {
+                type: "button",
+                class: "button button-secondary desk-clear",
+                disabled: isDisabled,
+                onClick: () => dialog.current?.showModal(),
+            },
+            "Clear conversation",
+        ),
+        h(
+            "dialog",
+            { ref: dialog, class: "desk-clear-dialog" },
+            h(
+                "p",
+                null,
+                "Clear this conversation? Every team member shares it. The front desk forgets what was said, and this page starts empty. Jobs are not changed.",
+            ),
+            h(
+                "div",
+                { class: "actions" },
+                h(
+                    "button",
+                    {
+                        type: "button",
+                        class: "button button-secondary desk-clear-cancel",
+                        onClick: () => dialog.current?.close(),
+                    },
+                    "Keep it",
+                ),
+                h(
+                    "button",
+                    {
+                        type: "button",
+                        class: "button button-destructive desk-clear-confirm",
+                        disabled: isDisabled,
+                        onClick: () => {
+                            dialog.current?.close();
+                            onClear();
+                        },
+                    },
+                    "Clear",
+                ),
+            ),
+        ),
+    );
+};
+
+/** The box that sends the front desk a message, Stop, and its conversation with Clear conversation. */
 export const DeskPage = ({ feed }: { feed: FeedConnection | null | undefined }) => {
     const connected = useContext(isConnected);
     const [conversationId, setConversationId] = useState<string | undefined>(undefined);
@@ -255,6 +314,7 @@ export const DeskPage = ({ feed }: { feed: FeedConnection | null | undefined }) 
     const [dropped, setDropped] = useState<SentMessage[]>([]);
     const sent = useRef<SentMessage[]>([]);
     const clearRef = useRef<(() => void) | null>(null);
+    const chatWindow = useRef<HTMLDivElement>(null);
     const isBusy = useIsBusy(feed, conversationId);
     const notices = useDeskNotices(feed, conversationId, setFailure);
 
@@ -311,6 +371,7 @@ export const DeskPage = ({ feed }: { feed: FeedConnection | null | undefined }) 
                 sent.current.push({ submissionId: answer.submissionId, text: content });
             setDropped([]);
             clearRef.current?.();
+            if (chatWindow.current !== null) chatWindow.current.scrollTop = 0;
         });
 
     const canSend = connected && !isCalling && conversationId !== undefined;
@@ -324,33 +385,15 @@ export const DeskPage = ({ feed }: { feed: FeedConnection | null | undefined }) 
             sent.current = unsettledMessages(sent.current, after);
         });
 
+    const clear = () =>
+        call(async () => {
+            await pageClient().invoke("conversations.reset", { conversationId });
+            setDropped([]);
+        });
+
     const conversation = h(
         "section",
         { class: "card desk", "aria-label": "Conversation" },
-        h(
-            "div",
-            { class: "desk-conversation" },
-            conversationId !== undefined
-                ? // The chat sits right under the page's h2, so a message's `#` draws as h3.
-                  h(ConversationActivity, {
-                      feed,
-                      conversationId,
-                      role: FRONT_DESK_ROLE,
-                      notices,
-                      headingLevel: 2,
-                      key: conversationId,
-                  })
-                : null,
-            dropped.length > 0
-                ? h(
-                      "div",
-                      { class: "desk-dropped", role: "status" },
-                      h("p", null, "Stopped. These messages were dropped, not answered:"),
-                      h("ul", null, ...dropped.map((message) => h("li", { key: message.submissionId }, message.text))),
-                  )
-                : null,
-            failure !== undefined ? h(RefusalMessage, { error: failure.error }) : null,
-        ),
         h(
             "div",
             { class: "desk-compose" },
@@ -397,6 +440,38 @@ export const DeskPage = ({ feed }: { feed: FeedConnection | null | undefined }) 
                     "Send",
                 ),
             ),
+        ),
+        dropped.length > 0
+            ? h(
+                  "div",
+                  { class: "desk-dropped", role: "status" },
+                  h("p", null, "Stopped. These messages were dropped, not answered:"),
+                  h("ul", null, ...dropped.map((message) => h("li", { key: message.submissionId }, message.text))),
+              )
+            : null,
+        failure !== undefined ? h(RefusalMessage, { error: failure.error }) : null,
+        h(
+            "div",
+            { class: "desk-chat-bar" },
+            h("p", { class: "desk-hint caption" }, "Newest first"),
+            h(ClearButton, { isDisabled: !canSend || isBusy, onClear: clear }),
+        ),
+        h(
+            "div",
+            // It scrolls, so it takes the focus for the keyboard to scroll it.
+            { ref: chatWindow, class: "desk-chat", role: "region", "aria-label": "Messages", tabIndex: 0 },
+            conversationId !== undefined
+                ? // The chat sits right under the page's h2, so a message's `#` draws as h3.
+                  h(ConversationActivity, {
+                      feed,
+                      conversationId,
+                      role: FRONT_DESK_ROLE,
+                      notices,
+                      headingLevel: 2,
+                      isChat: true,
+                      key: conversationId,
+                  })
+                : null,
         ),
     );
     return h(
