@@ -25,8 +25,7 @@ the request mark, the mail The Intern sends, the connection security choices and
 
 ## Adding roles and skills
 
-See [Adding roles and skills](adding_roles_and_skills.md): step-by-step guides to add a role, add a skill and choose the
-skills of a role, yourself or through the front desk.
+See [Adding roles and skills](adding_roles_and_skills.md): add a role, add a skill and choose the skills of a role.
 
 ## Configuring roles
 
