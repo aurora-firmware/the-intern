@@ -22,6 +22,7 @@ import {
     heldNotice,
     mergeEntries,
     seatRole,
+    sinceReset,
     skillChangeWords,
     toolPreview,
 } from "../model/activity.ts";
@@ -421,6 +422,8 @@ type SectionProps = {
     notices?: readonly DeskNotice[];
     /** The level of the heading the section sits under; 3, the Job page's "Activity", unless the page says. */
     headingLevel?: number;
+    /** Draws an open chat instead of a section that folds: newest first, and only what follows the last reset. */
+    isChat?: boolean;
 };
 
 /** A notice of a job the front desk created: its short number and how it ended or why it is Blocked, then its answer. */
@@ -455,6 +458,7 @@ export const ConversationActivity = ({
     controls,
     notices,
     headingLevel = 3,
+    isChat = false,
 }: SectionProps) => {
     const [entries, setEntries] = useState<ActivityEntry[]>([]);
     const [state, setState] = useState<FeedState>({ busy: false, live: null });
@@ -503,34 +507,56 @@ export const ConversationActivity = ({
 
     const answer = state.busy ? partialAnswer(state.live) : "";
     const tools = useMemo(() => toolIndexOf(entries), [entries]);
+    const { shown, clearedAt } = isChat ? sinceReset(entries) : { shown: entries, clearedAt: undefined };
+    const shownNotices = (notices ?? []).filter(
+        (notice) => clearedAt === undefined || Date.parse(notice.at) >= clearedAt,
+    );
+    const items = placeNotices(shown, shownNotices).map((item) =>
+        "notice" in item
+            ? h(NoticeItem, { notice: item.notice, key: item.notice.key })
+            : h(EntryItems, { entry: item.entry, tools, key: item.entry.id }),
+    );
+    const alert = failure !== undefined ? h("div", { class: "error", role: "alert" }, failure) : null;
+    const live =
+        answer !== ""
+            ? h(
+                  "div",
+                  // No live region: it would be read again on every streamed piece. The answer is read as an entry
+                  // once it ends.
+                  { class: "card activity-message activity-live" },
+                  h("div", { class: "activity-heading" }, h("span", { class: "caption" }, "Writing…")),
+                  h(Markdown, { text: answer, className: "prose", breaks: true, headingLevel }),
+              )
+            : null;
+    const list = (drawn: typeof items) => h("ul", { class: "activity-list", style: LIST_STYLE }, ...drawn);
+    // The read has answered once there is an entry: every conversation starts with its seat record, which isn't drawn.
+    const isEmpty =
+        entries.length > 0 &&
+        live === null &&
+        shownNotices.length === 0 &&
+        !shown.some((entry) => boxesOf(entry, tools).length > 0);
+    const drawnControls = controls?.(conversationId, state, entries) ?? null;
     return h(
         HeadingLevel.Provider,
         { value: headingLevel },
-        h(
-            "details",
-            { class: "activity", open: true, "data-conversation": conversationId },
-            h("summary", null, verbatim(seatRole(entries) ?? role)),
-            failure !== undefined ? h("div", { class: "error", role: "alert" }, failure) : null,
-            h(
-                "ul",
-                { class: "activity-list", style: LIST_STYLE },
-                ...placeNotices(entries, notices ?? []).map((item) =>
-                    "notice" in item
-                        ? h(NoticeItem, { notice: item.notice, key: item.notice.key })
-                        : h(EntryItems, { entry: item.entry, tools, key: item.entry.id }),
-                ),
-            ),
-            answer !== ""
-                ? h(
-                      "div",
-                      // No live region: it would be read again on every streamed piece. The answer is read as an entry
-                      // once it ends.
-                      { class: "card activity-message activity-live" },
-                      h("div", { class: "activity-heading" }, h("span", { class: "caption" }, "Writing…")),
-                      h(Markdown, { text: answer, className: "prose", breaks: true, headingLevel }),
-                  )
-                : null,
-            controls?.(conversationId, state, entries) ?? null,
-        ),
+        isChat
+            ? h(
+                  "div",
+                  { class: "activity activity-chat", "data-conversation": conversationId },
+                  alert,
+                  live,
+                  isEmpty ? h("p", { class: "activity-empty" }, "No messages yet.") : null,
+                  list(items.reverse()),
+                  drawnControls,
+              )
+            : h(
+                  "details",
+                  { class: "activity", open: true, "data-conversation": conversationId },
+                  h("summary", null, verbatim(seatRole(entries) ?? role)),
+                  alert,
+                  list(items),
+                  live,
+                  drawnControls,
+              ),
     );
 };

@@ -241,7 +241,8 @@ async function sendToFrontDesk(world: World, content: string): Promise<void> {
 
 async function openDesk(page: Page, port: number): Promise<void> {
     await page.goto(pageUrl(port, "/ui/#/desk"));
-    await page.waitForSelector("main details.activity");
+    // Attached, not visible: a test that holds the read of the entries opens a chat that draws nothing yet.
+    await page.waitForSelector("main .activity-chat", { state: "attached" });
 }
 
 /**
@@ -388,7 +389,7 @@ describe("the front desk's notices on the Front desk page in chrome", () => {
         await openDesk(page, world.port);
         await noticeOf(page, `${blocked.number} blocked`).waitFor({ timeout: WAIT_MS });
         await page.reload();
-        await page.waitForSelector("main details.activity");
+        await page.waitForSelector("main .activity-chat");
 
         await noticeOf(page, `${blocked.number} blocked`).waitFor({ timeout: WAIT_MS });
         await noticeOf(page, `${plain.number} completed`).waitFor({ timeout: WAIT_MS });
@@ -408,7 +409,7 @@ describe("the front desk's notices on the Front desk page in chrome", () => {
         t.assert.equal(Math.min(...places) >= 0, true, `a text is missing from the page: ${places}`);
         t.assert.deepEqual(
             places,
-            [...places].sort((a, b) => a - b),
+            [...places].sort((a, b) => b - a),
         );
         t.assert.equal(await page.getByText(ANSWER_TEXT).count(), 1);
         t.assert.equal(await noticeOf(page, `${cancelled.number} cancelled`).getByText("Answer").count(), 0);
@@ -432,7 +433,7 @@ describe("the front desk's notices on the Front desk page in chrome", () => {
         const page = await browser.newPage();
         await openDesk(page, world.port);
         await page.reload();
-        await page.waitForSelector("main details.activity");
+        await page.waitForSelector("main .activity-chat");
 
         await noticeOf(page, `${run.number} completed`).waitFor({ timeout: WAIT_MS });
         await noticeOf(page, `${answered.number} completed`).waitFor({ timeout: WAIT_MS });
@@ -447,9 +448,33 @@ describe("the front desk's notices on the Front desk page in chrome", () => {
         t.assert.equal(Math.min(...places) >= 0, true, `a text is missing from the page: ${places}`);
         t.assert.deepEqual(
             places,
-            [...places].sort((a, b) => a - b),
+            [...places].sort((a, b) => b - a),
         );
         t.assert.equal(await noticeOf(page, `${run.number} completed`).getByText(ANSWER_TEXT).count(), 1);
+    });
+
+    it("leaves out the notices from before the conversation was cleared, also after a reload", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const world = await startWorld();
+        const before = await createByFrontDesk(world, ANSWERED);
+        await waitForJobStatus(() => statusOf(world, before), "done");
+        await passLastChange(world, before);
+        const browser = await launchBrowser(t, "chrome");
+        if (browser === undefined) return;
+        const page = await browser.newPage();
+        await openDesk(page, world.port);
+        await noticeOf(page, `${before.number} completed`).waitFor({ timeout: WAIT_MS });
+
+        await page.click("main .desk-clear");
+        await page.click("main .desk-clear-confirm");
+        await noticeOf(page, `${before.number} completed`).waitFor({ state: "detached", timeout: WAIT_MS });
+        const after = await createByFrontDesk(world, ANSWERED);
+        await noticeOf(page, `${after.number} completed`).waitFor({ timeout: WAIT_MS });
+        await page.reload();
+
+        await noticeOf(page, `${after.number} completed`).waitFor({ timeout: WAIT_MS });
+        t.assert.equal(await noticeOf(page, `${before.number} completed`).count(), 0);
     });
 
     it("shows a notice once when a rebuild and a delta both give it", { timeout: TEST_TIMEOUT_MS }, async (t) => {
