@@ -18,6 +18,16 @@ To check a bundle by hand, download it with its `.sha256` file and run `sha256su
 macOS on Apple silicon is released like Linux, but it isn't yet verified on a real Mac. Its behaviour is covered by
 unit tests only.
 
+## In 0.24.0
+
+The Front desk page can clear its conversation, and shows the newest message first.
+
+- **Clear conversation.** The button empties the page and starts the front desk clean, after one confirmation, for
+  every team member. The page now shows only the messages and notices since the last reset, so one made earlier with
+  `bob chat --reset` counts too. Earlier messages stay stored: `bob conversations show <id>` prints them.
+- **A window that scrolls.** The message box is at the top of the page, and the messages scroll under it with the newest
+  first. The chat no longer folds.
+
 ## In 0.23.3
 
 The Models page shows what a team member needs first. It takes the place of 0.23.2, which was tagged without a bundle
