@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
-import { CronError, localTimeText, nextDueTime, parseCron } from "../../src/schedules/schedule_time.ts";
+import { CronError, localTimeText, nextDueTime, parseCron } from "../../src/time/due_times.ts";
 
 const originalZone = process.env.TZ;
 

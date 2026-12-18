@@ -6,8 +6,8 @@
 
 import type { Logger } from "../core/api/daemon.ts";
 import type { DaemonPhase } from "../core/api/operations.ts";
+import { nextDueTime, parseCron } from "../core/api/time.ts";
 import type { ScheduleEntry } from "./schedule_model.ts";
-import { nextDueTime, parseCron } from "./schedule_time.ts";
 import type { ScheduleClock } from "./schedules_component.ts";
 
 const MINUTE_MS = 60_000;

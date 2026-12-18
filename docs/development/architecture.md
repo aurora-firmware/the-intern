@@ -972,7 +972,7 @@ else here can change inside its module, so this feature adds no ADR.
 | Part | Where | Holds |
 |---|---|---|
 | Pure model | `src/schedules/schedule_model.ts` | The entry's type, the rules of REQ-001 that need no other component, the fire's key |
-| Pure time | `src/schedules/schedule_time.ts` | Reading a cron expression, the next due time, the local time text |
+| Pure time | `src/time/due_times.ts`, through `src/core/api/time.ts` | Reading a cron expression, the next due time, the local time text |
 | Configuration | `src/schedules/schedule_section.ts` | The `schedule` section |
 | Scheduler | `src/schedules/scheduler.ts` | The tick and the clock. It imports no pi package |
 | Component | `src/schedules/schedules_component.ts` | The daemon hooks, the holds on roles and workspaces, the test clock |
@@ -3135,10 +3135,10 @@ are not described here.
   decision) and imports nothing. `src/jobs/job_store.ts` imports no pi package: it uses only the host's `HostDatabase`
   type and never touches pi-durable's tables. Other files in `src/jobs/` reach pi-durable only through the host
   modules, except the `intern.jobs` extension, which is one of the-intern's own pi-durable extensions.
-- **Schedules.** `src/schedules/schedule_model.ts` and `schedule_time.ts` import nothing with I/O or a clock, so
+- **Schedules.** `src/schedules/schedule_model.ts` and `src/time/due_times.ts` import nothing with I/O or a clock, so
   REQ-005's rules are tested without a daemon. `scheduler.ts` imports no pi package.
-- **Reminders** (with S-011). `src/reminders/reminder_model.ts` and the due times in `src/time/due_times.ts`, to which
-  `schedule_time.ts` moves, import nothing with I/O or a clock. Reminders imports no mail library and nothing of Email.
+- **Reminders** (with S-011). `src/reminders/reminder_model.ts` and the due times in `src/time/due_times.ts`
+  import nothing with I/O or a clock. Reminders imports no mail library and nothing of Email.
 - **pi-durable only behind the host.** Only the harness host module and the-intern's own pi-durable extensions import
   pi-durable. The service layer and every other component depend on the host's interface, so an upgrade of the pi
   packages touches a few files.
