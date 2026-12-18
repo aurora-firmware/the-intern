@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 # Publishes the manual from main. The CI workflow's User Documentation job checks
-# the manual build of every other branch.
+# the manual build on dev-pi-durable.
 # Jobs run in the official node:24.22.0-bookworm image as root, like the CI workflow.
 jobs:
   build:

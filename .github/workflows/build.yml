@@ -1,13 +1,14 @@
 name: CI
 
-# Every pushed branch is checked, and a pull request shows the checks of its branch's
-# last commit. The repository's policy refuses the pull_request event: the self-hosted
-# runner must not run the code of a fork's pull request.
+# A pull request from dev-pi-durable into main shows the checks of the push to
+# dev-pi-durable. Other branches trigger no checks. The pull_request event isn't used:
+# the repository's policy refuses it, which keeps a fork's code off the self-hosted runner.
 on:
   workflow_call:
   push:
     branches:
-      - '**'
+      - dev-pi-durable
+      - main
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref_name }}
