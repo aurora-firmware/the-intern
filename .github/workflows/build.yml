@@ -1,7 +1,9 @@
 name: CI
 
+# A pull request from dev-pi-durable into main shows the checks of the push to
+# dev-pi-durable. Other branches trigger no checks. The pull_request event isn't used:
+# the repository's policy refuses it, which keeps a fork's code off the self-hosted runner.
 on:
-  pull_request:
   workflow_call:
   push:
     branches:
@@ -9,7 +11,7 @@ on:
       - main
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  group: ${{ github.workflow }}-${{ github.ref_name }}
   cancel-in-progress: true
 
 permissions:
@@ -112,6 +114,8 @@ jobs:
   installation-cycle:
     name: Installation Cycle
     runs-on: self-hosted
+    env:
+      BOB_INSTALL_RIG: bob-install-rig-ci-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - name: Hand the workspace back to the runner's account
         run: >-
@@ -123,6 +127,11 @@ jobs:
 
       - name: Run the installation cycle
         run: test/install/run_cycle.sh
+
+      # A cancelled run kills the script before it can remove its container.
+      - name: Remove the installation container
+        if: always()
+        run: docker rm -f "$BOB_INSTALL_RIG"
 
       - name: Upload installation log
         if: failure()
