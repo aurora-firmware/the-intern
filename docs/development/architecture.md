@@ -3027,9 +3027,10 @@ error result and the run goes on.
 | `set_mail_notices` | `mail.notices.set` | `settingsResultOnce` |
 
 - **No secret.** Each tool's parameters are a TypeBox object with `additionalProperties: false` that lists the
-  account's keys without `password` and `clientSecret`, and each tool builds the operation's input field by field from
-  its parameters, so no value it is given can reach a secret field. No tool calls `mail.accounts.signin`. The
-  operations' results have no secret field today (REQ-020).
+  account's keys without `password`, `clientSecret` and `password_command`, and each tool builds the operation's input
+  field by field from its parameters, so no value it is given can reach a secret field or name a command the daemon
+  runs (S-001 REQ-022). No tool calls `mail.accounts.signin`. The operations' results have no secret field today
+  (REQ-020).
 - **A removal.** `remove_mail_account` gets the same refusals and history entries as a team member's removal, because
   it is the same operation (CR-011).
 - **What the agent knows.** The `about-the-intern` skill's copy of the manual's email page explains the triage
