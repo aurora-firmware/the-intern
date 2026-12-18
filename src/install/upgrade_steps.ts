@@ -3,15 +3,17 @@
  * an upgrade, a switch-back or a fresh start after `journal.lastStep`, recording each in the journal. It imports only
  * the installation modules and the daemon's lock and report files (ADR-005 decision 2).
  */
+import { existsSync } from "node:fs";
 import { createInterface } from "node:readline";
 import type { CommandIo } from "../cli/command_line.ts";
 import { writeError } from "../cli/output.ts";
-import { acquireOwnership, type OwnershipHandle } from "../daemon/ownership.ts";
+import { acquireOwnership, type OwnershipHandle, OwnershipRefusedError } from "../daemon/ownership.ts";
 import { readStartupReport, removeStartupReport, type StartupReport } from "../daemon/startup_report.ts";
 import { type InstanceDirs, resolveInstanceDirs } from "../daemon/state_layout.ts";
+import { recoverOldVersion } from "./abort_recovery.ts";
 import { classifyStartup, FRESH_START_STEPS, nextStep, SWITCH_BACK_STEPS, UPGRADE_STEPS } from "./install_model.ts";
 import { type OperationJournal, removeJournal, type StepIo, stepDone } from "./operation_journal.ts";
-import { removeVersion, switchLink } from "./program_layout.ts";
+import { readLink, removeVersion, switchLink } from "./program_layout.ts";
 import type { ServiceCommandContext } from "./service_commands.ts";
 import { hold, type ServiceRecord, ServiceRefusedError, unhold } from "./service_manager.ts";
 import {
@@ -69,7 +71,7 @@ export function askYesNo(io: CommandIo, question: string, defaultYes = false): P
     });
 }
 
-function directoriesOf(context: ServiceCommandContext, record: ServiceRecord): InstanceDirs {
+export function directoriesOf(context: ServiceCommandContext, record: ServiceRecord): InstanceDirs {
     const { configDir, stateDir, dataDir, runtimeDir } = record;
     return resolveInstanceDirs({
         flags: { configDir, stateDir, dataDir, runtimeDir },
@@ -209,9 +211,64 @@ async function performStep(step: string, run: Running, owner: { handle: Ownershi
 }
 
 /**
+ * The error that ends a failed step. An upgrade that fails while `current` still names the version it started from is
+ * recovered first: the old version starts again (S-010 REQ-006). Any other failure ends the command as it is.
+ */
+async function failureOf(
+    run: Running,
+    owner: { handle: OwnershipHandle | null },
+    step: string,
+    error: unknown,
+): Promise<Error> {
+    const { journal } = run;
+    let current: string | null = null;
+    try {
+        current = await readLink(run.context.layout, "current");
+    } catch {
+        // An unreadable link leaves the failure as it is: no version can be named to start again.
+    }
+    if (journal.operation === "upgrade" && current === journal.from) {
+        return recoverOldVersion(run, owner, { step, error });
+    }
+    return error instanceof Error ? error : new Error(String(error));
+}
+
+/**
+ * Takes the owner lock again on a resume. A refusal while the hold file is gone comes from the daemon the killed run
+ * started in its `released` step, before the journal recorded it: that daemon is held and stopped, then the lock is
+ * taken (ADR-012 decision 4). With the hold file present the owner is foreign, and the refusal stands.
+ */
+async function takeOwnershipAgain(run: Running): Promise<OwnershipHandle> {
+    const { context, record, dirs } = run;
+    try {
+        return await acquireOwnership(dirs.stateDir);
+    } catch (error) {
+        if (!(error instanceof OwnershipRefusedError) || existsSync(context.layout.holdFile)) throw error;
+    }
+    await hold(context.layout);
+    await context.managerFor(record.platform).stop(record);
+    return acquireOwnership(dirs.stateDir);
+}
+
+/**
+ * An upgrade whose service start failed after `current` named the new version: the version isn't running, so it is
+ * handled as a version that isn't ready (S-010 REQ-007). The owner lock goes first, as the switch-back takes it again.
+ */
+async function refusedStart(
+    run: Running,
+    owner: { handle: OwnershipHandle | null },
+    error: unknown,
+): Promise<NotReady> {
+    await owner.handle?.release();
+    owner.handle = null;
+    const reason = error instanceof Error ? error.message : String(error);
+    return { reason, isUnreadable: false, hasOpenedDatabase: await hasOpenedDatabase(run.dirs.stateDir) };
+}
+
+/**
  * Runs the steps after `journal.lastStep` to the end. An upgrade then prunes the older copies and removes the journal;
- * its not-ready outcome is returned instead, with the journal left at `released`. The other operations refuse when
- * the version they start isn't ready.
+ * its not-ready outcome, or a refused start in `released`, is returned instead, with the journal left as it is. The
+ * other operations refuse when the version they start isn't ready.
  */
 export async function runSteps(run: Running): Promise<NotReady | null> {
     const { context, dirs, journal } = run;
@@ -221,7 +278,11 @@ export async function runSteps(run: Running): Promise<NotReady | null> {
     const owner: { handle: OwnershipHandle | null } = { handle: null };
     // A resume after `owned` takes the lock again: the process that took it is gone.
     if (firstIndex > steps.indexOf("owned") && firstIndex <= steps.indexOf("released")) {
-        owner.handle = await acquireOwnership(dirs.stateDir);
+        try {
+            owner.handle = await takeOwnershipAgain(run);
+        } catch (error) {
+            throw await failureOf(run, owner, "owned", error);
+        }
     }
     for (const step of steps.slice(firstIndex)) {
         writeError(context.io, STEP_NOTICES[step]);
@@ -233,10 +294,16 @@ export async function runSteps(run: Running): Promise<NotReady | null> {
                     `Version ${journal.operation === "switch-back" ? journal.from : journal.to} isn't ready after the ${journal.operation}: ${notReady.reason}. The ${journal.operation} is left unfinished.`,
                 );
             }
-        } else {
-            await performStep(step, run, owner);
+            await stepDone(context.layout, journal, step, run.stepIo);
+            continue;
         }
-        await stepDone(context.layout, journal, step, run.stepIo);
+        try {
+            await performStep(step, run, owner);
+            await stepDone(context.layout, journal, step, run.stepIo);
+        } catch (error) {
+            if (step === "released" && journal.operation === "upgrade") return refusedStart(run, owner, error);
+            throw await failureOf(run, owner, step, error);
+        }
     }
     if (journal.operation === "upgrade" && journal.copyName !== null) await pruneCopies(dirs, journal.copyName);
     await removeJournal(context.layout);

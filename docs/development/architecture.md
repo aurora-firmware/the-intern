@@ -1993,6 +1993,25 @@ step names are also the names the test hook takes.
   `owned` (take the owner lock), `copied` (the pre-upgrade copy, ADR-013 decision 7), `switched` (`previous`, then
   `current`), `released` (remove the startup report, release the lock, remove the hold file, start the service), and
   `ready`. On ready it removes the older copies that REQ-008 doesn't keep, and the journal.
+- **A step fails before the switch.** `runSteps` (`src/install/upgrade_steps.ts`) catches the error of `held` to
+  `switched`, of the journal writes between them and of the owner lock's retake on a resume, when `current` still names
+  `journal.from`. `recoverOldVersion` (`src/install/abort_recovery.ts`) then sets `previous` back to
+  `journal.previousBefore` when the switch had begun, rewrites the journal with `lastStep: null` (a kill during the
+  recovery resumes from `held`), releases the lock and the hold file, starts the old version and waits, removes the
+  journal, and renames and removes the unused new version. `takeCopy` removes its own `.partial-` folder when it fails and
+  never a completed copy. Each recovery step records its own failure in the message and goes on, so the original error
+  stays first. When the old version isn't ready, the hold file stays off and the message holds the log command. When the
+  lock or hold file can't be removed, the journal stays and the next installation command resumes. A failure after the
+  switch isn't covered here; `ready` follows the next bullet.
+- **A resume after a kill in `released`.** `released` removes the hold file and starts the service before the journal
+  records it, so a kill there leaves a running daemon that holds the owner lock. `runSteps` retakes the lock on a
+  resume; when it is refused and the hold file is gone, it holds, stops the service and takes the lock again, then
+  runs `released` and `ready`. A refusal with the hold file present is a foreign owner and stays a refusal.
+- **Free space.** `checkFreeSpace` (`src/install/free_space.ts`) runs after the version checks and the download and
+  before the question and the journal: it refuses when the state directory's free bytes are fewer than the bytes to
+  write plus the database's `-wal` size, with no margin. `bob upgrade` writes the database file's size, `bob rollback`
+  the copy's database size. The refusal names both numbers, removes a version this run downloaded and never stops the
+  service. An unreadable free space lets the command go on. `readFreeSpace` on the inputs replaces `statfs` in a test.
 - **Not ready.** The wait ends on ready or after 60 seconds, whatever the supervisor's restarts do in between. The
   command then reads the report (ADR-013 decision 6), holds the service again (`held`, `stopped`, `owned`) and
   branches:
@@ -2000,10 +2019,15 @@ step names are also the names the test hook takes.
   REQ-007's switch-back: set the database aside when it was opened, switch `current` and `previous` back, run the
   previous version's import step, put back the configuration file and the internal folder, start, wait, and remove the
   failed version. On no: set the database aside, mark the copy kept in `copy.json`, start the new version and wait.
+  A start that the service manager refuses in `released`, once `current` names the new version, is the same branch: `runSteps`
+  releases the owner lock and returns the error as a not-ready outcome that did not open the database, and the switch-back follows.
 - **`bob rollback`.** It refuses without a previous version, without a copy whose `from` and `to` match `previous` and
   `current`, and without a terminal or `--yes`. It reads the copy's time for the warning, asks, writes the journal, and
   runs `held`, `stopped`, `owned`, `set-aside`, `switched`, `imported`, `restored`, `released`, `ready`, then removes
-  the version it left and the `previous` link.
+  the version it left and the `previous` link. A step that fails in `held`, `stopped` or `owned` is recovered with the
+  same `recoverOldVersion`, which restarts the current version and removes no version and no copy. From `set-aside` on
+  nothing restarts, since a start could create an empty database: the hold file and the journal stay, and the message
+  says `bob rollback` continues once the cause is fixed.
 - **Putting files back.** The configuration file is replaced by a copy written beside it and renamed; when the copy
   holds none, the file is moved into the upgrades folder beside the set-aside database. `instructions/` and `skills/`
   are copied into a staging folder in the data directory, the current ones are renamed aside, the copies renamed in,

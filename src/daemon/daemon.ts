@@ -529,6 +529,13 @@ export function runDaemon(options: DaemonOptions): RunningDaemon {
             phase = "stopping";
             const failure = error instanceof StartupFailure ? error : new StartupFailure(0, "startup", error);
             logger.error("startup failed", { step: failure.step, name: failure.stepName, cause: failure.message });
+            if (shutdownInFlight) {
+                // A stop made the step fail: the shutdown owns the report and the exit status. Only what the startup
+                // added after the shutdown's undo ran is undone here, once the shutdown has finished.
+                await shutdownInFlight;
+                await undoAll();
+                return;
+            }
             await reportStartup({ failure, unreadableDatabase: isUnreadableDatabase(failure) });
             await undoAll();
             resolveExit(1);

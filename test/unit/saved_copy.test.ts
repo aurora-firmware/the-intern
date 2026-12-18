@@ -4,7 +4,7 @@ import { mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import { composeMessage, parseMessage } from "../../src/mail/mime.ts";
+import { composeMessage, parseMessage, parseOrUnreadable } from "../../src/mail/mime.ts";
 import { hasSavedCopy, savedCopyPaths, writeSavedCopy } from "../../src/mail/saved_copy.ts";
 
 let mailDir = "";
@@ -31,6 +31,22 @@ const composeWith = async (attachments: { filename: string; content: Buffer }[])
     ).raw;
 
 describe("writeSavedCopy", () => {
+    it("writes_the_message_as_received_and_a_text_saying_it_could_not_be_read_for_a_refused_email_req_007", async () => {
+        const nesting = Array.from(
+            { length: 400 },
+            (_, level) => `Content-Type: multipart/mixed; boundary="b${level}"\r\n\r\n--b${level}\r\n`,
+        ).join("");
+        const raw = Buffer.from(`From: a@example.com\r\nSubject: nested\r\nMIME-Version: 1.0\r\n${nesting}\r\nhi\r\n`);
+        await writeSavedCopy(mailDir, "m1", raw);
+        const paths = savedCopyPaths(mailDir, "m1", []);
+        assert.ok((await readFile(paths.message)).equals(raw));
+        assert.match(await readFile(paths.text, "utf8"), /could not be read/);
+        assert.deepEqual(await readdir(join(paths.directory, "attachments")), []);
+        const parsed = await parseOrUnreadable(raw);
+        assert.match(parsed.text, /could not be read/);
+        assert.deepEqual([parsed.messageId, parsed.from, parsed.subject, parsed.attachments], [null, null, "", []]);
+    });
+
     it("writes_the_message_its_text_and_each_attachment_byte_for_byte", async () => {
         const pdf = randomBytes(4096);
         const note = Buffer.from("plain note\r\nwith lines\n", "utf8");

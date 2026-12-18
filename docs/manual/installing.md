@@ -140,6 +140,20 @@ work resumes on the new version. The copy, called the pre-upgrade copy, holds th
 the internal folder. It never holds the secrets store. The version you upgraded from stays as the previous version, so
 `bob rollback` can return to it.
 
+### When the upgrade can't copy your data
+
+Before it stops the service, the command checks that the state directory's file system has room for the copy: the
+size of the database plus its write-ahead log. When it hasn't, the command says how many bytes it needs and how many
+are free, removes the version it downloaded, and exits 1. The service keeps running and nothing changes. Free some space
+and run the command again. When the free space can't be read, the command goes on.
+
+If a step fails after the service stopped and before the switch, for example when the copy fails, the command starts the
+version you were running again, removes the new version and the unfinished copy, and exits 1. The message names the step
+that failed and why, and says the old version is running again. Earlier copies stay. If the old version doesn't become
+ready, the message adds the reason and the command that shows the service's log, and the service isn't held. If the
+command can't release the service, it says the service is stopped, and the next installation command resumes the
+upgrade.
+
 ### When the new version fails to start
 
 The command exits 1 in both cases below.
@@ -148,6 +162,7 @@ The command exits 1 in both cases below.
   previous version without asking. It puts back the configuration file and the internal folder from the copy. When the
   new version had already opened the database, it also sets that database aside and restores the one from the copy.
   It then removes the version that failed. Your secrets store stays as it is.
+  The same happens when the service manager refuses to start the new version: the message names its reason.
 - **The new version can't read the database.** This happens when the database comes from a newer version, or holds
   conversations the new version can't read. The command says so and asks "Switch back to X.Y.Z?", where yes is the
   default. Yes switches back as above. Without a terminal, the command takes the default and switches back.
@@ -179,7 +194,15 @@ you lose and what may repeat:
 
 It asks "Stop the service and roll back to X?" unless you give `--yes`. Without a terminal and without `--yes`, it
 refuses. It also refuses, changing nothing, when there is no previous version or no copy for it. The database it
-replaces goes into the upgrades folder. After a rollback no previous version remains, so you can't roll back twice.
+replaces goes into the upgrades folder.
+
+Before it stops the service, the rollback checks that the state directory has room for the copy's database, and
+refuses with the bytes needed and free when it hasn't. If a step fails before the database is touched, the command
+starts the current version again and exits 1. If it fails once it began to set the database aside, the command doesn't
+restart the service, because a start could create an empty database. It says the service is stopped and held, and
+`bob rollback` continues once you fix the cause.
+
+After a rollback no previous version remains, so you can't roll back twice.
 
 The rollback leaves the secrets store as it is. The secrets of mail accounts that the restored configuration no longer
 holds go the next time the service starts. A mail account the rollback brings back without its secrets, because you
