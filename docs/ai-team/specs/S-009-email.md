@@ -418,7 +418,7 @@ Message and attachments saved; triage job E-n created with the account's triage 
   (crash and restart → still one job, or one skip, for that email)                        REQ-021
 Triage lead reads the account's instructions and categories after its role's              REQ-026
   (after a handoff, another role's lead doesn't; seated again with the starting role → does)
-Triage agent picks one category or none, records it, moves the email to its folder        REQ-028, REQ-019
+Triage agent picks one category or none, records it, moves the email to its folder        REQ-028, REQ-029
 Triage agent decides                                                                      REQ-008
   discard / information only → completes with an answer; nothing is sent                 REQ-008, REQ-015, REQ-019
   request → request mark, new title and definition of done, handoff                       REQ-008
@@ -892,8 +892,9 @@ attachment as a file, byte for byte. Then it SHALL create the job through `jobs.
   REQ-003; product owner, 2026-12-18, CR-013)
 - the account's triage role as the lead's role, with that role's defaults
 
-Either way the job takes the letter `E` (S-004 REQ-002), and its email details hold the saved message and its
-`Message-ID` (REQ-009).
+Either way the job takes the letter `E` (S-004 REQ-002), its email details hold the saved message and its
+`Message-ID` (REQ-009), and it is a job that came by email wherever this spec and S-004 say so: its lead is offered
+the mark request and set category tools (REQ-008, REQ-028).
 
 The job's agents SHALL be able to read the saved message and attachments as files. An email without a `Message-ID`
 SHALL still become a job.
@@ -1571,11 +1572,12 @@ say what this mailbox is for. A role has no categories.
 
 ### REQ-027 — Sender lists
 
-Each owned account, and each monitored account whose triage switch is on, SHALL have two sender lists, the blocked
-senders and the trusted senders. Their entries SHALL be written and matched as the allowlist's are (REQ-012): a full
-address, matched without regard to letter case, or `@domain`, which matches every address at that domain and not its
-subdomains. The sender SHALL be the first address of the email's `From` header. An email with no `From` address SHALL
-match no list, and a sender on both lists SHALL be blocked.
+Each mail account SHALL have two sender lists, the blocked senders and the trusted senders (REQ-001). They act at
+intake, so only on an owned account and on a monitored account whose triage switch is on; the refusal of a blocked
+entry that matches the notice address holds for every account. Their entries SHALL be written and matched as the
+allowlist's are (REQ-012): a full address, matched without regard to letter case, or `@domain`, which matches every
+address at that domain and not its subdomains. The sender SHALL be the first address of the email's `From` header. An
+email with no `From` address SHALL match no list, and a sender on both lists SHALL be blocked.
 
 - **Blocked senders.** An email whose sender the account's blocked list matches SHALL be skipped: the daemon SHALL NOT
   save it, start a job from it or give it to a lead, whatever thread it belongs to, a reply to an open, Done or held job
@@ -1786,12 +1788,11 @@ client secret or starts a sign-in (S-001 REQ-022; product owner, 2026-12-18, CR-
 Every email that arrives in an owned inbox, or in the inbox of a monitored account whose triage is on, after the
 account's starting point SHALL be taken in exactly once, whatever crashes, restarts, server outages or sign-in pauses
 happen in between; an email skipped for a blocked sender (REQ-027) SHALL be counted exactly once under the same
-conditions. The email stays on the server, so intake that
-was interrupted resumes at the next connection. If the server can no longer tell old mail from new, the daemon SHALL
-take in none of the mail present at that moment, and the account's last error SHALL say so. The guarantee holds within
-one database's history: a rollback (S-010 REQ-009) or an import of an older copy (S-004 REQ-017) can take in again mail
-that arrived after the copy was taken. The record this needs
-amends ADR-001 decision 4 and S-004 REQ-018 (Assumptions and Dependencies).
+conditions. The email stays on the server, so intake that was interrupted resumes at the next connection. If the server
+can no longer tell old mail from new, the daemon SHALL take in none of the mail present at that moment, and the
+account's last error SHALL say so. The guarantee holds within one database's history: a rollback (S-010 REQ-009) or an
+import of an older copy (S-004 REQ-017) can take in again mail that arrived after the copy was taken. The record this
+needs amends ADR-001 decision 4 and S-004 REQ-018 (Assumptions and Dependencies).
 
 #### AC-021.1 — Kill and restart
 

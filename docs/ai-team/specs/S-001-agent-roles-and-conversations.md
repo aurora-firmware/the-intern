@@ -1412,11 +1412,11 @@ conversations. They are:
   token; create, change, test and remove an account; read and set the notice settings. Each of the eight tools acts as
   its `mail.*` operation, with the same refusals and the same history entries (S-009 REQ-001, REQ-003, REQ-013,
   REQ-026). A change covers any setting: the instructions, the sender lists, the allowlist, the categories, the triage
-  switch and the triage role. A removal through the front desk is refused, and holds a job's mail, as a team member's
-  removal does (S-009 REQ-003). No tool has a field for a password or a client secret, none starts a sign-in, and a
-  call that carries a secret is refused with an error result; nothing it carries reaches the secrets store (S-009
-  REQ-020). These tools are no mail tools: the front desk still can't read, move, draft or send mail (product owner,
-  2026-12-18, CR-013).
+  switch and the triage role. A removal through the front desk is refused where a team member's is, such as for the
+  notice account, and holds a job's mail as a team member's does (S-009 REQ-003). No tool has a field for a password
+  or a client secret, none starts a sign-in, and a call that carries a secret is refused with an error result; nothing
+  it carries reaches the secrets store (S-009 REQ-020). These tools are no mail tools: the front desk still can't
+  read, move, draft or send mail (product owner, 2026-12-18, CR-013).
 - **Steering:** send input to a conversation of a job, which acts as `conversations.submit` does: a steer or a
   follow-up for a running conversation, a held message for one parked for reports, and the input that continues a lead
   parked because its job is Blocked (REQ-020; S-004 REQ-006), except for a job held for a removed account (S-009

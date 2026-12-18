@@ -2836,12 +2836,12 @@ rules are the product owner's decisions of 2026-12-13 (CR-010, Resolved 8 to 13)
 
 ## Email triage settings (CR-013)
 
-This is how CR-013 is built. It binds once CR-013 is approved, and changes nothing for other work before then. The
-durable parts are the CR-013 amendments of ADR-002 decisions 1 and 2 (who reaches the email way in, and the sender
-lists), ADR-001 decision 4's third exception (monitored intake and the skip record) and ADR-009 decision 6 (the
-account's instruction file in the triage lead's prompt). A requirement number with no spec named is S-009's as CR-013
-amends it. Decisions 11 to 18 are those of CR-013's Context. B-115's change to `src/mail/intake.ts`, a follow-up
-to a Done job with no lead turning `related`, is on this branch (a0b469dd) and changes nothing below.
+This is how CR-013 is built, from S-009 and the specs as CR-013 amends them (approved 2026-12-18). The durable parts
+are the CR-013 amendments of ADR-002 decisions 1 and 2 (who reaches the email way in, and the sender lists), ADR-001
+decision 4's third exception (monitored intake and the skip record) and ADR-009 decision 6 (the account's instruction
+file in the triage lead's prompt). A requirement number with no spec named is S-009's as CR-013 amends it. Decisions
+11 to 18 are those of CR-013's Context. B-115's change to `src/mail/intake.ts`, a follow-up to a Done job with no lead
+turning `related`, is on this branch (a0b469dd) and changes nothing below.
 
 ```
  config.toml [[mail_account]]: triage switch, triage role, blocked, trusted, allow, [[...categories]]
@@ -2865,7 +2865,7 @@ to a Done job with no lead turning `related`, is on this branch (a0b469dd) and c
   are sub-tables, `[[mail_account.categories]]`, each with a name, a description, an action, a role for a hand-off
   and a folder. `categories = []` is a list written empty, and a missing key is the default set; smol-toml 1.9.1
   writes the sub-tables and reads the two apart (checked on 2026-12-18). The key names are the contract S-009's
-  Interfaces fix when CR-013 amends it. A write through an operation renders every value as smol-toml does, so a
+  Interfaces fix. A write through an operation renders every value as smol-toml does, so a
   description written by hand over several lines comes back as one string with `\n` escapes; descriptions are short,
   and the Mail page edits them.
 - **The instructions are an instruction file**, `<data dir>/instructions/accounts/<name>.md` (ADR-009 decision 6 as
@@ -3034,7 +3034,7 @@ error result and the run goes on.
   it is the same operation (CR-011).
 - **What the agent knows.** The `about-the-intern` skill's copy of the manual's email page explains the triage
   settings. The rule never to ask for a password, and to say why before a team member offers one, is an instruction
-  to the agent and goes in the shipped `desk` instructions (Spec finding in CR-013's Architect review).
+  to the agent and goes in the shipped `desk` instructions (S-001 REQ-002).
 
 ### Operations, feed and commands
 
@@ -3046,7 +3046,7 @@ error result and the run goes on.
   `mail_account_status` the skip count.
 - `bob mail` takes the new keys as flags on `create` and `change`; a `change` that gives instructions calls
   `mail.accounts.get` first for the token, as `bob roles change` calls `roles.list`. `bob mail show` prints the
-  instructions as `bob roles show` prints a role's (S-008 Exclusions as CR-013 amends them). `bob jobs list` passes
+  instructions as `bob roles show` prints a role's (S-008 Exclusions). `bob jobs list` passes
   `--category` to `jobs.list`.
 - `bob mail change <name> --categories <file>` (decision 18) reads the file, or standard input for `-`, as one JSON
   list of category objects, the value of `categories` in `bob mail show <name> --json`, and sends it as the whole list
