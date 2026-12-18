@@ -29,6 +29,8 @@ You can add an account in any of three ways:
 - Select **+ Add email account** on the Mail page, at `/ui/#/mail`, fill in the form and select **Add**.
   [Use the Mail page](#use-the-mail-page) describes it.
 - Edit `config.toml` by hand.
+- Ask the front desk. It creates the account without its secret. [Ask the front desk](#ask-the-front-desk) says what
+  you then do yourself.
 
 Anyone who can reach The Intern can add an account. See [Who can use The Intern](running_the_intern.md#who-can-use-the-intern).
 
@@ -562,6 +564,33 @@ the files a lead attaches.
 The Mail page of the web interface, at `/ui/#/mail`, lists the accounts and lets you add, change, test, sign in and
 remove them, and set the notice address. It does what the `bob mail` commands do.
 [Mail](web_interface.md#mail) describes the page.
+
+## Ask the front desk
+
+[The front desk](front_desk.md) has mail settings tools. Ask it in the chat, and it does what you would do with
+`bob mail`, with the same refusals:
+
+- It lists the accounts with their status, and reads one account with its categories and instructions.
+- It creates an account, and changes any setting of one: the instructions, the blocked and trusted senders, the
+  allowlist, the categories, the triage switch and the triage role.
+- It tests an account's logins, and removes an account. A removal holds the mail the account's jobs still owe, as
+  [Remove an owned account](#remove-an-owned-account) says.
+- It reads and sets [the notice address](#the-notice-address).
+
+The front desk takes no password, no client secret and no password command, and it starts no sign-in. Never type a
+password or a client secret in the chat: what you type there is sent to the model's provider and stays in the front
+desk's history. An account the front desk creates has no secret yet, so it shows `needs_sign_in` until you give one
+yourself:
+
+- For a `password`, `google` or `microsoft_app` account, run `bob mail change <name> --new-secret`, or enter the
+  secret on the Mail page.
+- For a `google` or `microsoft` account, then run `bob mail signin <name>`, or sign in on the Mail page.
+
+An account whose password comes from a command can't be created through the front desk: a password command is a
+command the service runs, and the front desk runs no command. Create it with `bob mail create` or on the Mail page.
+A change through the front desk leaves an account's password command as it is.
+
+These tools change settings only. The front desk still can't read, move, draft or send mail.
 
 ## Accounts and secrets aren't in an export
 

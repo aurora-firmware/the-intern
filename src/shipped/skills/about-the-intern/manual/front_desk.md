@@ -31,6 +31,12 @@ The front desk is seated as the shipped `desk` role (see
   changes and removes an entry, runs an entry now, and reads an entry's history: the jobs it started and the due times
   it skipped. It acts as you would with `bob schedules` (see [Schedules](commands.md#schedules)). A job an entry
   already started goes on after the entry is removed.
+- **Set up email.** When you ask, it lists the mail accounts with their status, creates an account, and changes any
+  setting of one: its instructions, its blocked and trusted senders, its allowlist, its categories, its triage switch
+  and its triage role. It also tests and removes an account, and reads and sets the notice address. It acts as you
+  would with `bob mail` (see [Mail](commands.md#mail)), with the same refusals: it can't remove the account that
+  sends the notice mail, for example. It takes no secret; see [What it doesn't do](#what-it-doesn-t-do) and
+  [Ask the front desk](email.md#ask-the-front-desk).
 - **Add roles and skills.** It gives you the steps, or creates a job that does it for you. See
   [Adding roles and skills](adding_roles_and_skills.md).
 - **Maintain jobs.** It can change a job's title, description and definition of done, add to a worklog and relate jobs.
@@ -43,6 +49,17 @@ those tools; the `mail` tools are never offered to it. It edits no schedule file
 only with its schedule tools. It can't hand off, invoke agents, or block, complete or cancel a job. To cancel a job, use
 the Job page or [`bob jobs cancel`](commands.md#jobs). When you ask it for work, it creates a job and the job's agents
 do the work.
+
+Its mail settings tools change the settings of mail accounts and nothing else:
+
+- **It takes no password, no client secret and no password command, and it starts no sign-in.** Don't type a secret
+  in the chat: what you type there is sent to the model's provider and stays in the front desk's history. Enter the
+  password or the client secret, or sign in, on the Mail page or with `bob mail`. If a call carries a secret anyway,
+  the tool refuses it and changes nothing.
+- **It creates no account whose password comes from a command.** A password command is a command the service runs,
+  and the front desk runs no command. Create such an account on the Mail page or with `bob mail create`. A change
+  through the front desk leaves the command of an account as it is.
+- **It can't read, move, draft or send mail.** Those are the `mail` tools, which the front desk never has.
 
 ## How it knows The Intern
 
