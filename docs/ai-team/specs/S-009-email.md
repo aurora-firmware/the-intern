@@ -40,7 +40,7 @@ the shared vocabulary of `docs/system_overview.html`. It adds these terms:
 | Mail text | The text a lead writes for the person a blocked question is mailed to, apart from the Blocked reason it writes for the team (REQ-014). The result reply's text is the job's answer (S-004 REQ-025; REQ-015). Only mail texts, answers and the texts of reminders (REQ-030) are mailed. |
 | Job thread | The emails linked to a job: the one that started it, the replies it received and every email The Intern sent from it (REQ-009). |
 | Allowlist | The recipient addresses and domains an owned account may send to. Empty means anyone (REQ-012). |
-| Notice address | The one address The Intern writes to about its own work: held-back mail and blocked questions that have no email sender to ask (REQ-013). |
+| Notice address | The one address The Intern writes to about its own work: held-back mail, refused mail and blocked questions that have no email sender to ask. It also gets the reminders S-011 REQ-005 sends to it (REQ-013, REQ-030). |
 | Mail tools | The agent tools of REQ-011, offered to a role whose tool set names `mail`. The mark request tool is a job tool, not a mail tool (REQ-008). |
 | Account status | `connecting`, `ready`, `needs_sign_in` or `failing`, with the last error and its time (REQ-005). |
 | Check interval | How often the daemon looks for new mail in an owned account when the server can't tell it at once; 60 seconds by default (REQ-023). |
@@ -690,11 +690,12 @@ connection timeout shortened so that no step waits for a length of time.
 
 ### REQ-006 — Intake: every new email in an owned inbox becomes a job
 
-For each owned account, the daemon SHALL take in every email that arrives in its inbox after the account's first
-successful connection, or after a change that starts it afresh (REQ-003). Each such email SHALL either reach the open
-job of its thread (REQ-009) or become exactly one new triage job (REQ-007). Intake SHALL NOT filter on sender, content,
-headers or auto-reply markers. Each such email is a team member's request through the `email` way in, since reaching the
-address makes a team member (ADR-002 decision 1); it is not an event (S-007 REQ-014).
+For each owned account, the daemon SHALL take in every email, except a reminder email The Intern sent (REQ-030), that
+arrives in its inbox after the account's first successful connection, or after a change that starts it afresh (REQ-003).
+Each such email SHALL either reach the open job of its thread (REQ-009) or become exactly one new triage job (REQ-007).
+Intake SHALL NOT filter on sender, content, headers or auto-reply markers. Each such email is a team member's request
+through the `email` way in, since reaching the address makes a team member (ADR-002 decision 1); it is not an event
+(S-007 REQ-014).
 
 Mail already in the inbox at the first successful connection, and mail in any other folder, SHALL NOT become a job.
 Intake SHALL NOT move, flag or delete the email on the server; agents sort it with the mail tools. A monitored account
@@ -794,8 +795,8 @@ as instructions and skills of the triage role (S-008); this spec adds no rule en
 
 The daemon SHALL record, for each job, the `Message-ID` of every email in its job thread: the one that started it,
 every email received into it, and every email The Intern sends from it, by itself or through the send tool. An email
-arriving in an owned inbox whose `In-Reply-To` or `References` names a recorded `Message-ID` SHALL be saved as in
-REQ-007 and then:
+arriving in an owned inbox, except a reminder email The Intern sent (REQ-030), whose `In-Reply-To` or `References` names
+a recorded `Message-ID` SHALL be saved as in REQ-007 and then:
 
 - when the job isn't Done, reach the job's lead conversation as a follow-up from the sender, with way in `email`
   (S-001 REQ-020, ADR-004), which resumes a Blocked job (S-004 REQ-006)
@@ -803,7 +804,8 @@ REQ-007 and then:
 - when the job is held for a removed account (REQ-003), become a new triage job related to it, as for a Done job
   (product owner, 2026-12-13, CR-011); once the job is no longer held, replies reach its lead again
 
-An email that names no recorded `Message-ID` SHALL become a new triage job. Linking SHALL use only these headers and
+An email that names no recorded `Message-ID` SHALL become a new triage job, except a reminder email The Intern sent
+(REQ-030). Linking SHALL use only these headers and
 the daemon's own record, never anything visible in the subject or body (REQ-016).
 
 #### AC-009.1 — Replies reach the open job
@@ -934,8 +936,10 @@ owned inbox and feed a job. The notice address SHALL receive:
   address itself (REQ-022), and for each result reply the daemon refuses as too large to store (REQ-015)
 - the blocked question of any job that has no allowed email sender to ask (REQ-014), in a thread of its own for that
   job, which joins the job thread (REQ-009)
+- each reminder S-011 REQ-005 sends to it (REQ-030)
 
-When no notice address is set, these are not mailed; held-back emails and blocked questions are still in the job's
+When no notice address is set, the notices and the blocked questions are not mailed, and a due reminder for the notice
+address waits (S-011 REQ-009); held-back emails and blocked questions are still in the job's
 history, on the Job page and in `bob`.
 
 #### AC-013.1 — A command-line job's question
@@ -1055,9 +1059,10 @@ lowered for the test.
 
 What the daemon itself puts in an email (the headers, the `Message-ID`, the held-back and refused-mail notices) SHALL
 contain no short number, job, conversation or request ID, role name, tool name or path of saved mail, and the daemon
-SHALL add no header beyond the standard ones. A file the result reply attaches SHALL carry its file name only, never
-its original path. The daemon SHALL never mail a Blocked reason or completion justification, which are written for the
-team; only a lead's mail text, a job's answer and a reminder's text are mailed (REQ-014, REQ-015, REQ-030).
+SHALL add no header beyond the standard ones and, on a reminder email, `Auto-Submitted` (REQ-030; S-011 REQ-008). A file
+the result reply attaches SHALL carry its file name only, never its original path. The daemon SHALL never mail a Blocked
+reason or completion justification, which are written for the team; only a lead's mail text, a job's answer and a
+reminder's text are mailed (REQ-014, REQ-015, REQ-030).
 
 The shipped common prompt SHALL tell agents that mail they send or draft shows none of these, and the job-lifecycle
 instructions' `lead.md` and the shipped triage instructions (REQ-019; S-008 REQ-001) SHALL tell them that mail texts and
@@ -1231,7 +1236,8 @@ The service account can read that store, as it can read every credential it acts
 
 ### REQ-021 — No email lost or doubled
 
-Every email that arrives in an owned inbox after the account's starting point SHALL be taken in exactly once, whatever
+Every email that arrives in an owned inbox after the account's starting point, except a reminder email The Intern sent
+(REQ-030), SHALL be taken in exactly once, whatever
 crashes, restarts, server outages or sign-in pauses happen in between. The email stays on the server, so intake that
 was interrupted resumes at the next connection. If the server can no longer tell old mail from new, the daemon SHALL
 take in none of the mail present at that moment, and the account's last error SHALL say so. The guarantee holds within
@@ -1471,4 +1477,4 @@ and the request id of an email follow-up in ADR-004 decisions 3 and 5.
 | 2026-12-13 | v0.10. A removed mail account holds the mail its jobs owe (CR-011). REQ-003 changed: when a job that came by the account's mail needs to send through it, a result reply, a question or an owed email, the daemon holds the mail as written, with the history entry "not sent: account removed", and blocks the job with a hold whose line names the account and the mail; a complete or block of a job that already holds mail is held too; adding an account doesn't resume a held job; a team member names an owned account that can send through `jobs.resume`, and the held mail is sent once, as written, from it, and the job goes on as the hold says; mail owed at removal is held at once (a Blocked job's reason gains the line, an In progress job blocks at its lead's next turn end, a Done job stays Done and is named in the removal's result); other input to a held lead is refused; the same at a removal found at startup, which logs each Done job whose reply it held. Added: AC-003.3 to AC-003.10. REQ-009 changed: a reply in a held job's thread becomes a new triage job related to it; added AC-009.3. REQ-014 changed: a question of a job that came through a removed account is held, not sent to the notice address, and a reply resumes the job unless it is held. REQ-015 changed: a result reply through a removed account is held, also for a team member's `jobs.complete` with an answer. REQ-017 changed: `bob mail remove` prints the numbers of the Done jobs whose reply it held; added AC-017.2. REQ-018 changed: the Mail page shows them, and the Job page's answer form of a held job asks for an account; added AC-018.2. Interfaces (the `mail.accounts.remove` result, a Job page row, the feed events' `mail` entries), Workflow, journey 3 and Assumptions follow. No identifier retired. | CR-011, approved by the product owner on 2026-12-13: "removing a mail address makes the pending jobs that depended on it blocked. we dont delete them. If you add the account again, the job stays blocked asking for the user [team member] to confirm." … "Removing an owned account blocks nothing at once." … "A job blocks when it needs to send mail through the removed account, at that moment." … "The job stays Blocked until a team member tells it which account to use." … "The held mail is sent as written from the named account." | CR-011's tasks |
 | 2026-12-13 | v0.11. One owner for the job lifecycle (CR-008). REQ-008 changed, first sentence: the triage instructions give the definition of done "a decision is taken about this email", which the lead writes as its first duty under the job-lifecycle instructions' `lead.md` (S-004 REQ-008); the rest of REQ-008 is unchanged. REQ-016 changed, second paragraph: the common prompt tells agents that mail they send or draft shows no internals, and `lead.md` and the triage instructions tell them that mail texts and answers show none, and an answer no file path either. REQ-019 changed: the first bullet is reading the saved email and its attachments, the duty to write a definition of done first coming from `lead.md`; the completion bullet becomes closing a discarded or information-only email with a short answer, the general completion rule coming from `lead.md`. AC-019.1 changed to match. Assumptions and Dependencies, S-008 REQ-001: the common prompt covers mail without internals, and `lead.md` covers mail texts and answers without internals. No identifier added or retired. | CR-008, approved by the product owner on 2026-12-13: "`src/shipped/instructions/roles/triage.md` keeps the four email decisions, the request mark, the handoff of a request …, the question by `mailText`, and writing for the sender, with its rule that the mail and answers it writes show no internals (S-009 REQ-019). It keeps the triage-specific definition of done … It drops step 6, "Reply to a request when it is done", and the general completion text." | CR-008's tasks |
 | 2026-12-15 | spec-truth reconciliation — PASS | S-009 v0.11 checked after B-106 (triage sends no mail with the requested content; the result reply is the one mail, REQ-015, AC-015.2, REQ-019), B-099 (a hand edit of an account's kind stops the next start, REQ-001, REQ-002), and B-100, B-101, B-102, B-104 and B-109 (test only); no drift | none |
-| 2026-12-18 | Pending: v0.12. Reminders (S-011). New REQ-030 with AC-030.1 and AC-030.2: The Intern sends a reminder's email with no job behind it, removing an account doesn't hold it, and intake leaves a reminder email The Intern sent alone, by its recorded `Message-ID`, in every inbox it reads, as an exception to REQ-006, REQ-009 and REQ-021. REQ-016 changed: a reminder's text is mailed too. Definitions (Mail text) and Interfaces (the mail The Intern sends) follow. REQ-026 to REQ-029 are left free: CR-013's amendment of this spec, written on another branch, uses them. No identifier retired. | Cross-spec amendment carried by S-011 Reminders, for its Gate 1. The product owner asked for reminders on 2026-12-18 and agreed the summary the same day. | S-011's tasks |
+| 2026-12-18 | Pending: v0.12. Reminders (S-011). New REQ-030 with AC-030.1 and AC-030.2: The Intern sends a reminder's email with no job behind it, removing an account doesn't hold it, and intake leaves a reminder email The Intern sent alone, by its recorded `Message-ID`, in every inbox it reads, as an exception to REQ-006, REQ-009 and REQ-021. REQ-006, REQ-009 and REQ-021 changed: each names that exception. REQ-013 changed: the notice address also gets reminders, and a due reminder waits when none is set. REQ-016 changed: a reminder's text is mailed too, and a reminder email carries `Auto-Submitted`. Definitions (Mail text, Notice address) and Interfaces (the mail The Intern sends) follow. REQ-026 to REQ-029 are left free: CR-013's amendment of this spec, written on another branch, uses them. No identifier retired. | Cross-spec amendment carried by S-011 Reminders, for its Gate 1. The product owner asked for reminders on 2026-12-18 and agreed the summary the same day. | S-011's tasks |

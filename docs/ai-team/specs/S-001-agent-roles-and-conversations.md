@@ -50,7 +50,7 @@ members and turns their requests into jobs. Success Criteria lists the observabl
 | Workspace | A registered local folder that an agent works in. It supplies extra instructions and skills, and is where tools start. Agents work on the OS and filesystem with the account the-intern runs as; the workspace doesn't limit what they reach. |
 | Job source, origin | A job source starts a job and its lead conversation: a request from a team member (command line, web interface, email), a schedule fire, or a follow-up job created by an agent. The origin of a conversation records its job source, the invoking conversation for an agent invocation, or "front desk" for the front desk. |
 | Front desk | The one standing conversation of an instance that assists team members (REQ-021). It belongs to no job. Team members reach it from the command line and the web interface; it answers questions about the work, creates jobs that agents take, sets up and runs schedules, and passes answers and steering to a job's conversations. It never does the work itself. |
-| Front-desk tools | The tools offered only in the front desk: job tools that name the job they act on, reads of conversations, status and usage, steering of a job's conversations, schedule tools, and reminder tools (REQ-022). S-004 offers one of these, read schedule runs, in a job's conversations too. |
+| Front-desk tools | The tools offered only in the front desk: job tools that name the job they act on, reads of conversations, status and usage, steering of a job's conversations, schedule tools, reminder tools, and the current date tool (REQ-022). S-004 offers two of these, read schedule runs and current date, in a job's conversations too. |
 | No model | A role or a seat has no model when no override, no role default and no pi agent default names a model for it (REQ-003). This is the case when the pi agent folder in use names no default model, and also once pi agent's settings stop naming a default model while the daemon runs (REQ-027). A model that is named but can't be resolved is not "no model": it stays an error (Configuration Requirements). |
 | Waiting for a model | The state of a conversation whose seat has no model and that has work to do: input it has accepted, the continuation of a handoff, or a compaction it needs. It runs no model turn, is idle and holds no worker thread, and its transcript shows the no-model notice (REQ-027). |
 | Waiting period | The stretch of time a conversation is waiting for a model. It starts with the first input that waits and ends when the conversation runs. A daemon stop, kill or restart doesn't end it (REQ-027). |
@@ -206,14 +206,14 @@ The tools the-intern ships for a role's tool set are `read`, `write`, `edit`, `b
 anything else is refused (REQ-003). `mail` stands for the mail tools, which S-009 REQ-011 defines and which are offered
 only in a job's conversations, never in the front desk (REQ-022).
 
-The front-desk tools (REQ-022), offered only in the front desk, except read schedule runs, which S-004 REQ-013 also
-offers in a job's conversations:
+The front-desk tools (REQ-022), offered only in the front desk, except read schedule runs and current date, which S-004
+REQ-013 also offers in a job's conversations:
 
 | Group | Tools | Does |
 |---|---|---|
 | Jobs | `read_job`, `list_jobs`, `create_job`, `update_job`, `add_worklog`, `relate_jobs` | The job tools of S-004, each naming the job it acts on, and `list_jobs` with a status and origin-letter filter (S-004 REQ-021) |
 | State | read a conversation's status, entries and invocations; read the daemon status; read usage | The same answers as `conversations.get`, `conversations.entries`, `conversations.invocations`, `daemon.status` and `usage.get` |
-| Reminders | set, list, change and cancel reminders; tool names are not contract | S-011 REQ-003, REQ-010 and REQ-011 |
+| Reminders | set, list, change and cancel reminders; read the current date; tool names are not contract | S-011 REQ-003, REQ-010, REQ-011 and REQ-016 |
 | Schedules | list, create, change, remove and run schedule entries; read schedule runs | The same paths as the `schedules.*` operations (S-007 REQ-013) |
 | Steering | send input to a job's conversation; stop a job's conversation | The same paths as `conversations.submit` and `conversations.abort`; the input is recorded as from the front desk (REQ-023) |
 
@@ -469,6 +469,8 @@ Defaults and changes MUST follow these rules:
   follows S-008 REQ-006.
 - A team role whose instruction file is missing or empty can't be seated: a seat change and a lead start are refused,
   and a handoff or invocation returns an error result, each naming the file (S-008 REQ-007).
+- When a new version adds a tool that a conversation's place always offers, each open conversation is offered it from
+  the first start of that version. Nothing else of its seat changes.
 
 #### AC-003.1 — Create, change and remove a team role
 
@@ -537,6 +539,16 @@ lists none of them"), `test/unit/role_model.test.ts`.
 
 **Verification:** test — `test/unit/role_catalog.test.ts` ("leaves a seat already resolved unchanged by a later role
 change"), `test/service/role_prompt_extension.test.ts`, `test/service/role_operations.test.ts`.
+
+#### AC-003.8 — New tools after an upgrade
+
+- **Given:** an instance of the version before the one that adds the reminder tools, with a front desk and an open job
+  that came by email, whose lead's role names no `mail`
+- **When:** the new version starts on it, and the front desk and the job's lead each take a turn
+- **Then:** the front desk is offered the reminder tools and current date, the lead is offered set reminder and current
+  date, and the role, model, thinking level, workspace, enabled set and other tools of each seat are as before
+
+**Verification:** test — a service test that starts on seats stored without the new tools.
 
 ### REQ-018 — Workspace registration
 
@@ -1314,7 +1326,8 @@ job. At startup (S-002 REQ-002 step 6), the daemon SHALL make sure it exists:
   (REQ-003): the front desk then exists with no model, and its input waits for a model (REQ-027). The seat record
   names the daemon as actor. Its conversation id is recorded as one change with its creation (ADR-001 decision 4), so
   a crash leaves neither or both.
-- If the instance has one, the daemon keeps it: its id, seat and transcript are unchanged.
+- If the instance has one, the daemon keeps it: its id, seat and transcript are unchanged, apart from the tools a new
+  version adds (REQ-003).
 - No operation or tool creates a second front desk.
 
 `desk.get` SHALL return the front desk's conversation id and seat, and `conversations.list` SHALL mark it as the front
@@ -1390,8 +1403,9 @@ In the front desk, every model turn SHALL be offered exactly the tools of its se
 `skill` (S-008 REQ-008). It SHALL NOT be offered the coordination tools (`handoff`, `invoke`, `steer`) or the job
 tools that act on a conversation's own job (S-004 REQ-013), `block_job` and `complete_job` included, nor the mail
 tools, even when its seat's role names `mail` (S-009 REQ-011). The front-desk
-tools are offered in no other conversation, except read schedule runs, which S-004 REQ-013 also offers in a job's
-conversations. They are:
+tools are offered in no other conversation, except read schedule runs and current date, which S-004 REQ-013 also offers
+in a job's conversations. A front desk from an earlier version is offered the tools a new version adds (REQ-003). They
+are:
 
 - **Jobs:** `read_job`, `list_jobs`, `create_job`, `update_job`, `add_worklog` and `relate_jobs`, each naming the job
   it acts on, as S-004 REQ-021 defines.
@@ -1408,6 +1422,7 @@ conversations. They are:
   cascade (REQ-008).
 - **Reminders:** set, list, change and cancel reminders, as S-011 REQ-003, REQ-010 and REQ-011 define. They are no mail
   tools: the front desk still can't read or send mail, and the daemon sends a reminder's email on its date.
+- **Current date:** read the machine's local date, weekday and time. It changes nothing (S-011 REQ-016).
 
 The front desk itself takes input only from team members (REQ-020). A steering tool that names the front desk itself
 or a conversation that doesn't exist returns an error result, and the run goes on. Only a team member changes the
@@ -2105,4 +2120,4 @@ answers:
 | 2026-12-13 | v0.23. A removed mail account holds the mail its jobs owe (CR-011). REQ-020 changed: a message sent to a job's lead conversation parked because its job is Blocked continues it, unless the job is held for a removed account (S-009 REQ-003): then a submit is refused `conflict` and the `steer` tool returns an error result, naming the held mail, and neither delivers anything. REQ-022 changed: the Steering bullet gains the same exception; the tool returns an error result and the front desk's run goes on. REQ-014 changed: the answer to the job's question makes the lead ready again, except for a job held for a removed account, which a team member resumes by naming an account (S-004 REQ-006). S-009 AC-003.7 verifies all three; no identifier added or retired. | CR-011, approved by the product owner on 2026-12-13: "Until an account is named, every other input to the lead of a held job is refused, naming the held mail and the removed account, and the job stays Blocked: a team member's message (`conversations.submit`, `bob jobs answer` without `--mail-account`) and `jobs.resume` without `mailAccount` are refused `conflict`; an agent's `steer` tool and the front desk's steering tool return an error result, and the caller's run goes on." | CR-011's tasks |
 | 2026-12-13 | v0.24. One owner for the job lifecycle (CR-008). Interfaces, Consumed: the job-lifecycle instructions from S-008, with S-008 REQ-001. REQ-002 changed: `bob`'s instructions direct it, as a lead, to do the work itself, hand it off or invoke other agents for parts, and to treat their reports as evidence to check, the job's lifecycle coming from the job-lifecycle instructions' `lead.md` (S-004 REQ-008); invoked for a part, `part.md`, delivered with the job prompt, directs it; `triage` writes the definition of done "a decision is taken about this email" under `lead.md`. AC-002.1 changed: the job-lifecycle instructions in place of the `carry-out-a-part` skill; `bob`'s text covers doing, delegating and checking reports, `lead.md` defining, asking, verifying and completing, `part.md` carrying out a part and reporting back; `bob`'s defaults become `about-the-intern` and `bob-command-line`. REQ-003 changed: an edit to `lead.md` reaches every running agent it applies to from its next model request; an edit to `part.md` reaches the next invocation. REQ-005 changed: a job's lead sees `lead.md` as its file holds it at that model request. REQ-006 changed: a handoff that passes a job's lead gives the new lead `lead.md` unless the conversation holds it, which the lead's system prompt section satisfies in every context mode; a handoff in an invoked conversation gives only what its context mode gives. AC-006.3 changed: the new lead's first model request holds `lead.md`. REQ-008 changed: the job prompt is delivered with `part.md`'s text, read at each invocation, in every context mode, whatever the role's skills; a Compact compaction is guided by the job prompt alone. AC-008.1 changed to match. New AC-008.8: `part.md` with the job prompt in each mode, an edit between two invocations reaches the second only, a deleted file gives the job prompt alone and a diagnostic. Assumptions and Dependencies, S-008: it also holds the job-lifecycle instructions. No identifier retired. | CR-008, approved by the product owner on 2026-12-13: "`part.md` reaches an invoked agent with the job prompt of the invocation (S-001 REQ-008), in every context mode, whatever the role's `skills` list holds" … "A handoff that makes a new lead (S-001 REQ-006) includes `lead.md` if it is not in the conversation already" … "A handoff inside an invoked conversation delivers nothing extra." | CR-008's tasks |
 | 2026-12-13 | v0.25. Signing in to model providers through The Intern (CR-010). Added: AC-027.9 (waiting work runs once `models.signin.wait` reports `signed_in` with a default model, with no wait for the reading period). Changed: REQ-027 (a default model comes to be named when a team member signs in through The Intern, S-002 REQ-023, or signs in with pi to an external pi agent folder); Definitions, "No model" (the pi agent folder in use names no default model), "No-model notice" (how to sign in through The Intern, or that an external folder is managed with pi) and "Default model, thinking level" (the settings of the folder the instance uses, which The Intern's sign-in writes); journey 8 ("Work waits for a model"); Interfaces, Consumed; Workflow ("runs once a default model appears"); Assumptions, the `/model` assumption restated. No identifier retired. | CR-010, approved by the product owner on 2026-12-13: "we should sign in through the intern. We give the option to use an existing pi installation credentials, but the-intern shall not explain how to login there." and "the-intern does not modify the existing pi folder. It shall keep its own pi folder if it needs to. … The authentication of pi is kept internally but giving the option for the user to use an existing pi folder external to the-intern." | CR-010's tasks |
-| 2026-12-18 | Pending: v0.26. Reminders (S-011). REQ-022 changed: the front-desk tools gain set, list, change and cancel reminders; the mail tools stay refused. REQ-002 changed: the `desk` role sets, lists, changes and cancels reminders when a team member asks. Definitions (Front-desk tools) and Interfaces (the front-desk tools table) follow. Verified by S-011 AC-003.1 and AC-004.2. No identifier added or retired. | Cross-spec amendment carried by S-011 Reminders, for its Gate 1. The product owner asked for reminders on 2026-12-18 and agreed the summary the same day. | S-011's tasks |
+| 2026-12-18 | Pending: v0.26. Reminders (S-011). REQ-022 changed: the front-desk tools gain set, list, change and cancel reminders and current date; the mail tools stay refused. REQ-003 changed, with new AC-003.8: each open conversation is offered the tools a new version adds for its place; REQ-021 follows. REQ-002 changed: the `desk` role sets, lists, changes and cancels reminders when a team member asks. Definitions (Front-desk tools) and Interfaces (the front-desk tools table) follow. Also verified by S-011 AC-003.1, AC-004.2 and AC-016.2. No identifier retired. | Cross-spec amendment carried by S-011 Reminders, for its Gate 1. The product owner asked for reminders on 2026-12-18 and agreed the summary the same day. | S-011's tasks |

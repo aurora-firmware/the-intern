@@ -152,8 +152,9 @@ person's access.
   the job over to an agent of another role, keeping exactly one lead at a time; how the lead calls on
   agents of specialist roles, steers them and collects their reports; the limits on how deep and wide that goes; and
   what shows which agent is working on what. It also owns the front desk: the one standing conversation that assists
-  team members, belongs to no job, turns their requests into jobs, sets up and runs schedules when they ask, tells them
-  what is being worked on, and passes their answers and steering on, without doing the work itself.
+  team members, belongs to no job, turns their requests into jobs, sets up and runs schedules and sets, changes
+  and cancels reminders when they ask, tells them what is being worked on, and passes their answers and steering on,
+  without doing the work itself.
 - **Boundary:** It does not keep the job record (Jobs), run the process or queue work (Intern service), or supply the
   content of instructions and skills or keep the skills each agent has enabled (Skills and instructions).
 - **Works with:** Intern service, Jobs, Schedules, Reminders, Skills and instructions, Team knowledge, Email, Command
@@ -165,16 +166,15 @@ person's access.
 - **Responsibility:** Commands for using and running The Intern: starting the service, chatting with the front desk,
   where the answers and questions of the jobs it created and the scheduled runs it started appear, creating jobs,
   listing them and reading their history, answering blocked jobs, following and stopping work, showing and cancelling
-  reminders, managing schedules,
-  roles, skills, instructions, knowledge sources and mail accounts, and the instance's sign-ins to model providers,
-  exporting and importing the job record, and the installation commands that register, upgrade, roll back and remove The
-  Intern.
+  reminders, managing schedules, roles, skills, instructions, knowledge sources and mail accounts, and the instance's
+  sign-ins to model providers, exporting and importing the job record, and the installation commands that register,
+  upgrade, roll back and remove The Intern.
 - **Boundary:** It holds no state and implements no behaviour of its own; each command calls an operation of the
   Intern service, reached on the machine. There are three exceptions: starting the service and S-004's import step,
   which run while no daemon serves the instance, and the installation commands of Installation and service setup,
   which manage the program and the service and call no operation apart from `daemon.status`, which reads the running
   daemon's phase and version.
-- **Works with:** Intern service, Jobs, Schedules, Agents and roles, Skills and instructions, Team
+- **Works with:** Intern service, Jobs, Schedules, Reminders, Agents and roles, Skills and instructions, Team
   knowledge, Email, Installation and service setup.
 
 #### Web interface
@@ -187,7 +187,7 @@ person's access.
   sources and mail accounts, and the instance's sign-ins to model providers.
 - **Boundary:** It holds no work and no state of its own and adds no capabilities: every action calls an operation of
   the Intern service. It has no login of its own; who can reach it follows from the network setup of the machine.
-- **Works with:** Intern service, Jobs, Schedules, Agents and roles, Skills and instructions, Team
+- **Works with:** Intern service, Jobs, Schedules, Reminders, Agents and roles, Skills and instructions, Team
   knowledge, Email.
 
 #### Email
@@ -388,4 +388,4 @@ person's access.
 | 2026-12-01 | v0.12. A job's answer (CR-004). Jobs, Responsibility: the job record holds the answer the lead writes for the person who asked, with the files it attaches. Command line and Web interface, Responsibility: chatting with the front desk shows the answers and questions of the jobs it created. The front desk's description in Agents and roles stays: its agent doesn't see these notices. Web interface's Boundary holds, because the notices are rebuilt from the jobs. No identifier added, changed or retired. | Cross-spec amendment carried by CR-004, approved by the product owner on 2026-12-01; the Architect's consistency review (correction C10). | CR-004's tasks |
 | 2026-12-13 | v0.13. The front desk notices of the scheduled runs it started (CR-012). Command line and Web interface, Responsibility: chatting with the front desk shows the answers and questions of the jobs it created and the scheduled runs it started. No identifier added, changed or retired. | Cross-spec amendment carried by CR-012, approved by the product owner on 2026-12-13: "A scheduled run the front desk starts with its run tool (S-007 REQ-013) gets the front desk notices that a job the front desk created with `create_job` gets today (S-006 REQ-008, S-005 REQ-009) … A run a team member starts with `bob schedules run` or the Schedules page, and a run the schedule fires itself, get no notice." | CR-012's tasks |
 | 2026-12-13 | v0.14. Signing in to model providers through The Intern (CR-010). Intern service, Responsibility: it reaches the models, signs the instance in to model providers when a team member asks, keeping those sign-ins in its own directories, or uses a model sign-in the team keeps outside The Intern. Command line and Web interface, Responsibility: managing the instance's sign-ins to model providers. Users (team members) and Solution overview: configuring The Intern includes its sign-ins to model providers. No identifier added, changed or retired. | Cross-spec amendment carried by CR-010, approved by the product owner on 2026-12-13: "we should sign in through the intern. We give the option to use an existing pi installation credentials, but the-intern shall not explain how to login there." and "the-intern does not modify the existing pi folder. It shall keep its own pi folder if it needs to. … The authentication of pi is kept internally but giving the option for the user to use an existing pi folder external to the-intern." S-000 amendment approved with CR-010 (CR-010, Resolved 7). | CR-010's tasks |
-| 2026-12-18 | Pending: v0.15. Reminders (S-011). New component Reminders: it keeps reminders set from an email or in the front desk and sends each by email on its date, with no agent. New use case 9, and a paragraph in Solution overview. Command line and Web interface, Responsibility: showing and cancelling reminders. Works with of Intern service, Jobs, Agents and roles and Email names Reminders. No identifier added, changed or retired. | Cross-spec amendment carried by S-011 Reminders, for its Gate 1. The product owner asked for reminders on 2026-12-18 and agreed the summary the same day. | S-011's tasks |
+| 2026-12-18 | Pending: v0.15. Reminders (S-011). New component Reminders: it keeps reminders set from an email or in the front desk and sends each by email on its date, with no agent. New use case 9, and a paragraph in Solution overview. Command line and Web interface, Responsibility: showing and cancelling reminders. Agents and roles, Responsibility: the front desk sets, changes and cancels reminders. Works with of Intern service, Jobs, Agents and roles, Command line, Web interface and Email names Reminders. No identifier added, changed or retired. | Cross-spec amendment carried by S-011 Reminders, for its Gate 1. The product owner asked for reminders on 2026-12-18 and agreed the summary the same day. | S-011's tasks |
