@@ -1,8 +1,9 @@
 ---
 id: S-000
 title: System Overview
-version: '0.14'
+version: '0.15'
 status: approved  # draft | review | approved | superseded
+amendment: pending
 created: '2026-10-27'
 author: planner
 ---
@@ -69,6 +70,9 @@ anyone driving it step by step.
 8. **Fit The Intern to the team.** A team member adds instructions, skills and specialist roles, points The Intern at
    the team's knowledge sources, and manages schedules from the web interface or the command line, without
    changing The Intern itself. Removes: 4, 5.
+9. **Be reminded on a date.** A team member asks the front desk, or asks in an email, to be reminded of something on a
+   date, once or again and again. An agent working on an email can also set a reminder itself, for example for the due
+   date of an invoice. On the date The Intern sends the reminder by email. Removes: 3, 6.
 
 ## Solution overview
 
@@ -91,6 +95,9 @@ reach a way in is a team member, and who that is follows from where The Intern c
 every job, its questions and its evidence, follows agents live, and configures The Intern: schedules, roles,
 skills, instructions and knowledge sources, and its sign-ins to model providers. When a job is blocked, the question
 waits in the web interface and the command line, and is also sent by email when sending is set up.
+
+A reminder is a text with a date, set from an email or in the front desk. On the date The Intern sends it by email,
+without an agent. Team members see every reminder and can cancel it.
 
 The Intern keeps the history of every job as part of its job record, in tables of its own that don't depend on the
 agent runtime's stored format. The whole saved state can be exported as one copy, kept as a backup or imported on
@@ -123,7 +130,7 @@ person's access.
   command line and the web interface present to people (Command line, Web interface), the mail accounts (Email), or when
   scheduled work runs (Schedules).
 - **Works with:** Jobs, Agents and roles, Skills and instructions, Command line, Web interface, Email, Schedules,
-  Installation and service setup.
+  Reminders, Installation and service setup.
 
 #### Jobs
 
@@ -136,7 +143,7 @@ person's access.
   job record included, for backups, moving to another computer and upgrades.
 - **Boundary:** It does not do the work of a job (Agents and roles) or decide when recurring jobs start (Schedules). It
   does not sync with outside ticket trackers.
-- **Works with:** Intern service, Agents and roles, Schedules, Command line, Web interface, Email.
+- **Works with:** Intern service, Agents and roles, Schedules, Reminders, Command line, Web interface, Email.
 
 #### Agents and roles
 
@@ -149,15 +156,16 @@ person's access.
   what is being worked on, and passes their answers and steering on, without doing the work itself.
 - **Boundary:** It does not keep the job record (Jobs), run the process or queue work (Intern service), or supply the
   content of instructions and skills or keep the skills each agent has enabled (Skills and instructions).
-- **Works with:** Intern service, Jobs, Schedules, Skills and instructions, Team knowledge, Email, Command line, Web
-  interface.
+- **Works with:** Intern service, Jobs, Schedules, Reminders, Skills and instructions, Team knowledge, Email, Command
+  line, Web interface.
 
 #### Command line
 
 - **Name:** Command line.
 - **Responsibility:** Commands for using and running The Intern: starting the service, chatting with the front desk,
   where the answers and questions of the jobs it created and the scheduled runs it started appear, creating jobs,
-  listing them and reading their history, answering blocked jobs, following and stopping work, managing schedules,
+  listing them and reading their history, answering blocked jobs, following and stopping work, showing and cancelling
+  reminders, managing schedules,
   roles, skills, instructions, knowledge sources and mail accounts, and the instance's sign-ins to model providers,
   exporting and importing the job record, and the installation commands that register, upgrade, roll back and remove The
   Intern.
@@ -175,8 +183,8 @@ person's access.
 - **Responsibility:** The team's browser view of The Intern: a board of all jobs with their definitions, status, open
   questions and evidence; chatting with the front desk, where the answers and questions of the jobs it created and the
   scheduled runs it started appear; creating jobs and answering questions; following an agent live and stopping or
-  redirecting it; and managing schedules, roles, skills, instructions, knowledge sources and mail accounts, and the
-  instance's sign-ins to model providers.
+  redirecting it; showing and cancelling reminders; and managing schedules, roles, skills, instructions, knowledge
+  sources and mail accounts, and the instance's sign-ins to model providers.
 - **Boundary:** It holds no work and no state of its own and adds no capabilities: every action calls an operation of
   the Intern service. It has no login of its own; who can reach it follows from the network setup of the machine.
 - **Works with:** Intern service, Jobs, Schedules, Agents and roles, Skills and instructions, Team
@@ -193,7 +201,8 @@ person's access.
 - **Boundary:** It may read, sort and draft in monitored mailboxes, but it never sends from them and no email in them
   becomes a job. It does not decide what a job is or when one is blocked (Jobs). Every part is optional and set up
   separately: The Intern works without a mail account, and an owned account can receive without sending being set up.
-- **Works with:** Intern service, Jobs, Agents and roles, Skills and instructions, Command line, Web interface.
+- **Works with:** Intern service, Jobs, Agents and roles, Reminders, Skills and instructions, Command line, Web
+  interface.
 
 #### Schedules
 
@@ -204,6 +213,17 @@ person's access.
 - **Boundary:** It does not do the work of a job (Agents and roles) or keep the job record (Jobs). No event starts a
   job: agents create jobs as they work, and Email is an input that an agent triages.
 - **Works with:** Intern service, Jobs, Agents and roles, Skills and instructions, Command line, Web interface.
+
+#### Reminders
+
+- **Name:** Reminders.
+- **Responsibility:** Keeps reminders and sends each one by email on its date, once or recurring. An agent sets one from
+  an email it works on, and the front desk sets, lists, changes and cancels them when team members ask. Each reminder
+  keeps where it was set from. One whose date passed while the machine was off is sent late, and one that couldn't be
+  sent shows why.
+- **Boundary:** It starts no job and wakes no agent (Schedules starts jobs at set times). It does not keep mail accounts
+  or decide whom The Intern may write to (Email), and it keeps no calendar.
+- **Works with:** Intern service, Jobs, Agents and roles, Email, Command line, Web interface.
 
 #### Skills and instructions
 
@@ -368,3 +388,4 @@ person's access.
 | 2026-12-01 | v0.12. A job's answer (CR-004). Jobs, Responsibility: the job record holds the answer the lead writes for the person who asked, with the files it attaches. Command line and Web interface, Responsibility: chatting with the front desk shows the answers and questions of the jobs it created. The front desk's description in Agents and roles stays: its agent doesn't see these notices. Web interface's Boundary holds, because the notices are rebuilt from the jobs. No identifier added, changed or retired. | Cross-spec amendment carried by CR-004, approved by the product owner on 2026-12-01; the Architect's consistency review (correction C10). | CR-004's tasks |
 | 2026-12-13 | v0.13. The front desk notices of the scheduled runs it started (CR-012). Command line and Web interface, Responsibility: chatting with the front desk shows the answers and questions of the jobs it created and the scheduled runs it started. No identifier added, changed or retired. | Cross-spec amendment carried by CR-012, approved by the product owner on 2026-12-13: "A scheduled run the front desk starts with its run tool (S-007 REQ-013) gets the front desk notices that a job the front desk created with `create_job` gets today (S-006 REQ-008, S-005 REQ-009) … A run a team member starts with `bob schedules run` or the Schedules page, and a run the schedule fires itself, get no notice." | CR-012's tasks |
 | 2026-12-13 | v0.14. Signing in to model providers through The Intern (CR-010). Intern service, Responsibility: it reaches the models, signs the instance in to model providers when a team member asks, keeping those sign-ins in its own directories, or uses a model sign-in the team keeps outside The Intern. Command line and Web interface, Responsibility: managing the instance's sign-ins to model providers. Users (team members) and Solution overview: configuring The Intern includes its sign-ins to model providers. No identifier added, changed or retired. | Cross-spec amendment carried by CR-010, approved by the product owner on 2026-12-13: "we should sign in through the intern. We give the option to use an existing pi installation credentials, but the-intern shall not explain how to login there." and "the-intern does not modify the existing pi folder. It shall keep its own pi folder if it needs to. … The authentication of pi is kept internally but giving the option for the user to use an existing pi folder external to the-intern." S-000 amendment approved with CR-010 (CR-010, Resolved 7). | CR-010's tasks |
+| 2026-12-18 | Pending: v0.15. Reminders (S-011). New component Reminders: it keeps reminders set from an email or in the front desk and sends each by email on its date, with no agent. New use case 9, and a paragraph in Solution overview. Command line and Web interface, Responsibility: showing and cancelling reminders. Works with of Intern service, Jobs, Agents and roles and Email names Reminders. No identifier added, changed or retired. | Cross-spec amendment carried by S-011 Reminders, for its Gate 1. The product owner asked for reminders on 2026-12-18 and agreed the summary the same day. | S-011's tasks |

@@ -1,7 +1,8 @@
 ---
 title: Daemon and host runtime
-version: '0.26'
+version: '0.27'
 status: approved  # draft | review | approved | superseded
+amendment: pending
 created: '2026-10-16'
 author: planner
 id: S-002
@@ -176,6 +177,8 @@ failed (REQ-013). **Contract** (operation names and kinds):
 | `mail.accounts.signin`, `mail.accounts.test` | control | Sign in a mail account, or test its connections (S-009 REQ-003, REQ-004) |
 | `mail.notices.get` | read | The notice address and its sending account (S-009 REQ-013) |
 | `mail.notices.set` | control | The notice settings (S-009 REQ-013; REQ-022) |
+| `reminders.list`, `reminders.get` | read | Reminders with their state, recipient and origin (S-011 REQ-011) |
+| `reminders.cancel` | control | Cancel a waiting reminder (S-011 REQ-010) |
 
 The tests register `test.createConversation` and `test.failStorage` (`test/support/test_operations.ts`); they are not
 part of the product's catalogue.
@@ -217,8 +220,9 @@ deltas `conversation_created`, `run_started`, `run_finished`, `seat_changed`, `s
 `settings_changed`, S-008's `skills_changed` and `files_changed`, and S-009's `mail_account_status`; its snapshot
 gives each conversation's enabled set beside its seat (S-008 Interfaces). A seat change is followed by a
 `skills_changed` delta with the new role's defaults (S-008 REQ-006). It also carries S-007's schedule fire skipped
-delta, the jobs that aren't Done and S-004's job deltas, each published after its job store commit and numbered in
-the same sequence (S-004 REQ-015). The conversation scope carries its live view and entries.
+delta, S-011's `reminder_changed` delta, the jobs that aren't Done and S-004's job deltas, each published after its job
+store commit and numbered in the same sequence (S-004 REQ-015). The conversation scope carries its live view and
+entries.
 
 ### Consumed
 
@@ -334,7 +338,7 @@ cause:
    the default model the pi agent folder names, if any, to every seat with no model (S-001 REQ-027). After it resumes
    unfinished work, it starts each waiting conversation whose seat now has a model (ADR-014 decision 7)
 8. remove the secrets of every account the configuration file no longer holds (S-009 REQ-002), start the
-   components that start after work resumes (listeners, scheduler, mail intake), then report ready
+   components that start after work resumes (listeners, scheduler, mail intake, reminders), then report ready
 
 #### AC-002.1 — The steps run in order
 
@@ -640,6 +644,7 @@ names):
 - Mail: the `mail.*` operations of S-009, read and control as Interfaces marks them. Those that change the
   configuration file (mail accounts, the notice settings) follow REQ-022, and none returns a secret (S-009 REQ-020).
   The status operation reports each mail account's status (S-009 REQ-005).
+- Reminders: the `reminders.*` operations of S-011, read and control as Interfaces marks them.
 - Models: the `models.providers.list`, `models.signin.*`, `models.signout` and `models.default.set` operations of
   REQ-023, read and control as Interfaces marks them.
 
@@ -801,10 +806,10 @@ operation test in `test/service/`.
 
 A subscription SHALL name a scope: the instance (conversations with seat, enabled set, status and admission state,
 plus started and finished events, S-007's schedule fire skipped delta, S-008's `skills_changed` and `files_changed`
-deltas, S-009's `mail_account_status` delta, and S-004's jobs and job deltas, each published after its job store
-commit and numbered in the same sequence), or one conversation (its live view, events and queued input). It first
-gets a snapshot, then deltas in commit order. A new subscription never replays earlier deltas. A subscriber that
-reconnects starts from a fresh snapshot.
+deltas, S-009's `mail_account_status` delta, S-011's `reminder_changed` delta, and S-004's jobs and job deltas, each
+published after its job store commit and numbered in the same sequence), or one conversation (its live view, events
+and queued input). It first gets a snapshot, then deltas in commit order. A new subscription never replays earlier
+deltas. A subscriber that reconnects starts from a fresh snapshot.
 
 #### AC-014.1 — Conversation scope
 
@@ -1377,3 +1382,4 @@ The two design questions CR-002 left to its Feature Architecture are resolved:
 | 2026-12-13 | v0.24. One owner for the job lifecycle (CR-008). Interfaces, "Exposed: the service operation catalogue", the `instructions.restore` row changed: "Restore the common prompt, the job-lifecycle instructions or a shipped role's instructions (S-008 REQ-003)". No identifier added, changed or retired. | CR-008, approved by the product owner on 2026-12-13: "`instructions.restore` takes `job-lifecycle` beside `common` and the shipped role names, and restores both shipped files of `instructions/job-lifecycle/`." | CR-008's tasks |
 | 2026-12-13 | v0.25. Signing in to model providers through The Intern (CR-010). Added: REQ-023 "Signing in to a model provider" with AC-023.1 to AC-023.8; AC-018.2; Interfaces, "Exposed: the model sign-in operations", and catalogue rows for `models.providers.list`, `models.signin.start`, `models.signin.wait`, `models.signin.answer`, `models.signin.cancel`, `models.signout` and `models.default.set`. Changed: REQ-018 (the folder in use; an external folder written only by token refreshes; the own folder written only through The Intern; a model credential stays in the own folder) and AC-018.1 (an external folder, the writes refused); REQ-021 and AC-021.2 (`PI_CODING_AGENT_DIR`, or `<state dir>/pi-agent/` when unset or empty; own or external); REQ-006 (the state directory holds the own folder `pi-agent`, owner-only); REQ-003 and AC-003.3 (the status names The Intern's sign-in, or says an external folder is managed with pi, and says whether the folder is the own one); REQ-012 (a Models bullet; the sign-in wait of at most 5 minutes); the `daemon.status` row; Interfaces, Consumed; Definitions; journeys 1 and 7; Configuration Requirements, pi agent folder; Assumptions; Success Criteria 1; Implementation Order phase 8. No identifier retired. | CR-010, approved by the product owner on 2026-12-13: "we should sign in through the intern. We give the option to use an existing pi installation credentials, but the-intern shall not explain how to login there." and "the-intern does not modify the existing pi folder. It shall keep its own pi folder if it needs to. … The authentication of pi is kept internally but giving the option for the user to use an existing pi folder external to the-intern." No migration code for an existing instance: "don't write anything in the code to migrate a previous version instance. … We only notify what the user shall expect to be broken in the release." | CR-010's tasks |
 | 2026-12-14 | v0.26. REQ-023 states what a sign-in does when the provider makes no model available: it asks neither the default-model prompt nor the thinking-level prompt, leaves `settings.json` as it was, and ends `signed_in`. Added AC-023.9 "A provider with no model available". No identifier changed or retired; no behaviour changes. | CR-010; spec-truth reconciliation (completion mode), 2026-12-14: REQ-023 said the sign-in asks for the default model "from the models the provider makes available" and not what happens when there is none. The built sign-in (`src/models/signin.ts`, `chooseDefault`) asks no prompt and ends `signed_in`; the spec is brought in line with it. | T-706 (unit test of AC-023.9) |
+| 2026-12-18 | Pending: v0.27. Reminders (S-011). REQ-012 changed: the catalogue gains `reminders.list`, `reminders.get` and `reminders.cancel`. REQ-014 changed: the instance feed gains the `reminder_changed` delta. REQ-002 changed: step 8 also starts the sending of reminders. Interfaces follow. No identifier added or retired. | Cross-spec amendment carried by S-011 Reminders, for its Gate 1. The product owner asked for reminders on 2026-12-18 and agreed the summary the same day. | S-011's tasks |
