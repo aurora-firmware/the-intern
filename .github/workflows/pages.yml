@@ -1,20 +1,19 @@
 name: Pages
 
 on:
-  pull_request:
   push:
     branches:
       - main
 
 concurrency:
-  group: pages-${{ github.head_ref || github.ref_name }}
+  group: pages-${{ github.ref_name }}
   cancel-in-progress: false
 
 permissions:
   contents: read
 
-# The build job runs on pull requests and on pushes to main so a branch can
-# check the manual build. Only the deploy job publishes, and only for main.
+# Publishes the manual from main. The CI workflow's User Documentation job checks
+# the manual build on dev-pi-durable.
 # Jobs run in the official node:24.22.0-bookworm image as root, like the CI workflow.
 jobs:
   build:
@@ -43,7 +42,6 @@ jobs:
 
   deploy:
     name: Deploy manual
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: build
     runs-on: self-hosted
     container:
