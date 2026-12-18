@@ -1930,7 +1930,7 @@ ADR-001 decision 4; everything else can change inside its module. It applies onc
 | `recipient_kind`, `recipient_address` | The kind, and the address a `sender`, `mailbox` or `address` reminder was set with |
 | `origin` | JSON: the front desk and its way in, or the job's id and short number, asked or decided, and the original email's account, `Message-ID`, `References`, sender, subject and date |
 | `origin_key` | The account and the original email's identity, for REQ-006's repeat rule; null for the front desk |
-| `late_since`, `late_reason` | Set when a look finds it can't send; cleared when the due time ends |
+| `late_since`, `late_reason` | `late_since` is set when a look finds it can't send, or at the start when the due time passed while the daemon wasn't running, then with no reason; both are cleared when the due time ends or a change of the date drops it. The reminder is late exactly while `late_since` is set |
 | `last` | JSON: the last outcome |
 | `created_at` | When it was set |
 
@@ -1939,7 +1939,8 @@ ADR-001 decision 4; everything else can change inside its module. It applies onc
 - **The thread headers are copied** into `origin` when the reminder is set. So a reply in the thread needs neither the
   saved email nor the mailbox at the due time, after a removal or an import too.
 - **What is worked out, not stored:** the address and the account it would go to now, and whether it owes an email.
-  `nextDueAt` of a late recurring reminder is the first due time after now.
+  `nextDueAt` of a late recurring reminder is the first due time after now. The count `notSent` compares the time of
+  each last outcome with the clock at the read, so nothing has to run when its 7 days end.
 
 ### What Email gives Reminders
 
@@ -1979,15 +1980,24 @@ routed or changed on the server (S-009 REQ-030).
 
 ### The look
 
+- **The start comes first.** At step 8, before the listeners open, the component goes once through the `waiting`
+  reminders whose `due_at` has passed, and sends nothing. It asks `outcomeOf` for the stored due time: a known outcome
+  is settled, as after a crash between Email's write and the reminder's. Whatever is still overdue then passed while
+  the daemon wasn't running, so it gets `late_since` with no reason, a recurring one at its latest passed due time. No
+  client can be connected yet, so every first read shows it late. The next look sends it or adds the reason.
 - It runs at each whole minute of the clock and when a mail account turns `ready`, from step 8 on, and does nothing
   while the daemon isn't ready. Looks run one at a time, and a trigger during one runs another after it. A stop ends
   the looks and waits for a send in flight within the stop bound, as the outbox does.
-- For each `waiting` reminder whose `due_at` has passed, it moves a recurring one to its latest passed due time, works
-  out the recipient and account, and calls `send` with the key `reminder:<number>:<due time in UTC>`. Reminders of one
+- For each `waiting` reminder whose `due_at` has passed, it settles a known outcome of that due time, moves a
+  recurring one to its latest passed due time, works out the recipient and account, and calls `send` with the key `reminder:<number>:<due time in UTC>`. Reminders of one
   account go one after another, and different accounts side by side, so a server that hangs holds up only its own.
 - **Settling.** An outcome is written to the reminder's row in one transaction, which also sets the state or the next
   due time, and publishes the delta after it. `waiting` sets `late_since` and the reason. A missing setting is found
-  before `send` and handled the same way. An unchanged reason writes nothing and publishes nothing.
+  before `send` and handled the same way. With the owed due time and the reason unchanged, nothing is written or
+  published. The next due time is the first one after the due time that ended, not after now, so later missed ones
+  still send their one email.
+- **A change during a send.** A recurring reminder may change while its email is being sent. If its `due_at` is no
+  longer the one that was sent, settling writes the last outcome only, and a send that has to wait is dropped.
 - **Cancel and change** are refused `conflict` for a one-time reminder named in the sender's in-memory set of sends in
   flight. The set needs no saving: after a crash, the outbox row says the same. The cancel's check and write, and the
   sender's claim of a reminder, run in one serial section, so no email starts after a cancel returned.
@@ -2051,15 +2061,16 @@ routed or changed on the server (S-009 REQ-030).
 | Criteria | Method and scope | What the product exposes |
 |---|---|---|
 | AC-002.1, AC-002.2, AC-005.2 | Unit tests of `reminder_model.ts` with `process.env.TZ` set, as `schedule_time.test.ts` does; one service test of a refusal | The time as an argument |
-| AC-001.1, AC-003.1, AC-004.1, AC-004.2, AC-006.1, AC-006.2, AC-010.1, AC-016.2 | Service tests on the fake model with the mail rig | Each model request, which the fake model records already |
+| AC-001.1, AC-003.1, AC-004.1, AC-004.2, AC-006.1 to AC-006.3, AC-010.1, AC-016.2 | Service tests on the fake model with the mail rig | Each model request, which the fake model records already |
 | AC-005.1, AC-005.3, AC-007.1, AC-007.2, AC-008.1, AC-009.1 to AC-009.3, AC-010.2, AC-011.1, AC-015.1, AC-015.2, AC-020.1, S-009 AC-030.1, AC-030.2 | Service tests against the fake mail server under the test clock | The accounts layer's test clock |
 | AC-019.1, AC-019.2 | Service tests that kill the daemon process | `RemindersComponentOptions.afterWrite`, test-only, with the points `reminder-set` and `reminder-due` (found due, before Email is asked), and Email's `mail-sending` and `mail-sent` |
 | AC-021.1 | A service test with two instances, as `mail_export_import.test.ts` | Nothing new |
 | AC-012.1 | A command-line service test | Nothing new |
-| AC-013.1, AC-014.1 | Web tests | Nothing new |
+| AC-013.1 | A web test; the daemon counts the 7 days, so the test moves the daemon's clock, not the browser's | The accounts layer's test clock |
+| AC-014.1 | A web test | Nothing new |
 | AC-016.1, AC-022.1 | Inspection | Nothing new |
 | The rebuilt outbox | A service test that starts the daemon on a file of the version before, holding rows of every state, as `mail_removal_migration.test.ts`: every row, its order and its owed sending are kept | Nothing new |
-| `offerPlaceTools` | A service test that starts on a stored front desk seat and an open email job's seat without the new names | Nothing new |
+| S-001 AC-003.8 (`offerPlaceTools`) | A service test that starts on a stored front desk seat and an open email job's seat without the new names, and on a job's seat that holds the mail tools | Nothing new |
 
 ## Installation and service setup
 
