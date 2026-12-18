@@ -5,7 +5,7 @@
  * `mail_setup_commands.ts`. Imports no daemon code.
  */
 import type { Client } from "../client/client.ts";
-import type { MailAccountView, MailNoticeView, MailTestResult } from "../mail/mail_operations.ts";
+import type { MailAccountDetail, MailAccountView, MailNoticeView, MailTestResult } from "../mail/mail_operations.ts";
 import type { CommandInput, CommandSpec } from "./command_line.ts";
 import { EXIT_CODES } from "./command_line.ts";
 import { mailCommand, namePositional, printAnswer } from "./mail_command_kit.ts";
@@ -27,7 +27,7 @@ const mailShow = mailCommand(
     { verb: "show", summary: "Show one mail account.", positionals: [namePositional], options: {} },
     async (client, input) => {
         const answer = (await client.invoke("mail.accounts.get", { name: input.positionals[0] })) as {
-            account: MailAccountView;
+            account: MailAccountDetail;
         };
         return printAnswer(input, answer, formatAccountDetail(answer.account));
     },
