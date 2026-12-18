@@ -35,7 +35,7 @@ page) and the shared vocabulary of `docs/system_overview.html`. It adds these te
 | Asked, decided | What the agent states when it sets a reminder from an email: the email's sender asked for it, or the agent decided on it itself (REQ-004). |
 | Notice account | The owned account that `[mail]` names as `notice_from` (S-009 REQ-013). |
 | Reminder email | The one email a due time sends (REQ-007, REQ-008). |
-| Late | A reminder whose due time has passed and whose email hasn't gone out yet, with the reason when there is one (REQ-009). |
+| Late | A reminder whose email is overdue: a look for due reminders (REQ-020) found that it can't go out, or its due time passed while the daemon wasn't running. One that is being sent on time is not late (REQ-009). |
 | Automatic email | An email whose `Auto-Submitted` header is present and isn't `no` (RFC 3834), such as an out-of-office reply. |
 
 In the specs before this one, "reminder" also names the one nudge a job's lead gets under S-004 REQ-008's reminder
@@ -102,7 +102,7 @@ them with no listener change. Each returns S-002's errors. A reminder is named b
 
 | Operation | Kind | Input | Result | Requirement |
 |---|---|---|---|---|
-| `reminders.list` | read | optional `state`, `limit` (default 50, at most 500), `cursor` | reminders, the waiting ones first, soonest due time first, then the others, newest set first; a cursor; and `notSent` and `late`, the number of reminders in each of those conditions; `invalid_input` | REQ-011 |
+| `reminders.list` | read | optional `state`, `limit` (default 50, at most 500), `cursor` | reminders, the waiting ones first, soonest first by `late.dueAt` for a late one and by `nextDueAt` for the rest, then the others, newest set first; a cursor; and two counts over all reminders, whatever the input: `late`, the late ones, and `notSent`, the one-time reminders in state `not_sent` and the recurring ones whose last outcome is `not_sent`, where that outcome is of the last 7 days; `invalid_input` | REQ-011 |
 | `reminders.get` | read | `number` | the reminder; `not_found` | REQ-011 |
 | `reminders.cancel` | control | `number` | the reminder; `not_found`, `conflict` | REQ-010 |
 
@@ -115,19 +115,19 @@ No operation sets or changes a reminder: only the tools below do, until REQ-017 
 | `number` | the reminder number |
 | `text` | the saved text |
 | `at` or `cron` | one of the two: the one-time due time, or the cron expression of a recurring reminder |
-| `nextDueAt` | the next due time; absent when no due time is left |
+| `nextDueAt` | the due time that comes next or is being sent; for a late recurring reminder, its next due time still to come; absent for a late one-time reminder and when no due time is left |
 | `recipient` | `kind`, one of `sender`, `notice`, `mailbox` or `address` (REQ-005), and `address`, the address it would go to now; `address` is absent while none can be used |
 | `origin` | `{ "kind": "front_desk", "wayIn": <way in> }`, or `{ "kind": "job", "job": <short number>, "asked": <true or false>, "email": { "messageId", "account", "sender", "subject", "date" } }`, a part the email lacks being absent |
 | `state` | `waiting`, `sent`, `not_sent` or `cancelled` (REQ-009) |
-| `late` | present only while the reminder is late: `dueAt`, and `reason` when sending failed or can't start |
-| `last` | the last due time that ended: `dueAt`, `at`, `outcome` (`sent` or `not_sent`), `to`, `from`, and `reason` for `not_sent`; absent before the first |
+| `late` | present only while the reminder is late: `dueAt`, the due time it owes an email for, and `reason` once a look found that the email can't go out |
+| `last` | the last due time that ended: `dueAt`, `at`, `outcome` (`sent` or `not_sent`), `to`, `from`, the sending account's address, and `reason` for `not_sent`; absent before the first |
 | `createdAt` | when it was set |
 
 ### Exposed: feed events
 
 The instance scope of the observation feed (S-002 REQ-014) carries one new delta, `reminder_changed`, with the reminder
-as `reminders.get` returns it. It is published when a reminder is set, changed or cancelled, when it turns late, and
-when a due time ends (REQ-011).
+as `reminders.get` returns it. It is published when a reminder is set, changed or cancelled, when a look turns it late
+or changes the reason it is late, and when a due time ends (REQ-011).
 
 ### Exposed: tools
 
@@ -135,6 +135,7 @@ when a due time ends (REQ-011).
 |---|---|---|
 | set, list, change and cancel reminders | the front desk only (S-001 REQ-022) | sets a reminder with a text, a date and optional time or a cron expression, and an optional address; lists, changes and cancels any reminder (REQ-003, REQ-010) |
 | set reminder | in a job's conversations, the lead of a job that came by email, whatever its role's tool set, and every agent whose role's tool set names `mail` (S-004 REQ-013) | sets a reminder from an email, with a text, a date and optional time or a cron expression, and whether the sender asked (REQ-004) |
+| current date | wherever one of the two set tools is offered, in the front desk and in a job's conversations (S-001 REQ-022; S-004 REQ-013) | returns the machine's local date, weekday and time; changes nothing (REQ-016) |
 
 Tool names and parameter layouts are not contract; the tasks fix them, as in S-004.
 
@@ -259,7 +260,7 @@ The front desk SHALL be offered the tools of Interfaces, and its set tool SHALL 
 time and the address the team member names, or the notice address when they name none. The result SHALL give the
 reminder number, the address and the next due time with its weekday, so the front desk can tell the team member what it
 set. A refusal SHALL return an error result with the reason, and the front desk's run goes on. No other conversation
-SHALL be offered these tools.
+SHALL be offered the set, list, change and cancel tools of the front desk.
 
 #### AC-003.1 — Set in chat
 
@@ -298,8 +299,8 @@ reason, and the agent's run goes on.
 - **Given:** an email job whose lead's role names no `mail`, an agent that lead invoked whose role names no `mail`, a
   scheduled job whose lead's role names `mail`, and a command-line job whose lead's role names no `mail`
 - **When:** each agent takes a turn, and the email job's lead calls the tool without stating who decided
-- **Then:** the first and the third are offered the set reminder tool and the other two are not; none is offered the
-  front desk's reminder tools; the call is refused with its reason and sets nothing
+- **Then:** the first and the third are offered the set reminder and current date tools and the other two are not; none
+  is offered the front desk's reminder tools; the call is refused with its reason and sets nothing
 
 **Verification:** test — a service test on the fake model.
 
@@ -318,7 +319,8 @@ An account can send when it is an owned account with an SMTP host, whatever its 
 
 The sending account's allowlist SHALL apply (S-009 REQ-012). When it doesn't allow the recipient of a reminder set from
 an email, or the email names no sender, the reminder SHALL go to the notice address instead. No held-back notice is
-sent for it.
+sent for it. Whenever the address falls back to the notice address, here or at a due time, the sending account stays
+the one the table names.
 
 The recipient kind SHALL be fixed when the reminder is set. The address and the sending account SHALL be worked out by
 the same rules when it is set and again at each due time, from the settings as they are then. So a changed notice
@@ -354,7 +356,8 @@ has become an owned account's, SHALL go to the notice address too.
 - **When:** `intern` is removed, the notice address changes, and the allowlist of `sales` stops allowing its sender;
   then all three come due
 - **Then:** the first goes to its sender from the notice account, the second to the new notice address, and the third
-  to the new notice address; `reminders.get` names the address and the account each used
+  to the new notice address from `sales`; `reminders.get` names the address each went to and the sending account's
+  address
 
 **Verification:** test — a service test against the fake mail server under the test clock.
 
@@ -368,12 +371,18 @@ Besides REQ-002's dates, setting a reminder SHALL be refused, with the reason, w
 - the front desk names an address that isn't one email address, or that the notice account's allowlist doesn't allow
 - its recipient is the address of an owned account, compared without regard to letter case, as S-009 REQ-013 refuses
   it for the notice address
+- a job's agent names no email and the job has none: it didn't come by email
+- the email the call names isn't found
+- the agent names a message in a mail account and has no mail tools
+- the agent names a message in a mail account that isn't `ready`, so the message can't be read (S-009 REQ-005, REQ-011)
 - a reminder was already set from the same original email, by its account and `Message-ID`, for the same date and time
-  or the same cron expression, in whatever state it is now. The reason names that reminder. So a schedule whose agent
-  reads the same email every day doesn't set the same reminder again.
+  or the same cron expression, in whatever state it is now. An email without a `Message-ID` is recognised by its
+  account, sender, subject and date. The reason names that reminder. So a schedule whose agent reads the same email
+  every day doesn't set the same reminder again.
 - REQ-015 refuses it
 
-An account that is only failing or needs signing in SHALL NOT refuse it: the reminder waits (REQ-009).
+A sending account that is only failing or needs signing in SHALL NOT refuse it: the reminder waits (REQ-009). An email
+saved with a job is read without its mail account, so that account's status refuses nothing either.
 
 #### AC-006.1 — No email can be sent
 
@@ -390,6 +399,18 @@ An account that is only failing or needs signing in SHALL NOT refuse it: the rem
 - **When:** the front desk sets reminders for `bo@other.org`, for `Intern@Example.com` and for `not an address`; the
   email job's agent sets a reminder from the same email for the same date, and another for a later date
 - **Then:** the first four are refused with their reasons, the fourth naming the cancelled reminder; the last is set
+
+**Verification:** test — a service test against the fake mail server on the fake model.
+
+#### AC-006.3 — The original email
+
+- **Given:** a command-line job whose lead has the mail tools, an email job `E-5` whose lead has none, a monitored
+  account `support` that is `ready` and one that is `failing`, and an email without a `Message-ID` in `support`
+- **When:** the first lead sets a reminder naming no email, then one from a message that doesn't exist, then one from a
+  message of the failing account, then two for the same date from the email without a `Message-ID`; and `E-5`'s lead
+  sets one from a message in `support`
+- **Then:** the first of the two from the email without a `Message-ID` is set; every other call is refused with its
+  reason, the second of those two naming the reminder already set
 
 **Verification:** test — a service test against the fake mail server on the fake model.
 
@@ -428,8 +449,9 @@ them, and then go on with its next due time.
 A reminder email SHALL be plain text and hold the saved text, then the due time it is for, with its weekday, and, for a
 reminder set from an email, the original email's subject, sender and date, leaving out a part the email lacks. A
 `sender` reminder that goes to the sender SHALL be a reply in the thread of the original email, with that email's
-subject. Every other reminder email SHALL start a thread of its own, with the subject "Reminder: " and the first line
-of the saved text.
+subject. When the original email has no `Message-ID`, the reminder keeps the subject and names no earlier email. Every
+other reminder email SHALL start a thread of its own, with the subject "Reminder: " and the first line of the saved
+text.
 
 What the daemon adds SHALL follow S-009 REQ-016: the subject and the body show no `Message-ID`, reminder number, short
 number, role name or tool name. The email SHALL carry the header `Auto-Submitted: auto-generated`, so that mail
@@ -437,12 +459,13 @@ programs that follow the standard send no automatic reply to it.
 
 #### AC-008.1 — In the thread, and on its own
 
-- **Given:** a reminder its email's sender asked for, and one the agent decided on, both from `E-3`'s email
-- **When:** both come due
+- **Given:** a reminder its email's sender asked for, and one the agent decided on, both from `E-3`'s email, and one the
+  sender of an email without a `Message-ID` asked for
+- **When:** all three come due
 - **Then:** the first is a reply to the original email in its thread headers and has its subject; the second names no
-  earlier email in its headers and its subject starts "Reminder: "; each body holds the text, the due time and the
-  original email's subject, sender and date; each has the `Auto-Submitted` header; and no subject or body holds a
-  `Message-ID`, a reminder number, `E-3`, or a role or tool name
+  earlier email in its headers and its subject starts "Reminder: "; the third has its email's subject and names no
+  earlier email; each body holds the text, the due time and the original email's subject, sender and date; each has the
+  `Auto-Submitted` header; and no subject or body holds a `Message-ID`, a reminder number, `E-3`, or a role or tool name
 
 **Verification:** test — a service test against the fake mail server under the test clock, with S-009 AC-016.1's check
 run over the emails.
@@ -460,7 +483,9 @@ A recurring reminder stays `waiting` until it is cancelled. Every reminder SHALL
 
 A due email that can't go out yet SHALL wait, and go out once it can: while the mail server can't be reached or fails
 for now, retried as S-009 REQ-005 states; while the sending account needs signing in; and while no account can send or
-no notice address is set, because a setting was removed. Until then the reminder is late and SHALL show the reason.
+no notice address is set, because a setting was removed. From the look that finds this until the email goes out, the
+reminder is late and SHALL show the reason as the last look found it. A reminder whose due time passed while the daemon
+wasn't running is late too, until its email goes out.
 
 A due time SHALL end as not sent, never tried again, in two cases:
 
@@ -507,7 +532,8 @@ SHALL NOT be changeable. A change to a late reminder's due time SHALL drop the e
 `reminders.cancel` and the front desk's cancel tool SHALL cancel a `waiting` reminder, late or not. No email of a
 cancelled reminder SHALL begin to be sent. A change or a cancel of a reminder that isn't `waiting`, and of a one-time
 reminder whose email is being sent, SHALL be refused `conflict`, naming its state. A recurring reminder cancelled while
-an email of it is being sent sends no more after that one.
+an email of it is being sent sends no more after that one, and it can be changed then too: the change applies from the
+next due time; the email being sent goes out as it was.
 
 #### AC-010.1 — Change
 
@@ -538,9 +564,10 @@ change that Interfaces lists SHALL publish one `reminder_changed` delta, after t
 
 - **Given:** a subscriber to the instance scope, and reminders in each state, one of them late
 - **When:** `reminders.list` is read with no state, with each state and with a limit and its cursor, and a reminder is
-  then set, changed, sent late and, another one, cancelled
-- **Then:** the waiting ones come first, soonest first; the pages hold each reminder once; the counts of late and not
-  sent reminders are right; and the subscriber gets a delta for each change, in order, with the reminder as it then is
+  then set, changed, found late, found late again for another reason, sent late and, another one, cancelled
+- **Then:** the waiting ones come first, soonest first, the late one by the due time it owes; the pages hold each
+  reminder once; the counts of late and not sent reminders are right; and the subscriber gets a delta for each change,
+  in order, with the reminder as it then is
 
 **Verification:** test — a service test against the fake mail server on the fake model under the test clock.
 
@@ -565,15 +592,18 @@ original email, and the last outcome. Times SHALL be local.
 
 In its right side bar, the Front desk page SHALL show the next few waiting reminders, soonest first, each with the
 first line of its text, its recipient and its due time, and a "See all" link to the Reminders page. While any reminder
-is late or not sent, the card SHALL say how many are. It SHALL stay current without a reload. How many reminders it
-shows is a design choice.
+is late, or wasn't sent in the last 7 days, the card SHALL say how many are, by the two counts of `reminders.list`;
+the list itself and the Reminders page show all of them, however old. The card SHALL stay current without a reload,
+and a reminder whose 7 days end leaves the count at the card's next read. How many reminders it shows is a design
+choice.
 
 #### AC-013.1 — The next reminders
 
-- **Given:** a browser on the Front desk page, with two waiting reminders and one not sent
+- **Given:** a browser on the Front desk page, with two waiting reminders, one that wasn't sent a day ago and one that
+  wasn't sent 8 days ago, by the test clock
 - **When:** a third is set, due before the other two, and one of the first two is cancelled
 - **Then:** with no reload the card shows the new one first and no longer shows the cancelled one; it says that one
-  wasn't sent; and "See all" opens the Reminders page
+  wasn't sent; and "See all" opens the Reminders page, which shows both that weren't sent
 
 **Verification:** test — a browser test reading the card's text.
 
@@ -639,9 +669,10 @@ Every agent offered a set tool SHALL be told when to set a reminder and how:
 - for a job's agent, to state that the sender asked only when the email's text asks for a reminder
 - to write the text for the person who will read it, showing no internals (S-009 REQ-016)
 - to set no reminder from an automatic reply
+- to read the current date before it works out a date
 
-The agent SHALL be able to learn the machine's current local date, weekday and time without setting a reminder, so it
-can work out a date such as "Friday".
+Wherever a set tool is offered, the agent SHALL be offered the current date tool, which returns the machine's current
+local date, weekday and time, so it can work out a date such as "Friday".
 
 #### AC-016.1 — The shipped text
 
@@ -654,8 +685,9 @@ can work out a date such as "Friday".
 #### AC-016.2 — The current date
 
 - **Given:** the test clock at a known time, the front desk, and the lead of an email job
-- **When:** each learns the current date, as its tools or its input give it
-- **Then:** the fake model's request holds the local date, weekday and time of the test clock, and no reminder was set
+- **When:** the fake model calls the current date tool in each
+- **Then:** the fake model's next request holds the local date, weekday and time of the test clock, and no reminder was
+  set
 
 **Verification:** test — a service test on the fake model.
 
@@ -768,15 +800,17 @@ Requirements there), and 09:00 and one minute (REQ-002, REQ-020) are built in.
   daemon offers and enforces: a wrong "asked" can send the text to the sender of an email in an owned account, as a
   result reply could, and never to the sender of an email in a monitored one (REQ-005).
 - **Amendments this spec carries,** pending until its Gate 1:
-  - S-000: the Reminders component, use case 9, and the components that work with it.
-  - S-001: REQ-002 and REQ-022, the front desk's reminder tools.
+  - S-000: the Reminders component, use case 9, what the front desk does, and the components that work with it.
+  - S-001: REQ-002 and REQ-022, the front desk's reminder tools and the current date tool; REQ-003 with new AC-003.8,
+    and REQ-021, open conversations are offered the tools a new version adds.
   - S-002: the `reminders.*` operations, the `reminder_changed` delta, and reminders among the parts that start at
     startup step 8 (REQ-002, REQ-012, REQ-014).
-  - S-004: the set reminder tool (REQ-013).
+  - S-004: the set reminder and current date tools (REQ-013).
   - S-005: the `bob reminders` group.
   - S-006: the card and the page with no sidebar link (REQ-001, REQ-008).
   - S-008: AC-001.2, so that a shipped skill may name `bob reminders`.
-  - S-009: new REQ-030, sending a reminder email with no job and leaving it alone at intake; REQ-016 follows.
+  - S-009: new REQ-030, sending a reminder email with no job and leaving it alone at intake; REQ-006, REQ-009, REQ-013,
+    REQ-016 and REQ-021 follow.
 - **S-003, S-007 and S-010 don't change.** The listeners carry every catalogue operation, schedule entries keep their
   rules, and the pre-upgrade copy and the export hold the whole database.
 
@@ -803,11 +837,9 @@ Requirements there), and 09:00 and one minute (REQ-002, REQ-020) are built in.
 
 ## Open Questions
 
-None affect the behaviour above. Three design questions are for the Architect, each decided in Feature Architecture:
-
-- Where the text of REQ-016 lives, and how an agent learns the current date and time.
-- Which facts reminders keep and recover from at startup, and the amendment of ADR-001 decision 4 they need.
-- How the Reminders component reaches Email's sending and the original email, under ADR-017 decision 5.
+None. Feature Architecture settled the three design questions (`docs/development/architecture.md`, Reminders (S-011)):
+where the text of REQ-016 lives and how an agent learns the date, which facts reminders recover from (ADR-001 decision
+4), and how Reminders reaches Email.
 
 ## Amendment Log
 
