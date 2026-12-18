@@ -118,7 +118,14 @@ async function route(session: Session, saved: MailMessageRow, parsed: ParsedMess
         try {
             if (current === "input") {
                 const lead = await ctx.jobs.leadConversation(saved.job as string);
-                if (lead === undefined) throw new Error(`Job ${saved.job} has no lead conversation to take input`);
+                if (lead === undefined) {
+                    // A job cancelled before its lead started is Done with no lead; a job still open is transient.
+                    if ((await ctx.jobs.getJob(saved.job as string)).status !== "done") {
+                        throw new Error(`Job ${saved.job} has no lead conversation to take input`);
+                    }
+                    current = "related";
+                    continue;
+                }
                 const actor = { kind: "team_member", wayIn: ORIGIN_WAY_IN } as const;
                 await ctx.conversations.steer(lead, { content: text, mode: "followUp", actor, requestId });
                 return { route: current, job: saved.job as string };
