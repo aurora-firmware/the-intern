@@ -20,6 +20,7 @@ import { JobNotFoundError, JobRefusedError, type JobStore } from "../jobs/job_st
 import type { CreateJobRequest, JobView } from "../service/job_operations.ts";
 import { readJob, refuseFrontDesk } from "../service/job_record_operations.ts";
 import { type Caller, type Catalogue, ServiceError } from "../service/operations.ts";
+import { deskMailTools } from "./desk_mail_tools.ts";
 import { FRONT_DESK_EXTENSION_NAME } from "./desk_model.ts";
 import { deskScheduleTools } from "./desk_schedule_tools.ts";
 import { deskStateTools, jsonResult, textResult } from "./desk_state_tools.ts";
@@ -225,6 +226,7 @@ export function createDeskToolsExtension(options: DeskToolsOptions): Extension {
             ...deskStateTools(options),
             ...deskSteeringTools(options),
             ...deskScheduleTools(options),
+            ...deskMailTools(options),
         ],
     });
 }
