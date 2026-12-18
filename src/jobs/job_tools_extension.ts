@@ -366,11 +366,50 @@ const markRequestTool = (options: JobToolsOptions) =>
             if (!isLead) return leadOnly("mark_request", "mark the request of");
             return refusable("mark_request", async () => {
                 const store = options.jobStore();
-                if ((await store.getJob(jobId)).mailAccount === undefined) {
+                const current = await store.getJob(jobId);
+                if (current.mailAccount === undefined) {
                     return textResult("mark_request was refused: the job did not come by email.", true);
                 }
+                const reason = await store.leadMarkRefusal(current, { mark: "request", marked: args.marked });
+                if (reason !== undefined) return textResult(`mark_request was refused: ${reason}`, true);
                 const job = await store.setRequestMark(jobId, args.marked, author);
                 return textResult(`The request mark of ${job.number} is ${job.requestMark}.`);
+            });
+        },
+    });
+
+const setCategoryTool = (options: JobToolsOptions) =>
+    defineTool({
+        name: "set_category",
+        description:
+            "Record the category of the email of the job of this conversation, by the name its mail account gives " +
+            "the category, or clear it by leaving the category out. Only the lead of a job that came by email can " +
+            "use it.",
+        parameters: Type.Object({
+            category: Type.Optional(
+                Type.Union([Type.String(), Type.Null()], {
+                    description: "The category's name as the account lists it; leave it out when no category fits.",
+                }),
+            ),
+        }),
+        async execute(args, api) {
+            const { jobId, isLead, author } = await seatOf(options, api);
+            if (!isLead) return leadOnly("set_category", "set the category of");
+            return refusable("set_category", async () => {
+                const store = options.jobStore();
+                const current = await store.getJob(jobId);
+                if (current.mailAccount === undefined) {
+                    return textResult("set_category was refused: the job did not come by email.", true);
+                }
+                const category = args.category ?? null;
+                const reason = await store.leadMarkRefusal(current, { mark: "category", category });
+                if (reason !== undefined) return textResult(`set_category was refused: ${reason}`, true);
+                const job = await store.setMailCategory(jobId, category, author);
+                return textResult(
+                    job.mailCategory === undefined
+                        ? `${job.number} has no category.`
+                        : `The category of ${job.number} is ${job.mailCategory}.`,
+                );
             });
         },
     });
@@ -417,6 +456,7 @@ export function createJobToolsExtension(options: JobToolsOptions): Extension {
             blockJobTool(options),
             completeJobTool(options),
             markRequestTool(options),
+            setCategoryTool(options),
             readScheduleRunsTool(options),
         ]
             .map(refusingWithoutJob)

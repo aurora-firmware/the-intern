@@ -33,6 +33,7 @@ export type SeatActor =
 export type Origin =
     | { kind: "request"; wayIn: string }
     | { kind: "schedule"; entry: string; fireTime: string }
+    | { kind: "mail_triage"; account: string; sender?: string }
     | { kind: "follow_up"; conversationId: string }
     | { kind: "invocation"; conversationId: string }
     | { kind: "front_desk" };

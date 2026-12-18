@@ -200,7 +200,7 @@ describe("turn-end rule", () => {
 });
 
 describe("JOB_TOOL_NAMES", () => {
-    it("names the nine tools", () => {
+    it("names the ten tools", () => {
         assert.deepEqual(
             [...JOB_TOOL_NAMES],
             [
@@ -212,6 +212,7 @@ describe("JOB_TOOL_NAMES", () => {
                 "block_job",
                 "complete_job",
                 "mark_request",
+                "set_category",
                 "read_schedule_runs",
             ],
         );
