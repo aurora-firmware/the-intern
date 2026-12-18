@@ -383,3 +383,75 @@ describe("reminderMail.settings", () => {
         assert.equal(allows("gone", ANN), false);
     });
 });
+
+describe("a reminder email in an inbox Email reads", () => {
+    const emailOf = (id: string, subject: string, headers: string[] = []): string =>
+        [
+            `From: ${ANN}`,
+            `To: ${ADDRESS}`,
+            `Subject: ${subject}`,
+            `Message-ID: ${id}`,
+            ...headers,
+            "",
+            "hello",
+            "",
+        ].join("\r\n");
+
+    scenario("is left alone, and a person's reply to it makes one related job (AC-7, S-009 AC-030.2)", async () => {
+        const { server, world } = await startReady();
+        await world.untilWatching();
+        const invoke = (op: string, input: unknown) => world.daemon.catalogue.invoke(op, input, webCaller);
+        const jobs = async () =>
+            (
+                (await invoke("jobs.list", {})) as {
+                    jobs: { id: string; number: string; status: string; related: string[] }[];
+                }
+            ).jobs;
+        const untilTakenIn = (count: number) =>
+            until(
+                `${count} emails to be passed`,
+                async () => {
+                    const [intake] = await world.all<{ next_uid: number }>("SELECT next_uid FROM intern_mail_intake");
+                    return intake !== undefined && intake.next_uid > count;
+                },
+                { timeoutMs: WAIT_MS },
+            );
+        const saved = () =>
+            world.all<{ message_id: string }>("SELECT message_id FROM intern_mail_messages ORDER BY uid");
+
+        server.deliver(ADDRESS, emailOf("<first@example.org>", "renew it"));
+        await untilTakenIn(1);
+        const [first] = await jobs();
+        assert.ok(first);
+        const thread = { inReplyTo: "<first@example.org>", references: ["<first@example.org>"] };
+        await world.mail.reminderMail.send(reminder(thread));
+        const own = server.received()[0]?.raw as Buffer;
+        const { messageId } = await parseMessage(own);
+
+        // Its thread's job is open, so without the rule its lead would be given the reminder as input.
+        assert.notEqual(first.status, "done");
+        server.deliver(ADDRESS, own);
+        await untilTakenIn(2);
+        // With the job Done, it would start a related job.
+        await invoke("jobs.cancel", { job: first.id, justification: "not needed" });
+        server.deliver(ADDRESS, own);
+        await untilTakenIn(3);
+        assert.deepEqual(await saved(), [{ message_id: "<first@example.org>" }]);
+        assert.equal((await jobs()).length, 1);
+        const left = server.mailbox(ADDRESS, "INBOX").slice(1);
+        assert.deepEqual(
+            left.map((message) => message.flags),
+            [[], []],
+        );
+        for (const message of left) assert.deepEqual(message.raw, own);
+
+        const headers = [`In-Reply-To: ${messageId}`, `References: <first@example.org> ${messageId}`];
+        server.deliver(ADDRESS, emailOf("<reply@example.org>", "Re: Reminder", headers));
+        await untilTakenIn(4);
+
+        const all = await jobs();
+        assert.equal(all.length, 2);
+        assert.deepEqual(all.find((job) => job.id !== first.id)?.related, [first.number]);
+        assert.deepEqual(await saved(), [{ message_id: "<first@example.org>" }, { message_id: "<reply@example.org>" }]);
+    });
+});

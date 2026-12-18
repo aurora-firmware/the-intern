@@ -310,6 +310,16 @@ async function setOutboxState(
     );
 }
 
+/** Whether the `Message-ID` is that of a reminder's email The Intern sent (S-009 REQ-030). */
+async function isReminderEmail(tx: SqlExecutor, messageId: string): Promise<boolean> {
+    const row = await tx.get(
+        "SELECT 1 FROM intern_mail_outbox WHERE message_id = ? AND kind = ?",
+        messageId,
+        REMINDER_KIND,
+    );
+    return row !== undefined;
+}
+
 /** Forgets a row whose email the server never took, so its key may be sent again. */
 async function removeOutbox(tx: SqlExecutor, id: string): Promise<void> {
     await tx.run("DELETE FROM intern_mail_outbox WHERE id = ?", id);
@@ -446,6 +456,7 @@ export function bindMailStore(tx: JobTransaction) {
         owedRows: (account: string) => owedRows(tx, account),
         setOutboxState: (id: string, state: OutboxState, change?: OutboxChange) =>
             setOutboxState(tx, id, state, change),
+        isReminderEmail: (messageId: string) => isReminderEmail(tx, messageId),
         removeOutbox: (id: string) => removeOutbox(tx, id),
         rowsInState: (state: OutboxState, account?: string) => rowsInState(tx, state, account),
         outboxRowsOfJob: (job: string, states: readonly OutboxState[]) => outboxRowsOfJob(tx, job, states),
