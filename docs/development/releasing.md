@@ -125,7 +125,8 @@ needs Docker, and it starts a privileged container, so run it on a machine where
 4. Creates the account `tester` without `sudo`, turns its lingering on, and waits for its user manager.
 5. Copies the bundles and the tests in, and runs the tests as `tester` with the test bundle's own `node`, which isn't on
    the `PATH` the commands get.
-6. Removes the container when it ends, and exits with the test runner's status.
+6. Removes the container when it ends, and exits with the test runner's status. If the script is killed, remove its
+   `bob-install-rig-<pid>` container with `docker rm -f`.
 
 The output of the run goes to the terminal and to `.tmp/test-logs/install.log`. A run builds the bundles and boots a
 container each time, so it takes minutes, even for one file. `npm run test:install` runs the same files on your own

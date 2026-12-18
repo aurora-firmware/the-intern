@@ -2,6 +2,7 @@
 # Runs the installation cycle's tests as the account `tester` in a privileged
 # debian:bookworm container that boots systemd (S-010 REQ-017).
 # Usage: test/install/run_cycle.sh [test file ...]
+# BOB_INSTALL_RIG names the container, so that CI can remove it when a cancelled run kills this script.
 set -u
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -9,7 +10,7 @@ cd "$repo" || exit 1
 
 builder_image="node:24.22.0-bookworm"
 rig_image="bob-install-rig"
-container="bob-install-rig-$$"
+container="${BOB_INSTALL_RIG:-bob-install-rig-$$}"
 bundles="$repo/.tmp/install/bundles"
 log="$repo/.tmp/test-logs/install.log"
 runner_dir="/opt/install-runner"

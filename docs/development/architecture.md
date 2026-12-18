@@ -2058,7 +2058,10 @@ instance directories `service.json` names (the environment's when there is no re
   with `kill -9`; AC-006.4 starts `bob serve` there, then sends SIGUSR2. The manual doesn't mention it.
 - **CI.** `build.yml` gains the job `Installation Cycle`. It runs on the self-hosted runner's host, without a job
   container, because it starts the privileged rig with Docker, and runs `test/install/run_cycle.sh`. It blocks a merge
-  like the other checks, and uploads `.tmp/test-logs/install.log` when it fails.
+  like the other checks, and uploads `.tmp/test-logs/install.log` when it fails. Its last step removes the rig's
+  container by name, also after a cancelled run, which kills the script before its own clean-up. `build.yml` runs on
+  every pushed branch, not on `pull_request`: the repository's policy refuses that event, so that a fork's pull request
+  can't run code on the self-hosted runner. A pull request shows the checks of its branch's last commit.
 - **B-056.** Its fix, a lock that holds the checker's own pid counts as stale unless the checking process holds it
   through a handle it has not released (known by the lock's token), is part of the shared lock mechanism, so it lands
   before or with `install.lock`, and before the cycle kills and restarts processes. The held-handle exception keeps a

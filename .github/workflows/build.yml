@@ -1,15 +1,16 @@
 name: CI
 
+# Every pushed branch is checked, and a pull request shows the checks of its branch's
+# last commit. The repository's policy refuses the pull_request event: the self-hosted
+# runner must not run the code of a fork's pull request.
 on:
-  pull_request:
   workflow_call:
   push:
     branches:
-      - dev-pi-durable
-      - main
+      - '**'
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  group: ${{ github.workflow }}-${{ github.ref_name }}
   cancel-in-progress: true
 
 permissions:
@@ -112,6 +113,8 @@ jobs:
   installation-cycle:
     name: Installation Cycle
     runs-on: self-hosted
+    env:
+      BOB_INSTALL_RIG: bob-install-rig-ci-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - name: Hand the workspace back to the runner's account
         run: >-
@@ -123,6 +126,11 @@ jobs:
 
       - name: Run the installation cycle
         run: test/install/run_cycle.sh
+
+      # A cancelled run kills the script before it can remove its container.
+      - name: Remove the installation container
+        if: always()
+        run: docker rm -f "$BOB_INSTALL_RIG"
 
       - name: Upload installation log
         if: failure()
