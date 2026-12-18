@@ -141,6 +141,8 @@ function setup(options: {
     onStop?: () => Promise<void>;
     /** Runs when the manager is asked to start the version `current` names; may throw. */
     onStartOld?: () => Promise<void>;
+    /** Runs when the manager is asked to start the new version, 1.1.0; may throw, as a refused start does. */
+    onStartNew?: () => Promise<void>;
     /** Makes the step hook throw once this step has been journaled, as a failing journal write would. */
     failAfterStep?: string;
 }) {
@@ -180,6 +182,7 @@ function setup(options: {
             events.push(`start ${await readLink(layout, "current")}`);
             startedWith.push(`journal ${await journalStep()}, held ${await exists(layout.holdFile)}`);
             if ((await readLink(layout, "current")) === "1.0.0") await options.onStartOld?.();
+            if ((await readLink(layout, "current")) === "1.1.0") await options.onStartNew?.();
             if (starts === 1 && (await readLink(layout, "current")) === "1.1.0") {
                 if (options.newVersion === "throws") await writeFile(join(dirs.stateDir, "startup.json"), "{broken");
                 else if (options.newVersion.report !== undefined) {
@@ -772,6 +775,62 @@ describe("bob upgrade when a step fails before the switch (S-010 REQ-006, REQ-00
         assert.deepEqual(events, ["stop", "start 1.1.0", "wait"]);
         assert.equal(await readLink(layout, "current"), "1.1.0");
         assert.equal(await exists(layout.journal), false);
+    });
+});
+
+async function refuseToStart(): Promise<void> {
+    throw new Error("the supervisor refused to start");
+}
+
+describe("bob upgrade when the service can't be started after the switch (S-010 REQ-007)", () => {
+    async function expectSwitchedBack(events: string[], err: string, previousBefore: string | null): Promise<void> {
+        assert.match(err, /Version 1\.1\.0 didn't become ready: the supervisor refused to start\./);
+        assert.match(err, /Switched back to version 1\.0\.0\./);
+        assert.deepEqual(events, ["stop", "start 1.1.0", "stop", "start 1.0.0", "wait"]);
+        await expectPreviousVersionRestored();
+        assert.equal(await readLink(layout, "previous"), previousBefore);
+        assert.equal((await folders()).length, 1);
+    }
+
+    it("switches back, restores the files and exits 1 naming the refused start (AC-007)", async () => {
+        const { err, events, input } = setup({ newVersion: { ready: true }, onStartNew: refuseToStart });
+
+        assert.equal(await runUpgrade(input("never")), 1);
+
+        await expectSwitchedBack(events, err(), null);
+    });
+
+    it("switches back a resumed upgrade whose start is refused (AC-007)", async () => {
+        await installFakeVersion("1.1.0");
+        await switchLink(layout, "previous", "1.0.0");
+        await switchLink(layout, "current", "1.1.0");
+        const copy = await takeCopy(dirs, "1.0.0", "1.1.0", NOW);
+        await hold(layout);
+        await writeJournal(layout, { ...cutOffUpgrade("switched"), copyName: copy });
+        const { err, events, input } = setup({ newVersion: { ready: true }, onStartNew: refuseToStart });
+
+        assert.equal(await runUpgrade(input("never", { version: "1.1.0" })), 1);
+
+        assert.match(err(), /Switched back to version 1\.0\.0\./);
+        assert.deepEqual(events, ["stop", "start 1.1.0", "stop", "start 1.0.0", "wait"]);
+        await expectPreviousVersionRestored();
+    });
+
+    it("exits 1 and leaves the switch-back's journal when the old version's start is refused too", async () => {
+        const { err, events, input } = setup({
+            newVersion: { ready: true },
+            onStartNew: refuseToStart,
+            onStartOld: refuseToStart,
+        });
+
+        assert.equal(await runUpgrade(input("never")), 1);
+
+        assert.match(err(), /the supervisor refused to start/);
+        assert.deepEqual(events, ["stop", "start 1.1.0", "stop", "start 1.0.0"]);
+        const journal = await readJournal(layout);
+        assert.equal(journal?.operation, "switch-back");
+        assert.equal(journal?.lastStep, "restored");
+        assert.equal(await readOwnerLock(dirs.stateDir), undefined);
     });
 });
 
