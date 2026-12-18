@@ -812,7 +812,7 @@ describe("bob upgrade when the service can't be started after the switch (S-010 
         assert.equal(await runUpgrade(input("never", { version: "1.1.0" })), 1);
 
         assert.match(err(), /Switched back to version 1\.0\.0\./);
-        assert.deepEqual(events, ["stop", "start 1.1.0", "stop", "start 1.0.0", "wait"]);
+        assert.deepEqual(events, ["start 1.1.0", "stop", "start 1.0.0", "wait"]);
         await expectPreviousVersionRestored();
     });
 

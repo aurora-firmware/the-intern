@@ -2019,6 +2019,8 @@ step names are also the names the test hook takes.
   REQ-007's switch-back: set the database aside when it was opened, switch `current` and `previous` back, run the
   previous version's import step, put back the configuration file and the internal folder, start, wait, and remove the
   failed version. On no: set the database aside, mark the copy kept in `copy.json`, start the new version and wait.
+  A start that the service manager refuses in `released`, once `current` names the new version, is the same branch: `runSteps`
+  releases the owner lock and returns the error as a not-ready outcome that did not open the database, and the switch-back follows.
 - **`bob rollback`.** It refuses without a previous version, without a copy whose `from` and `to` match `previous` and
   `current`, and without a terminal or `--yes`. It reads the copy's time for the warning, asks, writes the journal, and
   runs `held`, `stopped`, `owned`, `set-aside`, `switched`, `imported`, `restored`, `released`, `ready`, then removes

@@ -162,6 +162,7 @@ The command exits 1 in both cases below.
   previous version without asking. It puts back the configuration file and the internal folder from the copy. When the
   new version had already opened the database, it also sets that database aside and restores the one from the copy.
   It then removes the version that failed. Your secrets store stays as it is.
+  The same happens when the service manager refuses to start the new version: the message names its reason.
 - **The new version can't read the database.** This happens when the database comes from a newer version, or holds
   conversations the new version can't read. The command says so and asks "Switch back to X.Y.Z?", where yes is the
   default. Yes switches back as above. Without a terminal, the command takes the default and switches back.
