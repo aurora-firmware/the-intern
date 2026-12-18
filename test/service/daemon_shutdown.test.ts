@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { access } from "node:fs/promises";
+import { access, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { type Models, Type } from "@earendil-works/pi-ai";
@@ -254,6 +254,47 @@ describe("runDaemon shutdown", () => {
         assert.equal(await second, 0);
         assert.deepEqual(await host.closed, { reason: "closed" });
         assert.equal(await exists(join(fixture.env.stateDir, "owner.lock")), false);
+    });
+
+    it("exits only after every component has stopped when a stop during startup makes a starting component fail (AC-005.1)", async () => {
+        const fixture = await createFixture();
+        const stopEntered = Promise.withResolvers<void>();
+        const stopRelease = Promise.withResolvers<void>();
+        const startEntered = Promise.withResolvers<void>();
+        const startFail = Promise.withResolvers<void>();
+        const slow: DaemonComponent = {
+            name: "slow",
+            async stop() {
+                stopEntered.resolve();
+                await stopRelease.promise;
+            },
+        };
+        const starting: DaemonComponent = {
+            name: "starting",
+            async start() {
+                startEntered.resolve();
+                await startFail.promise;
+                throw new Error("interrupted by the shutdown");
+            },
+        };
+        const daemon = fixture.start({ components: [slow, starting] });
+        await startEntered.promise;
+
+        const stopping = daemon.stop();
+        await stopEntered.promise;
+        startFail.resolve();
+        // The failed start's handler logs "startup failed" before it waits for the shutdown: the line shows it ran.
+        await until("the startup failure to be handled", () => linesMatching(fixture.lines, "startup failed")[0], {
+            timeoutMs: WAIT_TIMEOUT_MS,
+        });
+
+        assert.equal(await hasSettled(daemon.exited), false, "exited settled while a component was still stopping");
+        assert.equal(await exists(join(fixture.env.stateDir, "owner.lock")), true, "the owner lock was released early");
+        stopRelease.resolve();
+        assert.equal(await stopping, 0);
+        assert.equal(await exists(join(fixture.env.stateDir, "owner.lock")), false);
+        const report = JSON.parse(await readFile(join(fixture.env.stateDir, "startup.json"), "utf8"));
+        assert.equal(report.failedStep, null, "the stop was recorded as a startup failure");
     });
 
     it("records no abort during a tool call so the restarted run resumes with an interrupted result", async () => {
