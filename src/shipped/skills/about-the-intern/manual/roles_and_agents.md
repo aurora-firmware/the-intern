@@ -20,6 +20,8 @@ The Intern ships three roles:
 | `desk` | Assists team members in the [front desk](front_desk.md). It answers questions about the work from jobs, conversations, status and usage, turns every request for real work into a job instead of doing it, reports the new job's short number, sets up and runs schedules, and passes answers and steering to a job's conversations when a team member asks. |
 | `triage` | Leads the triage job of an email that reaches an owned mail account. See [The `triage` role](#the-triage-role). |
 
+To add a role step by step, see [Adding roles and skills](adding_roles_and_skills.md#add-a-role).
+
 You can create your own roles, change any role (including `bob`, `desk` and `triage`) and remove the roles you created.
 You can't remove a shipped role. You also can't remove a role that a schedule entry names, or a role whose default
 workspace, the one The Intern creates for it, a schedule entry names. The refusal names the entry. A role whose default

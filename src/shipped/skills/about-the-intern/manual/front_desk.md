@@ -31,6 +31,8 @@ The front desk is seated as the shipped `desk` role (see
   changes and removes an entry, runs an entry now, and reads an entry's history: the jobs it started and the due times
   it skipped. It acts as you would with `bob schedules` (see [Schedules](commands.md#schedules)). A job an entry
   already started goes on after the entry is removed.
+- **Add roles and skills.** It gives you the steps, or creates a job that does it for you. See
+  [Adding roles and skills](adding_roles_and_skills.md).
 - **Maintain jobs.** It can change a job's title, description and definition of done, add to a worklog and relate jobs.
 
 ## What it doesn't do
