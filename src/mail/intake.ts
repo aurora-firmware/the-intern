@@ -12,7 +12,7 @@ import type { Caller } from "../core/api/operations.ts";
 import { type ImapConnection, openImap } from "./imap_client.ts";
 import { type MailAccount, type MailRoute, requestText, routeFor, threadParentOf } from "./mail_model.ts";
 import { emailJobFields, type MailMessageRow, readMail, writeMail } from "./mail_store.ts";
-import { type ParsedMessage, parseMessage } from "./mime.ts";
+import { type ParsedMessage, parseOrUnreadable } from "./mime.ts";
 import { savedCopyPaths, writeSavedCopy } from "./saved_copy.ts";
 
 export type IntakePoint = "mail-saved" | "mail-routed";
@@ -157,10 +157,10 @@ async function takeIn(session: Session, uid: number, uidvalidity: number): Promi
         const next = { uidvalidity, nextUid: uid + 1, identity: identityOf(account) };
         return writeMail(ctx.jobs, (tx) => tx.writeIntake(account.name, next));
     }
-    const parsed = await parseMessage(raw);
+    const parsed = await parseOrUnreadable(raw);
     const saved = await save(session, uid, uidvalidity, raw, parsed);
     await deps.afterWrite?.("mail-saved");
-    await writeSavedCopy(ctx.dirs.mailDir, saved.id, raw);
+    await writeSavedCopy(ctx.dirs.mailDir, saved.id, raw, parsed);
     const routed = await route(session, saved, parsed);
     await deps.afterWrite?.("mail-routed");
     const author = { kind: "team_member", wayIn: ORIGIN_WAY_IN } as const;
