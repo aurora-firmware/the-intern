@@ -493,7 +493,7 @@ export function createOutbox(deps: OutboxDeps): Outbox {
 
     // The result reply carries the kept copy of each file of its job's answer, under its name only (S-009 REQ-015).
     async function answerAttachments(row: OutboxRow): Promise<ComposeAttachment[]> {
-        if (!row.key.startsWith("result:")) return [];
+        if (row.job === null || !row.key.startsWith("result:")) return [];
         const { answer } = await jobStore.getJob(row.job);
         const attachments: ComposeAttachment[] = [];
         for (let position = 1; position <= (answer?.files.length ?? 0); position++) {
@@ -542,6 +542,7 @@ export function createOutbox(deps: OutboxDeps): Outbox {
         }
         await writeMail(jobStore, async (tx) => {
             await tx.setOutboxState(row.id, "sending", { messageId: composed.messageId, raw: composed.raw });
+            if (row.job === null) return;
             await tx.addThread({ messageId: composed.messageId, job: row.job, direction: "out" });
         });
         await deps.afterWrite?.("mail-sending");

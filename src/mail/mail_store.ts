@@ -45,7 +45,8 @@ export type IntakeRecord = { uidvalidity: number; nextUid: number; identity: str
 
 export type NewOutboxRow = {
     key: string;
-    job: string;
+    /** Null for a reminder's email and its refused-mail notice, which belong to no job (S-009 REQ-030). */
+    job: string | null;
     account: string | null;
     kind: string;
     recipients: string[];
@@ -93,7 +94,7 @@ type MessageColumns = {
 type OutboxColumns = {
     id: string;
     key: string;
-    job: string;
+    job: string | null;
     account: string | null;
     kind: string;
     recipients: string;
@@ -342,7 +343,7 @@ const heldMailOf = (row: OutboxRow): HeldMail => ({
  * Settles the account's removal (S-009 REQ-003): records each of its jobs that isn't Done, then, for each job that owes
  * mail through it, holds the `owed` rows of a job that came by the account and turns the others `account_removed`, each
  * row with its history entry by the daemon. A Blocked job is held with them. Returns the short numbers of the Done
- * jobs whose reply it held.
+ * jobs whose reply it held. A row with no job is never held: it turns `account_removed`, with no history entry.
  */
 async function markAccountRemoved(tx: JobTransaction, account: string, address: string): Promise<string[]> {
     await tx.run(
@@ -354,6 +355,10 @@ async function markAccountRemoved(tx: JobTransaction, account: string, address: 
     );
     const rowsOfJob = new Map<string, OutboxRow[]>();
     for (const row of await rowsInState(tx, "owed", account)) {
+        if (row.job === null) {
+            await setOutboxState(tx, row.id, "account_removed");
+            continue;
+        }
         rowsOfJob.set(row.job, [...(rowsOfJob.get(row.job) ?? []), row]);
     }
     const heldResultReplies: string[] = [];
@@ -366,7 +371,7 @@ async function markAccountRemoved(tx: JobTransaction, account: string, address: 
         for (const row of rows) {
             await setOutboxState(tx, row.id, cameByAccount ? "held" : "account_removed");
             await tx.addMailHistory(
-                row.job,
+                job,
                 { mail: "account_removed", from: address, to: row.recipients, subject: row.subject ?? "" },
                 { kind: "daemon" },
             );
@@ -447,11 +452,17 @@ export type MailStoreFunctions = ReturnType<typeof bindMailStore>;
 
 /** The mail store's functions in one job store transaction, with the writer of `mail` history entries. */
 export type MailTx = MailStoreFunctions & {
-    addMailHistory(jobId: string, entry: MailHistoryEntry, author: JobAuthor): Promise<void>;
+    /** Writes nothing for mail that belongs to no job. */
+    addMailHistory(jobId: string | null, entry: MailHistoryEntry, author: JobAuthor): Promise<void>;
 };
 
 export function mailTxOf(tx: JobTransaction): MailTx {
-    return { ...bindMailStore(tx), addMailHistory: (jobId, entry, author) => tx.addMailHistory(jobId, entry, author) };
+    return {
+        ...bindMailStore(tx),
+        addMailHistory: async (jobId, entry, author) => {
+            if (jobId !== null) await tx.addMailHistory(jobId, entry, author);
+        },
+    };
 }
 
 /** The jobs a mail write or read goes through: the component API's, or a job store in a test. */
