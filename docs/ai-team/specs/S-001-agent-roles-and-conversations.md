@@ -1413,10 +1413,12 @@ conversations. They are:
   its `mail.*` operation, with the same refusals and the same history entries (S-009 REQ-001, REQ-003, REQ-013,
   REQ-026). A change covers any setting: the instructions, the sender lists, the allowlist, the categories, the triage
   switch and the triage role. A removal through the front desk is refused where a team member's is, such as for the
-  notice account, and holds a job's mail as a team member's does (S-009 REQ-003). No tool has a field for a password
-  or a client secret, none starts a sign-in, and a call that carries a secret is refused with an error result; nothing
-  it carries reaches the secrets store (S-009 REQ-020). These tools are no mail tools: the front desk still can't
-  read, move, draft or send mail (product owner, 2026-12-18, CR-013).
+  notice account, and holds a job's mail as a team member's does (S-009 REQ-003). No tool has a field for a password,
+  a client secret or a password command, none starts a sign-in, and a call that carries one of them is refused with an
+  error result; nothing it carries reaches the secrets store or the configuration file (S-009 REQ-020). A password
+  command is a command the daemon runs, and the front desk runs no command: a team member sets it on the Mail page or
+  with `bob mail`, and a change through the front desk leaves it as it is. These tools are no mail tools: the front
+  desk still can't read, move, draft or send mail (product owner, 2026-12-18, CR-013).
 - **Steering:** send input to a conversation of a job, which acts as `conversations.submit` does: a steer or a
   follow-up for a running conversation, a held message for one parked for reports, and the input that continues a lead
   parked because its job is Blocked (REQ-020; S-004 REQ-006), except for a job held for a removed account (S-009
@@ -1516,10 +1518,10 @@ enabled skills.
 
 - **Given:** the front desk seated as `desk`
 - **When:** its fake model is offered its tools, and calls create mail account and change mail account each with a
-  `password` and a `clientSecret` value
-- **Then:** no tool the model is offered has a field for a password or a client secret, and none starts a sign-in;
-  each call is refused with an error result and the run goes on; no account is created or changed, and the secrets
-  store holds neither value
+  `password` and a `clientSecret` value, and each with a `password_command` value
+- **Then:** no tool the model is offered has a field for a password, a client secret or a password command, and none
+  starts a sign-in; each call is refused with an error result and the run goes on; no account is created or changed,
+  the secrets store holds neither secret, and the configuration file holds no such command
 
 **Verification:** test — a service test on the fake model.
 
