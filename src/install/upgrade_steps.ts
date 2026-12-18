@@ -251,9 +251,24 @@ async function takeOwnershipAgain(run: Running): Promise<OwnershipHandle> {
 }
 
 /**
+ * An upgrade whose service start failed after `current` named the new version: the version isn't running, so it is
+ * handled as a version that isn't ready (S-010 REQ-007). The owner lock goes first, as the switch-back takes it again.
+ */
+async function refusedStart(
+    run: Running,
+    owner: { handle: OwnershipHandle | null },
+    error: unknown,
+): Promise<NotReady> {
+    await owner.handle?.release();
+    owner.handle = null;
+    const reason = error instanceof Error ? error.message : String(error);
+    return { reason, isUnreadable: false, hasOpenedDatabase: await hasOpenedDatabase(run.dirs.stateDir) };
+}
+
+/**
  * Runs the steps after `journal.lastStep` to the end. An upgrade then prunes the older copies and removes the journal;
- * its not-ready outcome is returned instead, with the journal left at `released`. The other operations refuse when
- * the version they start isn't ready.
+ * its not-ready outcome, or a refused start in `released`, is returned instead, with the journal left as it is. The
+ * other operations refuse when the version they start isn't ready.
  */
 export async function runSteps(run: Running): Promise<NotReady | null> {
     const { context, dirs, journal } = run;
@@ -286,6 +301,7 @@ export async function runSteps(run: Running): Promise<NotReady | null> {
             await performStep(step, run, owner);
             await stepDone(context.layout, journal, step, run.stepIo);
         } catch (error) {
+            if (step === "released" && journal.operation === "upgrade") return refusedStart(run, owner, error);
             throw await failureOf(run, owner, step, error);
         }
     }
