@@ -13,14 +13,7 @@ import { accountInstructionPath, FileRefusedError } from "../core/api/files.ts";
 import { ImapFailure, openImap } from "./imap_client.ts";
 import { createIntake } from "./intake.ts";
 import { authOf, MAIL_OWNER, scopesOf } from "./mail_auth.ts";
-import {
-    accountKey,
-    checkAccountWithNotice,
-    checkNotice,
-    hasIntake,
-    type MailAccount,
-    MailRuleError,
-} from "./mail_model.ts";
+import { accountKey, checkNotice, hasIntake, type MailAccount, MailRuleError } from "./mail_model.ts";
 import { type FolderOutcome, mailOperations } from "./mail_operations.ts";
 import { registerMailPolicy } from "./mail_policy.ts";
 import { MAIL_SCHEMA } from "./mail_schema.ts";
@@ -35,7 +28,7 @@ import { createToolConnections } from "./tool_connection.ts";
 import { renderAccountSection } from "./triage_prompt.ts";
 
 /** The points of a mail write at which a test may stop the daemon. */
-export type MailWritePoint = "mail-saved" | "mail-routed" | "mail-sending" | "mail-sent";
+export type MailWritePoint = "mail-saved" | "mail-routed" | "mail-skipped" | "mail-sending" | "mail-sent";
 
 export type MailComponentOptions = {
     logger: Logger;

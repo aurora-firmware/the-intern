@@ -26,7 +26,7 @@ import { emailJobFields, type MailMessageRow, type MailSkips, readMail, writeMai
 import { type ParsedMessage, parseOrUnreadable } from "./mime.ts";
 import { savedCopyPaths, writeSavedCopy } from "./saved_copy.ts";
 
-export type IntakePoint = "mail-saved" | "mail-routed";
+export type IntakePoint = "mail-saved" | "mail-routed" | "mail-skipped";
 
 export type IntakeDeps = {
     context(): CoreApi;
@@ -227,6 +227,7 @@ async function takeIn(session: Session, uid: number, uidvalidity: number): Promi
             return counted;
         });
         deps.skipped(account.name, skips);
+        await deps.afterWrite?.("mail-skipped");
         return;
     }
     const saved = await save(session, uid, uidvalidity, raw, parsed);

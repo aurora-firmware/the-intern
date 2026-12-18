@@ -1865,8 +1865,8 @@ the schedules component. The
 mail rig's `timings` starts the daemon with a shorter connection timeout, so AC-005.1's outage fails each check
 without a long wait. The fake server's `commandsAnswered` counts the IMAP commands it answered: AC-023.1 counts the
 `SELECT` of each check to show that none ran before the test clock moved by the interval. The
-write points `mail-saved`, `mail-routed`, `mail-sending` and `mail-sent` mark the steps above, so the kill tests of
-AC-021.1, AC-022.1 and AC-022.2 stop the daemon between them. AC-020.1 searches the database file's bytes, the export,
+write points `mail-saved`, `mail-routed`, `mail-skipped`, `mail-sending` and `mail-sent` mark the steps above, so the
+kill tests of AC-021.1, AC-022.1 and AC-022.2 stop the daemon between them. AC-020.1 searches the database file's bytes, the export,
 the logs, the recorded feed, command output and every request the fake model received for each secret.
 `npm run test:live:mail` runs `test/live/live_mail.ts`, a real low-cost model against the fake mail server, for
 AC-008.2 and AC-016.2.
