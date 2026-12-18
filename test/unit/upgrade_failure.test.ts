@@ -720,6 +720,48 @@ describe("bob upgrade when a step fails before the switch (S-010 REQ-006, REQ-00
         await expectOldVersionRunning(startedWith);
     });
 
+    it("stops the daemon the killed run started, then finishes the resume, after a kill between the start and the journal", async () => {
+        await installFakeVersion("1.1.0");
+        await switchLink(layout, "previous", "1.0.0");
+        await switchLink(layout, "current", "1.1.0");
+        const copy = await takeCopy(dirs, "1.0.0", "1.1.0", NOW);
+        await writeJournal(layout, { ...cutOffUpgrade("switched"), copyName: copy });
+        const daemon = await acquireOwnership(dirs.stateDir);
+        const { events, input } = setup({ newVersion: { ready: true }, onStop: () => daemon.release() });
+
+        try {
+            assert.equal(await runUpgrade(input("never", { version: "1.1.0" })), 0);
+        } finally {
+            await daemon.release();
+        }
+
+        assert.deepEqual(events, ["stop", "start 1.1.0", "wait"]);
+        assert.equal(await readLink(layout, "current"), "1.1.0");
+        assert.equal(await exists(layout.journal), false);
+        assert.equal(await exists(layout.holdFile), false);
+        assert.equal(await readOwnerLock(dirs.stateDir), undefined);
+    });
+
+    it("still refuses a resume whose owner lock is held while the hold file exists", async () => {
+        await installFakeVersion("1.1.0");
+        await switchLink(layout, "previous", "1.0.0");
+        await switchLink(layout, "current", "1.1.0");
+        const copy = await takeCopy(dirs, "1.0.0", "1.1.0", NOW);
+        await hold(layout);
+        await writeJournal(layout, { ...cutOffUpgrade("switched"), copyName: copy });
+        const foreign = await acquireOwnership(dirs.stateDir);
+        const { err, events, input } = setup({ newVersion: { ready: true } });
+
+        try {
+            assert.equal(await runUpgrade(input("never", { version: "1.1.0" })), 1);
+        } finally {
+            await foreign.release();
+        }
+
+        assert.match(err(), /owned by a running daemon/);
+        assert.deepEqual(events, []);
+    });
+
     it("lets the next bob upgrade resume from the hold after a kill that came once the hold file was removed", async () => {
         await installFakeVersion("1.1.0");
         await writeJournal(layout, cutOffUpgrade(null));
