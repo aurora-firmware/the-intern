@@ -3,10 +3,11 @@
  * an upgrade, a switch-back or a fresh start after `journal.lastStep`, recording each in the journal. It imports only
  * the installation modules and the daemon's lock and report files (ADR-005 decision 2).
  */
+import { existsSync } from "node:fs";
 import { createInterface } from "node:readline";
 import type { CommandIo } from "../cli/command_line.ts";
 import { writeError } from "../cli/output.ts";
-import { acquireOwnership, type OwnershipHandle } from "../daemon/ownership.ts";
+import { acquireOwnership, type OwnershipHandle, OwnershipRefusedError } from "../daemon/ownership.ts";
 import { readStartupReport, removeStartupReport, type StartupReport } from "../daemon/startup_report.ts";
 import { type InstanceDirs, resolveInstanceDirs } from "../daemon/state_layout.ts";
 import { recoverOldVersion } from "./abort_recovery.ts";
@@ -233,6 +234,23 @@ async function failureOf(
 }
 
 /**
+ * Takes the owner lock again on a resume. A refusal while the hold file is gone comes from the daemon the killed run
+ * started in its `released` step, before the journal recorded it: that daemon is held and stopped, then the lock is
+ * taken (ADR-012 decision 4). With the hold file present the owner is foreign, and the refusal stands.
+ */
+async function takeOwnershipAgain(run: Running): Promise<OwnershipHandle> {
+    const { context, record, dirs } = run;
+    try {
+        return await acquireOwnership(dirs.stateDir);
+    } catch (error) {
+        if (!(error instanceof OwnershipRefusedError) || existsSync(context.layout.holdFile)) throw error;
+    }
+    await hold(context.layout);
+    await context.managerFor(record.platform).stop(record);
+    return acquireOwnership(dirs.stateDir);
+}
+
+/**
  * Runs the steps after `journal.lastStep` to the end. An upgrade then prunes the older copies and removes the journal;
  * its not-ready outcome is returned instead, with the journal left at `released`. The other operations refuse when
  * the version they start isn't ready.
@@ -246,7 +264,7 @@ export async function runSteps(run: Running): Promise<NotReady | null> {
     // A resume after `owned` takes the lock again: the process that took it is gone.
     if (firstIndex > steps.indexOf("owned") && firstIndex <= steps.indexOf("released")) {
         try {
-            owner.handle = await acquireOwnership(dirs.stateDir);
+            owner.handle = await takeOwnershipAgain(run);
         } catch (error) {
             throw await failureOf(run, owner, "owned", error);
         }

@@ -2003,6 +2003,10 @@ step names are also the names the test hook takes.
   stays first. When the old version isn't ready, the hold file stays off and the message holds the log command. When the
   lock or hold file can't be removed, the journal stays and the next installation command resumes. A failure after the
   switch isn't covered here; `ready` follows the next bullet.
+- **A resume after a kill in `released`.** `released` removes the hold file and starts the service before the journal
+  records it, so a kill there leaves a running daemon that holds the owner lock. `runSteps` retakes the lock on a
+  resume; when it is refused and the hold file is gone, it holds, stops the service and takes the lock again, then
+  runs `released` and `ready`. A refusal with the hold file present is a foreign owner and stays a refusal.
 - **Free space.** `checkFreeSpace` (`src/install/free_space.ts`) runs after the version checks and the download and
   before the question and the journal: it refuses when the state directory's free bytes are fewer than the bytes to
   write plus the database's `-wal` size, with no margin. `bob upgrade` writes the database file's size, `bob rollback`
