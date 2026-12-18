@@ -3,6 +3,7 @@ import type { Page } from "playwright-core";
 import { type BrowserName, launchBrowser, pageUrl } from "../support/browser.ts";
 import { type DaemonProcess, freeLoopbackPort, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
+import { pageUntil } from "../support/page_wait.ts";
 import { scaled } from "../support/time_scale.ts";
 import { until } from "../support/wait.ts";
 import { startWebProxy } from "../support/web_proxy.ts";
@@ -48,20 +49,35 @@ const waitForBanner = (page: Page, isShown: boolean) =>
         { timeout: WAIT_MS },
     );
 
+/** The snapshot of the instance feed, not that of a conversation. */
+const isInstanceSnapshot = (event: string): boolean =>
+    event.includes("event: snapshot") && !event.includes('"conversationId"');
+
 const openBoard = async (page: Page, port: number) => {
     await page.goto(pageUrl(port, "/ui/#/"));
     await page.waitForSelector("main h2.page-heading");
 };
 
-/** A second connection of the page, counting the instance snapshots it hears in `globalThis.snapshots`. */
+/**
+ * A second connection of the page, counting the instance snapshots it hears in `globalThis.snapshots`. `isJoined` there
+ * turns true when the hub has given the connection its instance view, so the hub has registered it.
+ */
 const countSnapshots = (page: Page) =>
     page.evaluate(async (module) => {
         const { connectFeed } = await import(module);
         const feed = await connectFeed();
-        const state = { count: 0 };
+        const state = { count: 0, isJoined: false };
+        feed.onInstanceView(() => {
+            state.isJoined = true;
+        });
         feed.onInstanceSnapshot(() => state.count++);
         Object.assign(globalThis, { snapshots: state });
     }, FEED_MODULE);
+
+const waitForJoined = (page: Page) =>
+    pageUntil(page, () => (globalThis as unknown as { snapshots: { isJoined: boolean } }).snapshots.isJoined, null, {
+        timeoutMs: WAIT_MS,
+    });
 
 const waitForSnapshots = (page: Page) =>
     page.waitForFunction(() => (globalThis as unknown as { snapshots: { count: number } }).snapshots.count > 0, null, {
@@ -101,8 +117,13 @@ for (const name of BROWSERS) {
                 return;
             }
             const page = await browser.newPage();
+            // The end reaches only feeds the proxy already carries, and a joining tab hears no snapshot of its own
+            // (S-006 REQ-014): the feed is live and the second tab registered before the end is forced.
+            const liveFeed = proxy.nextFeedEvent(isInstanceSnapshot);
             await openBoard(page, rig.port);
+            await liveFeed;
             await countSnapshots(page);
+            await waitForJoined(page);
 
             proxy.forceFeedEnd("lagging");
             await waitForSnapshots(page);
