@@ -24,9 +24,11 @@ Intern runs as bounds what it can do, not logins or per-action rules.
 
    **Sender lists and monitored triage** (amended 2026-12-18 for CR-013; until the product owner approves CR-013, as
    above). An owned account's address is a way in only for the senders its blocked list doesn't name: the daemon skips
-   their email before it is saved, and it reaches no job and no agent. When the account's trusted list names anyone,
+   their email before it is saved, and it starts no job and reaches no lead. When the account's trusted list names anyone,
    only a sender it names asks The Intern for work: the lead of a job whose email came from anyone else can't set the
-   request mark, so that email is information the team receives, not a request. A monitored account is still no way
+   request mark, so that email is information the team receives, not a request, and a reply from anyone else in the
+   thread of an open job starts a new job instead of reaching its lead. The notice address always counts as trusted.
+   A monitored account is still no way
    in, and the sender of an email in it is no team member. With its triage switched on, each new email in its inbox
    starts a triage job because the team asked for that when it switched triage on, not because the sender asked: the
    job takes no request mark and sends nothing from the account (S-009 as CR-013 amends it). The lists match the
