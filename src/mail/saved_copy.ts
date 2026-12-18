@@ -1,6 +1,6 @@
 import { mkdir, mkdtemp, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { parseMessage } from "./mime.ts";
+import { type ParsedMessage, parseOrUnreadable } from "./mime.ts";
 
 const FOLDER_MODE = 0o700;
 const FILE_MODE = 0o600;
@@ -51,8 +51,14 @@ export const hasSavedCopy = async (mailDir: string, savedId: string): Promise<bo
 
 // The copy is built in a temporary folder next to its final place and renamed into it, so a crash leaves no half copy.
 // The daemon never reads the copy back: the job store holds the raw bytes (ADR-011).
-export const writeSavedCopy = async (mailDir: string, savedId: string, raw: Uint8Array): Promise<void> => {
-    const parsed = await parseMessage(raw);
+// A caller that has parsed the email passes the result, so the email is parsed once.
+export const writeSavedCopy = async (
+    mailDir: string,
+    savedId: string,
+    raw: Uint8Array,
+    alreadyParsed?: ParsedMessage,
+): Promise<void> => {
+    const parsed = alreadyParsed ?? (await parseOrUnreadable(raw));
     const paths = savedCopyPaths(
         mailDir,
         savedId,

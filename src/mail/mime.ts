@@ -70,6 +70,30 @@ export const parseMessage = async (raw: Uint8Array | string): Promise<ParsedMess
     };
 };
 
+/**
+ * Parses an email, or stands in for one the parser refuses (too deeply nested, headers too large): no sender, no
+ * thread and no attachments, and a text that says why. The caller keeps the raw bytes, so nothing is lost.
+ */
+export const parseOrUnreadable = async (raw: Uint8Array | string): Promise<ParsedMessage> => {
+    try {
+        return await parseMessage(raw);
+    } catch (error) {
+        const reason = error instanceof Error ? error.message : "the parser refused it";
+        return {
+            messageId: null,
+            inReplyTo: null,
+            references: [],
+            from: null,
+            to: [],
+            cc: [],
+            subject: "",
+            date: null,
+            text: `This email could not be read: ${reason}. The saved message holds it as received.`,
+            attachments: [],
+        };
+    }
+};
+
 const domainOf = (address: string): string => {
     const at = address.lastIndexOf("@");
     if (at < 0 || at === address.length - 1) {

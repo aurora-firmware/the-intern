@@ -32,6 +32,8 @@ const EXISTING_MESSAGES = 5000;
 // REQ-023's bound, unscaled: the library's own IDLE restart (15 s) must not meet it.
 const ANNOUNCED_MAIL_BOUND_MS = 10_000;
 const CHECK_INTERVAL_MS = 60_000;
+// Deeper than the parser's limit of 256 nested parts.
+const NESTING_DEPTH = 400;
 
 type Entry = { field: string; old: unknown; new: unknown };
 type Job = { id: string; leadConversation?: string; number: string; status: string; related: string[] } & {
@@ -270,6 +272,32 @@ describe("intake", () => {
         assert.match(steer?.data.content ?? "", /From: ann@example\.test[\s\S]*use the staging one/);
         assert.equal((await jobsOf(rig)).length, 1);
     });
+
+    scenario(
+        "makes a job of an email the parser refuses and of the email after it, the account staying ready (REQ-006, REQ-007, REQ-021)",
+        async () => {
+            const rig = await startWatching();
+            const nesting = Array.from(
+                { length: NESTING_DEPTH },
+                (_, level) => `Content-Type: multipart/mixed; boundary="b${level}"\r\n\r\n--b${level}\r\n`,
+            ).join("");
+            const refused = Buffer.from(
+                `From: ${SENDER}\r\nTo: ${ADDRESS}\r\nSubject: nested\r\nMIME-Version: 1.0\r\n${nesting}` +
+                    "Content-Type: text/plain\r\n\r\nhi\r\n",
+            );
+            rig.deliver(ADDRESS, refused);
+            rig.deliver(ADDRESS, rawMail("after it", "please help"));
+            const jobs = await untilJobs(rig, 2);
+            assert.match(jobs[0]?.request.text ?? "", /could not be read/);
+            const path = /^Saved message: (\/.+)$/m.exec(jobs[0]?.request.text ?? "")?.[1];
+            assert.deepEqual(await readFile(path as string), refused);
+            assert.match(jobs[1]?.request.text ?? "", /Subject: after it/);
+            const status = (await rig.process().invoke("daemon.status", {})) as {
+                mailAccounts: { name: string; status: string }[];
+            };
+            assert.equal(status.mailAccounts.find((account) => account.name === "work")?.status, "ready");
+        },
+    );
 
     scenario("takes mail that arrived while down in order, passing over a vanished UID (REQ-021)", async () => {
         const rig = await startWatching();
