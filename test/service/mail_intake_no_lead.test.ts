@@ -23,7 +23,7 @@ type Listed = { id: string; number: string; status: string; related: string[] };
 type Account = { name: string; status: string; lastError?: string };
 
 describe("a follow-up email whose job has no lead conversation", () => {
-    it("becomes a related job once the job is Done, and the inbox goes on (AC-009.3, REQ-021)", {
+    it("becomes a related job once the job is Done, and the inbox goes on (AC-009.2, REQ-021)", {
         timeout: TEST_TIMEOUT_MS,
     }, async () => {
         const world = await startDaemonWorld({});
