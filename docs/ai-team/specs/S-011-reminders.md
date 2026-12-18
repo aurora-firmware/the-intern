@@ -2,7 +2,7 @@
 id: S-011
 title: Reminders
 version: '0.1'
-status: review  # draft | review | approved | superseded | withdrawn
+status: approved  # draft | review | approved | superseded | withdrawn
 created: '2026-12-18'
 author: planner
 ---
@@ -801,7 +801,7 @@ Requirements there), and 09:00 and one minute (REQ-002, REQ-020) are built in.
 - **The agent decides whether an email calls for a reminder, and whether its sender asked.** The spec fixes what the
   daemon offers and enforces: a wrong "asked" can send the text to the sender of an email in an owned account, as a
   result reply could, and never to the sender of an email in a monitored one (REQ-005).
-- **Amendments this spec carries,** pending until its Gate 1:
+- **Amendments this spec carries,** approved with it at Gate 1 on 2026-12-18:
   - S-000: the Reminders component, use case 9, what the front desk does, and the components that work with it.
   - S-001: REQ-002 and REQ-022, the front desk's reminder tools and the current date tool; REQ-003 with new AC-003.8,
     and REQ-021, open conversations are offered the tools a new version adds.
