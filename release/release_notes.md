@@ -18,6 +18,16 @@ To check a bundle by hand, download it with its `.sha256` file and run `sha256su
 macOS on Apple silicon is released like Linux, but it isn't yet verified on a real Mac. Its behaviour is covered by
 unit tests only.
 
+## In 0.25.0
+
+The front desk helps you add roles and skills.
+
+- **Ask the front desk.** It explains how to add a role or a skill and how to choose the skills of a role, then offers
+  to have it done. When you accept, it creates a job that makes the change and checks it.
+- **A manual page with the steps.** Adding roles and skills gives them for the web interface and the command line.
+- **If you edited the `desk` role's instructions,** the upgrade keeps your text. To get the new behaviour, copy the
+  paragraph "Help add roles and skills" from the shipped `desk.md`, or restore the file, which replaces your edits.
+
 ## In 0.24.0
 
 The Front desk page can clear its conversation, and shows the newest message first.
