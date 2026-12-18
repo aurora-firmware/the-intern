@@ -1,8 +1,9 @@
 # Email
 
 You can give The Intern mail accounts. An email that reaches an account The Intern owns becomes a job. Agents can
-also read, sort and draft in a mailbox that belongs to a person. This page explains the two kinds of account, how to
-set one up, how to sign in with Google or Microsoft, and what The Intern does with the mail and sends back.
+also read, sort and draft in a mailbox that belongs to a person, and The Intern can triage that mailbox's new mail when
+you switch its triage on. This page explains the two kinds of account, how to set one up, how to sign in with Google
+or Microsoft, how to tell triage what each mailbox is for, and what The Intern does with the mail and sends back.
 
 ## The two kinds of account
 
@@ -14,7 +15,7 @@ remove the account and add it again; mail the account still owes is then never s
 | Kind        | Whose mailbox | What The Intern does with it |
 | ----------- | ------------- | ---------------------------- |
 | `owned`     | The Intern's own, such as `intern@example.com`. | Every new email in its inbox becomes a job, and The Intern may send from it. |
-| `monitored` | A person's mailbox or a shared one. | Agents read, sort and draft. The Intern never sends from it, and no email in it becomes a job. |
+| `monitored` | A person's mailbox or a shared one. | Agents read, sort and draft. The Intern never sends from it. No email in it becomes a job until you switch its triage on; then each new email gets a triage job that sorts it, drafts where you say so and summarises it. See [Triage of a monitored account](#triage-of-a-monitored-account). |
 
 Create as many accounts as you need. A role's agents use the accounts' mail only when the role's `tools` list names
 `mail`, as in `tools = ["read", "mail"]`. The shipped `triage` role has it. The front desk never has it. See
@@ -66,8 +67,12 @@ allow = ["ana@example.com", "@example.com"]
 | `client_id`              | With `google`, `microsoft` and `microsoft_app` | The OAuth client ID of your app. |
 | `tenant`                 | With `microsoft` and `microsoft_app` | For `microsoft`, a tenant ID, `organizations`, `consumers` or `common`. For `microsoft_app`, a tenant ID. |
 | `check_interval_seconds` | No     | How often The Intern looks for new mail when the server can't tell it at once: 10 to 3600. Without it: 60. |
-| `triage_role`            | No     | For an owned account only. The role that triages its mail. Without it: `triage`. See [Triage](#triage). |
+| `triage_role`            | No     | The role that triages its mail. Without it: `triage`. See [Triage](#triage). |
 | `allow`                  | No     | For an owned account only. The addresses and domains The Intern may send to. See [The allowlist](#the-allowlist). |
+| `triage`                 | No     | For a monitored account only: `true` switches its triage on. Without it: `false`. An owned account can't have it, because its mail is always triaged. |
+| `blocked`                | No     | The senders whose mail The Intern skips: addresses and `@domain` entries. See [Blocked and trusted senders](#blocked-and-trusted-senders). |
+| `trusted`                | No     | The senders who may ask The Intern for work through an owned account. An empty or missing list lets anyone ask. |
+| `categories`             | No     | The account's triage categories, as `[[mail_account.categories]]` tables in their order. Without the key the account uses the default set of its kind. See [Categories](#categories). |
 
 The file uses `check_interval_seconds` and `triage_role`. The command takes `--check-interval` and `--triage-role`, and
 the Mail page labels them Check interval and Triage role. Any other key is refused. A refusal names the account, the
@@ -308,13 +313,14 @@ member's request. A new email becomes a job within the check interval, or within
 mail at once. Its short number has the letter `E`. See [Short numbers](jobs.md#short-numbers).
 
 The Intern saves the email and each attachment as files, and starts a triage job. The job's first lead has the account's
-triage role. It reads the saved email and takes one decision:
+triage role. It reads the saved email, follows [the account's instructions](#account-instructions), picks one of the
+account's [categories](#categories), or none when none fits, and takes the decision the category leads to:
 
 | Decision | What the lead does |
 | -------- | ------------------ |
 | Discard | For spam, auto-replies and delivery failures. It completes the job, says why in the justification and writes an answer that no one is mailed. |
 | Information only | It records what matters, relates the job to others where useful and completes it with an answer that no one is mailed. |
-| Request | It sets the request mark, rewrites the job and hands it off to `bob`, or to the role your triage rules name. The job stays one job. |
+| Request | It sets the request mark, rewrites the job and hands it off to the role the category names, else to `bob` or to the role your triage rules name. The job stays one job. |
 | Missing information | It blocks the job with a question for the sender. |
 
 The **request mark** says that the email asks The Intern for something. Only the lead of a job that came by email sets
@@ -324,16 +330,131 @@ completes every triage job with an answer, whether or not anyone is mailed it.
 
 Replies stay in the job. An email in an owned inbox that answers an email of a job reaches the job's lead, and it
 resumes a Blocked job. The Intern links replies only by the mail's own `In-Reply-To` and `References` headers. A reply
-to a job that is Done becomes a new job related to it. Any other email becomes a new triage job.
+to a job that is Done becomes a new job related to it. So does a reply from a sender the account's
+[trusted list](#blocked-and-trusted-senders) doesn't name, once that list has an entry: it never reaches the open
+job's lead. Any other email becomes a new triage job.
 
 The job's agents read a saved email and its attachments as files. The Job page shows the account, the sender, the
 subject, the saved message, the name and size of each attachment, the thread and the request mark. It offers no download
 of an attachment.
 
+### Triage of a monitored account
+
+A monitored account's mail starts nothing until you switch its triage on, with `triage = true` in its section, with
+`bob mail change`, on the Mail page or through the front desk. While it is on, The Intern takes in each email that
+arrives in its inbox after the switch was turned on, and starts one triage job for it with the account's triage role.
+Turning the switch off stops that. Turning it on again starts afresh: mail that arrived while it was off starts nothing.
+
+The switch is your standing request for these jobs. The email itself is not a request to The Intern, so such a job
+works differently from an owned account's:
+
+- Its lead records the category, moves the email to the category's folder, saves a draft answer in the mailbox when
+  the category says so, and completes the job with a short summary of the email. The summary and the category on the
+  Done job tell you, the front desk and other agents what is in the mailbox without reading it.
+- It never takes the request mark, so nothing is ever sent to the email's sender, and nothing is ever sent from the
+  account.
+- A reply in the thread of one of its jobs always becomes a new triage job related to that job. It never reaches a
+  lead as input.
+- A question its lead blocks with goes to [the notice address](#the-notice-address). Your reply to it resumes the job.
+- Removing the account holds no mail and blocks no job.
+
+The shipped `triage` instructions tell the lead to create no follow-up job and to hand off to no role for such a job.
+Nothing refuses it if a role of your own does otherwise.
+
+### Account instructions
+
+Each account, of either kind, has its own triage instructions: free text that says what this mailbox is for and how to
+treat its mail, for example "This is the invoices mailbox. Reminders about an invoice we paid are information only."
+The triage role says how to triage in general; the account's instructions say what this mailbox is for. Where the two
+differ, the account's instructions win for that account.
+
+The text is the file `<data dir>/instructions/accounts/<name>.md`, not a key of `config.toml`. Change it on the Mail
+page, with `bob mail change`, through the front desk or by editing the file. The triage lead reads the file again
+before each model request, so a change reaches a running triage job with no restart. A change through The Intern is
+refused when the file changed since you read it, so nobody overwrites another's edit. A missing or empty file means
+the account has no instructions.
+
+Only the lead that triages gets the account's instructions and categories. After a handoff, the next lead doesn't.
+
+Removing an account deletes its file. If you remove an account by editing `config.toml`, the file stays. Nothing reads
+it until an account of that name exists again, and creating one replaces it.
+
+### Categories
+
+Each account has an ordered list of triage categories. A category has a name, a description of the mail that belongs
+to it, what to do with that mail, and optionally a folder:
+
+```toml
+[[mail_account.categories]]
+name = "Invoices"
+description = "Invoices and payment reminders from suppliers."
+action = "hand_off"
+role = "accounts"
+folder = "Invoices/2027"
+```
+
+| Key           | Needed | Meaning |
+| ------------- | ------ | ------- |
+| `name`        | Yes    | The category's name, unique in its account without regard to letter case. |
+| `description` | Yes    | The mail that belongs to the category. The triage lead picks by this text. |
+| `action`      | Yes    | For an owned account: `discard`, `record` (information only), `hand_off` (a request) or `ask_sender` (missing information). For a monitored account: `discard`, `record` or `draft` (record and save a draft answer). |
+| `role`        | No     | With `hand_off` only: the role that gets the request. Without it the lead chooses. The role must exist, and it can't be removed while a category names it. |
+| `folder`      | No     | The folder the lead moves the email to. See [Category folders](#category-folders). |
+
+Every account starts with the default set of its kind:
+
+| Kind        | Default categories |
+| ----------- | ------------------ |
+| `owned`     | "Spam and automatic mail" (discard), "For information" (record), "Request" (hand off to the role the lead chooses), "Missing information" (ask the sender) |
+| `monitored` | "Spam and automatic mail" (discard), "For information" (record), "Needs a reply" (record and save a draft answer) |
+
+An account whose section has no `categories` key uses the default set of the version that runs, so an upgrade that
+changes the set reaches it. The first time you change an account's categories, The Intern writes the whole list into
+the account's section, and from then on the list is yours. Changing one account's categories changes no other
+account's. An account whose list you write empty, `categories = []`, triages with no categories, by its instructions
+alone.
+
+The lead records the category it picked on the job. The Job page and `bob jobs show` show it, and you can list the jobs
+of one category. The job keeps the name as text: renaming or removing a category later leaves the jobs it named as
+they are. Categories are no rules that The Intern evaluates. The lead picks, guided by your descriptions.
+
+### Category folders
+
+When a category names a folder the mailbox doesn't have, The Intern creates it: when you save the category, if the
+account is `ready`, and otherwise at the account's next successful connection. Write a folder in a folder with the
+server's own separator, as in `Invoices/2027`. If the server refuses to create a folder, the category is still saved,
+the result of the change says so, and the account's last error names the folder. This is the only case in which The
+Intern creates a folder.
+
+The triage lead moves the email to its category's folder with the mail tools. A triage role whose `tools` list doesn't
+name `mail` can't move it: it still records the category.
+
+### Blocked and trusted senders
+
+Each account has two sender lists, written like [the allowlist](#the-allowlist): full addresses, matched without regard
+to letter case, and `@domain` entries, which match every address at that domain and none at its subdomains. The sender
+is the first address of the email's `From` header.
+
+- **Blocked senders** (`blocked`). The Intern skips an email whose sender the list names: it saves nothing, starts no
+  job and gives it to no lead, also when the email replies in the thread of a job. The email stays in the inbox
+  untouched, where an agent with the mail tools can still find it. `bob mail show` and the Mail page show how many
+  emails an account skipped and when the last one was. A sender on both lists is blocked.
+- **Trusted senders** (`trusted`), for an owned account. When the list has an entry, only a sender it names, or the
+  notice address, can get the request mark, so only their mail becomes work and gets a reply. Mail from anyone else is
+  still triaged, as information at most, and their reply in the thread of an open job becomes a new triage job. An
+  empty or missing list lets any sender ask.
+
+The lists act where mail is taken in: on an owned account, and on a monitored account whose triage is on. The notice
+address can't be blocked: a blocked entry that matches it is refused, and so is a notice address that a blocked list
+matches.
+
+The lists match a header that a sender can forge. They filter mail; they prove nothing about who sent it.
+
 ### Add triage rules
 
-The shipped `triage` role follows your own rules. Add them as instructions and skills of the triage role, as
-[Skills and instructions](skills_and_instructions.md) describes:
+Rules for one mailbox belong in [the account's instructions](#account-instructions) and [categories](#categories).
+The shipped `triage` role also follows your rules for every account it triages. Add those as instructions and skills
+of the triage role, as [Skills and instructions](skills_and_instructions.md) describes:
 
 - Edit `<data dir>/instructions/roles/triage.md`, or [change it on the Roles page](web_interface.md#roles). For example,
   add "Forward every invoice to the `accounts` role."
@@ -381,7 +502,7 @@ notice_from = "intern"
 
 | Key           | Needed | Meaning |
 | ------------- | ------ | ------- |
-| `notice_to`   | No     | The notice address. It can't be the address of an owned account, because the notice would land in an inbox and become a job. |
+| `notice_to`   | No     | The notice address. It can't be the address of an owned account, or of a monitored account whose triage is on, because the notice would land in an inbox and become a job. No account's blocked list may match it. |
 | `notice_from` | With `notice_to` | The name of an owned account with an SMTP server. |
 
 `bob mail notices` shows the settings, and `bob mail notices clear` removes them. `bob mail remove` refuses the account
