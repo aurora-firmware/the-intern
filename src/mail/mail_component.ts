@@ -187,7 +187,7 @@ export async function createMailComponent(options: MailComponentOptions): Promis
         },
         credential: (account) => accounts.credentialFor(authOf(account), scopesOf(account)),
         status: (name) => accountStatus.get(MAIL_OWNER, name),
-        fail: (name, message) => accountStatus.report(MAIL_OWNER, name, { kind: "failing", message }),
+        fail: (name, error) => accountStatus.report(MAIL_OWNER, name, outcomeOfFailure(error)),
         ...(options.afterWrite && { afterWrite: options.afterWrite }),
     });
 

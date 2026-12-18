@@ -44,9 +44,11 @@ async function startServer(): Promise<FakeMailServer> {
     return server;
 }
 
+const PASSWORD_COMMAND_TOML = `auth = "password_command"\npassword_command = ["printf", "%s", "${PASSWORD}"]`;
+
 const accountToml = (name: string, imapPort: number, rest: string): string =>
     `[[mail_account]]\nname = "${name}"\naddress = "${ADDRESS}"\nimap_host = "127.0.0.1"\nimap_port = ${imapPort}\n` +
-    `imap_security = "none"\nauth = "password_command"\npassword_command = ["printf", "%s", "${PASSWORD}"]\n${rest}\n`;
+    `imap_security = "none"\n${PASSWORD_COMMAND_TOML}\n${rest}\n`;
 
 const ownedToml = (name: string, imapPort: number, smtpPort: number): string =>
     accountToml(
@@ -123,6 +125,7 @@ async function startWorld(options: WorldOptions) {
     return {
         env,
         ctx,
+        accounts,
         daemon,
         mail,
         statusOf,
@@ -314,6 +317,42 @@ describe("reminderMail.send", () => {
         assert.deepEqual(await outboxOf(world), []);
         assert.equal(world.statusOf("work"), "failing");
     });
+
+    scenario(
+        "waits, with the account needing sign-in, when its credential is unusable (AC-5, S-009 REQ-005)",
+        async () => {
+            const server = await startServer();
+            const toml = ownedToml("work", server.imapPort, server.smtpPort);
+            const world = await startWorld({ toml: toml.replace(PASSWORD_COMMAND_TOML, 'auth = "password"') });
+            await world.accounts.secrets.write("mail/work", { password: PASSWORD });
+            await world.mail.control.restartAccount("work");
+            await world.untilStatus("work", "ready");
+            // The account is still `ready` when the send asks for its credential.
+            await world.accounts.secrets.remove("mail/work");
+
+            const outcome = await world.mail.reminderMail.send(reminder());
+
+            assert.deepEqual(outcome, { kind: "waiting", reason: "Account mail/work has no stored password." });
+            assert.equal(world.statusOf("work"), "needs_sign_in");
+            assert.deepEqual(await outboxOf(world), []);
+            assert.deepEqual(server.received(), []);
+        },
+    );
+
+    scenario(
+        "answers unknown, and never sends again, when the connection is lost before the answer (S-009 REQ-022)",
+        async () => {
+            const { server, world } = await startReady();
+            server.dropAfterData(true);
+            const { reminderMail } = world.mail;
+
+            assert.deepEqual(await reminderMail.send(reminder()), { kind: "unknown" });
+
+            assert.deepEqual(await reminderMail.outcomeOf(KEY), { kind: "unknown" });
+            assert.deepEqual(await reminderMail.send(reminder()), { kind: "unknown" });
+            assert.equal(server.received().length, 1);
+        },
+    );
 
     scenario("answers refused with the server's words and sends one notice to the notice address (AC-6)", async () => {
         const { server, world } = await startReady({ hasNotice: true });

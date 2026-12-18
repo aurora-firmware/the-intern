@@ -65,8 +65,8 @@ export type ReminderMailDeps = {
     context(): ReminderMailContext;
     credential(account: MailAccount): Promise<Credential>;
     status(name: string): AccountStatusView | undefined;
-    /** The account turns `failing` and is `ready` again by its retry. */
-    fail(name: string, message: string): void;
+    /** The account turns `needs_sign_in` for a credential failure of that kind, else `failing`. */
+    fail(name: string, error: Error): void;
     afterWrite?: (point: "mail-sending") => Promise<void>;
 };
 
@@ -93,9 +93,9 @@ export function createReminderMail(deps: ReminderMailDeps): ReminderMail {
         return `The mail account "${name}" is ${status}${cause}`;
     }
 
-    function waitAfterFailure(account: MailAccount, reason: string): ReminderSendResult {
-        deps.fail(account.name, reason);
-        return { kind: "waiting", reason };
+    function waitAfterFailure(account: MailAccount, error: Error): ReminderSendResult {
+        deps.fail(account.name, error);
+        return { kind: "waiting", reason: error.message };
     }
 
     async function send(mail: ReminderEmail): Promise<ReminderSendResult> {
@@ -111,7 +111,7 @@ export function createReminderMail(deps: ReminderMailDeps): ReminderMail {
         try {
             credential = await deps.credential(account);
         } catch (error) {
-            return waitAfterFailure(account, error instanceof Error ? error.message : "the sign-in failed");
+            return waitAfterFailure(account, error instanceof Error ? error : new Error("the sign-in failed"));
         }
         const { inReplyTo, references } = mail;
         const composed = await composeMessage({
@@ -150,7 +150,7 @@ export function createReminderMail(deps: ReminderMailDeps): ReminderMail {
         });
         if (outcome.kind === "not_taken") {
             await writeMail(jobStore, (tx) => tx.removeOutbox(row.id));
-            return waitAfterFailure(account, outcome.message);
+            return waitAfterFailure(account, new Error(outcome.message));
         }
         await outbox.record(row, account, outcome);
         if (outcome.kind === "sent") return { kind: "sent" };
