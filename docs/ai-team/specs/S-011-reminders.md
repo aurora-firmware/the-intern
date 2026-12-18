@@ -126,8 +126,8 @@ No operation sets or changes a reminder: only the tools below do, until REQ-017 
 ### Exposed: feed events
 
 The instance scope of the observation feed (S-002 REQ-014) carries one new delta, `reminder_changed`, with the reminder
-as `reminders.get` returns it. It is published when a reminder is set, changed or cancelled, when a look turns it late
-or changes the reason it is late, and when a due time ends (REQ-011).
+as `reminders.get` returns it. It is published when a reminder is set, changed or cancelled, when a look turns it
+late, or changes the reason it is late or the due time it owes, and when a due time ends (REQ-011).
 
 ### Exposed: tools
 
@@ -404,8 +404,9 @@ saved with a job is read without its mail account, so that account's status refu
 
 #### AC-006.3 — The original email
 
-- **Given:** a command-line job whose lead has the mail tools, an email job `E-5` whose lead has none, a monitored
-  account `support` that is `ready` and one that is `failing`, and an email without a `Message-ID` in `support`
+- **Given:** notice settings from an owned account that can send, a command-line job whose lead has the mail tools, an
+  email job `E-5` whose lead has none, a monitored account `support` that is `ready` and one that is `failing`, and an
+  email without a `Message-ID` in `support`
 - **When:** the first lead sets a reminder naming no email, then one from a message that doesn't exist, then one from a
   message of the failing account, then two for the same date from the email without a `Message-ID`; and `E-5`'s lead
   sets one from a message in `support`
@@ -436,11 +437,11 @@ them, and then go on with its next due time.
 
 #### AC-007.2 — The machine was off
 
-- **Given:** a one-time reminder due Monday 09:00 and a recurring one due every day at 09:00, and a daemon
-  stopped from Sunday to Thursday 12:00
-- **When:** the daemon starts
-- **Then:** one email goes out for each, the recurring one's for Thursday's due time; the recurring one's next due time
-  is Friday's
+- **Given:** a one-time reminder due Monday 09:00 and a recurring one due every day at 09:00, a daemon stopped
+  from Sunday to Thursday 12:00, and a fake server that can't be reached
+- **When:** the daemon starts, and the server answers again later
+- **Then:** at first both are late, for Monday's and Thursday's due times; once the server answers, one email goes out
+  for each, the recurring one's for Thursday's due time; the recurring one's next due time is Friday's
 
 **Verification:** test — a service test against the fake mail server under the test clock.
 
@@ -563,8 +564,9 @@ change that Interfaces lists SHALL publish one `reminder_changed` delta, after t
 #### AC-011.1 — The list and the feed
 
 - **Given:** a subscriber to the instance scope, and reminders in each state, one of them late
-- **When:** `reminders.list` is read with no state, with each state and with a limit and its cursor, and a reminder is
-  then set, changed, found late, found late again for another reason, sent late and, another one, cancelled
+- **When:** `reminders.list` is read with no state, with each state and with a limit and its cursor, and a recurring
+  reminder is then set, changed, found late, found late again for another reason, still late when its next due time
+  comes, sent late and, another one, cancelled
 - **Then:** the waiting ones come first, soonest first, the late one by the due time it owes; the pages hold each
   reminder once; the counts of late and not sent reminders are right; and the subscriber gets a delta for each change,
   in order, with the reminder as it then is
