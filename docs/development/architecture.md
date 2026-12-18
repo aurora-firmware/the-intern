@@ -1632,8 +1632,9 @@ account status when it is created, before any hook runs.
   `mail_account.<name>.kind`; an account with no stored kind has its kind recorded, and the stored kind of an account
   the file no longer holds is forgotten, so an account removed by hand can come back with the other kind. Then each
   outbox row left `sending` turns `may_not_have_gone_out` with its history entry; the intake rows of accounts the file
-  no longer holds are removed and their `owed` rows turn `account_removed` with their history entries; each saved
-  email whose copy folder is missing is written out (ADR-011 decision 2).
+  no longer holds are removed and their `owed` rows turn `account_removed` with their history entries; a row with no job
+  turns the same way with no history entry; each saved email whose copy folder is missing is written out (ADR-011
+  decision 2).
 - **Step 8, `start`.** The accounts layer removes the secret files of accounts the file no longer holds, then each
   account starts: an owned one connects for intake, a monitored one makes a login check, and each sender drains its
   owed rows once the account is ready.
@@ -1703,7 +1704,8 @@ A check reads `INBOX`'s UIDVALIDITY and UIDNEXT:
   that last error and its time and leaves the status `ready`: the account never shows `failing`, not even for one
   `mail_account_status` delta, because nothing stops it (REQ-005).
 - Otherwise each UID from the next UID on is taken in, in ascending order, one at a time, read with `BODY.PEEK[]` so
-  nothing is flagged on the server.
+  nothing is flagged on the server. A reminder email The Intern sent is passed over (see Reminders (S-011), What Email
+  gives Reminders).
 
 Taking in one email:
 
@@ -1737,7 +1739,8 @@ versions):
   size, attachments, route, job, outcome)`, unique on `(account, uidvalidity, uid)`.
 - `intern_mail_thread (message_id, job, direction)`, indexed on `message_id`.
 - `intern_mail_outbox (id, key, job, account, kind, recipients, subject, mail_text, in_reply_to, refs, message_id, raw,
-  state, server_answer, copied)`, unique on `key`.
+  state, server_answer, copied)`, unique on `key` and indexed on `message_id`. `job` is null for mail that belongs to
+  no job (see Reminders (S-011), What Email gives Reminders).
 - `intern_jobs.mail_account`, `intern_jobs.mail_message` and `intern_jobs.request_mark`, with an index on
   `mail_account` for `jobs.list`'s filter. No backfill: no job has come by email.
 
@@ -1775,10 +1778,12 @@ the account turns `ready`:
    the same transaction (REQ-012).
 2. One transaction composes the message, turns the row `sending` and adds its thread row. The composer writes only
    the headers `mail_model.ts` lists (`From`, `To`, `Subject`, `Date`, `Message-ID`, `In-Reply-To`, `References`,
-   `MIME-Version` and the MIME part headers), and the `Message-ID` is a random UUID at the account address's domain,
-   so nothing the daemon adds names an internal (REQ-016).
+   `MIME-Version`, the MIME part headers and, on a reminder's email, `Auto-Submitted`), and the `Message-ID` is a random
+   UUID at the account address's domain, so nothing the daemon adds names an internal (REQ-016).
 3. The SMTP client sends the bytes as `raw`, with the envelope of the row's recipients.
 4. One transaction turns the row `sent` with its `sent` history entry.
+
+A row with no job writes no thread row and no history entry, here and in the paragraphs below.
 
 An SMTP failure before the server accepted the message, such as a refused connection, login or a `4xx` answer, puts
 the row back to `owed` and turns the account `failing`, so the row goes out once the account is ready again. A
@@ -2694,9 +2699,10 @@ the rest. A requirement number with no spec named is S-009's.
     the line;
   - of an In progress job of the account: the row turns `held`; the turn-end hook holds the job;
   - of a Done job of the account: the row turns `held` and the job's number joins the removal's result;
-  - of a job that didn't come by the account: the row turns `account_removed`, as today.
+  - of a job that didn't come by the account: the row turns `account_removed`, as today;
+  - of no job: the row turns `account_removed`.
 
-  Each gets the `account_removed` history entry. At startup step 7, `settleMailRows` in
+  Each row of a job gets the `account_removed` history entry. At startup step 7, `settleMailRows` in
   `src/mail/mail_component.ts` does the same for each account that a job not Done, or an `owed` row, names and the
   file no longer holds, and logs a warning naming each Done job whose reply it held. Because a job that isn't Done
   still names the removed account, that step runs again at every later start, so the removal is idempotent: a job
