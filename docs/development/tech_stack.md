@@ -374,6 +374,12 @@ variable carries a secret (S-009 REQ-017).
 - The mail component takes a test-only clock, as the schedules component does, so retries and check intervals run
   under test time (AC-005.1, AC-023.1).
 
+**What do the triage settings of CR-013 need?** No new library. imapflow 2.12.1's `mailboxCreate` creates a
+category's folder, beside the folder listing the mail tools use. smol-toml 1.9.1 writes an account's categories as
+`[[mail_account.categories]]` sub-tables and reads `categories = []` apart from a missing key (checked on 2026-12-18).
+`test/support/fake_mail_server.ts` gains a switch that refuses CREATE of a named folder; imapkit 5.3.2 serves CREATE.
+The design is in [architecture.md](architecture.md), Email triage settings (CR-013).
+
 ## Work without a model
 
 These answers settle CR-002's design questions. The design is in [architecture.md](architecture.md), Work without a

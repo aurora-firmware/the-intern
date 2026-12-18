@@ -2834,6 +2834,256 @@ rules are the product owner's decisions of 2026-12-13 (CR-010, Resolved 8 to 13)
   - The manual pages, the `about-the-intern` copies and the release notes: inspection, and S-008 REQ-017's unit test
     comparing the copies.
 
+## Email triage settings (CR-013)
+
+This is how CR-013 is built. It binds once CR-013 is approved, and changes nothing for other work before then. The
+durable parts are the CR-013 amendments of ADR-002 decisions 1 and 2 (who reaches the email way in, and the sender
+lists), ADR-001 decision 4's third exception (monitored intake and the skip record) and ADR-009 decision 6 (the
+account's instruction file in the triage lead's prompt). A requirement number with no spec named is S-009's as CR-013
+amends it. Where this section follows a recommended answer to one of CR-013's open questions (its Architect review),
+the product owner's answer may change that paragraph only. CR-013's tasks start after B-115 integrates, since both
+change `src/mail/intake.ts`.
+
+```
+ config.toml [[mail_account]]: triage switch, triage role, blocked, trusted, allow, [[...categories]]
+ <data dir>/instructions/accounts/<name>.md: the account's instructions (an instruction file, ADR-009)
+        │ read before each model request of the triage lead
+        ▼
+ lead prompt part "intern-mail-account" (Email) ──► system prompt, after intern-role
+ inbox (owned, or monitored with triage on) ──► intake: sender on the blocked list? ──yes──► skip record + next UID
+                                                        │ no
+                                                        ▼
+                                              save, copy, route, record (as today)
+ lead: set_category / mark_request ──► jobs' lead-mark check (Email) ──► intern_jobs.mail_category / request_mark
+ category folder missing ──► created at save (account ready) or when the account turns ready
+ front desk ──► desk mail settings tools ──► mail.* operations (no secret field, no sign-in)
+```
+
+### Where each setting lives
+
+- **The configuration file.** The triage switch, the triage role (now also on a monitored account), the blocked and
+  trusted lists, the allowlist and the categories are keys of the account's `[[mail_account]]` section. The categories
+  are sub-tables, `[[mail_account.categories]]`, each with a name, a description, an action, a role for a hand-off
+  and a folder. `categories = []` is a list written empty, and a missing key is the default set; smol-toml 1.9.1
+  writes the sub-tables and reads the two apart (checked on 2026-12-18). The key names are the contract S-009's
+  Interfaces fix when CR-013 amends it. A write through an operation renders every value as smol-toml does, so a
+  description written by hand over several lines comes back as one string with `\n` escapes; descriptions are short,
+  and the Mail page edits them.
+- **The instructions are an instruction file**, `<data dir>/instructions/accounts/<name>.md` (ADR-009 decision 6 as
+  amended). The product owner's S-008 ruling puts the text the team edits in files edited in place, not in
+  `config.toml`; a hand edit reaches the lead at its next model request with no restart; and a configuration write
+  would turn a long text written by hand into one escaped string. An account name holds only letters, digits and
+  hyphens and can't change, so it is a safe file name that never moves.
+  - `mail.accounts.create` with instructions writes the file through the file store, then the configuration; without
+    them it removes a file left there by a removed account of that name. A crash between the two leaves a file no
+    account holds, which nothing reads, and the next create of the name replaces or removes it, as `roles.create` does
+    for a role's file.
+  - `mail.accounts.get` returns the text and its version token (`instructionsVersion`). `mail.accounts.change` with
+    instructions needs the token and is refused `conflict` when the file changed since, as `roles.change` is (S-008
+    REQ-007). Empty text leaves an empty file: the account has no instructions.
+  - `mail.accounts.remove` deletes the file after the configuration write and the removal's transaction. An account
+    removed from the file by hand leaves its file, which nothing reads until an account of that name exists again;
+    the manual says so.
+  - `files.read` and `files.write` accept the file already, since it lies below `<data dir>/instructions` (S-008
+    REQ-010). `files_changed` and `instructions.list` give it the kind `account`. `instructions.list` for the triage
+    lead's conversation lists it after the role's file, and for a role or any other conversation lists none.
+- **The default categories** are data in `src/mail/triage_categories.ts`: one list for an owned account and one for a
+  monitored account, as CR-013 part 5 names them. They are a default value of the configuration, as `triage_role =
+  "triage"` is, not shipped content in the internal folder: the manifest doesn't record them, and nothing seeds them
+  into the file. A create writes no `categories` key. An account with none uses the running version's default set of
+  its kind, and `mail.accounts.get` returns that set with `categoriesDefault: true`. The first change of an account's
+  categories through any operation writes the whole list, as `skills.enable` writes a shipped role's full list.
+- **Rules.** `mail_model.ts` holds the pure rules: a category's name is unique in its account without regard to letter
+  case and a description is required; an action is one the account's kind allows; a role only with the hand-off
+  action; a folder as text; list entries as the allowlist's (REQ-012); the triage switch on a monitored account only.
+  A category's role must exist, checked where the triage role is (step 6 and inside `ConfigStore.update`), and
+  `roles.addReferenceSource` names each account whose triage role or one of whose categories names the role, so
+  `roles.remove` refuses it `conflict`.
+
+### Sender lists at intake
+
+- **One matching rule.** `senderMatches(entries, address)` in `mail_model.ts` is the allowlist's rule (REQ-012), and
+  the three lists use it. The sender is the first address of the `From` header as `postal-mime` parses it, the value
+  the saved row's `sender` holds; an email with no `From` address matches no list. A sender on both lists is blocked.
+- **The check.** Intake reads the message as today, parses it and checks the sender before step 1 (Save) of taking in
+  one email. A blocked sender's email goes no further: one transaction adds it to the skip record and advances the
+  highest UID past it (ADR-001 decision 4, as amended). It is neither saved nor written out, so no agent can read it.
+  The check comes before routing, so a reply in the thread of an open, Done or held job is skipped the same way.
+- **The skip record** is Email's table `intern_mail_skips (account, count, last_at)`, added by an Email migration and
+  removed with the account's intake row, by a removal or at step 7. `mail.accounts.list` and `mail.accounts.get`
+  return it as `skipped: { count, lastAt }`. After each skip's commit, the component publishes the account's
+  `mail_account_status` delta carrying the new count, so the Mail page updates without a read.
+- **The trusted list** isn't checked at intake: it decides only the request mark (below).
+
+### Monitored accounts with triage on
+
+- **Intake.** An owned account, and a monitored account whose triage is on, hold the intake connection; a monitored
+  account with triage off keeps today's login check. A settings change that turns the switch on starts the
+  connection, and one that turns it off stops it and removes the intake row in the transaction after the file write
+  (ADR-001 decision 4 as amended). With no row, the next check records the starting point and takes nothing, so mail
+  already in the inbox starts nothing.
+- **The job's origin** (recommended answer to CR-013 question 1). Intake creates the job as an in-process job source,
+  with letter `E` and the origin `{ kind: "mail_triage", account, messageId, sender }`; the first input names no team
+  member, and the request text is the one `mail_model.ts` builds today. Only this caller differs from an owned
+  account's, so another answer changes this paragraph alone.
+- **Threads** (recommended answer to question 2). A monitored account's email always becomes a new triage job. When it
+  names a recorded `Message-ID` of a job of the same account, the new job is Related to it. It never reaches a lead as
+  input, so `steerConversation` is never called for it, and ADR-004's email follow-up stays an owned account's.
+- **Sending.** Nothing changes: a monitored account has no SMTP host, so the mail policy already sends a blocked
+  question of such a job to the notice address (REQ-014), and a job without the request mark owes no result reply.
+  The hold of CR-011 never applies to a monitored account's job, since it owes no mail through its own account.
+
+### What the triage lead is told
+
+- **A lead prompt part.** `CoreApi` gains `agents.addLeadPromptPart({ key, read })`, a need the component API grows
+  for (ADR-017 decision 1). For a conversation whose document says `isLead`, `readPromptParts` calls each registered
+  part's `read({ jobId, conversationId, seatRole })` in its parallel read, and `renderPromptSections` renders each text
+  as its own section after `intern-role` and before `intern-lead-duty`. A part that returns nothing leaves no section.
+- **Email's part, `intern-mail-account`.** It reads the job through the job store: it returns nothing unless the job
+  came by email, its account is in the configuration, and the seat's role is the role the job's `lead_start` names,
+  the role intake seated. It then reads the account's file through the file store's read, with no diagnostic when the
+  file is missing or empty, and the account's categories from `ConfigStore`. `renderAccountSection` in
+  `src/mail/triage_prompt.ts`, a pure function, writes: the account's name, kind and address; that where these
+  instructions and the role's differ, these win for this account; the instructions; the categories in their order,
+  each with its name, description, action, role and folder; how to record one with `set_category`, or none when none
+  fits; for a monitored account, that the email is no request to The Intern, so the mark is refused and nothing is
+  sent; and, for an account whose list is written empty, that it triages by its instructions alone.
+- **Stable bytes.** The section is a pure function of the file and the account's values, so it changes only when they
+  do, and only its own bytes change (S-008 REQ-015 as CR-013 amends it).
+- **After a handoff** (recommended answer to question 5), the new lead's role differs from `lead_start`'s, so the
+  section leaves the prompt. A lead seated back with the triage role gets it again.
+- **Why the system prompt.** The request text of the first input would freeze the instructions at intake and put team
+  text beside the untrusted text of the email; a tool the lead must call can be skipped. The system prompt holds the
+  team's trusted text (S-008 REQ-016) and every edit reaches the next model request.
+
+### The category on the job
+
+- **The field.** `intern_jobs.mail_category TEXT`, with an index on `(mail_category, created_at)` for `jobs.list`'s
+  filter and the board's, is a core column added by a core migration that raises `intern_schema`'s version, as
+  `request_mark` is (ADR-017 decision 3): S-004 defines it as part of the job record. The job keeps the category's
+  name as text, so a category renamed or removed later leaves the jobs it named as they are.
+- **The tool.** `set_category`, `{ category: string | null }`, joins `JOB_TOOL_NAMES` and is offered and refused as
+  `mark_request` is: to the lead of a job that came by email, whatever its role's tool set, until the job is Done.
+  The job store's `setMailCategory(jobId, name, author)` writes it with a history entry for the field `mailCategory`,
+  and the "job changed" delta carries it. `jobs.get` returns `mailCategory`; `jobs.list`, `list_jobs` and the job
+  tools' list take a `mailCategory` filter, an exact match combined with the others.
+- **The lead-mark check.** The jobs' hooks gain `checkLeadMark(job, change)`, asked by `mark_request` and
+  `set_category` before their write; it returns nothing or a reason, which the tool returns as an error result while
+  the run goes on. It writes nothing, so it pairs no write with a job change (ADR-001 decision 4). Email's policy
+  registers it with its status-change and read hooks (`registerMailPolicy`), and reads the configuration at the call:
+  - the mark is refused for a monitored account's job, and for a job whose sender the account's non-empty trusted list
+    doesn't name; the notice address always counts as trusted (recommended answer to question 3); clearing the mark is
+    never refused;
+  - a category is refused when its name isn't one of the account's categories in force, and the reason lists them;
+    clearing it is never refused.
+- **The folder move.** The lead moves the email with `mail_move`, as the category's action and the shipped `triage`
+  instructions direct it. The daemon moves nothing: it evaluates the sender lists only (CR-013, Context).
+
+### Category folders
+
+- **The adapter.** `imap_client.ts` gains `createFolder(path)` on imapflow's `mailboxCreate`, beside the folder
+  listing `mail_list_folders` uses. A folder is named by the text the team member typed, with the server's
+  hierarchy delimiter as it is.
+- **`ensureCategoryFolders(account)`** lists the folders on the tools' connection and creates each category folder
+  that is missing. It runs in `mail.accounts.create` and `mail.accounts.change` after the file write, when the account
+  is `ready`, before the result returns; and each time the account turns `ready`, from the status hub listener that
+  wakes the sender. It lists first, so a repeat creates nothing, and no fact is kept. A folder the server refuses goes
+  into the operation's result, as `folders: [{ folder, created | refused, message }]`, and into the account's last
+  error through the status hub, which leaves the status `ready`, as for a UIDVALIDITY change. No other path creates a
+  folder, and `mail_move` still takes existing folders only (REQ-011).
+- **Suggestions.** `mail.accounts.folders` (read, input `name`) returns a `ready` account's folder names from the
+  tools' connection; `not_found` for an unknown account, `invalid_input` naming the status for one that isn't
+  `ready`. The Mail page calls it when the Triage tab of a `ready` account opens.
+
+### The front desk's mail settings tools
+
+`src/desk/desk_mail_tools.ts` adds eight tools to `FRONT_DESK_TOOL_NAMES`, built as the schedule tools are: each acts
+through its `mail.*` operation of the catalogue, so the desk component imports nothing of Email; the tools that act
+take the front desk's caller with `latestWayIn` and are refused while no team member has written; a refusal is an
+error result and the run goes on.
+
+| Tool | Acts through | Replay and repeats |
+|---|---|---|
+| `list_mail_accounts` | `mail.accounts.list` | `replay: "safe"` |
+| `read_mail_account` | `mail.accounts.get`, with the instructions and their token | `replay: "safe"` |
+| `create_mail_account` | `mail.accounts.create` | `settingsResultOnce`, keyed `<tool>:<conversationId>:<callId>` |
+| `change_mail_account` | `mail.accounts.change`: any setting, the instructions with their token, the lists and the categories as whole lists | `settingsResultOnce` |
+| `test_mail_account` | `mail.accounts.test` | not replayed; a new call tests again and changes nothing |
+| `remove_mail_account` | `mail.accounts.remove` | `settingsResultOnce`; a new call after an interrupted one is `not_found` |
+| `read_mail_notices` | `mail.notices.get` | `replay: "safe"` |
+| `set_mail_notices` | `mail.notices.set` | `settingsResultOnce` |
+
+- **No secret.** Each tool's parameters are a TypeBox object with `additionalProperties: false` that lists the
+  account's keys without `password` and `clientSecret`, and each tool builds the operation's input field by field from
+  its parameters, so no value it is given can reach a secret field. No tool calls `mail.accounts.signin`. The
+  operations' results have no secret field today (REQ-020).
+- **A removal.** `remove_mail_account` gets the same refusals and history entries as a team member's removal, because
+  it is the same operation (CR-011).
+- **What the agent knows.** The `about-the-intern` skill's copy of the manual's email page explains the triage
+  settings. The rule never to ask for a password, and to say why before a team member offers one, is an instruction
+  to the agent and goes in the shipped `desk` instructions (Spec finding in CR-013's Architect review).
+
+### Operations, feed and commands
+
+- `mail.accounts.list` returns each account's settings with its triage summary values (switch, role, number of
+  categories, `skipped`) and no instructions; `mail.accounts.get` adds the instructions, `instructionsVersion`, the
+  categories in force and `categoriesDefault`. `mail.accounts.create` and `change` take the new keys and return
+  `folders` when they tried to create one. The catalogue gains `mail.accounts.folders` (S-002's operation table).
+- `settings_changed` covers every configuration change, `files_changed` the instruction file, and
+  `mail_account_status` the skip count.
+- `bob mail` takes the new keys as flags on `create` and `change`; a `change` that gives instructions calls
+  `mail.accounts.get` first for the token, as `bob roles change` calls `roles.list`. `bob mail show` prints the
+  instructions as `bob roles show` prints a role's (S-008 Exclusions as CR-013 amends them). `bob jobs list` passes
+  `--category` to `jobs.list`.
+
+### The Mail page
+
+- **Addresses.** `#/mail` is the list with "Add an account" and the notice settings; `#/mail/new` is the add sequence;
+  `#/mail/<name>/<tab>` is an account's page with the tab `triage`, `senders`, `sending` or `connection` in the
+  address, so a tab can be linked and the browser's back button works.
+- **Modules.** `web/ui/pages/mail.ts` (the list), `mail_add.ts` (the add sequence), `mail_account.ts` (the account
+  page and its tabs), `mail_triage.ts` (switch, role, instructions and the category list), `mail_entries.ts` (one list
+  editor for the blocked, trusted and allow lists) and `web/ui/model/mail.ts` (pure: the known providers' server values
+  for Google and Microsoft, the triage summary, the order of categories and the key of each refusal). They replace
+  `mail_cards.ts` and `mail_form.ts`. ADR-006 holds: TypeScript modules with no build step.
+- **Saving.** Each tab sends one `mail.accounts.change` with its own fields only. A refusal names the key (REQ-001),
+  which the model maps to the box that holds it, and the page shows the message beside that box; the instructions
+  follow S-008 REQ-013's conflict rule (typed text kept, the disk text offered).
+- **The add sequence** keeps its values in the page until its last step, which calls `mail.accounts.create`, then
+  `mail.accounts.signin` or the secret, then `mail.accounts.test`.
+- **Categories** are an ordered list with "Move up", "Move down", "Edit" and "Remove" buttons, all reachable from the
+  keyboard (S-006 REQ-020). The folder box uses a `datalist` filled from `mail.accounts.folders`, and says "new folder,
+  created when you save" when the typed name isn't in it.
+- **The Job page** shows the category in `job_email.ts`; the board's filter adds the category, read from `jobs.list`.
+
+### Seams and deferred decisions
+
+- **Volatile: the default categories' wording.** It rests on the unconfirmed assumption that four categories match
+  what triage decides today. It is one data module, and accounts without a `categories` key follow the running
+  version, so a better wording reaches them with an upgrade.
+- **Volatile: folder creation on outside servers.** Delimiters and what a server refuses differ; `createFolder` in the
+  IMAP adapter is the only code that meets them.
+- **Volatile: what a monitored triage job may do** (questions 1, 2 and 6). Its origin is one caller in intake, its
+  routing one branch of the route, and what it may not do is the lead-mark check and the prompt part's text.
+- **Deferred:** the Triage tab's "try it" check, reminders about a monitored email, front desk tools for roles,
+  workspaces, skills and models, and editing the default set itself. No requirement of CR-013 needs them.
+
+### Checks
+
+| Area | Method and scope | What the product exposes |
+|---|---|---|
+| Configuration rules, sender matching, category rules, the prompt section's text and its stable bytes | Unit tests of `mail_model.ts` and `triage_prompt.ts` | Nothing new |
+| Blocked senders skipped and counted, in a new email and in a reply to an open, Done or held job; nothing saved | Service tests against the fake mail server | The skip record through `mail.accounts.get` |
+| A skipped email counted once across a kill | The kill test of AC-021.1, extended with blocked senders | The existing write points; a skip is one transaction |
+| Monitored triage on and off, mail already there, the job's origin, the question to the notice address, no reply | Service tests on the fake model against the fake mail server | Nothing new |
+| The mark refused for a monitored or untrusted job; a category recorded, refused and filtered | Service tests on the fake model | Nothing new |
+| The account section in the triage lead's request, an edit by hand reaching the next request, gone after a handoff | Service tests on the fake model through the skills rig, which captures each request's system prompt | Nothing new |
+| A category folder created at save and at the next connection; a refused one reported | Service tests against the fake mail server | The fake server gains a switch that refuses CREATE of a named folder |
+| The front desk's tools: offered, acting, no secret field, a removal's refusals | Service tests on the fake model | Nothing new |
+| `bob mail` and `bob jobs list --category` | Command-line service tests | Nothing new |
+| The Mail page's list, add sequence, tabs, refusals beside their box, keyboard reordering, folder suggestions; the Job page and board | Web tests | Nothing new |
+| The shipped `triage` and `desk` instructions, the manual, the `about-the-intern` copies | Inspection, and S-008 REQ-017's unit test | Nothing new |
+
 ## Rejected approaches
 
 Implementation approaches weighed and rejected. ADR-001, Alternatives Considered, gives the full reasoning for the ones
