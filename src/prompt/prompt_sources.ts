@@ -9,7 +9,7 @@ import {
 } from "../skills/internal_folder.ts";
 import { type DiagnosticLog, readCatalog } from "../skills/skill_discovery.ts";
 import { enabledSkillsOf } from "../skills/skill_resolution.ts";
-import type { PromptParts } from "./role_prompt.ts";
+import type { LeadPromptPart, PromptParts, PromptSection } from "./role_prompt.ts";
 
 // A path that does not exist holds no context file, so the service account's own pi agent folder is never read.
 const EMPTY_AGENT_DIR = "/nonexistent/the-intern/pi-agent";
@@ -23,6 +23,10 @@ export type PromptPartsOptions = {
     diagnostics: DiagnosticLog;
     /** Test-only: the folder the shipped text is read from. */
     shippedRoot?: string;
+    /** The conversation the prompt is read for, which the lead prompt parts are asked with. */
+    conversationId?: string;
+    /** The parts the components add to a lead's prompt; none are read for a conversation that leads no job. */
+    leadParts?: readonly LeadPromptPart[];
 };
 
 /** The text of a prompt file, or the problem that left it out. Nothing is cached between calls. */
@@ -62,13 +66,26 @@ export async function readPartInstructions(options: {
     return part.text;
 }
 
+/** Asks each lead prompt part for its text, in parallel; a part that gives none, or only blanks, is left out. */
+async function readLeadParts(options: PromptPartsOptions): Promise<PromptSection[]> {
+    const { meta, conversationId, leadParts = [] } = options;
+    if (!meta.isLead || meta.jobId === null || conversationId === undefined) return [];
+    const input = { jobId: meta.jobId, conversationId, seatRole: meta.seat.role };
+    const texts = await Promise.all(leadParts.map((part) => part.read(input)));
+    return leadParts.flatMap(({ key }, index) => {
+        const text = texts[index];
+        return text === undefined || text.trim() === "" ? [] : [{ key, text }];
+    });
+}
+
 /** Reads every part of a seated conversation's prompt, in parallel, and reports what it left out. */
 export async function readPromptParts(options: PromptPartsOptions): Promise<PromptParts> {
     const { meta, dataDir, searchPaths, defaultsOf, diagnostics } = options;
     const { role, workspace } = meta.seat;
-    const [common, roleText, lead, contextFiles, catalog] = await Promise.all([
+    const [common, roleText, leadParts, lead, contextFiles, catalog] = await Promise.all([
         readPromptFile(commonPromptPath(dataDir)),
         readPromptFile(roleInstructionPath(dataDir, role)),
+        readLeadParts(options),
         meta.isLead
             ? readPromptFile(jobLifecyclePath(dataDir, "lead"))
             : Promise.resolve<{ text?: string; problem?: string }>({}),
@@ -80,6 +97,7 @@ export async function readPromptParts(options: PromptPartsOptions): Promise<Prom
     return {
         common: common.text,
         role: roleText.text,
+        leadParts,
         isLead: meta.isLead,
         leadDuty: lead.text,
         workspace,
