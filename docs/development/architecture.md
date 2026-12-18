@@ -1985,12 +1985,13 @@ routed or changed on the server (S-009 REQ-030).
   is settled, as after a crash between Email's write and the reminder's. Whatever is still overdue then passed while
   the daemon wasn't running, so it gets `late_since` with no reason, a recurring one at its latest passed due time. No
   client can be connected yet, so every first read shows it late. The next look sends it or adds the reason.
-- It runs at each whole minute of the clock and when a mail account turns `ready`, from step 8 on, and does nothing
-  while the daemon isn't ready. Looks run one at a time, and a trigger during one runs another after it. A stop ends
-  the looks and waits for a send in flight within the stop bound, as the outbox does.
+- The look runs at each whole minute of the clock and when a mail account turns `ready`, from step 8 on, and does
+  nothing while the daemon isn't ready. Looks run one at a time, and a trigger during one runs another after it. A stop
+  ends the looks and waits for a send in flight within the stop bound, as the outbox does.
 - For each `waiting` reminder whose `due_at` has passed, it settles a known outcome of that due time, moves a
-  recurring one to its latest passed due time, works out the recipient and account, and calls `send` with the key `reminder:<number>:<due time in UTC>`. Reminders of one
-  account go one after another, and different accounts side by side, so a server that hangs holds up only its own.
+  recurring one to its latest passed due time, works out the recipient and account, and calls `send` with the key
+  `reminder:<number>:<due time in UTC>`. Reminders of one account go one after another, and different accounts side by
+  side, so a server that hangs holds up only its own.
 - **Settling.** An outcome is written to the reminder's row in one transaction, which also sets the state or the next
   due time, and publishes the delta after it. `waiting` sets `late_since` and the reason. A missing setting is found
   before `send` and handled the same way. With the owed due time and the reason unchanged, nothing is written or
