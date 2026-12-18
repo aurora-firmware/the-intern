@@ -17,18 +17,24 @@ import { createLogger } from "../../src/daemon/logger.ts";
 import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
 import { createMailComponent, type MailComponentOptions } from "../../src/mail/mail_component.ts";
 import { type NewOutboxRow, type OutboxRow, writeMail } from "../../src/mail/mail_store.ts";
+import { parseMessage } from "../../src/mail/mime.ts";
+import type { ReminderEmail } from "../../src/mail/reminder_mail.ts";
 import { deferCleanup } from "../support/cleanup.ts";
 import { type FakeMailServer, startFakeMailServer } from "../support/fake_mail_server.ts";
+import { webCaller } from "../support/held_mail_world.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { scaled } from "../support/time_scale.ts";
-import { until } from "../support/wait.ts";
+import { until, within } from "../support/wait.ts";
 
 const TEST_TIMEOUT_MS = scaled(60_000);
 const WAIT_MS = scaled(20_000);
 const ADDRESS = "bob@example.test";
 const PASSWORD = "pw";
+const ANN = "ann@example.org";
 const TEAM = "team@example.org";
+const KEY = "reminder:1:2026-03-02T09:00:00.000Z";
+const NO_SUCH_USER = "550 5.1.1 No such user";
 
 const scenario = (name: string, run: () => Promise<void>) => it(name, { timeout: TEST_TIMEOUT_MS }, run);
 
@@ -48,6 +54,8 @@ const ownedToml = (name: string, imapPort: number, smtpPort: number): string =>
         imapPort,
         `kind = "owned"\nsmtp_host = "127.0.0.1"\nsmtp_port = ${smtpPort}\nsmtp_security = "none"`,
     );
+
+const NOTICE_TOML = `[mail]\nnotice_to = "${TEAM}"\nnotice_from = "work"\n\n`;
 
 type WorldOptions = { env?: HermeticEnv; toml: string; afterWrite?: MailComponentOptions["afterWrite"] };
 
@@ -124,7 +132,8 @@ async function startWorld(options: WorldOptions) {
             until("intake to watch the inbox", () => log.join("").includes("mail intake watching"), {
                 timeoutMs: WAIT_MS,
             }),
-        all: <T extends object>(sql: string) => ctx.jobStore.read((tx) => tx.all<T>(sql)),
+        all: async <T extends object>(sql: string) =>
+            (await ctx.jobStore.read((tx) => tx.all<T>(sql))).map((row) => ({ ...row })),
     };
 }
 
@@ -183,4 +192,194 @@ describe("an outbox row with no job", () => {
             assert.deepEqual(await second.all("SELECT * FROM intern_mail_thread"), []);
         },
     );
+});
+
+const reminder = (extra: Partial<ReminderEmail> = {}): ReminderEmail => ({
+    key: KEY,
+    account: "work",
+    to: ANN,
+    subject: "Reminder: renew the certificate",
+    text: "Renew the certificate.",
+    ...extra,
+});
+
+/** A ready world with the owned account `work` on one fake server, and the notice address when asked. */
+async function startReady(options: { hasNotice?: boolean } = {}) {
+    const server = await startServer();
+    const notice = options.hasNotice === true ? NOTICE_TOML : "";
+    const toml = `${notice}${ownedToml("work", server.imapPort, server.smtpPort)}`;
+    const world = await startWorld({ toml });
+    await world.untilStatus("work", "ready");
+    return { server, toml, world };
+}
+
+describe("reminderMail.send", () => {
+    scenario("sends one automatic email in the thread, with no job, history or thread row (AC-2)", async () => {
+        const { server, world } = await startReady();
+
+        const outcome = await world.mail.reminderMail.send(
+            reminder({ inReplyTo: "<b@example.org>", references: ["<a@example.org>", "<b@example.org>"] }),
+        );
+
+        assert.deepEqual(outcome, { kind: "sent" });
+        assert.equal(server.received().length, 1);
+        const received = server.received()[0];
+        assert.deepEqual(received?.envelope, { from: ADDRESS, to: [ANN] });
+        const email = await parseMessage(received?.raw as Buffer);
+        assert.equal(email.autoSubmitted, "auto-generated");
+        assert.equal(email.subject, "Reminder: renew the certificate");
+        assert.equal(email.text.trim(), "Renew the certificate.");
+        assert.equal(email.inReplyTo, "<b@example.org>");
+        assert.deepEqual(email.references, ["<a@example.org>", "<b@example.org>"]);
+        const row = { key: KEY, job: null, kind: "reminder", state: "sent", raw: null, recipients: `["${ANN}"]` };
+        assert.deepEqual(await outboxOf(world), [row]);
+        assert.deepEqual(await world.all("SELECT * FROM intern_history"), []);
+        assert.deepEqual(await world.all("SELECT * FROM intern_mail_thread"), []);
+    });
+
+    scenario("answers a known key with its outcome and sends nothing more (AC-3)", async () => {
+        const { server, world } = await startReady();
+        const { reminderMail } = world.mail;
+        assert.equal(await reminderMail.outcomeOf(KEY), undefined);
+        await reminderMail.send(reminder());
+
+        assert.deepEqual(await reminderMail.send(reminder()), { kind: "sent" });
+
+        assert.deepEqual(await reminderMail.outcomeOf(KEY), { kind: "sent" });
+        assert.equal(server.received().length, 1);
+    });
+
+    scenario("answers unknown, and sends nothing, for a key cut off while it was sending (AC-4)", async () => {
+        const server = await startServer();
+        const toml = ownedToml("work", server.imapPort, server.smtpPort);
+        // The send stops for good right after its row is written, as when the daemon is killed there.
+        const reached = Promise.withResolvers<void>();
+        const first = await startWorld({
+            toml,
+            afterWrite: (point) => {
+                if (point === "mail-sending") reached.resolve();
+                return new Promise(() => undefined);
+            },
+        });
+        await first.untilStatus("work", "ready");
+        void first.mail.reminderMail.send(reminder());
+        await within(reached.promise, WAIT_MS, "the row to be written");
+        assert.deepEqual(await statesOf(first), { [KEY]: "sending" });
+        await first.daemon.stop();
+
+        const second = await startWorld({ env: first.env, toml });
+        await second.untilStatus("work", "ready");
+
+        assert.deepEqual(await second.mail.reminderMail.outcomeOf(KEY), { kind: "unknown" });
+        assert.deepEqual(await second.mail.reminderMail.send(reminder()), { kind: "unknown" });
+        assert.deepEqual(server.received(), []);
+        assert.deepEqual(await statesOf(second), { [KEY]: "may_not_have_gone_out" });
+    });
+
+    scenario("waits with the reason, and keeps no row, for an account that can't send now (AC-5)", async () => {
+        const server = await startFakeMailServer();
+        const monitored = accountToml("inbox", server.imapPort, 'kind = "monitored"');
+        // The server knows neither account, so each login fails.
+        const world = await startWorld({ toml: `${ownedToml("work", server.imapPort, server.smtpPort)}${monitored}` });
+        await world.untilStatus("work", "failing");
+        const { reminderMail } = world.mail;
+
+        const failing = await reminderMail.send(reminder());
+        assert.ok(failing.kind === "waiting");
+        assert.match(failing.reason, /"work" is failing: \S/);
+        for (const [account, reason] of [
+            ["inbox", /"inbox" is monitored/],
+            ["gone", /no mail account named "gone"/],
+        ] as const) {
+            const outcome = await reminderMail.send(reminder({ account }));
+            assert.ok(outcome.kind === "waiting");
+            assert.match(outcome.reason, reason);
+        }
+
+        assert.deepEqual(await outboxOf(world), []);
+        assert.equal(await reminderMail.outcomeOf(KEY), undefined);
+    });
+
+    scenario("waits with the server's error, and keeps no row, when the server can't be reached (AC-5)", async () => {
+        const [inbox, outgoing] = [await startServer(), await startServer()];
+        const world = await startWorld({ toml: ownedToml("work", inbox.imapPort, outgoing.smtpPort) });
+        await world.untilStatus("work", "ready");
+        // Only the sending server goes, so the account is still `ready` when the send begins.
+        await outgoing.stop();
+
+        const outcome = await world.mail.reminderMail.send(reminder());
+
+        assert.ok(outcome.kind === "waiting");
+        assert.match(outcome.reason, /ECONNREFUSED/);
+        assert.deepEqual(await outboxOf(world), []);
+        assert.equal(world.statusOf("work"), "failing");
+    });
+
+    scenario("answers refused with the server's words and sends one notice to the notice address (AC-6)", async () => {
+        const { server, world } = await startReady({ hasNotice: true });
+        server.refuseRecipient(ANN, NO_SUCH_USER);
+        const { reminderMail } = world.mail;
+
+        const outcome = await reminderMail.send(reminder());
+
+        assert.ok(outcome.kind === "refused");
+        assert.match(outcome.answer, /550 5\.1\.1 No such user/);
+        assert.deepEqual(await reminderMail.send(reminder()), outcome);
+        const rows = await until(
+            "the notice to be sent",
+            async () => {
+                const found = await outboxOf(world);
+                return found.some((row) => row.state === "sent") ? found : undefined;
+            },
+            { timeoutMs: WAIT_MS },
+        );
+        assert.deepEqual(
+            rows.map((row) => [row.kind, row.job, row.state, row.recipients]),
+            [
+                ["reminder", null, "refused", `["${ANN}"]`],
+                ["notice", null, "sent", `["${TEAM}"]`],
+            ],
+        );
+        assert.equal(server.received().length, 1);
+        const notice = await parseMessage(server.received()[0]?.raw as Buffer);
+        assert.equal(notice.subject, "Email refused: Reminder: renew the certificate");
+        assert.match(notice.text, /550 5\.1\.1 No such user/);
+        assert.deepEqual(await world.all("SELECT * FROM intern_history"), []);
+        assert.deepEqual(await world.all("SELECT * FROM intern_mail_thread"), []);
+    });
+
+    scenario("sends no notice when the refused email was for the notice address (AC-6)", async () => {
+        const { server, world } = await startReady({ hasNotice: true });
+        server.refuseRecipient(TEAM, NO_SUCH_USER);
+
+        const outcome = await world.mail.reminderMail.send(reminder({ to: TEAM }));
+
+        assert.equal(outcome.kind, "refused");
+        // The refusal and its notice are one transaction, so a notice would be there by now.
+        assert.deepEqual(await statesOf(world), { [KEY]: "refused" });
+    });
+});
+
+describe("reminderMail.settings", () => {
+    scenario("gives the accounts, whether each can send, the notice settings and the allowlist rule", async () => {
+        const server = await startServer();
+        const owned = `${ownedToml("work", server.imapPort, server.smtpPort)}allow = ["@example.org"]\n\n`;
+        const monitored = accountToml("inbox", server.imapPort, 'kind = "monitored"');
+        const world = await startWorld({ toml: `${NOTICE_TOML}${owned}${monitored}` });
+        await world.untilStatus("work", "ready");
+        await world.untilStatus("inbox", "ready");
+
+        const { allows, ...settings } = world.mail.reminderMail.settings();
+
+        assert.deepEqual(settings, {
+            accounts: [
+                { name: "work", address: ADDRESS, kind: "owned", canSend: true, status: "ready" },
+                { name: "inbox", address: ADDRESS, kind: "monitored", canSend: false, status: "ready" },
+            ],
+            notice: { to: TEAM, from: "work" },
+        });
+        assert.equal(allows("work", ANN), true);
+        assert.equal(allows("work", "ann@elsewhere.test"), false);
+        assert.equal(allows("gone", ANN), false);
+    });
 });

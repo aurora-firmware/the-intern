@@ -398,6 +398,8 @@ export type Outbox = {
     refusalFor(account: string): string | undefined;
     /** Sends a tool's email once, then copies it to the account's Sent folder. */
     sendFromTool(mail: ToolMail): Promise<ToolSendResult>;
+    /** Writes what became of a row's send in one transaction, with the history entry and the refused-mail notice it owes. */
+    record(row: OutboxRow, account: MailAccount, outcome: SmtpOutcome): Promise<void>;
     /** Wakes every started sender, after a commit that adds an owed row. */
     wake(): void;
     /** Starts the account's sender, which at once takes the account's owed rows. The account is `ready`. */
@@ -816,6 +818,7 @@ export function createOutbox(deps: OutboxDeps): Outbox {
     return {
         refusalFor,
         sendFromTool,
+        record,
         wake,
         startAccount(account) {
             const sender = senders.get(account.name) ?? { name: account.name, isStopped: false, isQueued: false };

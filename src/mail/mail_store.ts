@@ -22,6 +22,9 @@ export type OutboxState =
     | "account_removed"
     | "may_not_have_gone_out";
 
+/** The outbox kind of a reminder's email (S-009 REQ-030). */
+export const REMINDER_KIND = "reminder";
+
 export type NewMessage = {
     account: string;
     uidvalidity: number;
@@ -307,6 +310,11 @@ async function setOutboxState(
     );
 }
 
+/** Forgets a row whose email the server never took, so its key may be sent again. */
+async function removeOutbox(tx: SqlExecutor, id: string): Promise<void> {
+    await tx.run("DELETE FROM intern_mail_outbox WHERE id = ?", id);
+}
+
 /** The rows in one state, oldest first, for one account or for all. */
 async function rowsInState(tx: SqlExecutor, state: OutboxState, account?: string): Promise<OutboxRow[]> {
     const rows =
@@ -438,6 +446,7 @@ export function bindMailStore(tx: JobTransaction) {
         owedRows: (account: string) => owedRows(tx, account),
         setOutboxState: (id: string, state: OutboxState, change?: OutboxChange) =>
             setOutboxState(tx, id, state, change),
+        removeOutbox: (id: string) => removeOutbox(tx, id),
         rowsInState: (state: OutboxState, account?: string) => rowsInState(tx, state, account),
         outboxRowsOfJob: (job: string, states: readonly OutboxState[]) => outboxRowsOfJob(tx, job, states),
         markAccountRemoved: (account: string, address: string) => markAccountRemoved(tx, account, address),

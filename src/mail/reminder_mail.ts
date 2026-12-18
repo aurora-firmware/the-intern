@@ -1,0 +1,188 @@
+/**
+ * What Email gives Reminders (S-009 REQ-030; ADR-001 decision 4): the mail settings, and one email for a key, sent at
+ * most once with no job behind it. Email keeps what became of a key in its outbox row; when to send, and to whom, is
+ * the caller's to decide.
+ */
+import type { AccountStatusView, Credential } from "../core/api/accounts.ts";
+import { isAllowed, type MailAccount, type MailKind, type MailNotice } from "./mail_model.ts";
+import { type OutboxRow, REMINDER_KIND, readMail, writeMail } from "./mail_store.ts";
+import { composeMessage } from "./mime.ts";
+import type { MailJobs, Outbox } from "./outbox.ts";
+import { sendRaw } from "./smtp_client.ts";
+
+export type ReminderEmail = {
+    /** Names the email: a key that has an outcome is never sent again. */
+    key: string;
+    account: string;
+    to: string;
+    subject: string;
+    text: string;
+    inReplyTo?: string;
+    references?: string[];
+};
+
+/** `unknown` says that the email may or may not have gone out. */
+export type ReminderOutcome = { kind: "sent" } | { kind: "refused"; answer: string } | { kind: "unknown" };
+
+/** `waiting`: the email can't go out now, nothing is kept of the key, and a later call tries again. */
+export type ReminderSendResult = ReminderOutcome | { kind: "waiting"; reason: string };
+
+export type ReminderMailAccount = {
+    name: string;
+    address: string;
+    kind: MailKind;
+    /** Whether it is an owned account with an SMTP host, whatever its status. */
+    canSend: boolean;
+    status?: AccountStatusView["status"];
+    lastError?: string;
+};
+
+export type ReminderMailSettings = {
+    accounts: ReminderMailAccount[];
+    notice?: MailNotice;
+    /** Whether the account's allowlist allows the address; false for an account the file doesn't hold. */
+    allows(account: string, address: string): boolean;
+};
+
+export type ReminderMail = {
+    settings(): ReminderMailSettings;
+    outcomeOf(key: string): Promise<ReminderOutcome | undefined>;
+    /** Sends once for the key. Calls with one key must follow one another, never overlap. */
+    send(mail: ReminderEmail): Promise<ReminderSendResult>;
+};
+
+/** What the started mail component has; the functions read it at each call. */
+export type ReminderMailContext = {
+    jobStore: MailJobs;
+    outbox: Pick<Outbox, "refusalFor" | "record" | "wake">;
+    accounts: readonly MailAccount[];
+    notice: MailNotice | undefined;
+    connectionTimeoutMs: number;
+};
+
+export type ReminderMailDeps = {
+    /** Throws while the mail component isn't started. */
+    context(): ReminderMailContext;
+    credential(account: MailAccount): Promise<Credential>;
+    status(name: string): AccountStatusView | undefined;
+    /** The account turns `failing` and is `ready` again by its retry. */
+    fail(name: string, message: string): void;
+    afterWrite?: (point: "mail-sending") => Promise<void>;
+};
+
+function outcomeOfRow(row: OutboxRow): ReminderOutcome {
+    if (row.state === "sent") return { kind: "sent" };
+    if (row.state === "refused") return { kind: "refused", answer: row.serverAnswer ?? "" };
+    return { kind: "unknown" };
+}
+
+export function createReminderMail(deps: ReminderMailDeps): ReminderMail {
+    async function outcomeOf(key: string): Promise<ReminderOutcome | undefined> {
+        const row = await readMail(deps.context().jobStore, (tx) => tx.outboxByKey(key));
+        return row && outcomeOfRow(row);
+    }
+
+    /** Why the account can't send now, or undefined when it is `ready`. */
+    function reasonToWait(outbox: ReminderMailContext["outbox"], name: string): string | undefined {
+        const refusal = outbox.refusalFor(name);
+        if (refusal !== undefined) return refusal;
+        const view = deps.status(name);
+        if (view?.status === "ready") return undefined;
+        const status = (view?.status ?? "connecting").replaceAll("_", " ");
+        const cause = view?.lastError === undefined ? "." : `: ${view.lastError.message}`;
+        return `The mail account "${name}" is ${status}${cause}`;
+    }
+
+    function waitAfterFailure(account: MailAccount, reason: string): ReminderSendResult {
+        deps.fail(account.name, reason);
+        return { kind: "waiting", reason };
+    }
+
+    async function send(mail: ReminderEmail): Promise<ReminderSendResult> {
+        const { jobStore, outbox, accounts, connectionTimeoutMs } = deps.context();
+        const known = await outcomeOf(mail.key);
+        if (known !== undefined) return known;
+        const reason = reasonToWait(outbox, mail.account);
+        if (reason !== undefined) return { kind: "waiting", reason };
+        const account = accounts.find((entry) => entry.name === mail.account) as MailAccount;
+
+        // Read before the row is written: a row left `sending` says that the email may have gone out.
+        let credential: Credential;
+        try {
+            credential = await deps.credential(account);
+        } catch (error) {
+            return waitAfterFailure(account, error instanceof Error ? error.message : "the sign-in failed");
+        }
+        const { inReplyTo, references } = mail;
+        const composed = await composeMessage({
+            from: account.address,
+            to: [mail.to],
+            subject: mail.subject,
+            text: mail.text,
+            autoSubmitted: true,
+            ...(inReplyTo !== undefined && { inReplyTo }),
+            ...(references !== undefined && { references }),
+        });
+        const row = await writeMail(jobStore, async (tx) => {
+            const inserted = await tx.insertOutbox({
+                key: mail.key,
+                job: null,
+                account: account.name,
+                kind: REMINDER_KIND,
+                recipients: [mail.to],
+                subject: mail.subject,
+                mailText: mail.text,
+                inReplyTo: inReplyTo ?? null,
+                references: references?.join(" ") ?? null,
+            });
+            await tx.setOutboxState(inserted.id, "sending", { messageId: composed.messageId });
+            return inserted;
+        });
+        await deps.afterWrite?.("mail-sending");
+        const outcome = await sendRaw({
+            host: account.smtpHost as string,
+            port: account.smtpPort as number,
+            security: account.smtpSecurity,
+            credential,
+            envelope: { from: account.address, to: row.recipients },
+            raw: composed.raw,
+            timeoutMs: connectionTimeoutMs,
+        });
+        if (outcome.kind === "not_taken") {
+            await writeMail(jobStore, (tx) => tx.removeOutbox(row.id));
+            return waitAfterFailure(account, outcome.message);
+        }
+        await outbox.record(row, account, outcome);
+        if (outcome.kind === "sent") return { kind: "sent" };
+        if (outcome.kind === "unknown") return { kind: "unknown" };
+        // The refusal owes a notice, which the sender of the notice account takes.
+        outbox.wake();
+        return { kind: "refused", answer: outcome.answer };
+    }
+
+    return {
+        settings() {
+            const { accounts, notice } = deps.context();
+            return {
+                accounts: accounts.map((account) => {
+                    const view = deps.status(account.name);
+                    return {
+                        name: account.name,
+                        address: account.address,
+                        kind: account.kind,
+                        canSend: account.kind === "owned" && account.smtpHost !== undefined,
+                        ...(view !== undefined && { status: view.status }),
+                        ...(view?.lastError !== undefined && { lastError: view.lastError.message }),
+                    };
+                }),
+                ...(notice !== undefined && { notice }),
+                allows(name, address) {
+                    const account = accounts.find((entry) => entry.name === name);
+                    return account !== undefined && isAllowed(account.allow, address);
+                },
+            };
+        },
+        outcomeOf,
+        send,
+    };
+}
