@@ -1,7 +1,8 @@
 /**
  * The front desk's mail settings tools (S-001 REQ-022, AC-022.1, AC-022.8, AC-022.9): a team member's request to the
  * front desk lists, reads, creates, changes, tests or removes a mail account, or reads or sets the notice settings,
- * through the same operations as `bob mail`. No tool takes a password or a client secret, and none starts a sign-in.
+ * through the same operations as `bob mail`. No tool takes a password, a client secret or a password command, and none
+ * starts a sign-in.
  */
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
@@ -41,6 +42,7 @@ const SUPPORT = "support@example.test";
 const ANN = "ann@example.org";
 const GIVEN_PASSWORD = "hunter2-given-in-the-chat";
 const GIVEN_CLIENT_SECRET = "client-secret-given-in-the-chat";
+const GIVEN_COMMAND = ["command-given-in-the-chat", "--print"];
 const INSTRUCTIONS = "Answer in Dutch. Invoices go to Bo.\n";
 const CATEGORIES = [
     { name: "Invoices", description: "A bill or a payment reminder.", action: "record" },
@@ -56,7 +58,7 @@ const MAIL_SETTINGS_TOOLS = [
     "read_mail_notices",
     "set_mail_notices",
 ];
-const SECRET_FIELD = /^(password|client_?secret|secret|token|refresh_?token|access_?token)$/i;
+const SECRET_FIELD = /^(password|client_?secret|secret|token|refresh_?token|access_?token|password_?command)$/i;
 const quietLogger = createLogger({ stream: { write: () => true } });
 const commandLine: Caller = { actor: { kind: "team_member", wayIn: "command line" } };
 const email: Caller = { actor: { kind: "team_member", wayIn: "email" } };
@@ -70,6 +72,8 @@ type Account = {
     name: string;
     kind: string;
     login: string;
+    passwordCommand?: string[];
+    checkIntervalSeconds: number;
     triage?: boolean;
     blocked: string[];
     trusted: string[];
@@ -276,7 +280,8 @@ async function start() {
         );
         return { id: job.id, number: job.number };
     }
-    // The input of create_mail_account for the monitored account `support`, with no secret.
+    // The input of create_mail_account for the monitored account `support`: it waits for its password, which only a
+    // team member gives.
     const supportInput = (extra: Record<string, unknown> = {}) => ({
         name: "support",
         kind: "monitored",
@@ -284,8 +289,7 @@ async function start() {
         imap_host: LOOPBACK,
         imap_port: support.imapPort,
         imap_security: "none",
-        auth: "password_command",
-        password_command: PASSWORD_COMMAND,
+        auth: "password",
         ...extra,
     });
     return {
@@ -379,16 +383,20 @@ describe("the front desk's mail settings tools", { timeout: TEST_TIMEOUT_MS }, (
         );
     });
 
-    it("has no field for a secret and no sign-in, and refuses a call that carries a secret, ac_022_9", async () => {
+    it("has no field for a secret and no sign-in, and refuses a call that carries a secret or a password command, ac_022_9", async () => {
         const fixture = await start();
         const secrets = { password: GIVEN_PASSWORD, clientSecret: GIVEN_CLIENT_SECRET };
-        const loginBefore = (await fixture.account("intern")).login;
+        const command = { auth: "password_command", password_command: GIVEN_COMMAND };
+        const internBefore = await fixture.account("intern");
 
         const results = await fixture.run([
             { name: "create_mail_account", arguments: fixture.supportInput(secrets) },
             { name: "change_mail_account", arguments: { name: "intern", login: "someone-else", ...secrets } },
             { name: "create_mail_account", arguments: fixture.supportInput({ password: GIVEN_PASSWORD }) },
             { name: "change_mail_account", arguments: { name: "intern", clientSecret: GIVEN_CLIENT_SECRET } },
+            { name: "create_mail_account", arguments: fixture.supportInput(command) },
+            { name: "change_mail_account", arguments: { name: "intern", password_command: GIVEN_COMMAND } },
+            { name: "change_mail_account", arguments: { name: "intern", password_command: null } },
             { name: "list_mail_accounts", arguments: {} },
         ]);
 
@@ -396,16 +404,19 @@ describe("the front desk's mail settings tools", { timeout: TEST_TIMEOUT_MS }, (
         assert.ok(offered.length > MAIL_SETTINGS_TOOLS.length);
         for (const tool of offered) {
             const secretFields = fieldsOf(tool.parameters).filter((field) => SECRET_FIELD.test(field));
-            assert.deepEqual(secretFields, [], `${tool.name} has no field for a secret`);
+            assert.deepEqual(secretFields, [], `${tool.name} has no field for a secret or a password command`);
             assert.doesNotMatch(tool.name, /sign_?in|login|oauth/i);
         }
-        assert.deepEqual(errorsOf(results), [true, true, true, true, false], JSON.stringify(results));
-        const listed = (jsonOf(results[4]).accounts as Account[]).map((account) => account.name);
+        assert.deepEqual(errorsOf(results), [true, true, true, true, true, true, true, false], JSON.stringify(results));
+        const listed = (jsonOf(results[7]).accounts as Account[]).map((account) => account.name);
         assert.deepEqual(listed.sort(), ["intern", "sales"]);
-        assert.equal((await fixture.account("intern")).login, loginBefore);
+        const internNow = await fixture.account("intern");
+        assert.equal(internNow.login, internBefore.login);
+        assert.deepEqual(internNow.passwordCommand, PASSWORD_COMMAND);
         assert.deepEqual(await fixture.accounts.secrets.keys(), []);
         const config = await fixture.configText();
         assert.ok(!config.includes(GIVEN_PASSWORD) && !config.includes(GIVEN_CLIENT_SECRET), config);
+        assert.ok(!config.includes(GIVEN_COMMAND[0] as string), config);
     });
 
     it("changes the instructions with the version token of the read, and is refused without it", async () => {
@@ -444,13 +455,18 @@ describe("the front desk's mail settings tools", { timeout: TEST_TIMEOUT_MS }, (
                 arguments: { name: "support", categories: null, blocked: null, check_interval_seconds: null },
             },
             { name: "change_mail_account", arguments: { name: "support", kind: "owned" } },
+            { name: "change_mail_account", arguments: { name: "sales", check_interval_seconds: 30 } },
         ]);
 
-        assert.deepEqual(errorsOf(results), [false, true], JSON.stringify(results));
+        assert.deepEqual(errorsOf(results), [false, true, false], JSON.stringify(results));
+        // A change through the front desk leaves the password command the account has.
+        const sales = await fixture.account("sales");
+        assert.equal(sales.checkIntervalSeconds, 30);
+        assert.deepEqual(sales.passwordCommand, PASSWORD_COMMAND);
         const support = await fixture.account("support");
         assert.equal(support.categoriesDefault, true);
         assert.deepEqual(support.blocked, []);
-        assert.equal((support as unknown as { checkIntervalSeconds: number }).checkIntervalSeconds, 60);
+        assert.equal(support.checkIntervalSeconds, 60);
         assert.equal(support.kind, "monitored");
     });
 

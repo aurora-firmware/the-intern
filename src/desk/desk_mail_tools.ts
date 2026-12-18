@@ -3,9 +3,10 @@
  * changes, tests and removes one, and reads and sets the notice settings, as a team member does with `bob mail`. Each
  * tool acts through its `mail.*` operation of the catalogue, so the desk component doesn't import the mail component.
  *
- * No tool takes a password or a client secret, and none starts a sign-in. Every parameter object refuses a key it
- * doesn't list, so a call that carries a secret is an error result, and each tool builds the operation's input from
- * the keys it lists and nothing else.
+ * No tool takes a password, a client secret or a password command, and none starts a sign-in: a password command is a
+ * command the daemon runs, and the `desk` agent runs no command (CR-013 decision 19). Every parameter object refuses a
+ * key it doesn't list, so a call that carries one is an error result, and each tool builds the operation's input from
+ * the keys it lists and nothing else. A change leaves the password command an account already has.
  *
  * Only the three reads declare `replay: "safe"`. The operations take no key, so a create, a change, a removal and a
  * set are wrapped in `settingsResultOnce`: a repeated call id acts once. A test changes nothing and is never repeated.
@@ -46,8 +47,9 @@ const neededFields = {
     imap_host: Type.String({ description: "The IMAP server." }),
     auth: Type.String({
         description:
-            "How The Intern logs in: password, password_command, google, microsoft or microsoft_app. The team " +
-            "member enters the password or the client secret, or signs in, on the Mail page or with `bob mail`.",
+            "How The Intern logs in: password, google, microsoft or microsoft_app. The team member enters the " +
+            "password or the client secret, or signs in, on the Mail page or with `bob mail`. An account whose " +
+            "password comes from a command is created there too: you can't set a password command.",
     }),
 };
 
@@ -61,9 +63,6 @@ const optionalFields = {
     smtp_port: Type.Integer({ description: "The SMTP port; by default 465, or 587 without tls." }),
     smtp_security: SECURITY("The SMTP connection security; tls by default."),
     login: Type.String({ description: "The login name, when it isn't the address." }),
-    password_command: Type.Array(Type.String(), {
-        description: "With auth password_command only: the command that prints the password, as a list of words.",
-    }),
     client_id: Type.String({ description: "The OAuth client ID, with auth google, microsoft or microsoft_app." }),
     tenant: Type.String({ description: "The tenant, with auth microsoft or microsoft_app." }),
     check_interval_seconds: Type.Integer({ description: "How often to look for new mail: 10 to 3600; 60 by default." }),
