@@ -117,11 +117,30 @@ async function copyInternalFolder(dataDir: string, target: string): Promise<void
 /**
  * Copies the stopped instance's database, config file and internal folder into `<time>-<from>-to-<to>/` of the
  * upgrades folder and returns the folder's name. Never the secrets store. The copy is written into a `.partial-`
- * folder and renamed when complete, so a copy that is cut off leaves only the partial folder.
+ * folder and renamed when complete, so a copy that is cut off leaves only the partial folder. A copy that fails removes
+ * its partial folder.
  */
 export async function takeCopy(dirs: InstanceDirs, from: string, to: string, now: Date): Promise<string> {
     const upgrades = await ensureUpgradesDir(dirs.stateDir);
     const partial = await mkdtemp(join(upgrades, PARTIAL_PREFIX));
+    try {
+        return await fillCopy(dirs, from, to, now, partial, upgrades);
+    } catch (error) {
+        // Only this call's own partial folder goes: a completed copy and the older copies stay (S-010 REQ-006, REQ-012).
+        // The removal is best effort, so it never replaces the error that made the copy fail.
+        await rm(partial, { recursive: true, force: true }).catch(() => undefined);
+        throw error;
+    }
+}
+
+async function fillCopy(
+    dirs: InstanceDirs,
+    from: string,
+    to: string,
+    now: Date,
+    partial: string,
+    upgrades: string,
+): Promise<string> {
     const parts = [DATABASE_PART];
     await copyDatabase(dirs.databaseFile, join(partial, DATABASE_PART));
     if (await exists(dirs.configFile)) {
@@ -136,6 +155,11 @@ export async function takeCopy(dirs: InstanceDirs, from: string, to: string, now
     const name = `${folderTime(now)}-${from}-to-${to}`;
     await rename(partial, join(upgrades, name));
     return name;
+}
+
+/** The database file inside the copy. */
+export function copyDatabaseFile(dirs: InstanceDirs, copyName: string): string {
+    return join(upgradesDir(dirs.stateDir), copyName, DATABASE_PART);
 }
 
 /**
@@ -298,7 +322,7 @@ export async function importCopy(
     ownerLockToken: string,
 ): Promise<void> {
     const bob = join(layout.versionDir(version), "bin", "bob");
-    const database = join(upgradesDir(dirs.stateDir), copyName, DATABASE_PART);
+    const database = copyDatabaseFile(dirs, copyName);
     const child = spawn(bob, ["import", "--state-dir", dirs.stateDir, database], {
         env: { ...process.env, [OWNER_LOCK_TOKEN_VARIABLE]: ownerLockToken },
         stdio: ["ignore", "ignore", "pipe"],

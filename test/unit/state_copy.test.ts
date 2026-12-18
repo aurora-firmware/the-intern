@@ -134,17 +134,16 @@ describe("takeCopy", () => {
         assert.deepEqual((await readCopyInfo(dirs, name)).parts, ["database.sqlite", "internal"]);
     });
 
-    it("leaves_only_a_partial_folder_when_it_is_cut_off_before_its_rename", async () => {
+    it("removes_its_own_partial_folder_and_keeps_an_earlier_copy_when_the_copy_fails", async () => {
         const { dirs } = await newInstance();
+        const earlier = await takeCopy(dirs, "0.0.8", "0.0.9", at("2026-11-21T10:30:00.000Z"));
         await rm(dirs.configFile);
         await mkdir(dirs.configFile);
 
         await assert.rejects(takeCopy(dirs, "0.0.9", "0.1.0", at("2026-11-22T10:30:00.000Z")));
 
-        const entries = await readdir(upgradesDir(dirs.stateDir));
-        assert.equal(entries.length, 1);
-        assert.match(entries[0] ?? "", /^\.partial-/);
-        assert.equal(await latestCopy(dirs), undefined);
+        assert.deepEqual(await readdir(upgradesDir(dirs.stateDir)), [earlier]);
+        assert.equal((await latestCopy(dirs))?.name, earlier);
     });
 
     it("refuses_without_creating_a_database_when_the_instance_has_none", async () => {

@@ -7,9 +7,11 @@ import { DatabaseSync } from "node:sqlite";
 import { Writable } from "node:stream";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import type { CommandIo } from "../../src/cli/command_line.ts";
+import { acquireOwnership } from "../../src/daemon/ownership.ts";
 import { type InstanceDirs, resolveInstanceDirs } from "../../src/daemon/state_layout.ts";
+import type { ReadFreeSpace } from "../../src/install/free_space.ts";
 import { type PlatformFacts, ROLLBACK_STEPS } from "../../src/install/install_model.ts";
-import { type OperationJournal, type StepIo, writeJournal } from "../../src/install/operation_journal.ts";
+import { type OperationJournal, readJournal, type StepIo, writeJournal } from "../../src/install/operation_journal.ts";
 import { type ProgramLayout, programLayout, readLink, switchLink } from "../../src/install/program_layout.ts";
 import { resumeRollback, runRollback } from "../../src/install/rollback.ts";
 import type { ServiceCommandContext } from "../../src/install/service_commands.ts";
@@ -109,7 +111,7 @@ afterEach(async () => {
     await rm(home, { recursive: true, force: true });
 });
 
-function setup(options: { isStdinTerminal?: boolean } = {}) {
+function setup(options: { isStdinTerminal?: boolean; onStop?: () => Promise<void> } = {}) {
     let err = "";
     const sink = (append: (text: string) => void) =>
         new Writable({
@@ -136,6 +138,7 @@ function setup(options: { isStdinTerminal?: boolean } = {}) {
         async remove() {},
         async stop() {
             events.push("stop");
+            await options.onStop?.();
         },
         async start() {
             events.push(`start ${await readLink(layout, "current")}`);
@@ -179,7 +182,7 @@ function setup(options: { isStdinTerminal?: boolean } = {}) {
         versionTimeoutMs: 1000,
     };
     const questions: { question: string; defaultYes: boolean }[] = [];
-    const input = (answer: boolean | "never", overrides: { yes?: boolean } = {}) => ({
+    const input = (answer: boolean | "never", overrides: { yes?: boolean; readFreeSpace?: ReadFreeSpace } = {}) => ({
         context,
         yes: true,
         ask: async (question: string, defaultYes: boolean) => {
@@ -363,5 +366,90 @@ describe("bob rollback that finds a cut-off rollback", () => {
         assert.doesNotMatch(err(), /no previous version/);
         assert.equal(await exists(layout.versionDir("0.1.0")), false);
         assert.equal(await exists(layout.journal), false);
+    });
+});
+
+describe("bob rollback when a step fails before it touches the database (S-010 REQ-009)", () => {
+    it("starts the current version again, with nothing removed, and says what failed", async () => {
+        const { err, events, input } = setup({
+            onStop: async () => {
+                throw new Error("the supervisor refused to stop");
+            },
+        });
+
+        assert.equal(await runRollback(input("never")), 1);
+
+        assert.match(err(), /refused to stop/);
+        assert.match(err(), /"stopped"/);
+        assert.match(err(), /Version 0\.1\.0 is running again/);
+        assert.deepEqual(events, ["stop", "start 0.1.0"]);
+        await expectNothingChanged();
+        assert.equal(await exists(layout.versionDir("0.0.9")), true);
+        assert.equal((await readdir(upgradesDir(dirs.stateDir))).length, 1);
+    });
+
+    it("starts the current version again when the owner lock can't be taken", async () => {
+        let foreign: Awaited<ReturnType<typeof acquireOwnership>> | undefined;
+        const { err, events, input } = setup({
+            onStop: async () => {
+                foreign = await acquireOwnership(dirs.stateDir);
+            },
+        });
+
+        try {
+            assert.equal(await runRollback(input("never")), 1);
+        } finally {
+            await foreign?.release();
+        }
+
+        assert.match(err(), /"owned"/);
+        assert.deepEqual(events, ["stop", "start 0.1.0"]);
+        await expectNothingChanged();
+    });
+});
+
+describe("bob rollback when the database step fails", () => {
+    it("doesn't restart, keeps the hold file and the journal, and says bob rollback continues", async () => {
+        const { err, events, input } = setup();
+        const aside = join(upgradesDir(dirs.stateDir), "2026-03-04T05-06-07-000Z-0.1.0-rollback");
+        await mkdir(aside);
+
+        assert.equal(await runRollback(input("never")), 1);
+
+        assert.match(err(), /"set-aside"/);
+        assert.match(err(), /service is stopped and held/);
+        assert.match(err(), /bob rollback/);
+        assert.deepEqual(events, ["stop"]);
+        assert.equal(await exists(layout.holdFile), true);
+        assert.equal((await readJournal(layout))?.lastStep, "owned");
+        assert.ok(tablesOf(dirs.databaseFile).includes("after_upgrade"));
+    });
+});
+
+describe("bob rollback when there is too little free space", () => {
+    it("refuses before the service is stopped, naming the bytes needed and free", async () => {
+        const { err, events, input } = setup();
+        const needed = (
+            await stat(
+                join(upgradesDir(dirs.stateDir), (await readdir(upgradesDir(dirs.stateDir)))[0], "database.sqlite"),
+            )
+        ).size;
+
+        assert.equal(await runRollback(input("never", { readFreeSpace: async () => needed - 1 })), 1);
+
+        assert.match(err(), new RegExp(`${needed} bytes`));
+        assert.match(err(), new RegExp(`${needed - 1} are free`));
+        assert.deepEqual(events, []);
+        await expectNothingChanged();
+    });
+
+    it("goes on when exactly the bytes to write are free, and when the space can't be read", async () => {
+        const { input } = setup();
+        const needed = (
+            await stat(
+                join(upgradesDir(dirs.stateDir), (await readdir(upgradesDir(dirs.stateDir)))[0], "database.sqlite"),
+            )
+        ).size;
+        assert.equal(await runRollback(input("never", { readFreeSpace: async () => needed })), 0);
     });
 });

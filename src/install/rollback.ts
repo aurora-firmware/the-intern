@@ -8,6 +8,8 @@
 import { writeError } from "../cli/output.ts";
 import { acquireOwnership, type OwnershipHandle } from "../daemon/ownership.ts";
 import { removeStartupReport } from "../daemon/startup_report.ts";
+import { leftStoppedError, recoverOldVersion } from "./abort_recovery.ts";
+import { checkFreeSpace, describeShortage, fileSize, type ReadFreeSpace } from "./free_space.ts";
 import { confirmation, decideRollback, nextStep, parseVersion, ROLLBACK_STEPS } from "./install_model.ts";
 import {
     type OperationJournal,
@@ -22,6 +24,7 @@ import type { ServiceCommandContext } from "./service_commands.ts";
 import { withInstallLock } from "./service_commands.ts";
 import { hold, readServiceRecord, ServiceRefusedError, unhold } from "./service_manager.ts";
 import {
+    copyDatabaseFile,
     copyFor,
     INTERNAL_PARTS,
     importCopy,
@@ -38,6 +41,8 @@ export type RollbackInput = {
     ask?: Ask;
     now?: () => Date;
     stepIo?: StepIo;
+    /** Test-only: the free bytes of the file system holding the state directory; `statfs` by default. */
+    readFreeSpace?: ReadFreeSpace;
 };
 
 type ResumeOptions = { now?: () => Date; stepIo?: StepIo; ask?: Ask };
@@ -115,6 +120,17 @@ async function requireReady(run: Running): Promise<void> {
     }
 }
 
+/**
+ * The error that ends a failed step. Before `set-aside` the database is untouched, so the current version starts again;
+ * from `set-aside` on nothing restarts, since a start could create an empty database (S-010 REQ-009).
+ */
+async function failureOf(run: Running, owner: Owner, step: string, error: unknown): Promise<Error> {
+    if (ROLLBACK_STEPS.indexOf(step as never) < ROLLBACK_STEPS.indexOf("set-aside")) {
+        return recoverOldVersion(run, owner, { step, error });
+    }
+    return leftStoppedError(run, step, error);
+}
+
 /** Runs the steps after `journal.lastStep`, then removes the version it left, the `previous` link and the journal. */
 async function runRollbackSteps(run: Running): Promise<void> {
     const { context, dirs, journal } = run;
@@ -123,13 +139,27 @@ async function runRollbackSteps(run: Running): Promise<void> {
     const owner: Owner = { handle: null };
     // A resume after `owned` takes the lock again: the process that took it is gone.
     if (firstIndex > ROLLBACK_STEPS.indexOf("owned") && firstIndex <= ROLLBACK_STEPS.indexOf("released")) {
-        owner.handle = await acquireOwnership(dirs.stateDir);
+        try {
+            owner.handle = await acquireOwnership(dirs.stateDir);
+        } catch (error) {
+            // The database is untouched only when `owned` was the last step done.
+            if (journal.lastStep === "owned") throw await recoverOldVersion(run, owner, { step: "owned", error });
+            throw leftStoppedError(run, "owned", error);
+        }
     }
     for (const step of ROLLBACK_STEPS.slice(firstIndex)) {
         writeError(context.io, STEP_NOTICES[step]);
-        if (step === "ready") await requireReady(run);
-        else await performStep(step, run, owner);
-        await stepDone(context.layout, journal, step, run.stepIo);
+        if (step === "ready") {
+            await requireReady(run);
+            await stepDone(context.layout, journal, step, run.stepIo);
+            continue;
+        }
+        try {
+            await performStep(step, run, owner);
+            await stepDone(context.layout, journal, step, run.stepIo);
+        } catch (error) {
+            throw await failureOf(run, owner, step, error);
+        }
     }
     await removeVersion(context.layout, journal.to);
     await switchLink(context.layout, "previous", null);
@@ -194,6 +224,17 @@ async function decideAndRun(input: RollbackInput): Promise<number> {
     });
     if (decision.kind === "refuse") {
         writeError(io, `Can't roll back: ${decision.reason}.`);
+        return 1;
+    }
+    const { stateDir, databaseFile } = run.dirs;
+    const shortage = await checkFreeSpace({
+        stateDir,
+        needed: await fileSize(copyDatabaseFile(run.dirs, copyName as string)),
+        wal: await fileSize(`${databaseFile}-wal`),
+        readFreeSpace: input.readFreeSpace,
+    });
+    if (shortage !== null) {
+        writeError(io, describeShortage("roll back", stateDir, shortage));
         return 1;
     }
     writeError(io, warningFor(journal.from, (info as { time: string }).time));

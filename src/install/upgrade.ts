@@ -8,6 +8,7 @@ import { existsSync } from "node:fs";
 import { writeError } from "../cli/output.ts";
 import { readOwnerLock } from "../daemon/ownership.ts";
 import { readStartupReport } from "../daemon/startup_report.ts";
+import { checkFreeSpace, describeShortage, fileSize, type ReadFreeSpace } from "./free_space.ts";
 import { confirmation, decideUpgrade, parseVersion, type UpgradeFacts, type Version } from "./install_model.ts";
 import { type OperationJournal, type Resumers, type StepIo, writeJournal } from "./operation_journal.ts";
 import { readLink, removeVersion } from "./program_layout.ts";
@@ -16,7 +17,7 @@ import type { ServiceCommandContext } from "./service_commands.ts";
 import { withInstallLock } from "./service_commands.ts";
 import { readServiceRecord, type ServiceRecord } from "./service_manager.ts";
 import { runUpgradeSteps } from "./upgrade_recovery.ts";
-import { type Ask, askYesNo, runningFor } from "./upgrade_steps.ts";
+import { type Ask, askYesNo, directoriesOf, runningFor } from "./upgrade_steps.ts";
 
 export { resumeFreshStart, resumeSwitchBack, resumeUpgrade } from "./upgrade_recovery.ts";
 export { type Ask, askYesNo } from "./upgrade_steps.ts";
@@ -36,6 +37,8 @@ export type UpgradeInput = {
     ask?: Ask;
     now?: () => Date;
     stepIo?: StepIo;
+    /** Test-only: the free bytes of the file system holding the state directory; `statfs` by default. */
+    readFreeSpace?: ReadFreeSpace;
 };
 
 const NO_VERSION: Version = { major: 0, minor: 0, patch: 0, preRelease: [] };
@@ -114,6 +117,18 @@ async function confirmAndUpgrade(
     }
     const downloaded = !existsSync(layout.versionDir(to));
     if (downloaded) await release.fetch(to, record.platform);
+    const { stateDir, databaseFile } = directoriesOf(context, record);
+    const shortage = await checkFreeSpace({
+        stateDir,
+        needed: await fileSize(databaseFile),
+        wal: await fileSize(`${databaseFile}-wal`),
+        readFreeSpace: input.readFreeSpace,
+    });
+    if (shortage !== null) {
+        if (downloaded) await removeVersion(layout, to);
+        writeError(io, describeShortage("upgrade", stateDir, shortage));
+        return 1;
+    }
     if (mode === "ask") {
         const ask = input.ask ?? ((question, defaultYes) => askYesNo(io, question, defaultYes));
         if (!(await ask(`Stop the service and upgrade from ${from} to ${to}?`, false))) {
