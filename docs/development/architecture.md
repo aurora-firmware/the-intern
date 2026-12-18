@@ -379,7 +379,7 @@ small.
   length of time. `DaemonOptions.startStopBound` replaces the stop bound's timer, so a test reads the order of the
   bound passing and the exit (AC-005.3).
 - **Durability belongs to the runtime.** Recovery, exactly-once admission of input, queued input and checkpoints come
-  from pi-durable. The daemon adds no retry loops, intake tables or recovery code of its own, except three bounded
+  from pi-durable. The daemon adds no retry loops, intake tables or recovery code of its own, except four bounded
   exceptions (ADR-001 decision 4). The first: the facts the-intern owns about a conversation (held messages, awaiting
   links, parked state, the abort mark, the stop mark, the closed mark, the enabled set, the waiting fact and creation
   keys) live in its own documents, and the only recovery is redelivering the input those facts show as undelivered,
@@ -389,7 +389,8 @@ small.
   abort commit. The second: job writes are committed before their pi-durable change, and four startup repair rules are
   the only job recovery (S-004 REQ-018). The third: Email's intake record, job threads and outbox, with intake made
   safe to repeat, owed mail written in the job write that owes it, and a send cut short by a crash never sent again
-  (see Email).
+  (see Email). The fourth: the reminders, whose due emails go out through that outbox, once per due time (see
+  Reminders (S-011)).
 - **Report delivery.** Report delivery hears the commits that set an abort mark through `watchConversationMeta` in
   `src/host/host_observation.ts` and handles them in its one serial queue, like the end of a run; the abort itself never
   calls delivery.
@@ -1871,6 +1872,195 @@ the logs, the recorded feed, command output and every request the fake model rec
 `npm run test:live:mail` runs `test/live/live_mail.ts`, a real low-cost model against the fake mail server, for
 AC-008.2 and AC-016.2.
 
+## Reminders (S-011)
+
+This is how S-011 is built, with the amendments of S-000, S-001, S-002, S-004, S-005, S-006, S-008 and S-009 it
+carries. A requirement number with no spec named is S-011's. The durable part is the fourth bounded exception of
+ADR-001 decision 4; everything else can change inside its module. It applies once the product owner approves S-011.
+
+```
+ front desk tools ─┐                                   Reminders page · card · bob reminders
+ set_email_reminder┴─► intern_reminders_entries ◄──────── reminders.list, get, cancel
+   (reads the original email through Email)  │ waits, and its due time has passed
+                                             ▼
+                      look: each minute, and when an account turns ready
+                                             │ recipient and account from the settings as they are now
+                                             ▼
+                      Email: send(key) ──► outbox row with no job: sending ──► SMTP ──► sent, refused, unknown
+                                             │ the outcome
+                                             ▼
+                      the reminder's row: last outcome, next due time or end ──► reminder_changed
+```
+
+### Modules
+
+| Part | Module | Holds |
+|---|---|---|
+| Pure model | `src/reminders/reminder_model.ts` | Reading a date or a cron (REQ-002), the recipient table (REQ-005), the refusals (REQ-006, REQ-015), late and the latest missed due time, the email's subject and body (REQ-008). No I/O and no clock: the time is an argument |
+| Store | `src/reminders/reminders_schema.ts`, `src/reminders/reminder_store.ts` | The table and its queries, in job store transactions of the component API |
+| Sender | `src/reminders/reminder_sender.ts` | The look and the settling of outcomes |
+| Tools | `src/reminders/reminder_tools.ts` | The six tools and the guidance in their descriptions (REQ-016) |
+| Operations and feed | `src/reminders/reminder_operations.ts`, `src/reminders/reminder_feed.ts` | `reminders.*` and the `reminder_changed` delta |
+| Component | `src/reminders/reminders_component.ts` | The wiring of the above, the interface it needs from Email, the test-only hook |
+| Email's side | `src/mail/reminder_mail.ts` | What Email gives Reminders (below) |
+| Due times | `src/time/due_times.ts`, re-exported by `src/core/api/time.ts` | Cron reading, the next due time, the local time text |
+
+- **Wiring.** `serve.ts` creates Reminders after Email and Schedules and before the listeners, with
+  `accounts.clock` and `mail.reminderMail` as options (ADR-017 decision 5). Reminders declares the type of the second
+  itself, so neither component imports the other, not even a type; the type check of `serve.ts` proves they fit. The
+  folder joins `COMPONENT_FOLDERS`, and the schema joins `COMPONENT_SCHEMAS`.
+- **One clock.** Reminders reads the accounts layer's clock, as Email does, so one test clock moves due times and
+  retries together.
+- **The cron reader moves.** `src/schedules/schedule_time.ts` becomes `src/time/due_times.ts`, unchanged, because two
+  components need it and neither may import the other's. Schedules imports it through `src/core/api/time.ts`.
+  Reminders' own rule, that minute and hour are one number each, stays in its model: after `parseCron`, the first two
+  fields must be plain digits.
+
+### The reminder's row
+
+`intern_reminders_entries`, created by Reminders' migration 1:
+
+| Column | Holds |
+|---|---|
+| `number` | `INTEGER PRIMARY KEY`: the reminder number. No row is ever deleted, so none is reused |
+| `call_key` | `UNIQUE`: `<conversationId>:<callId>` of the set call |
+| `text`, `at`, `cron` | The text, and one of the two dates |
+| `due_at` | The due time that comes next or is owed; null once the reminder has ended |
+| `state` | `waiting`, `sent`, `not_sent` or `cancelled` |
+| `recipient_kind`, `recipient_address` | The kind, and the address a `sender`, `mailbox` or `address` reminder was set with |
+| `origin` | JSON: the front desk and its way in, or the job's id and short number, asked or decided, and the original email's account, `Message-ID`, `References`, sender, subject and date |
+| `origin_key` | The account and the original email's identity, for REQ-006's repeat rule; null for the front desk |
+| `late_since`, `late_reason` | Set when a look finds it can't send; cleared when the due time ends |
+| `last` | JSON: the last outcome |
+| `created_at` | When it was set |
+
+- **Setting once.** One transaction looks up `call_key`, applies the repeat rule and inserts. A call run again finds
+  its row and returns it (REQ-019). The change and cancel tools use `jobs.resultOnce`.
+- **The thread headers are copied** into `origin` when the reminder is set. So a reply in the thread needs neither the
+  saved email nor the mailbox at the due time, after a removal or an import too.
+- **What is worked out, not stored:** the address and the account it would go to now, and whether it owes an email.
+  `nextDueAt` of a late recurring reminder is the first due time after now.
+
+### What Email gives Reminders
+
+`MailComponent` gains `reminderMail`, an object with four functions. It exists from the component's creation, and each
+call reads the component's context, as the mail tools do.
+
+| Function | Does |
+|---|---|
+| `settings()` | The accounts (name, address, kind, whether each can send, its status and last error), the notice settings, and `allows(account, address)`, which is the allowlist rule of `mail_model.ts` |
+| `readOriginal(which)` | Reads one email and returns its account and the account's kind, `Message-ID`, `References`, sender, subject, date, and three facts: it is automatic, it is a reminder email, it answers one |
+| `outcomeOf(key)` | The outcome of a send with that key, or nothing |
+| `send(mail)` | Sends once and returns `sent`, `refused` with the server's answer, `unknown`, or `waiting` with a reason |
+
+- **The original email** is the job's first saved email, another saved email of the job named by its saved path, or a
+  mailbox message named as the mail tools name one (account, folder, UIDVALIDITY, UID). The first two are read from the
+  `intern_mail_messages` rows, and the third over the tools' connection. A mailbox message is refused to an agent whose
+  seat has no mail tools; `conversations.read` of the component API gains the seat's tool names for this check.
+- **`send` keeps ADR-001's order.** It returns a known key's outcome first. An account that isn't `ready` answers
+  `waiting` and writes nothing. Otherwise it composes, writes the row as `sending`, calls `sendRaw`, and writes the
+  outcome. `not_taken` deletes the row and reports the account failing, so S-009 REQ-005's retries decide when it is
+  ready again. The row holds no raw bytes and no Sent folder copy is made, as for the daemon's other mail.
+- **Refused for good.** The refusal and the notice to the notice address are one transaction, unless the email went to
+  the notice address. The notice is an ordinary `owed` row with no job, which the account's sender sends.
+- **The account's kind when the account is gone.** Only an owned inbox saves emails, so a saved email whose account the
+  file no longer holds counts as from an owned account.
+- **The header.** `composeMessage` takes `autoSubmitted`, which adds `Auto-Submitted: auto-generated`;
+  `MAIL_HEADERS` gains the name, and `parseMessage` returns the header's value.
+
+**Email's tables.** A migration rebuilds `intern_mail_outbox`, because SQLite can't drop `NOT NULL` from a column: it
+creates the new table with `job` nullable, copies every row with its `rowid`, which is the sending order, drops the old
+table and renames the new one, then indexes `message_id`. A row with no job writes no history entry and no thread row,
+also in `markAccountRemoved` and at step 7. No core table changes, so `JOB_SCHEMA_VERSION` stays.
+
+**Intake.** Right after it parses an email, `takeIn` checks whether the `Message-ID` is that of an outbox row of the
+kind `reminder`. If so, one transaction advances the highest UID, as for a message that is gone: nothing is saved,
+routed or changed on the server (S-009 REQ-030).
+
+### The look
+
+- It runs at each whole minute of the clock and when a mail account turns `ready`, from step 8 on, and does nothing
+  while the daemon isn't ready. Looks run one at a time, and a trigger during one runs another after it. A stop ends
+  the looks and waits for a send in flight within the stop bound, as the outbox does.
+- For each `waiting` reminder whose `due_at` has passed, it moves a recurring one to its latest passed due time, works
+  out the recipient and account, and calls `send` with the key `reminder:<number>:<due time in UTC>`. Reminders of one
+  account go one after another, and different accounts side by side, so a server that hangs holds up only its own.
+- **Settling.** An outcome is written to the reminder's row in one transaction, which also sets the state or the next
+  due time, and publishes the delta after it. `waiting` sets `late_since` and the reason. A missing setting is found
+  before `send` and handled the same way. An unchanged reason writes nothing and publishes nothing.
+- **Cancel and change** are refused `conflict` for a one-time reminder named in the sender's in-memory set of sends in
+  flight. The set needs no saving: after a crash, the outbox row says the same. The cancel's check and write, and the
+  sender's claim of a reminder, run in one serial section, so no email starts after a cancel returned.
+- **The sending account stays** the one the table names when the address falls back to the notice address: a `sender`
+  reminder of the account `sales` that `sales` no longer allows goes to the notice address from `sales`.
+
+### Tools and what agents are told
+
+| Tool | Offered | Replay |
+|---|---|---|
+| `set_reminder`, `change_reminder`, `cancel_reminder` | the front desk | not replayed |
+| `list_reminders` | the front desk | `safe` |
+| `set_email_reminder` | a job's conversation: the lead when the job came by email, and every seat whose role names `mail` | not replayed |
+| `read_clock` | wherever one of the two set tools is offered | `safe` |
+
+- **Offering.** The front desk's names join `FRONT_DESK_TOOL_NAMES`. `set_email_reminder` and `read_clock` join what
+  `resolveSeat` expands `mail` to in a job. For the lead of an email job, `writeSeat` in `src/host/seating.ts` adds
+  the two names, because only there are the conversation's origin and lead flag known; every seat change goes through
+  it. So an agent that may not set a reminder isn't offered the tool, which S-004 REQ-013 asks for, where
+  `mark_request` is offered to all and refused.
+- **Seats written before this version.** A stored seat lists its tools by name, and the front desk is seated once, so
+  an upgrade alone would never offer it a new tool. `offerPlaceTools` in `src/host/seating.ts` runs at step 7 beside
+  `upgradeEnabledSkills`, at every start: each conversation that isn't closed gets the names its place offers and its
+  seat lacks, in one commit, in the stored seat and in the agent's tool selection. A seat that lacks none commits
+  nothing. A job's seat that holds a mail tool counts as one whose role names `mail`. It keeps no record of having
+  run, so it also serves the next tool a version adds.
+- **The way in.** The component API's `conversations` gains `latestWayIn`, the function the desk's tools use today, for
+  the origin of a front desk reminder.
+- **The guidance is in the tool descriptions.** They ship in the program, reach exactly the agents offered the tool in
+  any role, also where the team edited an instruction file, and change no prompt bytes between requests. The shipped
+  `desk` instructions gain one bullet, because they tell the front desk to turn every request for work into a job. The
+  `triage` instructions don't change.
+- **The date comes from `read_clock`**, which returns the local date, weekday and time of the component's clock. The
+  system prompt can't hold it: its bytes must not change between requests (S-008 REQ-015). The set tools' descriptions
+  say to call it before working out a date such as "Friday".
+
+### Commands and pages
+
+- **Commands.** `src/cli/reminders_commands.ts` and `src/cli/reminder_text.ts`, as the schedules group is built.
+  `bob follow` prints nothing for `reminder_changed`.
+- **The card** is `web/ui/components/reminders_card.ts`, placed in `DeskSide` after the next schedule fires. It reads
+  `reminders.list` with the state `waiting` and the limit 3, whose answer also carries the counts, and reads again
+  after a snapshot and after each `reminder_changed`, throttled as `useNextFires` is.
+- **The page** is `web/ui/pages/reminders.ts` with the pure model `web/ui/model/reminders.ts` and a style file of its
+  own. `routes.ts` gains the address and `LINKS` in `shell.ts` gains nothing.
+- **Documentation.** The module structure and the durability rules of `coding_guidelines.md` gain Reminders with the
+  code. `docs/manual/reminders.md` is also copied into the `about-the-intern` skill and named in its
+  `SKILL.md`, and joins the page list of `test/unit/about_the_intern_skill.test.ts`.
+
+### Seams and deferred decisions
+
+- **Volatile: what a reminder is sent through.** Email is the only channel today. `send` takes a key, a recipient, a
+  subject and a text and returns an outcome, so another channel would be another function at the wiring.
+- **Volatile: how well agents choose asked or decided, and when to set one.** Only tool descriptions hold it.
+- **Stable:** due times. They get the plain function Schedules already uses, and no seam.
+- **Deferred:** setting reminders on the page and from the command line (REQ-017, REQ-018); the set rule is a function
+  apart from the tools, so an operation can call it. Also retention of old rows, for which no spec has a rule yet.
+
+### Checks
+
+| Criteria | Method and scope | What the product exposes |
+|---|---|---|
+| AC-002.1, AC-002.2, AC-005.2 | Unit tests of `reminder_model.ts` with `process.env.TZ` set, as `schedule_time.test.ts` does; one service test of a refusal | The time as an argument |
+| AC-001.1, AC-003.1, AC-004.1, AC-004.2, AC-006.1, AC-006.2, AC-010.1, AC-016.2 | Service tests on the fake model with the mail rig | Each model request, which the fake model records already |
+| AC-005.1, AC-005.3, AC-007.1, AC-007.2, AC-008.1, AC-009.1 to AC-009.3, AC-010.2, AC-011.1, AC-015.1, AC-015.2, AC-020.1, S-009 AC-030.1, AC-030.2 | Service tests against the fake mail server under the test clock | The accounts layer's test clock |
+| AC-019.1, AC-019.2 | Service tests that kill the daemon process | `RemindersComponentOptions.afterWrite`, test-only, with the points `reminder-set` and `reminder-due` (found due, before Email is asked), and Email's `mail-sending` and `mail-sent` |
+| AC-021.1 | A service test with two instances, as `mail_export_import.test.ts` | Nothing new |
+| AC-012.1 | A command-line service test | Nothing new |
+| AC-013.1, AC-014.1 | Web tests | Nothing new |
+| AC-016.1, AC-022.1 | Inspection | Nothing new |
+| The rebuilt outbox | A service test that starts the daemon on a file of the version before, holding rows of every state, as `mail_removal_migration.test.ts`: every row, its order and its owed sending are kept | Nothing new |
+| `offerPlaceTools` | A service test that starts on a stored front desk seat and an open email job's seat without the new names | Nothing new |
+
 ## Installation and service setup
 
 This is how S-010's behaviour is built. A requirement number with no spec named in this section is S-010's. The
@@ -2863,7 +3053,7 @@ it records.
   Rejected: pi-durable allows one owner per storage. Worker threads stay a logical capacity unit
   (S-002 REQ-009).
 - **A retry loop, intake table or recovery code of the daemon's own.** Rejected: durability belongs to pi-durable,
-  with the three bounded exceptions under Daemon internals (ADR-001 decision 4).
+  with the four bounded exceptions under Daemon internals (ADR-001 decision 4).
 - **himalaya as the mail engine, or `bob mail` commands that agents call from `bash`.** See
   [tech_stack.md](tech_stack.md), Email, and S-009, Alternatives Considered.
 - **The providers' sign-in libraries, the secrets in the database or the keyring, or encrypted secret files.** See
@@ -2910,6 +3100,7 @@ that defines it.
 | Jobs | The job record and the life of a job, blocked jobs and answers, history, export and import | S-004 |
 | Schedules | Starts jobs at set times, with run history and on-demand runs | S-007 |
 | Email | Owned mail accounts as a way in and out, monitored ones that agents read, sort and draft in, and the mail tools. The accounts layer that signs in and keeps account secrets is the core's (ADR-017 decision 6) | S-009 |
+| Reminders | Reminders with a date, sent by email without an agent, once or recurring | S-011 |
 | Web interface | The team's browser view and configuration, built only on service operations | S-006 for jobs, conversations, roles, workspaces, status and the export download; later specs add their own pages |
 | Command line | The `bob` commands, built only on service operations | S-005 |
 | Skills and instructions | The common prompt, the roles' instruction files and the shipped skills in the internal folder, the skill catalog and its search paths, each agent's enabled set, and the `skill` tool | S-008 |
@@ -2928,6 +3119,8 @@ are not described here.
   modules, except the `intern.jobs` extension, which is one of the-intern's own pi-durable extensions.
 - **Schedules.** `src/schedules/schedule_model.ts` and `schedule_time.ts` import nothing with I/O or a clock, so
   REQ-005's rules are tested without a daemon. `scheduler.ts` imports no pi package.
+- **Reminders** (with S-011). `src/reminders/reminder_model.ts` and the due times in `src/time/due_times.ts`, to which
+  `schedule_time.ts` moves, import nothing with I/O or a clock. Reminders imports no mail library and nothing of Email.
 - **pi-durable only behind the host.** Only the harness host module and the-intern's own pi-durable extensions import
   pi-durable. The service layer and every other component depend on the host's interface, so an upgrade of the pi
   packages touches a few files.
