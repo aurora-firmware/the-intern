@@ -59,6 +59,7 @@ describe("job schema version 6", () => {
             "intern_mail_messages",
             "intern_mail_outbox",
             "intern_mail_removed_jobs",
+            "intern_mail_skips",
             "intern_mail_thread",
         ]);
         const columns = await db.all<{ name: string }>("SELECT name FROM pragma_table_info('intern_jobs')");

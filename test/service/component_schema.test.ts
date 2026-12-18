@@ -268,7 +268,13 @@ describe("the import step and the components' schema versions", () => {
             importDatabase({ components: COMPONENT_SCHEMAS, stateDir: target.stateDir, file }),
             (error) => {
                 assert.ok(error instanceof ImportRefusedError);
-                assert.match(error.message, /schema version 4 of the mail component, newer than version 3/);
+                assert.match(
+                    error.message,
+                    new RegExp(
+                        `schema version ${MAIL_SCHEMA.version + 1} of the mail component, ` +
+                            `newer than version ${MAIL_SCHEMA.version}`,
+                    ),
+                );
                 return true;
             },
         );

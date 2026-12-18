@@ -218,6 +218,43 @@ async function removeIntakeExcept(tx: SqlExecutor, accounts: readonly string[]):
     await tx.run(`DELETE FROM intern_mail_intake WHERE account NOT IN (${marks})`, ...accounts);
 }
 
+/** Removes the account's intake record, so an intake started later takes only the mail that arrives after its start. */
+async function removeIntake(tx: SqlExecutor, account: string): Promise<void> {
+    await tx.run("DELETE FROM intern_mail_intake WHERE account = ?", account);
+}
+
+/** The emails an account skipped for a blocked sender, and the time of the last one. */
+export type MailSkips = { count: number; lastAt?: string };
+
+/** Counts one skipped email of the account and returns the new count. */
+async function addSkip(tx: SqlExecutor, account: string, at: string): Promise<MailSkips> {
+    await tx.run(
+        `INSERT INTO intern_mail_skips (account, count, last_at) VALUES (?, 1, ?)
+         ON CONFLICT (account) DO UPDATE SET count = count + 1, last_at = excluded.last_at`,
+        account,
+        at,
+    );
+    return (await skips(tx)).get(account) as MailSkips;
+}
+
+/** The skip record of each account that skipped an email. */
+async function skips(tx: SqlExecutor): Promise<Map<string, MailSkips>> {
+    const rows = await tx.all<{ account: string; count: number; last_at: string }>(
+        "SELECT account, count, last_at FROM intern_mail_skips",
+    );
+    return new Map(rows.map((row) => [row.account, { count: row.count, lastAt: row.last_at }]));
+}
+
+/** Removes the skip record of every account not named, as the intake record of a removed account goes. */
+async function removeSkipsExcept(tx: SqlExecutor, accounts: readonly string[]): Promise<void> {
+    const marks = accounts.map(() => "?").join(", ");
+    await tx.run(`DELETE FROM intern_mail_skips WHERE account NOT IN (${marks})`, ...accounts);
+}
+
+async function removeSkips(tx: SqlExecutor, account: string): Promise<void> {
+    await tx.run("DELETE FROM intern_mail_skips WHERE account = ?", account);
+}
+
 /** The kind recorded for each account at its last start. */
 async function accountKinds(tx: SqlExecutor): Promise<Map<string, string>> {
     const rows = await tx.all<{ account: string; kind: string }>("SELECT account, kind FROM intern_mail_account_kind");
@@ -423,6 +460,11 @@ export function bindMailStore(tx: JobTransaction) {
         readIntake: (account: string) => readIntake(tx, account),
         writeIntake: (account: string, record: IntakeRecord) => writeIntake(tx, account, record),
         removeIntakeExcept: (accounts: readonly string[]) => removeIntakeExcept(tx, accounts),
+        removeIntake: (account: string) => removeIntake(tx, account),
+        addSkip: (account: string, at: string) => addSkip(tx, account, at),
+        skips: () => skips(tx),
+        removeSkipsExcept: (accounts: readonly string[]) => removeSkipsExcept(tx, accounts),
+        removeSkips: (account: string) => removeSkips(tx, account),
         accountKinds: () => accountKinds(tx),
         recordAccountKind: (account: string, kind: string) => recordAccountKind(tx, account, kind),
         forgetAccountKind: (account: string) => forgetAccountKind(tx, account),

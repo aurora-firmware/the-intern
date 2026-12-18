@@ -86,6 +86,9 @@ export async function startToolRig(accounts: RigAccount[]) {
                 auth: "password",
                 checkIntervalSeconds: 60,
                 allow: [],
+                triageRole: "triage",
+                blocked: [],
+                trusted: [],
             },
         });
     }

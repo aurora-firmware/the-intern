@@ -5,6 +5,7 @@
  * `test/service/mail_account_operations.test.ts`; the service tests that stay there prove the wiring, and the
  * criteria whose Verification asks for a service test keep theirs.
  */
+
 import assert from "node:assert/strict";
 import { appendFile, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -21,6 +22,7 @@ import { openHostDatabase } from "../../src/host/harness_host.ts";
 import { createJobStore, migrateJobStore } from "../../src/jobs/job_store.ts";
 import { mailOperations } from "../../src/mail/mail_operations.ts";
 import { mailAccountSection, mailSection } from "../../src/mail/mail_section.ts";
+import { createFileStore } from "../../src/skills/file_store.ts";
 import { deferCleanup } from "../support/cleanup.ts";
 import { startFakeMailServer } from "../support/fake_mail_server.ts";
 import { startFakeOAuthProvider } from "../support/fake_oauth_provider.ts";
@@ -65,13 +67,22 @@ async function startWorld(options: { toml?: string } = {}) {
             restartAccount: async (name) => void restarted.push(name),
             stopAccount: () => {},
         },
+        ensureCategoryFolders: async () => [],
+        listFolders: async () => [],
     });
     // The operations record and forget an account's kind in the job store, as the daemon's context provides it.
     const db = await openHostDatabase(join(env.dataDir, "bob.sqlite"));
     deferCleanup(() => db.close());
     await migrateJobStore(db, COMPONENT_SCHEMAS);
     const jobs = createJobStore(db);
-    const ctx = { config, jobs, timings: DEFAULT_TIMINGS, roles: { exists: () => true } } as unknown as ServiceContext;
+    const ctx = {
+        config,
+        jobs,
+        timings: DEFAULT_TIMINGS,
+        roles: { exists: () => true },
+        files: createFileStore(),
+        dirs: { dataDir: env.dataDir },
+    } as unknown as ServiceContext;
     const call = async (name: string, input: Record<string, unknown>): Promise<unknown> => {
         const operation = operations.find((candidate) => candidate.name === name);
         if (operation === undefined) return assert.fail(`no operation ${name}`);
@@ -256,6 +267,8 @@ describe("mail.accounts.signin after the tokens are stored", () => {
                 },
                 stopAccount: () => {},
             },
+            ensureCategoryFolders: async () => [],
+            listFolders: async () => [],
         });
         const signIn = operations.find((operation) => operation.name === "mail.accounts.signin");
         const context = { config: { current: () => [account] } } as unknown as ServiceContext;

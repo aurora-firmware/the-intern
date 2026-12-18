@@ -8,13 +8,14 @@ import { basename } from "node:path";
 import type { Credential } from "../core/api/accounts.ts";
 import type { CoreJobs } from "../core/api/component.ts";
 import { type Logger, STOP_BOUND_MS } from "../core/api/daemon.ts";
-import { type Job, type JobAuthor, JobChangeRefusedError } from "../core/api/jobs.ts";
+import { type Job, type JobAuthor, JobChangeRefusedError, type LeadMarkChange } from "../core/api/jobs.ts";
 import { openImap } from "./imap_client.ts";
 import {
     type HeldMail,
     heldBackNotice,
     heldMailLine,
     isAllowed,
+    isTrustedSender,
     type MailAccount,
     type MailNotice,
     type MailNoticeText,
@@ -35,6 +36,7 @@ import {
 import { type ComposeAttachment, composeMessage, parseMessage } from "./mime.ts";
 import { savedCopyPaths } from "./saved_copy.ts";
 import { type SmtpOutcome, sendRaw } from "./smtp_client.ts";
+import { categoriesInForce } from "./triage_categories.ts";
 
 /** The job record reads and writes the policy and the senders make; a `JobStore` has them too. */
 export type MailJobs = Pick<CoreJobs, "getJob" | "listHistory" | "readAnswerFile" | "transaction" | "read">;
@@ -338,7 +340,48 @@ export function createMailPolicy(deps: MailPolicyDeps): MailPolicy {
         };
     }
 
-    return { forBlock, forComplete, forTurnEnd, forResume, emailDetails, committed: () => deps.committed?.() };
+    // The lead's marks (S-009 REQ-008, REQ-027, REQ-028). Clearing is never refused.
+    async function checkLeadMark(job: Job, change: LeadMarkChange): Promise<string | undefined> {
+        if (job.mailAccount === undefined) return undefined;
+        const account = accountNamed(job.mailAccount);
+        if (change.mark === "request") {
+            if (!change.marked) return undefined;
+            if (account?.kind === "monitored" || job.request.origin.kind === "mail_triage") {
+                return (
+                    `the email arrived in the monitored account "${job.mailAccount}", and a monitored account's ` +
+                    "email is never a request to The Intern."
+                );
+            }
+            if (account === undefined) return undefined;
+            const sender = (await firstSender(job)) ?? null;
+            if (isTrustedSender(account, sender, deps.notice()?.to)) return undefined;
+            return (
+                `the sender ${sender ?? "(none)"} is not one of the trusted senders of the mail account ` +
+                `"${account.name}", so this email can't be a request. Record it as information.`
+            );
+        }
+        if (change.category === null) return undefined;
+        if (account === undefined) return `the mail account "${job.mailAccount}" is no longer configured.`;
+        const names = categoriesInForce(account).map((category) => category.name);
+        if (names.includes(change.category)) return undefined;
+        if (names.length === 0) {
+            return `the mail account "${account.name}" has no categories, so no category can be recorded.`;
+        }
+        return (
+            `"${change.category}" is not a category of the mail account "${account.name}". Its categories are: ` +
+            `${names.map((name) => `"${name}"`).join(", ")}.`
+        );
+    }
+
+    return {
+        checkLeadMark,
+        forBlock,
+        forComplete,
+        forTurnEnd,
+        forResume,
+        emailDetails,
+        committed: () => deps.committed?.(),
+    };
 }
 
 export type OutboxPoint = "mail-sending" | "mail-sent";

@@ -67,6 +67,9 @@ async function completeWithReport(options: { bound: number; hasNotice: boolean }
             auth: "password",
             checkIntervalSeconds: 60,
             allow: [],
+            triageRole: "triage",
+            blocked: [],
+            trusted: [],
         },
     ];
     const notice = options.hasNotice ? NOTICE : undefined;

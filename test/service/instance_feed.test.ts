@@ -391,7 +391,9 @@ describe("the instance feed", () => {
 
     it("tells a new subscriber the components' current deltas, then their published ones, in one sequence", async () => {
         const fixture = await openFixture();
-        const current = [{ type: "mail_account_status", name: "work", status: "connecting" } as const];
+        const current = [
+            { type: "mail_account_status", name: "work", status: "connecting", skipped: { count: 0 } } as const,
+        ];
         const feed = await createInstanceFeed({
             host: fixture.host,
             admission: fixture.admission,
@@ -403,12 +405,12 @@ describe("the instance feed", () => {
         deferCleanup(() => feed.close());
         const subscription = feed.subscribe();
 
-        feed.publish({ type: "mail_account_status", name: "work", status: "ready" });
+        feed.publish({ type: "mail_account_status", name: "work", status: "ready", skipped: { count: 0 } });
         await fixture.config.change(labelSection, { label: "x" });
 
         assert.deepEqual(await collectUntil(subscription, (deltas) => deltas.length === 3), [
-            { seq: 1, type: "mail_account_status", name: "work", status: "connecting" },
-            { seq: 2, type: "mail_account_status", name: "work", status: "ready" },
+            { seq: 1, type: "mail_account_status", name: "work", status: "connecting", skipped: { count: 0 } },
+            { seq: 2, type: "mail_account_status", name: "work", status: "ready", skipped: { count: 0 } },
             { seq: 3, type: "settings_changed", section: "label" },
         ]);
     });

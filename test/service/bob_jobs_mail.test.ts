@@ -55,6 +55,9 @@ const account = (name: string): MailAccount => ({
     auth: "password",
     checkIntervalSeconds: 60,
     allow: [],
+    triageRole: "triage",
+    blocked: [],
+    trusted: [],
 });
 
 type World = {

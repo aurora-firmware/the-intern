@@ -61,11 +61,16 @@ describe("validateMailAccount refusals", () => {
         ["an unknown security", validOwned({ imap_security: "ssl" }), "imap_security"],
         ["an allow entry without an at sign", validOwned({ allow: ["example"] }), "allow"],
         ["allow on a monitored account", validOwned({ kind: "monitored", smtp_host: undefined, allow: [] }), "allow"],
+        ["triage on an owned account", validOwned({ triage: true }), "triage"],
         [
-            "triage_role on a monitored account",
-            validOwned({ kind: "monitored", smtp_host: undefined, triage_role: "triage" }),
-            "triage_role",
+            "a triage switch that is no boolean",
+            validOwned({ kind: "monitored", smtp_host: undefined, triage: "on" }),
+            "triage",
         ],
+        ["a blocked entry without an at sign", validOwned({ blocked: ["example"] }), "blocked"],
+        ["a trusted entry without an at sign", validOwned({ trusted: ["example"] }), "trusted"],
+        ["blocked senders that are no list", validOwned({ blocked: "@spam.example" }), "blocked"],
+        ["categories that are no list", validOwned({ categories: "Invoices" }), "categories"],
     ];
     for (const [name, raw, key] of cases) {
         it(`refuses ${name} naming ${key}`, () => {
@@ -93,11 +98,26 @@ describe("validateMailAccount defaults", () => {
         assert.equal(account.smtpPort, 587);
     });
 
-    it("gives a monitored account no triage role and no SMTP values", () => {
+    it("gives a monitored account the default triage role, its triage off and no SMTP values", () => {
         const account = validateMailAccount(validOwned({ kind: "monitored", smtp_host: undefined }), "intern");
-        assert.equal(account.triageRole, undefined);
+        assert.equal(account.triageRole, "triage");
+        assert.equal(account.triage, false);
         assert.equal(account.smtpHost, undefined);
         assert.equal(account.smtpPort, undefined);
+    });
+
+    it("gives either kind empty sender lists and no categories of its own, and an owned account no switch", () => {
+        const owned = validateMailAccount(validOwned(), "intern");
+        assert.deepEqual(
+            [owned.blocked, owned.trusted, owned.categories, owned.triage],
+            [[], [], undefined, undefined],
+        );
+        const monitored = validateMailAccount(
+            validOwned({ kind: "monitored", smtp_host: undefined, triage: true, triage_role: "reader" }),
+            "intern",
+        );
+        assert.deepEqual([monitored.triage, monitored.triageRole], [true, "reader"]);
+        assert.deepEqual([monitored.blocked, monitored.trusted, monitored.categories], [[], [], undefined]);
     });
 
     it("keeps the values a team member set", () => {

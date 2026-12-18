@@ -56,6 +56,9 @@ const account = (extra: Partial<MailAccount> = {}): MailAccount => ({
     auth: "password",
     checkIntervalSeconds: 60,
     allow: [],
+    triageRole: "triage",
+    blocked: [],
+    trusted: [],
     ...extra,
 });
 

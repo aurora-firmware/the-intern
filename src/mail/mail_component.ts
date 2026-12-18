@@ -9,21 +9,30 @@ import { type Accounts, type CheckOutcome, CredentialFailure } from "../core/api
 import type { ComponentDefinition, CoreApi } from "../core/api/component.ts";
 import { ConfigError } from "../core/api/config.ts";
 import { type Logger, MAIL_CONNECTION_TIMEOUT_MS } from "../core/api/daemon.ts";
-import { openImap } from "./imap_client.ts";
+import { accountInstructionPath, FileRefusedError } from "../core/api/files.ts";
+import { ImapFailure, openImap } from "./imap_client.ts";
 import { createIntake } from "./intake.ts";
 import { authOf, MAIL_OWNER, scopesOf } from "./mail_auth.ts";
-import { accountKey, checkNotice, type MailAccount, MailRuleError } from "./mail_model.ts";
-import { mailOperations } from "./mail_operations.ts";
+import {
+    accountKey,
+    checkAccountWithNotice,
+    checkNotice,
+    hasIntake,
+    type MailAccount,
+    MailRuleError,
+} from "./mail_model.ts";
+import { type FolderOutcome, mailOperations } from "./mail_operations.ts";
 import { registerMailPolicy } from "./mail_policy.ts";
 import { MAIL_SCHEMA } from "./mail_schema.ts";
 import { mailAccountSection, mailSection } from "./mail_section.ts";
 import { mailAccountStatusDelta, mailAccountStatusOf } from "./mail_status.ts";
-import { readMail, writeMail } from "./mail_store.ts";
+import { type MailSkips, readMail, writeMail } from "./mail_store.ts";
 import { createMailTools } from "./mail_tools.ts";
 import { createMailPolicy, createOutbox, type Outbox } from "./outbox.ts";
 import { hasSavedCopy, writeSavedCopy } from "./saved_copy.ts";
 import { checkSmtpLogin } from "./smtp_client.ts";
 import { createToolConnections } from "./tool_connection.ts";
+import { renderAccountSection } from "./triage_prompt.ts";
 
 /** The points of a mail write at which a test may stop the daemon. */
 export type MailWritePoint = "mail-saved" | "mail-routed" | "mail-sending" | "mail-sent";
@@ -87,8 +96,15 @@ async function checkAccountKinds(ctx: CoreApi, configured: readonly MailAccount[
     });
 }
 
-/** Settles the outbox rows and the intake records the last run left (step 7). */
-async function settleMailRows(ctx: CoreApi, configured: readonly MailAccount[]): Promise<void> {
+/**
+ * Settles the outbox rows, the intake records and the skip records the last run left (step 7). `kinds` holds the kind
+ * each account had at its last start: a removed monitored account holds no mail, since it never sent any.
+ */
+async function settleMailRows(
+    ctx: CoreApi,
+    configured: readonly MailAccount[],
+    kinds: ReadonlyMap<string, string>,
+): Promise<void> {
     const configuredNames = configured.map((account) => account.name);
     const heldResultReplies: { job: string; account: string }[] = [];
     await writeMail(ctx.jobs, async (tx) => {
@@ -106,12 +122,14 @@ async function settleMailRows(ctx: CoreApi, configured: readonly MailAccount[]):
             if (row.account !== null) named.add(row.account);
         }
         for (const name of named) {
-            if (configuredNames.includes(name)) continue;
+            if (configuredNames.includes(name) || kinds.get(name) === "monitored") continue;
             const address = addressOfIdentity((await tx.readIntake(name))?.identity, name);
             for (const job of await tx.markAccountRemoved(name, address))
                 heldResultReplies.push({ job, account: name });
         }
-        await tx.removeIntakeExcept(configuredNames);
+        // A monitored account whose triage is off keeps no starting point: turning it on starts from that moment.
+        await tx.removeIntakeExcept(configured.filter(hasIntake).map((account) => account.name));
+        await tx.removeSkipsExcept(configuredNames);
     });
     for (const { job, account } of heldResultReplies) {
         ctx.logger.error("mail held for a removed account", { job, account });
@@ -144,6 +162,8 @@ export async function createMailComponent(options: MailComponentOptions): Promis
     const checks = new Map<string, AbortController>();
     let context: CoreApi | undefined;
     let stopPublishing: (() => void) | undefined;
+    // The skip record of each account, as the last commit left it; the status and the feed's delta carry it.
+    let skips = new Map<string, MailSkips>();
     // The senders run only while the component is started: they write through the job store of the context.
     let outbox: Outbox | undefined;
     // The daemon is started with the timeout, so it is known once the component has started.
@@ -166,8 +186,51 @@ export async function createMailComponent(options: MailComponentOptions): Promis
         logger,
         fail: (name, message) => accountStatus.report(MAIL_OWNER, name, { kind: "failing", message }),
         noteError: (name, message) => accountStatus.noteError(MAIL_OWNER, name, message),
+        skipped(name, counted) {
+            skips.set(name, counted);
+            const view = accountStatus.get(MAIL_OWNER, name);
+            if (view !== undefined) context?.instanceFeed.publish(mailAccountStatusDelta(view, counted));
+        },
         ...(options.afterWrite && { afterWrite: options.afterWrite }),
     });
+
+    /**
+     * Creates each category folder the account's mailbox lacks (S-009 REQ-029), on the tools' connection. It lists
+     * first, so a repeat creates nothing. A folder the server refuses goes to the account's last error, which leaves
+     * the account `ready`. An account that isn't `ready` gets its folders when it next turns `ready`.
+     */
+    async function ensureCategoryFolders(account: MailAccount): Promise<FolderOutcome[]> {
+        const wanted = [...new Set((account.categories ?? []).flatMap(({ folder }) => folder ?? []))];
+        if (wanted.length === 0 || accountStatus.get(MAIL_OWNER, account.name)?.status !== "ready") return [];
+        const outcomes: FolderOutcome[] = [];
+        try {
+            await toolConnections.use(account.name, async (imap) => {
+                const existing = new Set((await imap.listFolders()).map((folder) => folder.path));
+                for (const folder of wanted) {
+                    if (existing.has(folder)) continue;
+                    try {
+                        await imap.createFolder(folder);
+                        outcomes.push({ folder, result: "created" });
+                    } catch (error) {
+                        if (!(error instanceof ImapFailure && error.kind === "protocol")) throw error;
+                        outcomes.push({ folder, result: "refused", message: error.message });
+                    }
+                }
+            });
+        } catch (error) {
+            // A lost connection creates nothing more; the account's next successful connection tries again.
+            logger.debug("mail category folders not created", {
+                account: account.name,
+                cause: error instanceof Error ? error.message : "unknown",
+            });
+        }
+        const refused = outcomes.filter((outcome) => outcome.result === "refused");
+        if (refused.length > 0) {
+            const named = refused.map(({ folder, message }) => `${folder} (${message})`).join(", ");
+            accountStatus.noteError(MAIL_OWNER, account.name, `the server refused to create the folder ${named}`);
+        }
+        return outcomes;
+    }
 
     const endCheck = (name: string): void => {
         checks.get(name)?.abort();
@@ -215,9 +278,11 @@ export async function createMailComponent(options: MailComponentOptions): Promis
             if (controller.signal.aborted) return;
             checks.delete(account.name);
             accountStatus.report(MAIL_OWNER, account.name, outcome);
-            if (outcome.kind !== "ready" || account.kind !== "owned") return;
-            intake.start(account);
-            outbox?.startAccount(account);
+            if (outcome.kind !== "ready") return;
+            void ensureCategoryFolders(account);
+            // A monitored account whose triage is off keeps its login check only (REQ-010).
+            if (hasIntake(account)) intake.start(account);
+            if (account.kind === "owned") outbox?.startAccount(account);
         });
     }
 
@@ -231,25 +296,60 @@ export async function createMailComponent(options: MailComponentOptions): Promis
         if (!needsSignIn) runCheck(account);
     }
 
-    const stopAccount = (name: string): void => {
+    // Returns once the account's intake has ended, so what follows a stop never races an email being taken in.
+    const stopAccount = (name: string): Promise<void> => {
         endCheck(name);
-        void intake.stop(name);
+        const intakeEnded = intake.stop(name);
         outbox?.stopAccount(name);
         void toolConnections.close(name);
         accountStatus.stop(MAIL_OWNER, name);
+        return intakeEnded;
     };
 
     const control: MailControl = {
         async restartAccount(name) {
-            stopAccount(name);
+            await stopAccount(name);
             const account = context?.config.current(mailAccountSection).find((entry) => entry.name === name);
             if (account !== undefined) await startAccount(account);
         },
-        stopAccount,
+        stopAccount: (name) => void stopAccount(name),
     };
 
     const sections = [mailSection, mailAccountSection];
-    const operations = mailOperations({ accounts, secrets: accounts.secrets, accountStatus, control });
+    const operations = mailOperations({
+        accounts,
+        secrets: accounts.secrets,
+        accountStatus,
+        control,
+        ensureCategoryFolders,
+        listFolders: (name) =>
+            toolConnections.use(name, async (imap) => (await imap.listFolders()).map((folder) => folder.path)),
+    });
+    const statusOf = (view: Parameters<typeof mailAccountStatusOf>[0]) =>
+        mailAccountStatusOf(view, skips.get(view.name));
+
+    // The account section of a triage lead's prompt (S-009 REQ-026): only for the lead of a job that came by a
+    // configured account, seated with the role the job started with.
+    const accountOfLead = async (
+        ctx: CoreApi,
+        { jobId, seatRole }: { jobId: string; seatRole: string },
+    ): Promise<MailAccount | undefined> => {
+        const name = (await ctx.jobs.getJob(jobId)).mailAccount;
+        if (name === undefined) return undefined;
+        const account = ctx.config.current(mailAccountSection).find((entry) => entry.name === name);
+        if (account === undefined || (await ctx.jobs.startingRole(jobId)) !== seatRole) return undefined;
+        return account;
+    };
+
+    // A missing or empty file leaves the instructions out, with no diagnostic.
+    const instructionsOf = async (ctx: CoreApi, name: string): Promise<string | undefined> => {
+        try {
+            return (await ctx.files.read(accountInstructionPath(ctx.dirs.dataDir, name))).text;
+        } catch (error) {
+            if (error instanceof FileRefusedError) return undefined;
+            throw error;
+        }
+    };
     const component: ComponentDefinition = {
         name: "mail",
         sections,
@@ -260,9 +360,10 @@ export async function createMailComponent(options: MailComponentOptions): Promis
             outbox: () => outbox,
         }),
         operations,
-        status: () => ({ mailAccounts: accountStatus.list(MAIL_OWNER).map(mailAccountStatusOf) }),
+        status: () => ({ mailAccounts: accountStatus.list(MAIL_OWNER).map(statusOf) }),
         // The component starts before any client can connect, so a subscriber learns each account's status here.
-        currentDeltas: () => accountStatus.list(MAIL_OWNER).map(mailAccountStatusDelta),
+        currentDeltas: () =>
+            accountStatus.list(MAIL_OWNER).map((view) => mailAccountStatusDelta(view, skips.get(view.name))),
         async checkModels(ctx) {
             // The hooks stay after Email stops: agent runs can still change a job until the host closes, and each
             // change must commit with the mail it owes. They go with the job store that holds them.
@@ -281,22 +382,42 @@ export async function createMailComponent(options: MailComponentOptions): Promis
                 referrersOf: (role) =>
                     ctx.config
                         .current(mailAccountSection)
-                        .filter((account) => account.kind === "owned" && account.triageRole === role)
+                        .filter(
+                            (account) =>
+                                account.triageRole === role ||
+                                (account.categories ?? []).some((category) => category.role === role),
+                        )
                         .map((account) => account.name),
+            });
+            ctx.agents.addLeadPromptPart({
+                key: "intern-mail-account",
+                async read(input) {
+                    const account = await accountOfLead(ctx, input);
+                    if (account === undefined) return undefined;
+                    return renderAccountSection(account, await instructionsOf(ctx, account.name));
+                },
+                async file(input) {
+                    const account = await accountOfLead(ctx, input);
+                    if (account === undefined) return undefined;
+                    return { kind: "account", path: accountInstructionPath(ctx.dirs.dataDir, account.name) };
+                },
             });
         },
         async ensureWorkspaces(ctx) {
             const configured = ctx.config.current(mailAccountSection);
+            const refuse = (account: MailAccount, key: string, reason: string): never => {
+                throw new ConfigError(ctx.dirs.configFile, reason, `mail_account.${account.name}.${key}`);
+            };
             for (const account of configured) {
                 const { triageRole } = account;
-                if (account.kind !== "owned" || triageRole === undefined || ctx.roles.exists(triageRole)) {
-                    continue;
+                if (!ctx.roles.exists(triageRole)) {
+                    refuse(account, "triage_role", `the role "${triageRole}" does not exist`);
                 }
-                throw new ConfigError(
-                    ctx.dirs.configFile,
-                    `the role "${triageRole}" does not exist`,
-                    `mail_account.${account.name}.triage_role`,
-                );
+                for (const category of account.categories ?? []) {
+                    if (category.role === undefined || ctx.roles.exists(category.role)) continue;
+                    const named = `category ${JSON.stringify(category.name)}`;
+                    refuse(account, "categories", `${named}: the role "${category.role}" does not exist`);
+                }
             }
             const notice = ctx.config.current(mailSection);
             if (notice === undefined) return;
@@ -308,14 +429,17 @@ export async function createMailComponent(options: MailComponentOptions): Promis
             }
         },
         async repair(ctx) {
+            const kinds = await readMail(ctx.jobs, (tx) => tx.accountKinds());
             await checkAccountKinds(ctx, ctx.config.current(mailAccountSection));
-            await settleMailRows(ctx, ctx.config.current(mailAccountSection));
+            await settleMailRows(ctx, ctx.config.current(mailAccountSection), kinds);
             await restoreSavedCopies(ctx);
         },
         async start(ctx) {
             context = ctx;
+            skips = await readMail(ctx.jobs, (tx) => tx.skips());
             stopPublishing = accountStatus.onChange((view) => {
-                if (view.owner === MAIL_OWNER) ctx.instanceFeed.publish(mailAccountStatusDelta(view));
+                if (view.owner !== MAIL_OWNER) return;
+                ctx.instanceFeed.publish(mailAccountStatusDelta(view, skips.get(view.name)));
             });
             outbox = createOutbox({
                 jobStore: ctx.jobs,
