@@ -203,8 +203,10 @@ exceptions in decision 4.
      sends it, and a cancel or a change in between holds. A refusal owes its notice in the same transaction, also with
      no job.
    - Email's outcome and the reminder's row are two transactions. A crash between them leaves the due time owed and its
-     key settled, so the first look after the start records that outcome and sends nothing. A row left `sending` turns
-     `may_not_have_gone_out` at step 7, as every row of the third exception does. Reminders has no repair of its own.
+     key settled, so Reminders' first pass at step 8, before any listener opens, records that outcome and sends
+     nothing. The same pass marks as late each due time that passed while the daemon was down and has no outcome. A
+     row left `sending` turns `may_not_have_gone_out` at step 7, as every row of the third exception does. Reminders
+     has no other repair.
    - One more upgrade write, a conversion and no recovery: at startup step 7, each open conversation gets the tools its
      place offers in the running version and its stored seat lacks. It changes nothing else of the seat.
    - Nothing else: a reminder starts no job, submits no input and changes no job. Another fact, another sender or
