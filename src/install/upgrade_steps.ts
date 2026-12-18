@@ -9,9 +9,10 @@ import { writeError } from "../cli/output.ts";
 import { acquireOwnership, type OwnershipHandle } from "../daemon/ownership.ts";
 import { readStartupReport, removeStartupReport, type StartupReport } from "../daemon/startup_report.ts";
 import { type InstanceDirs, resolveInstanceDirs } from "../daemon/state_layout.ts";
+import { recoverOldVersion } from "./abort_recovery.ts";
 import { classifyStartup, FRESH_START_STEPS, nextStep, SWITCH_BACK_STEPS, UPGRADE_STEPS } from "./install_model.ts";
 import { type OperationJournal, removeJournal, type StepIo, stepDone } from "./operation_journal.ts";
-import { removeVersion, switchLink } from "./program_layout.ts";
+import { readLink, removeVersion, switchLink } from "./program_layout.ts";
 import type { ServiceCommandContext } from "./service_commands.ts";
 import { hold, type ServiceRecord, ServiceRefusedError, unhold } from "./service_manager.ts";
 import {
@@ -69,7 +70,7 @@ export function askYesNo(io: CommandIo, question: string, defaultYes = false): P
     });
 }
 
-function directoriesOf(context: ServiceCommandContext, record: ServiceRecord): InstanceDirs {
+export function directoriesOf(context: ServiceCommandContext, record: ServiceRecord): InstanceDirs {
     const { configDir, stateDir, dataDir, runtimeDir } = record;
     return resolveInstanceDirs({
         flags: { configDir, stateDir, dataDir, runtimeDir },
@@ -209,6 +210,29 @@ async function performStep(step: string, run: Running, owner: { handle: Ownershi
 }
 
 /**
+ * The error that ends a failed step. An upgrade that fails while `current` still names the version it started from is
+ * recovered first: the old version starts again (S-010 REQ-006). Any other failure ends the command as it is.
+ */
+async function failureOf(
+    run: Running,
+    owner: { handle: OwnershipHandle | null },
+    step: string,
+    error: unknown,
+): Promise<Error> {
+    const { journal } = run;
+    let current: string | null = null;
+    try {
+        current = await readLink(run.context.layout, "current");
+    } catch {
+        // An unreadable link leaves the failure as it is: no version can be named to start again.
+    }
+    if (journal.operation === "upgrade" && current === journal.from) {
+        return recoverOldVersion(run, owner, { step, error });
+    }
+    return error instanceof Error ? error : new Error(String(error));
+}
+
+/**
  * Runs the steps after `journal.lastStep` to the end. An upgrade then prunes the older copies and removes the journal;
  * its not-ready outcome is returned instead, with the journal left at `released`. The other operations refuse when
  * the version they start isn't ready.
@@ -221,7 +245,11 @@ export async function runSteps(run: Running): Promise<NotReady | null> {
     const owner: { handle: OwnershipHandle | null } = { handle: null };
     // A resume after `owned` takes the lock again: the process that took it is gone.
     if (firstIndex > steps.indexOf("owned") && firstIndex <= steps.indexOf("released")) {
-        owner.handle = await acquireOwnership(dirs.stateDir);
+        try {
+            owner.handle = await acquireOwnership(dirs.stateDir);
+        } catch (error) {
+            throw await failureOf(run, owner, "owned", error);
+        }
     }
     for (const step of steps.slice(firstIndex)) {
         writeError(context.io, STEP_NOTICES[step]);
@@ -233,10 +261,15 @@ export async function runSteps(run: Running): Promise<NotReady | null> {
                     `Version ${journal.operation === "switch-back" ? journal.from : journal.to} isn't ready after the ${journal.operation}: ${notReady.reason}. The ${journal.operation} is left unfinished.`,
                 );
             }
-        } else {
-            await performStep(step, run, owner);
+            await stepDone(context.layout, journal, step, run.stepIo);
+            continue;
         }
-        await stepDone(context.layout, journal, step, run.stepIo);
+        try {
+            await performStep(step, run, owner);
+            await stepDone(context.layout, journal, step, run.stepIo);
+        } catch (error) {
+            throw await failureOf(run, owner, step, error);
+        }
     }
     if (journal.operation === "upgrade" && journal.copyName !== null) await pruneCopies(dirs, journal.copyName);
     await removeJournal(context.layout);

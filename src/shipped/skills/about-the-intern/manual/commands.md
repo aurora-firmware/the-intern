@@ -631,8 +631,8 @@ those of your shell. Notices, questions and errors go to standard error. Each ta
 | `bob service install` | Register the service, start it at boot and wait until it is ready. | 0 when ready. 1 when it isn't registered or isn't ready; the message names the reason and the command that shows the service's log. |
 | `bob service remove` | Stop the service and remove its registration. The program and the data stay. | 0. 1 on failure. |
 | `bob service status [--json]` | Show whether the service is registered, starts at boot and runs, the version it runs and the directories it uses. | 0 in every state. |
-| `bob upgrade [<version>] [--yes]` | Upgrade to the latest release, or to `<version>`. It never runs by itself. | 0 when it upgraded, when you chose a fresh database, or when you already run that version. 1 when it failed and switched back, refused or you declined. |
-| `bob rollback [--yes]` | Return to the previous version and its pre-upgrade copy. | 0. 1 when it refused, you declined or it failed. |
+| `bob upgrade [<version>] [--yes]` | Upgrade to the latest release, or to `<version>`. It never runs by itself. | 0 when it upgraded, when you chose a fresh database, or when you already run that version. 1 when it failed and switched back or started the old version again, refused (too little free space included) or you declined. |
+| `bob rollback [--yes]` | Return to the previous version and its pre-upgrade copy. | 0. 1 when it refused (too little free space included), you declined or it failed. |
 | `bob uninstall [--yes] [--remove-data]` | Remove the service, the program and the `bob` link. The data stays by default. | 0. 1 on failure. |
 
 `bob service install` and `bob service remove` take only `--help`. For `bob upgrade` and `bob rollback`, the switch

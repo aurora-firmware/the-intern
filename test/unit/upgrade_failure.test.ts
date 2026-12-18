@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,7 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import { Writable } from "node:stream";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import type { CommandIo } from "../../src/cli/command_line.ts";
-import { readOwnerLock } from "../../src/daemon/ownership.ts";
+import { acquireOwnership, readOwnerLock } from "../../src/daemon/ownership.ts";
 import { type StartupReport, writeStartupReport } from "../../src/daemon/startup_report.ts";
 import { type InstanceDirs, resolveInstanceDirs } from "../../src/daemon/state_layout.ts";
 import type { PlatformFacts } from "../../src/install/install_model.ts";
@@ -132,7 +133,17 @@ type Outcome = { ready: boolean; report?: StartupReport };
  * The new version starts first and fails as `newVersion` says, changing the configuration file and the internal folder
  * as a starting version may; every later wait finds `previousReady`.
  */
-function setup(options: { newVersion: Outcome | "throws"; isStdinTerminal?: boolean; previousReady?: boolean }) {
+function setup(options: {
+    newVersion: Outcome | "throws";
+    isStdinTerminal?: boolean;
+    previousReady?: boolean;
+    /** Runs when the service manager is asked to stop; may throw to make the step fail. */
+    onStop?: () => Promise<void>;
+    /** Runs when the manager is asked to start the version `current` names; may throw. */
+    onStartOld?: () => Promise<void>;
+    /** Makes the step hook throw once this step has been journaled, as a failing journal write would. */
+    failAfterStep?: string;
+}) {
     let err = "";
     const sink = (append: (text: string) => void) =>
         new Writable({
@@ -154,16 +165,21 @@ function setup(options: { newVersion: Outcome | "throws"; isStdinTerminal?: bool
         isStdinTerminal: options.isStdinTerminal ?? false,
     } satisfies CommandIo;
     const events: string[] = [];
+    /** What the journal and the hold file were when each start came. */
+    const startedWith: string[] = [];
     let starts = 0;
     const manager: ServiceManager = {
         async register() {},
         async remove() {},
         async stop() {
             events.push("stop");
+            await options.onStop?.();
         },
         async start() {
             starts += 1;
             events.push(`start ${await readLink(layout, "current")}`);
+            startedWith.push(`journal ${await journalStep()}, held ${await exists(layout.holdFile)}`);
+            if ((await readLink(layout, "current")) === "1.0.0") await options.onStartOld?.();
             if (starts === 1 && (await readLink(layout, "current")) === "1.1.0") {
                 if (options.newVersion === "throws") await writeFile(join(dirs.stateDir, "startup.json"), "{broken");
                 else if (options.newVersion.report !== undefined) {
@@ -196,7 +212,7 @@ function setup(options: { newVersion: Outcome | "throws"; isStdinTerminal?: bool
         waitForReady: async (): Promise<ReadyWaitResult> => {
             waits += 1;
             events.push("wait");
-            if (waits > 1) {
+            if (waits > 1 || (await readLink(layout, "current")) === "1.0.0") {
                 return options.previousReady === false
                     ? { ready: false, report: undefined }
                     : { ready: true, version: "1.0.0" };
@@ -211,7 +227,14 @@ function setup(options: { newVersion: Outcome | "throws"; isStdinTerminal?: bool
     };
     const recorded: string[] = [];
     const stepIo: StepIo = {
-        env: {},
+        env: Object.defineProperty({}, "BOB_INSTALL_TEST_STOP_AFTER", {
+            get() {
+                if (options.failAfterStep !== undefined && journalStepSync() === options.failAfterStep) {
+                    throw new Error(`the journal write after ${options.failAfterStep} failed`);
+                }
+                return undefined;
+            },
+        }),
         writeError: (text) => recorded.push(text.trim()),
         waitForResume: async () => {},
     };
@@ -236,7 +259,19 @@ function setup(options: { newVersion: Outcome | "throws"; isStdinTerminal?: bool
         stepIo,
         ...overrides,
     });
-    return { context, events, err: () => err, questions, input, stepIo };
+    return { context, events, startedWith, err: () => err, questions, input, stepIo };
+}
+
+function journalStepSync(): string | null | undefined {
+    try {
+        return (JSON.parse(readFileSync(layout.journal, "utf8")) as OperationJournal).lastStep;
+    } catch {
+        return undefined;
+    }
+}
+
+async function journalStep(): Promise<string> {
+    return String((await readJournal(layout))?.lastStep ?? ((await exists(layout.journal)) ? "null" : "none"));
 }
 
 async function folders(): Promise<string[]> {
@@ -482,5 +517,263 @@ describe("resuming a switch-back or a fresh start", () => {
         assert.equal((await readCopyInfo(dirs, copy)).kept, true);
         assert.ok(err().includes(join(upgradesDir(dirs.stateDir), "the-aside")));
         assert.equal(await exists(layout.journal), false);
+    });
+});
+
+function cutOffUpgrade(lastStep: string | null): OperationJournal {
+    return { ...cutOff("upgrade", "", ""), copyName: null, lastStep };
+}
+
+const CAUSE_OF_COPY = /file is not a database/;
+
+/** The database file is not a database, so the copy step fails as it does on a full disk. */
+async function breakTheDatabase(): Promise<void> {
+    await writeFile(dirs.databaseFile, "this is not a database");
+}
+
+async function expectOldVersionRunning(startedWith: string[]): Promise<void> {
+    assert.equal(await readLink(layout, "current"), "1.0.0");
+    assert.equal(await exists(layout.holdFile), false);
+    assert.equal(await exists(layout.journal), false);
+    assert.equal(await readOwnerLock(dirs.stateDir), undefined);
+    assert.equal(await exists(layout.versionDir("1.1.0")), false);
+    assert.deepEqual(startedWith, ["journal null, held false"]);
+    const leftovers = (await exists(upgradesDir(dirs.stateDir))) ? await folders() : [];
+    assert.deepEqual(
+        leftovers.filter((name) => name.startsWith(".")),
+        [],
+    );
+}
+
+describe("bob upgrade when a step fails before the switch (S-010 REQ-006, REQ-007)", () => {
+    it("starts the old version again, leaves nothing behind and says what failed when the copy fails", async () => {
+        const earlier = await takeCopy(dirs, "0.8.0", "1.0.0", new Date("2026-01-01T00:00:00.000Z"));
+        await breakTheDatabase();
+        const { err, events, startedWith, input } = setup({ newVersion: { ready: true } });
+
+        assert.equal(await runUpgrade(input("never")), 1);
+
+        assert.match(err(), CAUSE_OF_COPY);
+        assert.match(err(), /"copied"/);
+        assert.match(err(), /Version 1\.0\.0 is running again/);
+        assert.deepEqual(events, ["stop", "start 1.0.0", "wait"]);
+        await expectOldVersionRunning(startedWith);
+        assert.deepEqual(await folders(), [earlier]);
+    });
+
+    it("removes the startup report only when the service was stopped", async () => {
+        await writeStartupReport(dirs.stateDir, report({ ready: true }));
+        await breakTheDatabase();
+        const { input } = setup({ newVersion: { ready: true } });
+        await runUpgrade(input("never"));
+        assert.equal(await exists(join(dirs.stateDir, "startup.json")), false);
+
+        await writeStartupReport(dirs.stateDir, report({ ready: true }));
+        const refused = setup({
+            newVersion: { ready: true },
+            onStop: async () => {
+                throw new Error("the supervisor refused to stop");
+            },
+        });
+        assert.equal(await runUpgrade(refused.input("never")), 1);
+        assert.match(refused.err(), /refused to stop/);
+        assert.equal(await exists(join(dirs.stateDir, "startup.json")), true);
+        assert.deepEqual(refused.events, ["stop", "start 1.0.0", "wait"]);
+    });
+
+    it("starts the old version again when the owner lock can't be taken", async () => {
+        let foreign: Awaited<ReturnType<typeof acquireOwnership>> | undefined;
+        const { err, events, startedWith, input } = setup({
+            newVersion: { ready: true },
+            onStop: async () => {
+                foreign = await acquireOwnership(dirs.stateDir);
+            },
+        });
+
+        try {
+            assert.equal(await runUpgrade(input("never")), 1);
+        } finally {
+            await foreign?.release();
+        }
+
+        assert.match(err(), /"owned"/);
+        assert.deepEqual(events, ["stop", "start 1.0.0", "wait"]);
+        await expectOldVersionRunning(startedWith);
+    });
+
+    it("starts the old version again when the journal write after the hold fails", async () => {
+        const { err, events, startedWith, input } = setup({ newVersion: { ready: true }, failAfterStep: "held" });
+
+        assert.equal(await runUpgrade(input("never")), 1);
+
+        assert.match(err(), /"held"/);
+        assert.deepEqual(events, ["start 1.0.0", "wait"]);
+        await expectOldVersionRunning(startedWith);
+    });
+
+    it("sets previous back when the second link change of the switch fails", async () => {
+        await installFakeVersion("0.9.0");
+        await switchLink(layout, "previous", "0.9.0");
+        const { err, startedWith, input } = setup({
+            newVersion: { ready: true },
+            onStop: async () => {
+                const blocker = join(layout.root, `.link-${process.pid}-current`);
+                await mkdir(blocker);
+                await writeFile(join(blocker, "x"), "");
+            },
+        });
+
+        assert.equal(await runUpgrade(input("never")), 1);
+
+        assert.match(err(), /"switched"/);
+        assert.equal(await readLink(layout, "previous"), "0.9.0");
+        await expectOldVersionRunning(startedWith);
+    });
+
+    it("exits 1 with the cause, the restart failure and the log command when the old version isn't ready", async () => {
+        await breakTheDatabase();
+        const { err, events, input } = setup({ newVersion: { ready: true }, previousReady: false });
+
+        assert.equal(await runUpgrade(input("never")), 1);
+
+        assert.match(err(), CAUSE_OF_COPY);
+        assert.match(err(), /it wrote no startup report/);
+        assert.match(err(), /journalctl/);
+        assert.deepEqual(events, ["stop", "start 1.0.0", "wait"]);
+        assert.equal(await exists(layout.holdFile), false);
+        assert.equal(await exists(layout.journal), false);
+    });
+
+    it("still restarts when the journal can't be rewritten", async () => {
+        await breakTheDatabase();
+        const { events, input } = setup({
+            newVersion: { ready: true },
+            onStop: async () => {
+                await mkdir(`${layout.journal}.${process.pid}.tmp`);
+            },
+        });
+
+        assert.equal(await runUpgrade(input("never")), 1);
+
+        assert.deepEqual(events, ["stop", "start 1.0.0", "wait"]);
+        assert.equal(await exists(layout.holdFile), false);
+        assert.equal(await exists(layout.journal), false);
+    });
+
+    it("keeps the journal and says the service is stopped when the hold file can't be removed", async () => {
+        await breakTheDatabase();
+        const { err, events, input } = setup({
+            newVersion: { ready: true },
+            onStop: async () => {
+                await rm(layout.holdFile);
+                await mkdir(layout.holdFile);
+                await writeFile(join(layout.holdFile, "x"), "");
+            },
+        });
+
+        assert.equal(await runUpgrade(input("never")), 1);
+
+        assert.match(err(), CAUSE_OF_COPY);
+        assert.match(err(), /stopped/);
+        assert.match(err(), /next installation command/);
+        assert.deepEqual(events, ["stop"]);
+        assert.equal((await readJournal(layout))?.lastStep, null);
+    });
+
+    it("still restarts, keeping the journal and the new version, when previous can't be set back", async () => {
+        await installFakeVersion("0.9.0");
+        await switchLink(layout, "previous", "0.9.0");
+        const { err, events, input } = setup({
+            newVersion: { ready: true },
+            onStop: async () => {
+                const blocker = join(layout.root, `.link-${process.pid}-previous`);
+                await mkdir(blocker);
+                await writeFile(join(blocker, "x"), "");
+            },
+        });
+
+        assert.equal(await runUpgrade(input("never")), 1);
+
+        assert.match(err(), /"switched"/);
+        assert.match(err(), /previous/);
+        assert.deepEqual(events, ["stop", "start 1.0.0", "wait"]);
+        assert.equal(await readLink(layout, "current"), "1.0.0");
+        assert.equal((await readJournal(layout))?.operation, "upgrade");
+        assert.equal(await exists(layout.versionDir("1.1.0")), true);
+    });
+
+    it("recovers a resumed upgrade that fails again when the owner lock can't be taken", async () => {
+        await installFakeVersion("1.1.0");
+        await hold(layout);
+        await writeJournal(layout, cutOffUpgrade("owned"));
+        const foreign = await acquireOwnership(dirs.stateDir);
+        const { err, events, startedWith, input } = setup({ newVersion: { ready: true } });
+
+        try {
+            assert.equal(await runUpgrade(input("never", { version: "1.1.0" })), 1);
+        } finally {
+            await foreign.release();
+        }
+
+        assert.match(err(), /Version 1\.0\.0 is running again/);
+        assert.deepEqual(events, ["start 1.0.0", "wait"]);
+        await expectOldVersionRunning(startedWith);
+    });
+
+    it("lets the next bob upgrade resume from the hold after a kill that came once the hold file was removed", async () => {
+        await installFakeVersion("1.1.0");
+        await writeJournal(layout, cutOffUpgrade(null));
+        const { events, input } = setup({ newVersion: { ready: true } });
+
+        assert.equal(await runUpgrade(input("never", { version: "1.1.0" })), 0);
+
+        assert.deepEqual(events, ["stop", "start 1.1.0", "wait"]);
+        assert.equal(await readLink(layout, "current"), "1.1.0");
+        assert.equal(await exists(layout.journal), false);
+    });
+});
+
+describe("bob upgrade when there is too little free space", () => {
+    async function databaseBytes(): Promise<number> {
+        return (await stat(dirs.databaseFile)).size;
+    }
+
+    it("refuses before the service is stopped, naming the bytes needed and free, and removes what it downloaded", async () => {
+        const { err, events, input } = setup({ newVersion: { ready: true } });
+        const needed = await databaseBytes();
+
+        assert.equal(await runUpgrade(input("never", { readFreeSpace: async () => needed - 1 })), 1);
+
+        assert.match(err(), new RegExp(`${needed} bytes`));
+        assert.match(err(), new RegExp(`${needed - 1} are free`));
+        assert.deepEqual(events, []);
+        assert.equal(await exists(layout.holdFile), false);
+        assert.equal(await exists(layout.journal), false);
+        assert.equal(await exists(layout.versionDir("1.1.0")), false);
+        assert.equal(await readLink(layout, "current"), "1.0.0");
+    });
+
+    it("goes on when exactly the bytes to write are free, with no margin", async () => {
+        const { input } = setup({ newVersion: { ready: true } });
+        const needed = await databaseBytes();
+
+        assert.equal(await runUpgrade(input("never", { readFreeSpace: async () => needed })), 0);
+    });
+
+    it("counts the write-ahead log among the bytes to write", async () => {
+        await writeFile(`${dirs.databaseFile}-wal`, "x".repeat(100));
+        const { input } = setup({ newVersion: { ready: true } });
+        const needed = (await databaseBytes()) + 100;
+
+        assert.equal(await runUpgrade(input("never", { readFreeSpace: async () => needed - 1 })), 1);
+    });
+
+    it("goes on when the free space can't be read", async () => {
+        const { input } = setup({ newVersion: { ready: true } });
+        const unreadable = async (): Promise<number> => {
+            throw new Error("statfs is not available");
+        };
+
+        assert.equal(await runUpgrade(input("never", { readFreeSpace: unreadable })), 0);
     });
 });
