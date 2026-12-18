@@ -165,6 +165,16 @@ exceptions in decision 4.
      crash before that abort leaves a held job whose lead has an unfinished run; the startup repair aborts the
      unfinished run of a held job's lead before work resumes, as rule 4 does for a Done job (S-004 REQ-018 as CR-011
      amends it), since no input and no run reaches a held lead.
+   - Sender lists and monitored triage (amended 2026-12-18 for CR-013; until the product owner approves CR-013,
+     intake takes owned inboxes only, as above). Intake also takes the inbox of a monitored account whose triage is
+     on, with the same intake record and the same idempotency keys. Turning its triage off removes its intake row, in
+     the transaction after the file write; at startup step 7 the intake row of every monitored account whose triage
+     is off is removed, as the row of an account the file no longer holds is. Turning triage on again therefore starts
+     afresh (S-009 REQ-006). One more fact, the skip record: per account, the number of emails skipped because the
+     account's blocked list names their sender, and the time of the last one. Such an email is read but never saved
+     or written out. One transaction adds it to the skip record and advances the highest UID past it, so a crash
+     before that transaction takes it again and a crash after it never does: each skipped email counts once. Removing
+     an account, or the step 7 removal, drops its skip record with its intake row.
    - Sending is an effect sandwich. The row turns `sending` with its `Message-ID` fixed and joins the job thread, the
      server is called, then the row turns `sent` in the transaction that writes the job's `sent` history entry. The
      send tool writes its row as `sending`, keyed by its tool call, before it calls the server. A failure the server

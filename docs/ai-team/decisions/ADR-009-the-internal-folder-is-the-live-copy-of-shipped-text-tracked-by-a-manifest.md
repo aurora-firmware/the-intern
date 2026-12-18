@@ -58,6 +58,14 @@ they are.
    already invoked. `instructions.restore` of `job-lifecycle` replaces each shipped file of that folder in one step of
    the serial queue and records their hashes with one manifest write; a file a team member added there stays.
 
+   **A mail account's triage instructions** (amended 2026-12-18 for CR-013; until the product owner approves CR-013,
+   the reads are as above). A mail account's triage instructions are a team file in the internal folder,
+   `instructions/accounts/<account>.md`, kept as a team role's file is: it isn't shipped, the manifest doesn't record
+   it, and its version token and writes are those of decision 5. For the lead of a job that came by email, while the
+   lead's seat has the role the job started with, the read before each model request also takes that file and the
+   account's categories from the configuration, and renders them as one section after the role's. A missing or empty
+   file leaves the instructions out with no diagnostic, because an account needs none.
+
 ## Consequences
 
 - One hash per shipped file is all the history needed, and a team member may edit by any means.
