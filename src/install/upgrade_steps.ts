@@ -267,8 +267,8 @@ async function refusedStart(
 
 /**
  * Runs the steps after `journal.lastStep` to the end. An upgrade then prunes the older copies and removes the journal;
- * its not-ready outcome, or a refused start in `released`, is returned instead, with the journal left as it is. The other operations refuse when
- * the version they start isn't ready.
+ * its not-ready outcome, or a refused start in `released`, is returned instead, with the journal left as it is. The
+ * other operations refuse when the version they start isn't ready.
  */
 export async function runSteps(run: Running): Promise<NotReady | null> {
     const { context, dirs, journal } = run;
