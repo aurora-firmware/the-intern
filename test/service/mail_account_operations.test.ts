@@ -59,7 +59,15 @@ describe("the mail account operations", () => {
     }, async () => {
         const rig = await start();
         const before = await readConfig(rig);
-        const cases: [string, Record<string, unknown>][] = [
+        const category = (extra: Record<string, unknown> = {}) => ({
+            name: "Invoices",
+            description: "Invoices from suppliers.",
+            action: "record",
+            ...extra,
+        });
+        const monitored = { kind: "monitored", smtp_host: undefined, smtp_port: undefined, smtp_security: undefined };
+        // Each case names the key of its refusal and, for a category, the category the refusal names too.
+        const cases: [string, Record<string, unknown>, string?][] = [
             ["name", { name: "bad name" }],
             ["kind", { kind: "shared" }],
             ["address", { address: "a@example.test, b@example.test" }],
@@ -69,13 +77,21 @@ describe("the mail account operations", () => {
             ["check_interval_seconds", { check_interval_seconds: 5 }],
             ["triage_role", { triage_role: "no-such-role" }],
             ["allow", { allow: ["example"] }],
+            ["triage", { triage: true }],
+            ["categories", { categories: [category(), category({ name: "invoices" })] }, '"invoices"'],
+            ["categories", { ...monitored, categories: [category({ action: "hand_off" })] }, '"Invoices"'],
+            ["categories", { categories: [category({ role: "bob" })] }, '"Invoices"'],
+            ["categories", { categories: [category({ action: "hand_off", role: "no-such-role" })] }, '"Invoices"'],
+            ["blocked", { blocked: ["example"] }],
         ];
 
-        for (const [key, change] of cases) {
+        for (const [key, change, named] of cases) {
             const error = await refusal(rig.process().invoke("mail.accounts.create", ownedInput(rig, "extra", change)));
+            const label = `${key} ${JSON.stringify(change)}`;
 
-            assert.equal(error.code, "invalid_input", key);
-            assert.match(error.message, new RegExp(key), key);
+            assert.equal(error.code, "invalid_input", label);
+            assert.match(error.message, new RegExp(key), label);
+            if (named !== undefined) assert.ok(error.message.includes(`category ${named}`), error.message);
         }
         assert.equal(await readConfig(rig), before);
         assert.deepEqual(await accountNames(rig), ["intern"]);
