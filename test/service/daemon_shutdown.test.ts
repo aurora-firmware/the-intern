@@ -283,7 +283,7 @@ describe("runDaemon shutdown", () => {
         const stopping = daemon.stop();
         await stopEntered.promise;
         startFail.resolve();
-        // The failed start's handler has run once the startup report records the step it failed in.
+        // The failed start's handler logs "startup failed" before it waits for the shutdown: the line shows it ran.
         await until("the startup failure to be handled", () => linesMatching(fixture.lines, "startup failed")[0], {
             timeoutMs: WAIT_TIMEOUT_MS,
         });
