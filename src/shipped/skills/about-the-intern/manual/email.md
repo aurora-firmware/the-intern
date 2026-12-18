@@ -83,9 +83,9 @@ service doesn't start. See [The configuration file](running_the_intern.md#the-co
 
 | Command                    | What it does |
 | -------------------------- | ------------ |
-| `bob mail list`            | List the accounts with their status. |
-| `bob mail show <name>`     | Show one account's settings, allowlist, triage role, status and last error. |
-| `bob mail change <name>`   | Change an account. `--allow` adds an entry, `--disallow` removes one, and `--new-secret` reads a new password or client secret. |
+| `bob mail list`            | List the accounts with their status and triage summary. |
+| `bob mail show <name>`     | Show one account's settings, triage switch and role, sender lists, allowlist, skip count, status and last error, then its categories and instructions. |
+| `bob mail change <name>`   | Change an account. `--allow` adds an entry, `--disallow` removes one, and `--new-secret` reads a new password or client secret. [Triage](#triage) names the options for the triage settings. |
 | `bob mail test <name>`     | Log in to the account's IMAP server and, when it has one, its SMTP server. It sends nothing. |
 | `bob mail remove <name>`   | Remove the account, its secrets and its intake. Its jobs and their saved mail stay. Mail it still owes is held, as [Remove an owned account](#remove-an-owned-account) says. |
 
@@ -341,9 +341,10 @@ of an attachment.
 ### Triage of a monitored account
 
 A monitored account's mail starts nothing until you switch its triage on, with `triage = true` in its section, with
-`bob mail change`, on the Mail page or through the front desk. While it is on, The Intern takes in each email that
-arrives in its inbox after the switch was turned on, and starts one triage job for it with the account's triage role.
-Turning the switch off stops that. Turning it on again starts afresh: mail that arrived while it was off starts nothing.
+`bob mail change <name> --triage on`, on the Mail page or through the front desk. While it is on, The Intern takes in
+each email that arrives in its inbox after the switch was turned on, and starts one triage job for it with the
+account's triage role. Turning the switch off, with `--triage off`, stops that. Turning it on again starts afresh: mail
+that arrived while it was off starts nothing.
 
 The switch is your standing request for these jobs. The email itself is not a request to The Intern, so such a job
 works differently from an owned account's:
@@ -369,10 +370,10 @@ The triage role says how to triage in general; the account's instructions say wh
 differ, the account's instructions win for that account.
 
 The text is the file `<data dir>/instructions/accounts/<name>.md`, not a key of `config.toml`. Change it on the Mail
-page, with `bob mail change`, through the front desk or by editing the file. The triage lead reads the file again
-before each model request, so a change reaches a running triage job with no restart. A change through The Intern is
-refused when the file changed since you read it, so nobody overwrites another's edit. A missing or empty file means
-the account has no instructions.
+page, with `bob mail change <name> --instructions <text>`, through the front desk or by editing the file. The triage
+lead reads the file again before each model request, so a change reaches a running triage job with no restart. A
+change through The Intern is refused when the file changed since you read it, so nobody overwrites another's edit. A
+missing or empty file means the account has no instructions.
 
 Only the lead that triages gets the account's instructions and categories. After a handoff, the next lead doesn't.
 
@@ -414,9 +415,14 @@ the account's section, and from then on the list is yours. Changing one account'
 account's. An account whose list you write empty, `categories = []`, triages with no categories, by its instructions
 alone.
 
-The lead records the category it picked on the job. The Job page and `bob jobs show` show it, and you can list the jobs
-of one category. The job keeps the name as text: renaming or removing a category later leaves the jobs it named as
-they are. Categories are no rules that The Intern evaluates. The lead picks, guided by your descriptions.
+Change an account's categories on the Mail page, through the front desk, or with
+[`bob mail change <name> --categories <file>`](commands.md#the-categories-of-an-account), which takes the whole list
+as `bob mail show <name> --json` prints it.
+
+The lead records the category it picked on the job. The Job page and `bob jobs show` show it, and
+`bob jobs list --category <name>` lists the jobs of one category. The job keeps the name as text: renaming or removing
+a category later leaves the jobs it named as they are. Categories are no rules that The Intern evaluates. The lead
+picks, guided by your descriptions.
 
 ### Category folders
 
@@ -443,6 +449,10 @@ is the first address of the email's `From` header.
   notice address, can get the request mark, so only their mail becomes work and gets a reply. Mail from anyone else is
   still triaged, as information at most, and their reply in the thread of an open job becomes a new triage job. An
   empty or missing list lets any sender ask.
+
+Add an entry with `bob mail change <name> --block <entry>` or `--trust <entry>`, and remove one with
+`--unblock <entry>` or `--untrust <entry>`. Repeat each option for several entries. The Mail page and the front desk
+change the lists too.
 
 The lists act where mail is taken in: on an owned account, and on a monitored account whose triage is on. The notice
 address can't be blocked: a blocked entry that matches it is refused, and so is a notice address that a blocked list

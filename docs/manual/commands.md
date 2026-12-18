@@ -223,6 +223,7 @@ With `--json` it prints an object with `jobs` and, when more follow, `cursor`.
 | `--related <value>` | Only jobs Related to this job. |
 | `--schedule <value>` | Only the scheduled runs of this schedule entry. |
 | `--mail <value>` | Only the jobs that came through this mail account. |
+| `--category <value>` | Only the jobs with this mail category, written as on the job, letter case included. See [Categories](email.md#categories). |
 | `--limit <value>` | The most jobs to list. |
 | `--cursor <value>` | Continue after the cursor an earlier listing printed. |
 
@@ -231,10 +232,11 @@ With `--json` it prints an object with `jobs` and, when more follow, `cursor`.
 Show a job: its title, status, Blocked reason or resolution, description, definition of done, Related jobs, latest
 worklog entries and history. A job with an answer shows an `Answer:` section before the worklog: the answer's text,
 then one line for each attached file with its original path and its size in bytes. A job that came by email also shows
-an `Email:` section: the account, the sender, the subject, the request mark, the path of the saved message, each
-attachment with its size and path, and the job's mail thread, one line per message with its direction (`received` or
-`sent`), sender, recipients, subject and date. With `--json` it prints the keyed object (see
-[JSON output](#json-output)); `jobs.get` holds the answer under `answer` and the email details under `email`.
+an `Email:` section: the account, the sender, the subject, the request mark, the mail category or `(none)`, the path
+of the saved message, each attachment with its size and path, and the job's mail thread, one line per message with its
+direction (`received` or `sent`), sender, recipients, subject and date. With `--json` it prints the keyed object (see
+[JSON output](#json-output)); `jobs.get` holds the answer under `answer`, the email details under `email` and the mail
+category under `mailCategory`.
 
 ### `bob jobs update <job>`
 
@@ -481,8 +483,8 @@ secret.
 
 | Command | What it does |
 | --- | --- |
-| `bob mail list` | List mail accounts, one line each with its name, address, kind, status and time of the last check, or `never`. JSON: an object with `accounts`. |
-| `bob mail show <name>` | Show the account's settings, allowlist, triage role, status and last error, one per line. JSON: an object with the account under `account`. An unknown name exits 1. |
+| `bob mail list` | List mail accounts, one line each with its name, address, kind, status, time of the last check, or `never`, and triage summary: `triage on` or `off`, the triage role and the number of categories. JSON: an object with `accounts`. |
+| `bob mail show <name>` | Show the account's settings, triage switch, triage role, blocked and trusted senders, allowlist, skip count, status and last error, one per line, then its categories and its instructions. JSON: an object with the account under `account`. An unknown name exits 1. |
 | `bob mail create <name>` | Create a mail account. |
 | `bob mail change <name>` | Change a mail account. |
 | `bob mail signin <name>` | Sign in a `google` or `microsoft` account and wait until it is ready. |
@@ -494,6 +496,27 @@ secret.
 server: `IMAP: ok`, or `IMAP: failed` with the server's words. With `--json` it prints an object with `imap` and, when
 the account has an SMTP server, `smtp`; each holds `ok` and, for a refusal, `message`. A server that refuses the login
 does not make the command exit 1: read the lines or the `ok` values.
+
+### `bob mail show <name>`
+
+After the settings, `show` prints these lines. [Triage](email.md#triage) explains what each setting does.
+
+- `Triage:` is `on` or `off`. It is always `on` for an owned account, which has no switch.
+- `Blocked senders:`, `Trusted senders:` and `Allowlist:` each hold the list's entries, or `(none)`.
+- `Skipped emails:` holds the number of emails the account skipped because their sender is blocked and, once there
+  is one, the time of the last skip.
+- `Categories:` is followed by one numbered line for each category, in the account's order: its name, then in
+  brackets its action, the role it hands to and its folder, then its description. The heading reads
+  `Categories (the default set):` while the account uses the default set of its kind, and `Categories: (none)` for an
+  account with no categories.
+- `Instructions:` is followed by the account's triage instructions, each line indented, or reads
+  `Instructions: (none)`.
+
+With `--json` the account holds the same data: `triage` (a monitored account only), `triageRole`, `blocked`,
+`trusted`, `allow`, `skipped` with `count` and `lastAt`, `categories`, `categoriesDefault` and `instructions`. Each
+entry of `categories` holds `name`, `description`, `action` and, when set, `role` and `folder`.
+[`change --categories`](#the-categories-of-an-account) takes the list in this shape. `bob mail list --json` gives each
+account without `categories` and `instructions`, with the number of categories under `categoryCount`.
 
 ### How a secret is read
 
@@ -514,7 +537,13 @@ authentication keeps no secret.
 
 `create` makes an account and prints it as `show` does. `change` sends only the options you give and prints the changed
 account. With `--json` each prints an object with the account under `account`. The service checks every value, and a
-refusal exits 1. A value that must be a whole number but isn't exits 2.
+refusal exits 1. A value that must be a whole number but isn't exits 2, and so does a `--triage` that is neither `on`
+nor `off`.
+
+When the change names a category folder the mailbox lacks, The Intern tries to create it (see
+[Category folders](email.md#category-folders)). The command then prints one more line for each such folder,
+`Folder <folder>: created` or `Folder <folder>: refused - <the server's words>`, and still exits 0. With `--json` the
+object holds them under `folders`, each with `folder`, `result` and, for a refusal, `message`.
 
 | Option | Meaning |
 | --- | --- |
@@ -531,9 +560,44 @@ refusal exits 1. A value that must be a whole number but isn't exits 2.
 | `--check-interval <value>` | Seconds between checks of the inbox. |
 | `--triage-role <value>` | The role that triages the account's mail. |
 | `--allow <value>` | An address or `@domain` to add to the allowlist; repeat for several. |
+| `--triage <value>` | `on` or `off`: whether a monitored account's new mail starts triage jobs. The service refuses it for an owned account. |
+| `--block <value>` | An address or `@domain` to add to the blocked senders, whose mail is skipped; repeat for several. |
+| `--trust <value>` | An address or `@domain` to add to the trusted senders, who may ask an owned account for work; repeat for several. |
+| `--instructions <value>` | The text of the account's triage instructions. It replaces the whole text; an empty text leaves the account without instructions. |
 | `--secret-stdin` | A switch: read the secret from standard input, not the terminal. |
 | `--disallow <value>` | Only `change`: an allowlist entry to remove; repeat for several. |
+| `--unblock <value>` | Only `change`: a blocked sender to remove; repeat for several. |
+| `--untrust <value>` | Only `change`: a trusted sender to remove; repeat for several. |
+| `--categories <value>` | Only `change`: a file that holds the account's whole list of categories as JSON, or `-` for standard input. |
 | `--new-secret` | Only `change`, a switch: read a new password or client secret. |
+
+An entry to remove is written as the list holds it.
+
+### The categories of an account
+
+`bob mail change <name> --categories <file>` replaces the account's whole ordered list of categories in one change.
+The file holds one JSON list, in the shape `bob mail show <name> --json` prints under `categories`. There are no
+commands for one category: print the list, edit it and give it back.
+
+```sh
+bob mail show intern --json | jq '.account.categories' > categories.json
+# Edit categories.json: add, change, remove or reorder the entries.
+bob mail change intern --categories categories.json
+```
+
+With `-` in place of the file, the command reads the list from standard input:
+
+```sh
+bob mail show intern --json | jq '.account.categories | map(select(.name != "Missing information"))' \
+  | bob mail change intern --categories -
+```
+
+The example uses `jq`, which is not part of The Intern. An empty list, `[]`, leaves the account with no categories.
+The command checks only that the text is one JSON list, and exits 2 when it isn't or when the file can't be read. The
+service checks each category by the rules of [Categories](email.md#categories): a refusal names the category and the
+key, exits 1 and changes nothing. `--categories -` can't be combined with `--secret-stdin`, since both read standard
+input. No option returns an account to the default set of its kind: remove the `categories` tables from the account's
+section of `config.toml` and restart the service.
 
 ### `bob mail signin <name>`
 
