@@ -156,6 +156,7 @@ describe("MAIL_HEADERS", () => {
                 "Content-Transfer-Encoding",
                 "Content-Disposition",
                 "Content-ID",
+                "Auto-Submitted",
             ],
         );
     });

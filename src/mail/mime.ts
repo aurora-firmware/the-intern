@@ -19,6 +19,8 @@ export type ParsedMessage = {
     cc: string[];
     subject: string;
     date: string | null;
+    /** The value of its `Auto-Submitted` header (RFC 3834). */
+    autoSubmitted: string | null;
     text: string;
     attachments: ParsedAttachment[];
 };
@@ -33,6 +35,8 @@ export type ComposeInput = {
     attachments?: ComposeAttachment[];
     inReplyTo?: string;
     references?: string[];
+    /** Adds `Auto-Submitted: auto-generated`, so an automatic responder leaves the message alone. */
+    autoSubmitted?: boolean;
 };
 
 const addressesOf = (addresses: Address[] | undefined): string[] =>
@@ -57,6 +61,7 @@ export const parseMessage = async (raw: Uint8Array | string): Promise<ParsedMess
         cc: addressesOf(email.cc),
         subject: email.subject ?? "",
         date: email.date ?? null,
+        autoSubmitted: email.headers.find((header) => header.key === "auto-submitted")?.value ?? null,
         text,
         attachments: email.attachments.map((attachment) => {
             const content = bytesOf(attachment.content);
@@ -88,6 +93,7 @@ export const parseOrUnreadable = async (raw: Uint8Array | string): Promise<Parse
             cc: [],
             subject: "",
             date: null,
+            autoSubmitted: null,
             text: `This email could not be read: ${reason}. The saved message holds it as received.`,
             attachments: [],
         };
@@ -113,6 +119,7 @@ export const composeMessage = async (input: ComposeInput): Promise<{ raw: Buffer
         messageId,
         inReplyTo: input.inReplyTo,
         references: input.references,
+        ...(input.autoSubmitted === true && { headers: { "Auto-Submitted": "auto-generated" } }),
         attachments: input.attachments?.map((attachment) => ({
             filename: attachment.filename,
             contentType: attachment.contentType,
