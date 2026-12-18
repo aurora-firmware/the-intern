@@ -443,7 +443,7 @@ describe("bob rollback when there is too little free space", () => {
         await expectNothingChanged();
     });
 
-    it("goes on when exactly the bytes to write are free, and when the space can't be read", async () => {
+    it("goes on when exactly the bytes to write are free", async () => {
         const { input } = setup();
         const needed = (
             await stat(
@@ -451,5 +451,15 @@ describe("bob rollback when there is too little free space", () => {
             )
         ).size;
         assert.equal(await runRollback(input("never", { readFreeSpace: async () => needed })), 0);
+    });
+
+    it("goes on when the free space can't be read", async () => {
+        const { input } = setup();
+        const unreadable = async (): Promise<number> => {
+            throw new Error("statfs is not available");
+        };
+
+        assert.equal(await runRollback(input("never", { readFreeSpace: unreadable })), 0);
+        assert.equal(await readLink(layout, "current"), "0.0.9");
     });
 });
