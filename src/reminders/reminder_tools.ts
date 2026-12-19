@@ -3,22 +3,36 @@
  * told about reminders is in the tools' descriptions: they reach exactly the agents offered a tool.
  */
 import type { CoreApi } from "../core/api/component.ts";
-import { defineInternTool, type InternTool, type InternToolResult, Type } from "../core/api/tool.ts";
+import { ServiceError } from "../core/api/operations.ts";
+import {
+    defineInternTool,
+    type InternTool,
+    type InternToolCall,
+    type InternToolResult,
+    Type,
+} from "../core/api/tool.ts";
+import { reminderView } from "./reminder_feed.ts";
 import {
     destinationOf,
+    draftChange,
     draftReminder,
     dueTimeText,
     localClock,
+    type ReminderChangeRequest,
     type ReminderMailSettings,
     ReminderRefusal,
     type ReminderRequest,
 } from "./reminder_model.ts";
+import { parseList, readReminderList } from "./reminder_operations.ts";
+import type { ReminderSender } from "./reminder_sender.ts";
 import { createReminderStore, type Reminder, type ReminderOrigin } from "./reminder_store.ts";
 import type { ReminderWriteHook } from "./reminders_component.ts";
 
 export type ReminderToolsOptions = {
     /** The core, or undefined while the component isn't started. */
     core(): CoreApi | undefined;
+    /** The sender that owns the serial section; undefined while the component isn't started. */
+    sender(): ReminderSender | undefined;
     now(): Date;
     settings(): ReminderMailSettings;
     /** Called after the write of a reminder that is new. */
@@ -123,7 +137,122 @@ const readClockTool = (options: ReminderToolsOptions) =>
         execute: async () => jsonResult(localClock(options.now())),
     });
 
+const STARTING = (tool: string) =>
+    textResult(`${tool} was refused: the daemon is starting or stopping. Try again.`, true);
+
+/**
+ * Runs the call once for its tool call id and returns the first call's result, a refusal included, so a call run again
+ * finds the answer it had (REQ-019).
+ */
+const once = (core: CoreApi, tool: string, call: InternToolCall, run: () => Promise<InternToolResult>) =>
+    core.jobs.resultOnce({ scope: `reminders.${tool}`, key: `${call.conversationId}:${call.callId}` }, async () => {
+        try {
+            return await run();
+        } catch (error) {
+            if (error instanceof ReminderRefusal) return textResult(`${tool} was refused: ${error.message}`, true);
+            throw error;
+        }
+    });
+
+const changeParameters = Type.Object({
+    number: Type.Integer({ description: "The number of the reminder, as list_reminders and set_reminder gave it." }),
+    text: Type.Optional(
+        Type.String({ description: "The new text of the email, written for the person who reads it." }),
+    ),
+    date: Type.Optional(Type.String({ description: "A new date for a one-time reminder, as YYYY-MM-DD." })),
+    time: Type.Optional(
+        Type.String({ description: "With a date: the time of day, as HH:MM in 24 hours. 09:00 when left out." }),
+    ),
+    cron: Type.Optional(
+        Type.String({ description: "A new recurring date, as set_reminder takes it. Name it instead of a date." }),
+    ),
+    address: Type.Optional(Type.String({ description: "The one new email address, when the team member named one." })),
+});
+
+const changeReminderTool = (options: ReminderToolsOptions) =>
+    defineInternTool({
+        name: "change_reminder",
+        description:
+            "Change a waiting reminder: its text, its date or its address. Name only what changes. A new date " +
+            "replaces the due time, and a late reminder then owes no email for the old one. A reminder that is sent, " +
+            "not sent or cancelled can't be changed, and neither can a one-time reminder whose email is being sent. " +
+            'Call read_clock before you work out a date, such as the one of "Friday". The result has the reminder ' +
+            "number, the address and the next due time with its weekday: tell the team member all three.",
+        parameters: changeParameters,
+        async execute({ number, ...request }: { number: number } & ReminderChangeRequest, call) {
+            const [core, sender] = [options.core(), options.sender()];
+            if (core === undefined || sender === undefined) return STARTING("change_reminder");
+            return once(core, "change_reminder", call, async () => {
+                const change = draftChange(request, options.settings(), options.now());
+                const view = reminderView(await sender.change(number, change), options.settings(), options.now());
+                return jsonResult({
+                    number,
+                    address: view.recipient.address,
+                    ...(view.nextDueAt !== undefined && { nextDue: dueTimeText(new Date(view.nextDueAt)) }),
+                });
+            });
+        },
+    });
+
+const cancelReminderTool = (options: ReminderToolsOptions) =>
+    defineInternTool({
+        name: "cancel_reminder",
+        description:
+            "Cancel a waiting reminder, late or recurring or not: no email of it is sent after that. A reminder that " +
+            "is sent, not sent or cancelled can't be cancelled, and neither can a one-time reminder whose email is " +
+            "being sent. Tell the team member the reminder is cancelled.",
+        parameters: Type.Object({
+            number: Type.Integer({
+                description: "The number of the reminder, as list_reminders and set_reminder gave it.",
+            }),
+        }),
+        async execute({ number }, call) {
+            const [core, sender] = [options.core(), options.sender()];
+            if (core === undefined || sender === undefined) return STARTING("cancel_reminder");
+            return once(core, "cancel_reminder", call, async () =>
+                jsonResult({ number, state: (await sender.cancel(number)).state }),
+            );
+        },
+    });
+
+const listReminderTool = (options: ReminderToolsOptions) =>
+    defineInternTool({
+        name: "list_reminders",
+        description:
+            "List the reminders: the waiting ones first, soonest first, then the others, newest first. A late " +
+            "reminder shows the due time it owes and why it can't be sent. The result also counts the late reminders " +
+            "and those not sent in the last 7 days, over all reminders. Name a state (waiting, sent, not_sent or " +
+            "cancelled) to list only those, and a limit and the cursor of the page before to read the next page.",
+        parameters: Type.Object({
+            state: Type.Optional(Type.String({ description: "waiting, sent, not_sent or cancelled." })),
+            limit: Type.Optional(Type.Integer({ description: "How many to list, 50 when left out, at most 500." })),
+            cursor: Type.Optional(Type.String({ description: "The cursor the page before returned." })),
+        }),
+        replay: "safe",
+        async execute(args) {
+            const core = options.core();
+            if (core === undefined) return STARTING("list_reminders");
+            const refused = (error: Error) => textResult(`list_reminders was refused: ${error.message}`, true);
+            let page: ReturnType<typeof parseList>;
+            try {
+                page = parseList(args);
+            } catch (error) {
+                return refused(error as Error);
+            }
+            try {
+                return jsonResult(await readReminderList(core, options, page));
+            } catch (error) {
+                // The cursor is read by the store, which refuses one it didn't return.
+                if (error instanceof ServiceError && error.code === "invalid_input") return refused(error);
+                throw error;
+            }
+        },
+    });
+
 export const createReminderTools = (options: ReminderToolsOptions): readonly InternTool[] => [
     setReminderTool(options),
+    changeReminderTool(options),
+    cancelReminderTool(options),
+    listReminderTool(options),
     readClockTool(options),
 ];

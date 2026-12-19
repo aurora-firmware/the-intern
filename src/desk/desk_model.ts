@@ -25,6 +25,9 @@ export const FRONT_DESK_TOOL_NAMES = [
     "remove_schedule",
     "run_schedule",
     "set_reminder",
+    "change_reminder",
+    "cancel_reminder",
+    "list_reminders",
     "read_clock",
 ] as const;
 

@@ -7,7 +7,17 @@
 import type { AccountClock } from "../core/api/accounts.ts";
 import type { Logger } from "../core/api/daemon.ts";
 import type { DaemonPhase } from "../core/api/operations.ts";
-import { destinationOf, latestDueAt, missingSetting, nextDueAfter, reminderEmail } from "./reminder_model.ts";
+import {
+    type Destination,
+    destinationOf,
+    latestDueAt,
+    missingSetting,
+    nextDueAfter,
+    type ReminderChange,
+    ReminderMissing,
+    refuseChange,
+    reminderEmail,
+} from "./reminder_model.ts";
 import type { LastOutcome, Reminder, ReminderStore, SendAddresses } from "./reminder_store.ts";
 import type { ReminderMail, ReminderMailOutcome, ReminderWriteHook } from "./reminders_component.ts";
 
@@ -37,7 +47,17 @@ export type ReminderSender = {
     stop(): Promise<void>;
     /** Resolves once no look runs. */
     settled(): Promise<void>;
+    /**
+     * Writes a change to a waiting reminder (REQ-010). Refuses with `ReminderConflict` a reminder that doesn't wait,
+     * and a one-time one whose email is being sent; with `ReminderMissing` one that doesn't exist.
+     */
+    change(number: number, change: ReminderChange): Promise<Reminder>;
+    /** Cancels a waiting reminder as `change` refuses; no email of it begins after this returns (REQ-010). */
+    cancel(number: number): Promise<Reminder>;
 };
+
+/** The reminder claimed for a send: as the row is now, and where its email goes. */
+type Claim = { reminder: DueReminder; destination: Destination };
 
 const nextWholeMinute = (now: Date): Date => new Date((Math.floor(now.getTime() / MINUTE_MS) + 1) * MINUTE_MS);
 
@@ -52,8 +72,46 @@ export function createReminderSender(options: ReminderSenderOptions): ReminderSe
     let isLookOwed = false;
     let looking: Promise<void> | undefined;
     let minutes: Promise<void> | undefined;
+    // The one-time reminders whose email is being sent, as the sender's own record: after a crash Email's row says it.
+    const beingSent = new Set<number>();
+    let pendingWork: Promise<unknown> = Promise.resolve();
 
-    async function settle(
+    /**
+     * The serial section: a cancel's check and write, a change's, a send's claim and the writes of a look to a reminder
+     * run one at a time, so a reminder is never written from what an earlier write has made stale (REQ-010).
+     */
+    function serialize<T>(work: () => Promise<T>): Promise<T> {
+        const result = pendingWork.then(work);
+        pendingWork = result.catch(() => undefined);
+        return result;
+    }
+
+    const isOwedFor = (current: Reminder | undefined, dueAt: Date): current is DueReminder =>
+        current?.state === "waiting" && current.dueAt?.getTime() === dueAt.getTime();
+
+    /** Within the section: writes to the reminder as it is now, unless it no longer waits for this due time. */
+    async function ifOwed(
+        owed: Reminder & { dueAt: Date },
+        write: (current: DueReminder) => Promise<Reminder | undefined>,
+    ): Promise<Reminder | undefined> {
+        const current = await store.get(owed.number);
+        if (!isOwedFor(current, owed.dueAt)) return undefined;
+        const written = await write(current);
+        if (written !== undefined) options.changed(written);
+        return written;
+    }
+
+    const whileOwed = (owed: DueReminder, write: (current: DueReminder) => Promise<Reminder | undefined>) =>
+        serialize(() => ifOwed(owed, write));
+
+    const lateWith = (reason?: string) => async (current: DueReminder) => {
+        if (current.late !== undefined && current.late.reason === reason) return undefined;
+        const since = current.late?.since ?? clock.now().toISOString();
+        return store.markLate(current.number, { since, ...(reason !== undefined && { reason }) });
+    };
+
+    /** Ends the due time as the row is now: a reminder cancelled or given another due time since keeps both. */
+    function settle(
         reminder: DueReminder,
         outcome: ReminderMailOutcome,
         { to, from }: SendAddresses,
@@ -67,16 +125,17 @@ export function createReminderSender(options: ReminderSenderOptions): ReminderSe
                 ? { outcome: "sent" }
                 : { outcome: "not_sent", reason: outcome.kind === "refused" ? outcome.answer : UNKNOWN_REASON }),
         };
-        const ended = await store.endDueTime(reminder.number, last, nextDueAfter(reminder.date, reminder.dueAt));
-        options.changed(ended);
-        return ended;
+        return serialize(async () => {
+            const current = await store.get(reminder.number);
+            const ended = isOwedFor(current, reminder.dueAt)
+                ? await store.endDueTime(reminder.number, last, nextDueAfter(current.date, reminder.dueAt))
+                : await store.recordLast(reminder.number, last);
+            options.changed(ended);
+            return ended;
+        });
     }
 
-    async function markLate({ number, late }: Reminder, reason?: string): Promise<void> {
-        if (late !== undefined && late.reason === reason) return;
-        const since = late?.since ?? clock.now().toISOString();
-        options.changed(await store.markLate(number, { since, ...(reason !== undefined && { reason }) }));
-    }
+    const markLate = (owed: DueReminder, reason?: string) => whileOwed(owed, lateWith(reason));
 
     /**
      * The reminder with the due time it owes an email for now: past one whose outcome Email knows, as after a crash
@@ -91,23 +150,52 @@ export function createReminderSender(options: ReminderSenderOptions): ReminderSe
         if (dueAt === null || dueAt > now) return undefined;
         const latest = latestDueAt(date, dueAt, now);
         if (latest.getTime() === dueAt.getTime()) return { ...current, dueAt };
-        const moved = await store.moveDueTime(number, latest);
-        options.changed(moved);
-        return { ...moved, dueAt: latest };
+        const moved = await whileOwed({ ...current, dueAt }, () => store.moveDueTime(number, latest));
+        return moved && { ...moved, dueAt: latest };
     }
+
+    /**
+     * Takes the reminder for a send, as the row is now, so a reminder cancelled or changed since the look found it is
+     * passed over or sent as changed. A reminder with nowhere to go turns late instead. The email isn't begun by a
+     * cancel that returned first, and a cancel after this is refused for a one-time reminder (REQ-010).
+     */
+    const claim = (owed: DueReminder): Promise<Claim | undefined> =>
+        serialize(async () => {
+            const current = await store.get(owed.number);
+            if (!isOwedFor(current, owed.dueAt)) return undefined;
+            const settings = mail.settings();
+            const destination = destinationOf(current.recipient, settings);
+            if (destination === undefined) {
+                await ifOwed(current, lateWith(missingSetting(settings)));
+                return undefined;
+            }
+            const { to, from } = destination;
+            if (current.sending?.to !== to || current.sending.from !== from) {
+                await store.recordSending(current.number, { to, from });
+            }
+            beingSent.add(current.number);
+            return { reminder: current, destination };
+        });
 
     async function sendOwed(found: DueReminder): Promise<void> {
         await options.afterWrite?.("reminder-due");
         const owed = await findOwed(found);
-        if (owed === undefined) return;
-        const settings = mail.settings();
-        const destination = destinationOf(owed.recipient, settings);
-        if (destination === undefined) return markLate(owed, missingSetting(settings));
-        const { to, from, account } = destination;
-        if (owed.sending?.to !== to || owed.sending.from !== from) await store.recordSending(owed.number, { to, from });
-        const result = await mail.send({ key: keyOf(owed), account, to, ...reminderEmail(owed.text, owed.dueAt) });
-        if (result.kind === "waiting") return markLate(owed, result.reason);
-        await settle(owed, result, destination);
+        const claimed = owed && (await claim(owed));
+        if (claimed === undefined) return;
+        const { reminder, destination } = claimed;
+        const { account, to } = destination;
+        try {
+            const result = await mail.send({
+                key: keyOf(reminder),
+                account,
+                to,
+                ...reminderEmail(reminder.text, reminder.dueAt),
+            });
+            if (result.kind === "waiting") await markLate(reminder, result.reason);
+            else await settle(reminder, result, destination);
+        } finally {
+            beingSent.delete(reminder.number);
+        }
     }
 
     // One already late keeps the reason the last look found.
@@ -115,6 +203,19 @@ export function createReminderSender(options: ReminderSenderOptions): ReminderSe
         const owed = await findOwed(found);
         if (owed !== undefined && owed.late === undefined) await markLate(owed);
     }
+
+    /** Applies a change or a cancel to a reminder that waits, unless its one-time email is being sent (REQ-010). */
+    const modify = (number: number, action: "changed" | "cancelled", write: () => Promise<Reminder>) =>
+        serialize(async () => {
+            const current = await store.get(number);
+            if (current === undefined) throw new ReminderMissing(number);
+            const isOneTimeBeingSent = beingSent.has(number) && current.date.cron === undefined;
+            const refusal = refuseChange(current, action, isOneTimeBeingSent);
+            if (refusal !== undefined) throw refusal;
+            const written = await write();
+            options.changed(written);
+            return written;
+        });
 
     async function forEachDue(act: (reminder: DueReminder) => Promise<void>): Promise<void> {
         try {
@@ -170,5 +271,7 @@ export function createReminderSender(options: ReminderSenderOptions): ReminderSe
         settled: async () => {
             await looking;
         },
+        change: (number, change) => modify(number, "changed", () => store.change(number, change)),
+        cancel: (number) => modify(number, "cancelled", () => store.cancel(number)),
     };
 }

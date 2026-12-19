@@ -62,8 +62,15 @@ export function createRemindersComponent(options: RemindersComponentOptions): Re
     const component: ComponentDefinition = {
         name: "reminders",
         schema: REMINDERS_SCHEMA,
-        tools: createReminderTools({ core: () => core, now, settings, changed, ...(afterWrite && { afterWrite }) }),
-        operations: reminderOperations({ settings, now }),
+        tools: createReminderTools({
+            core: () => core,
+            sender: () => sender,
+            now,
+            settings,
+            changed,
+            ...(afterWrite && { afterWrite }),
+        }),
+        operations: reminderOperations({ settings, now, sender: () => sender }),
         async start(ctx) {
             core = ctx;
             const started = createReminderSender({

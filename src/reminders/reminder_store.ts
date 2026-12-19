@@ -4,7 +4,14 @@
  */
 import type { CoreJobs } from "../core/api/component.ts";
 import type { JobTransaction } from "../core/api/jobs.ts";
-import type { ReminderDate, ReminderDraft, ReminderRecipient, ReminderState } from "./reminder_model.ts";
+import {
+    NOT_SENT_COUNT_DAYS,
+    type ReminderChange,
+    type ReminderDate,
+    type ReminderDraft,
+    type ReminderRecipient,
+    type ReminderState,
+} from "./reminder_model.ts";
 
 /** Where a reminder was set (REQ-001). */
 export type ReminderOrigin = { kind: "front_desk"; wayIn: string };
@@ -40,13 +47,19 @@ export type NewReminder = ReminderDraft & { origin: ReminderOrigin; createdAt: D
 
 export type ReminderPage = { state?: ReminderState; limit: number; cursor?: string };
 
+/** One page of the list, with the two counts over all reminders (REQ-011). */
+export type ReminderList = { reminders: Reminder[]; cursor?: string; late: number; notSent: number };
+
 export type ReminderStore = {
     get(number: number): Promise<Reminder | undefined>;
     byCallKey(callKey: string): Promise<Reminder | undefined>;
     /** Keeps the reminder unless the call already set one, and returns the one kept (REQ-019). */
     insertOnce(callKey: string, reminder: NewReminder): Promise<{ reminder: Reminder; isNew: boolean }>;
-    /** The waiting ones first, soonest first, then the others, newest first. A cursor it didn't return throws. */
-    list(page: ReminderPage): Promise<{ reminders: Reminder[]; cursor?: string }>;
+    /**
+     * The waiting ones first, soonest first, then the others, newest first. A cursor it didn't return throws. `late`
+     * counts the late reminders, and `notSent` those whose last outcome is not sent and of the last 7 days before `now`.
+     */
+    list(page: ReminderPage, now: Date): Promise<ReminderList>;
     /** The waiting reminders whose due time has come, soonest first. */
     due(now: Date): Promise<Reminder[]>;
     /** Moves a recurring reminder to a later due time that it owes instead. */
@@ -58,6 +71,12 @@ export type ReminderStore = {
      * Email's own row has the sending account's name only.
      */
     recordSending(number: number, addresses: SendAddresses): Promise<Reminder>;
+    /** Writes what a change names; a new due time drops the lateness, so the email it owed is no longer owed. */
+    change(number: number, change: ReminderChange): Promise<Reminder>;
+    /** Ends the reminder as cancelled, with no due time and no lateness. */
+    cancel(number: number): Promise<Reminder>;
+    /** Records the outcome of a send whose reminder no longer waits for that due time, and changes nothing else. */
+    recordLast(number: number, last: LastOutcome): Promise<Reminder>;
     /** Records how a due time ended, so it is late no more: the reminder waits for `nextDueAt`, or ends with none. */
     endDueTime(number: number, last: LastOutcome, nextDueAt: Date | null): Promise<Reminder>;
 };
@@ -85,6 +104,7 @@ type Reads = Pick<JobTransaction, "get" | "all">;
 type Cursor = { number: number; dueAt: string | null };
 
 const SELECT = "SELECT * FROM intern_reminders_entries";
+const DAY_MS = 86_400_000;
 
 const readLast = (text: string | null): Pick<Reminder, "last" | "sending"> => {
     const { sending, ...last } = JSON.parse(text ?? "{}") as StoredLast;
@@ -172,7 +192,7 @@ export function createReminderStore(jobs: Pick<CoreJobs, "read" | "transaction">
                 );
                 return { reminder: (await readByCallKey(tx, callKey)) as Reminder, isNew: true };
             }),
-        list: ({ state, limit, cursor }) =>
+        list: ({ state, limit, cursor }, now) =>
             jobs.read(async (tx) => {
                 const after = cursor === undefined ? undefined : afterCursor(decodeCursor(cursor));
                 const conditions = [...(state === undefined ? [] : ["state = ?"]), ...(after ? [after.sql] : [])];
@@ -185,7 +205,18 @@ export function createReminderStore(jobs: Pick<CoreJobs, "read" | "transaction">
                 );
                 const shown = rows.slice(0, limit);
                 const last = shown.at(-1);
+                const since = new Date(now.getTime() - NOT_SENT_COUNT_DAYS * DAY_MS).toISOString();
+                // `last` can hold a send's addresses alone, with no outcome, so the outcome is tested, not the column.
+                const counts = await tx.get<{ late: number; notSent: number }>(
+                    `SELECT COALESCE(SUM(late_since IS NOT NULL), 0) AS late,
+                            COALESCE(SUM(json_extract(last, '$.outcome') = 'not_sent' AND json_extract(last, '$.at') >= ?), 0)
+                                AS notSent
+                     FROM intern_reminders_entries`,
+                    since,
+                );
                 return {
+                    late: counts?.late ?? 0,
+                    notSent: counts?.notSent ?? 0,
                     reminders: shown.map(toReminder),
                     ...(rows.length > limit &&
                         last && { cursor: encodeCursor({ number: last.number, dueAt: last.due_at }) }),
@@ -204,6 +235,29 @@ export function createReminderStore(jobs: Pick<CoreJobs, "read" | "transaction">
             update(number, "late_since = ?, late_reason = ?", since, reason ?? null),
         recordSending: (number, { to, from }) =>
             update(number, "last = json_set(COALESCE(last, '{}'), '$.sending', json(?))", JSON.stringify({ to, from })),
+        change: (number, { text, due, recipient }) => {
+            const columns: string[] = [];
+            const values: (string | null)[] = [];
+            const write = (column: string, ...given: (string | null)[]): void => {
+                columns.push(column);
+                values.push(...given);
+            };
+            if (text !== undefined) write("text = ?", text);
+            if (due !== undefined) {
+                write(
+                    "at = ?, cron = ?, due_at = ?",
+                    due.at?.toISOString() ?? null,
+                    due.cron ?? null,
+                    due.dueAt.toISOString(),
+                );
+                write("late_since = NULL, late_reason = NULL");
+            }
+            if (recipient !== undefined)
+                write("recipient_kind = ?, recipient_address = ?", recipient.kind, recipient.address ?? null);
+            return update(number, columns.join(", "), ...values);
+        },
+        cancel: (number) => update(number, "state = 'cancelled', due_at = NULL, late_since = NULL, late_reason = NULL"),
+        recordLast: (number, last) => update(number, "last = ?", JSON.stringify(last)),
         endDueTime: (number, last, nextDueAt) =>
             update(
                 number,

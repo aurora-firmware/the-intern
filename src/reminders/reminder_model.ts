@@ -15,6 +15,25 @@ export class ReminderRefusal extends Error {
     }
 }
 
+/** A change or a cancel that the reminder's state or its email in flight rules out (REQ-010). */
+export class ReminderConflict extends ReminderRefusal {
+    constructor(message: string) {
+        super(message);
+        this.name = "ReminderConflict";
+    }
+}
+
+/** A change or a cancel of a reminder that doesn't exist. */
+export class ReminderMissing extends ReminderRefusal {
+    constructor(number: number) {
+        super(`There is no reminder ${number}.`);
+        this.name = "ReminderMissing";
+    }
+}
+
+/** How long a not sent outcome counts in the list's `notSent` (REQ-011). */
+export const NOT_SENT_COUNT_DAYS = 7;
+
 /** When a reminder is due, as an agent names it: a date with an optional time, or a cron expression. */
 export type WhenRequest = { date?: string; time?: string; cron?: string };
 
@@ -187,6 +206,54 @@ const readRecipient = (
         throw new ReminderRefusal(`The allowlist of the mail account ${account} doesn't allow ${trimmed}.`);
     }
     return { kind: "address", address: trimmed };
+};
+
+/** What a team member asks to change of a waiting reminder: any of the text, the date and the address. */
+export type ReminderChangeRequest = WhenRequest & { text?: string; address?: string };
+
+/** What a change writes. The due time and its date go together, because a new date has a new due time (REQ-010). */
+export type ReminderChange = {
+    text?: string;
+    due?: ReminderDate & { dueAt: Date };
+    recipient?: ReminderRecipient;
+};
+
+/** The change a request of the front desk makes, under the rules of setting one, or a `ReminderRefusal` (REQ-010). */
+export const draftChange = (
+    { text, address, ...when }: ReminderChangeRequest,
+    settings: ReminderMailSettings,
+    now: Date,
+): ReminderChange => {
+    const isDateNamed = when.date !== undefined || when.time !== undefined || when.cron !== undefined;
+    if (text === undefined && address === undefined && !isDateNamed) {
+        throw new ReminderRefusal("Name what to change: the text, the date or the address.");
+    }
+    if (text !== undefined && text.trim() === "") throw new ReminderRefusal("The text is empty.");
+    const sender = address === undefined ? undefined : destinationOf({ kind: "notice" }, settings);
+    if (address !== undefined && sender === undefined) throw new ReminderRefusal(missingSetting(settings));
+    return {
+        ...(text !== undefined && { text }),
+        ...(isDateNamed && { due: readDueTime(when, now) }),
+        ...(address !== undefined &&
+            sender !== undefined && { recipient: readRecipient(address, sender.account, settings) }),
+    };
+};
+
+/** The refusal of a change or a cancel of this reminder, or undefined when it can be (REQ-010). */
+export const refuseChange = (
+    reminder: { number: number; state: ReminderState },
+    action: "changed" | "cancelled",
+    isEmailBeingSent: boolean,
+): ReminderConflict | undefined => {
+    const { number, state } = reminder;
+    if (state !== "waiting") {
+        return new ReminderConflict(
+            `Reminder ${number} is ${state.replace("_", " ")}, and only a waiting reminder can be ${action}.`,
+        );
+    }
+    return isEmailBeingSent
+        ? new ReminderConflict(`Reminder ${number} is waiting, and its email is being sent.`)
+        : undefined;
 };
 
 /** The reminder a request of the front desk sets, or a `ReminderRefusal` (REQ-002, REQ-006). */
