@@ -181,10 +181,13 @@ async function readByCallKey(tx: Reads, callKey: string): Promise<Reminder | und
     return row && toReminder(row);
 }
 
-/** The first reminder set from the email for the same date and time or the same cron, leaving out number `except`. */
+/**
+ * The first reminder set from the email for the same date and time or the same cron, leaving out number `except`. A
+ * front desk reminder has no key, and SQL finds nothing equal to null, so it repeats none.
+ */
 async function readRepeated(
     tx: Reads,
-    originKey: string,
+    originKey: string | null,
     date: ReminderDate,
     except: number | null = null,
 ): Promise<Reminder | undefined> {
@@ -218,7 +221,7 @@ export function createReminderStore(jobs: Pick<CoreJobs, "read" | "transaction">
             jobs.transaction(async (tx) => {
                 const known = await readByCallKey(tx, callKey);
                 if (known !== undefined) return { reminder: known, outcome: "known" };
-                const repeated = originKey === undefined ? undefined : await readRepeated(tx, originKey, date);
+                const repeated = await readRepeated(tx, originKey ?? null, date);
                 if (repeated !== undefined) return { reminder: repeated, outcome: "repeated" };
                 await tx.run(
                     `INSERT INTO intern_reminders_entries
@@ -305,11 +308,7 @@ export function createReminderStore(jobs: Pick<CoreJobs, "read" | "transaction">
                     "SELECT origin_key FROM intern_reminders_entries WHERE number = ?",
                     number,
                 );
-                const originKey = row?.origin_key ?? null;
-                const repeated =
-                    due === undefined || originKey === null
-                        ? undefined
-                        : await readRepeated(tx, originKey, due, number);
+                const repeated = due && (await readRepeated(tx, row?.origin_key ?? null, due, number));
                 if (repeated !== undefined) return { reminder: repeated, outcome: "repeated" };
                 return { reminder: await updateIn(tx, number, columns.join(", "), values), outcome: "changed" };
             });
