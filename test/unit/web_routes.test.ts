@@ -29,8 +29,26 @@ describe("parseRoute", () => {
         assert.deepEqual(parseRoute("#/status"), { page: "status" });
     });
 
+    it("answers the Mail page's routes: the list, the add sequence and an account's tab", () => {
+        assert.deepEqual(parseRoute("#/mail"), { page: "mail" });
+        assert.deepEqual(parseRoute("#/mail/new"), { page: "mail_new" });
+        assert.deepEqual(parseRoute("#/mail/intern/triage"), { page: "mail_account", name: "intern", tab: "triage" });
+        assert.deepEqual(parseRoute("#/mail/intern/senders"), { page: "mail_account", name: "intern", tab: "senders" });
+        assert.deepEqual(parseRoute("#/mail/intern/sending"), { page: "mail_account", name: "intern", tab: "sending" });
+        assert.deepEqual(parseRoute("#/mail/new/connection"), {
+            page: "mail_account",
+            name: "new",
+            tab: "connection",
+        });
+    });
+
     it("answers unknown for any other hash", () => {
         for (const hash of [
+            "#/mail/",
+            "#/mail/intern",
+            "#/mail/intern/nope",
+            "#/mail/intern/triage/x",
+            "#/mail//triage",
             "#/nope",
             "#/jobs",
             "#/jobs/",
@@ -59,6 +77,9 @@ describe("routeHash", () => {
             "#/roles/code%20review",
             "#/workspaces",
             "#/status",
+            "#/mail",
+            "#/mail/new",
+            "#/mail/intern/senders",
         ]) {
             assert.deepEqual(parseRoute(routeHash(parseRoute(hash))), parseRoute(hash), hash);
         }

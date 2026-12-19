@@ -9,7 +9,7 @@ import { parseRoute, type Route } from "./model/routes.ts";
 import { BoardPage } from "./pages/board.ts";
 import { DeskPage } from "./pages/desk.ts";
 import { JobPage } from "./pages/job.ts";
-import { MailPage } from "./pages/mail.ts";
+import { MailPage, type MailRoute } from "./pages/mail.ts";
 import { ModelsPage } from "./pages/models.ts";
 import { RolesPage } from "./pages/roles.ts";
 import { SchedulesPage } from "./pages/schedules.ts";
@@ -17,7 +17,14 @@ import { StatusPage } from "./pages/status.ts";
 import { UsagePage } from "./pages/usage.ts";
 import { WorkspacesPage } from "./pages/workspaces.ts";
 
-type PageName = Exclude<Route["page"], "unknown" | "role">;
+type PageName = Exclude<Route["page"], "unknown" | "role" | "mail_new" | "mail_account">;
+
+/** The page a route is part of: a role's own page is the Roles page's, and the add sequence and an account the Mail page's. */
+const pageOf = (route: Route): PageName => {
+    if (route.page === "unknown") return "board";
+    if (route.page === "role") return "roles";
+    return route.page === "mail_new" || route.page === "mail_account" ? "mail" : route.page;
+};
 
 /** The headings of the pages. */
 const PAGE_HEADINGS: Record<PageName, string> = {
@@ -34,8 +41,8 @@ const PAGE_HEADINGS: Record<PageName, string> = {
 };
 
 const showRoute = (route: Route) => {
-    // A role's own page is part of the Roles page: same heading, same sidebar link.
-    const page: PageName = route.page === "unknown" ? "board" : route.page === "role" ? "roles" : route.page;
+    // A part of a page has its page's heading and sidebar link.
+    const page = pageOf(route);
     // The Usage report has no sidebar link: it is reached from the Status page, whose link stays marked.
     return h(
         shell,
@@ -55,7 +62,7 @@ const showRoute = (route: Route) => {
         page === "roles" ? h(RolesPage, { feed, role: route.page === "role" ? route.name : undefined }) : null,
         route.page === "workspaces" ? h(WorkspacesPage, { feed }) : null,
         route.page === "schedules" ? h(SchedulesPage, { feed }) : null,
-        route.page === "mail" ? h(MailPage, { feed }) : null,
+        page === "mail" ? h(MailPage, { feed, route: route as MailRoute }) : null,
         route.page === "models" ? h(ModelsPage, { feed }) : null,
         route.page === "status" ? h(StatusPage, { feed }) : null,
         route.page === "usage" ? h(UsagePage, { feed }) : null,
