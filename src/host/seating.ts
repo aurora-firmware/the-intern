@@ -5,6 +5,7 @@
  */
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
+    AgentDoc,
     configure,
     defineDoc,
     defineEntry,
@@ -15,8 +16,12 @@ import {
     type ToolRegistration,
     type Tx,
 } from "@earendil-works/pi-durable";
-import { FRONT_DESK_EXTENSION_NAME, JOB_CONVERSATION_EXTENSION_NAMES } from "../desk/desk_model.ts";
-import { EMAIL_REMINDER_TOOL_NAMES, type Seat } from "../roles/role_model.ts";
+import {
+    FRONT_DESK_EXTENSION_NAME,
+    FRONT_DESK_TOOL_NAMES,
+    JOB_CONVERSATION_EXTENSION_NAMES,
+} from "../desk/desk_model.ts";
+import { EMAIL_REMINDER_TOOL_NAMES, MAIL_TOOL_NAMES, type Seat } from "../roles/role_model.ts";
 import { parseConversationId, toConversationId } from "./conversation_id.ts";
 import { type HarnessHost, internalHarness, toAgentSpec } from "./harness_host.ts";
 import { createConversationOnce } from "./idempotency.ts";
@@ -221,6 +226,50 @@ export async function createSeatedConversation(
 /** Changes the conversation's seat in one commit. A model turn that is running finishes with the old seat. */
 export async function changeSeat(host: HarnessHost, conversationId: string, change: SeatChange): Promise<void> {
     await internalHarness(host).commit((tx) => seatWrites(tx, conversationId, change), context);
+}
+
+/**
+ * The names the conversation's place offers and its stored seat lacks. The front desk is offered its own tools. A job's
+ * seat is offered what `writeSeat` adds for its place, and the reminder tools too when it holds a mail tool, which
+ * stands for a role that names `mail` (S-011 REQ-004).
+ */
+function lackedPlaceTools(meta: ConversationMeta): string[] {
+    const { seat } = meta;
+    const holdsMailTool = seat.tools.some((name) => (MAIL_TOOL_NAMES as readonly string[]).includes(name));
+    const offered =
+        meta.origin.kind === "front_desk"
+            ? [...FRONT_DESK_TOOL_NAMES]
+            : [...toolsFor(seat, meta), ...(holdsMailTool ? EMAIL_REMINDER_TOOL_NAMES : [])];
+    return [...new Set(offered)].filter((name) => !seat.tools.includes(name));
+}
+
+/**
+ * Gives each conversation that isn't closed the names its place offers and its stored seat lacks, in one commit of its
+ * own: in the stored seat and in the agent's tool selection, and nothing else (S-001 AC-003.8; architecture, "Seats
+ * written before this version"). A seat that lacks none commits nothing. It runs at every start and keeps no record.
+ */
+export async function offerPlaceTools(host: HarnessHost): Promise<void> {
+    const harness = internalHarness(host);
+    for (const { id } of await host.listConversations()) {
+        const conversationId = toConversationId(id);
+        const stored = await harness.snapshot(conversationMetaDoc, conversationId, context);
+        if (stored === undefined || stored.jobId === "" || stored.closed === true) continue;
+        if (lackedPlaceTools(stored as ConversationMeta).length === 0) continue;
+        await harness.commit(async (tx) => {
+            const meta = (await tx.doc(conversationMetaDoc, conversationId)) as ConversationMeta;
+            const lacked = lackedPlaceTools(meta);
+            if (lacked.length === 0) return;
+            meta.seat.tools.push(...lacked);
+            const tools = (await tx.doc(AgentDoc, conversationId)).tools;
+            // An unset selection already enables every tool.
+            if (Array.isArray(tools)) {
+                const missing = lacked.filter((name) => !tools.includes(name));
+                if (missing.length > 0) {
+                    await configure(tx, conversationId, { tools: toToolSelection([...tools, ...missing]) });
+                }
+            }
+        }, context);
+    }
 }
 
 /**
