@@ -137,7 +137,13 @@ describe("space between labels, fields and buttons in chrome (B-089, S-006 REQ-0
             ["main .schedule-new", "main .schedule-create button"],
         ],
         ["Workspaces page", "/ui/#/workspaces", "main .workspace-register button"],
-        ["Mail page", "/ui/#/mail", "main .mail-notice button"],
+        ["Mail page", "/ui/#/mail", "main .mail-notice button", ["main .mail-notice-change", "main .mail-notice-save"]],
+        [
+            "Mail page's add sequence",
+            "/ui/#/mail/new",
+            "main .mail-kind-choice",
+            ["main .mail-kind-choice", "main .mail-create .mail-add-next"],
+        ],
     ] as const) {
         it(`keeps the ${name}'s fields, labels and buttons apart`, { timeout: TEST_TIMEOUT_MS }, async (t) => {
             const page = await openPage(t, () => path, ready);

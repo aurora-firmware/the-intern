@@ -1,6 +1,6 @@
 /**
- * The forms the web pages draw only on request: a role's form after Edit, the form that creates a role, a mail
- * account's form after Edit and the form that adds one, a schedule entry's form after Edit, the form that adds one and
+ * The forms the web pages draw only on request: a role's form after Edit, the form that creates a role, the Mail
+ * page's notice form, add sequence and account tabs, a schedule entry's form after Edit, the form that adds one and
  * the question Remove asks, the Front desk's form that creates a job, and a job's edit form, its worklog and its
  * history. The page-wide checks (contrast, page words, self-contained)
  * open each before they read the page, so what the forms draw is checked too.
@@ -34,21 +34,89 @@ export const roleFormPages = (role: string): FormPage[] => [
     },
 ];
 
-/** The Mail page with a form open: the first account being edited, and the form that adds an account. */
-export const mailFormPages = (): FormPage[] => [
-    {
-        name: "Mail with an account being edited",
-        path: "/ui/#/mail",
-        ready: "main .mail-account",
-        open: opener("main .mail-account .mail-edit", "main .mail-account-form input"),
-    },
-    {
-        name: "Mail with the form adding an account open",
-        path: "/ui/#/mail",
-        ready: "main .mail-account",
-        open: opener("main .mail-add", "main .mail-create input"),
-    },
-];
+/**
+ * The Mail page's other views: the notice form, each step of the add sequence, and each tab of the page of `account`,
+ * an owned account, with a category and the connection being changed.
+ */
+export const mailFormPages = (account: string): FormPage[] => {
+    const tab = (name: string) => `/ui/#/mail/${encodeURIComponent(account)}/${name}`;
+    const next = async (page: Page, shows: string) => {
+        await page.locator("main .mail-add-next").click({ timeout: WAIT_MS });
+        await page.locator(shows).first().waitFor({ timeout: WAIT_MS });
+    };
+    // The sequence keeps its step while its address stays the same, so each view starts it again from the list.
+    const toKind = async (page: Page) => {
+        await page.locator("main .mail-add-cancel").click({ timeout: WAIT_MS });
+        await opener("main .mail-add", "main .mail-kind-choice")(page);
+    };
+    const toProvider = async (page: Page) => {
+        await toKind(page);
+        await opener("main .mail-kind-choice", "main .mail-create input[name='name']")(page);
+    };
+    const toSignIn = async (page: Page) => {
+        await toProvider(page);
+        await next(page, "main .mail-create select[name='auth']");
+    };
+    return [
+        {
+            name: "Mail with the notice being changed",
+            path: "/ui/#/mail",
+            ready: "main .mail-account",
+            open: opener("main .mail-notice-change", "main .mail-notice-form input"),
+        },
+        {
+            name: "Mail's add sequence at the kind",
+            path: "/ui/#/mail/new",
+            ready: "main .mail-create",
+            open: toKind,
+        },
+        {
+            name: "Mail's add sequence at the provider",
+            path: "/ui/#/mail/new",
+            ready: "main .mail-create",
+            open: toProvider,
+        },
+        {
+            name: "Mail's add sequence at the sign-in",
+            path: "/ui/#/mail/new",
+            ready: "main .mail-create",
+            open: toSignIn,
+        },
+        {
+            name: "Mail's add sequence at the test",
+            path: "/ui/#/mail/new",
+            ready: "main .mail-create",
+            open: async (page) => {
+                await toSignIn(page);
+                await next(page, "main .mail-create-submit");
+            },
+        },
+        {
+            name: "Mail account's Triage tab with a category being changed",
+            path: tab("triage"),
+            ready: "main .mail-category",
+            open: opener("main .mail-category-edit", "main .mail-category-form input"),
+        },
+        {
+            name: "Mail account's Senders tab",
+            path: tab("senders"),
+            ready: "main .mail-entries[data-list='trusted'] input",
+            open: async () => undefined,
+        },
+        {
+            name: "Mail account's Sending tab",
+            path: tab("sending"),
+            ready: "main .mail-entries[data-list='allow'] input",
+            open: async () => undefined,
+        },
+        {
+            name: "Mail account's Connection tab with the connection being changed",
+            path: tab("connection"),
+            ready: "main .mail-connection .mail-edit",
+            open: opener("main .mail-connection .mail-edit", "main .mail-account-form input"),
+        },
+    ];
+};
 
 /** The Schedules page with a form open: the first entry being edited, the form adding an entry, and Remove asking. */
 export const scheduleFormPages = (): FormPage[] => [
