@@ -1,7 +1,7 @@
 ---
 id: S-011
 title: Reminders
-version: '0.2'
+version: '0.3'
 status: approved  # draft | review | approved | superseded | withdrawn
 created: '2026-12-18'
 author: planner
@@ -492,8 +492,8 @@ A due time SHALL end as not sent, never tried again, in two cases:
 
 - the mail server refuses the email for good. The reason is the server's message, and one refused-mail notice goes to
   the notice address, unless the email was itself for the notice address (S-009 REQ-022).
-- a crash, or a connection lost after the email was handed over, left it unknown whether the email went out (REQ-019).
-  The reason says that it may or may not have gone out.
+- a crash, or a connection lost once the email had begun to go to the server, left it unknown whether the email went
+  out (REQ-019). The reason says that it may or may not have gone out.
 
 After either, a recurring reminder goes on with its next due time.
 
@@ -852,3 +852,5 @@ where the text of REQ-016 lives and how an agent learns the date, which facts re
 |------|-------------|-----|----------------|
 | 2026-12-19 | spec-truth reconciliation — FAIL | T-707 to T-716 and B-122 checked. REQ-020, REQ-009 and the `notSent` contract were stale and are amended; one manual sentence goes to a follow-up task. | none |
 | 2026-12-19 | v0.2. REQ-020 changed: an account sends one email at a time, a reminder whose account is still sending goes out once those sends end and isn't late for that reason, and one account's sends don't delay another's; Definitions (Late) and Interfaces (`nextDueAt`) follow. REQ-009 changed: a connection lost after the email was handed over also ends a due time as not sent; the Workflow follows. Interfaces changed: `notSent` of `reminders.list` counts the reminders of any kind and state whose last outcome is `not_sent` and at most 7 days old. No REQ or AC identifier added or retired, and no scope change. | Findings D1 to D3 of the spec-truth reconciliation of 2026-12-19: the product, as the architecture's "Reminders (S-011)" decides it, is right and the spec was stale. | T-717 (the manual's sentence, finding D4) |
+| 2026-12-19 | spec-truth reconciliation — FAIL | Re-run on v0.2 and T-717: D1 to D4 are corrected. REQ-009 and the manual place the lost connection too late: a due time ends once the email has begun to go to the server. REQ-009 is amended and the manual goes to a follow-up task. | none |
+| 2026-12-19 | v0.3. REQ-009 changed: a lost connection ends a due time as not sent once the email had begun to go to the server, however much of it arrived, in place of "after the email was handed over". No REQ or AC identifier added or retired, and no scope change. | Finding D5 of the second spec-truth reconciliation of 2026-12-19: the product is right, as REQ-019 states, and v0.2's wording put the moment too late. | T-718 (the manual's sentence) |
