@@ -854,7 +854,7 @@ sidebar link) reads:
 
 **Times on the Mail, Schedules and Job pages** (REQ-005 widened). Each time passes through `timeText`
 (`web/ui/model/time_text.ts`), as the Board and the activity do, with the page's `now`: the Mail page's last check
-(`web/ui/pages/mail_cards.ts`), the Schedules page's next due time and each run's and skipped fire's time
+(`web/ui/pages/mail_account.ts`, the Connection tab), the Schedules page's next due time and each run's and skipped fire's time
 (`web/ui/components/schedule_entries.ts`), and each email's date in a Job page's email section
 (`web/ui/components/job_email.ts`). The service's answers keep their ISO 8601 strings; only the text the page shows
 changes. A skipped fire is keyed by its `dueTime` as it is today, not by the text shown. An email's date is what
@@ -1600,7 +1600,7 @@ here can change inside its module.
 | Status | `src/mail/mail_status.ts` | The `mailAccounts` field of `daemon.status` and the `mail_account_status` delta, which the component publishes through the component API |
 | Accounts layer terms | `src/mail/mail_auth.ts` | The owner `mail`, an account's `auth` settings and the IMAP and SMTP scopes the component and its operations ask the accounts layer with |
 | Commands | `src/cli/mail_commands.ts` (list, show, test, remove, notices), `src/cli/mail_setup_commands.ts` (create, change, signin), `src/cli/mail_command_kit.ts` (what they share), `src/cli/mail_text.ts`, `src/cli/secret_prompt.ts` | S-005's conventions, on the client library |
-| Pages | `web/ui/pages/mail.ts`, `web/ui/pages/mail_cards.ts` (the account cards, the add form and the notice settings), `web/ui/pages/mail_form.ts` (the form fields and buttons), `web/ui/model/mail.ts`, `web/ui/components/job_email.ts` | The Mail page, its pure model, the Job page's email section |
+| Pages | `web/ui/pages/mail.ts` (the list of accounts and the notice settings), `web/ui/pages/mail_add.ts`, `web/ui/pages/mail_account.ts`, `web/ui/pages/mail_triage.ts`, `web/ui/pages/mail_entries.ts` (the add sequence and the account's page, as the section "Email triage settings (CR-013)" lists them), `web/ui/components/mail_fields.ts` (the form fields and buttons), `web/ui/components/folder_box.ts`, `web/ui/model/mail.ts`, `web/ui/components/job_email.ts` | The Mail page, its pure model, the Job page's email section |
 | Shipped text | `src/shipped/instructions/roles/triage.md` | The `triage` role's instructions (REQ-019) |
 
 `serve.ts` places the mail component after the desk component and before the schedules component and the listeners, so
@@ -3062,18 +3062,31 @@ error result and the run goes on.
   address, so a tab can be linked and the browser's back button works.
 - **Modules.** `web/ui/pages/mail.ts` (the list), `mail_add.ts` (the add sequence), `mail_account.ts` (the account
   page and its tabs), `mail_triage.ts` (switch, role, instructions and the category list), `mail_entries.ts` (one list
-  editor for the blocked, trusted and allow lists) and `web/ui/model/mail.ts` (pure: the known providers' server values
-  for Google and Microsoft, the triage summary, the order of categories and the key of each refusal). They replace
-  `mail_cards.ts` and `mail_form.ts`. ADR-006 holds: TypeScript modules with no build step.
-- **Saving.** Each tab sends one `mail.accounts.change` with its own fields only. A refusal names the key (REQ-001),
-  which the model maps to the box that holds it, and the page shows the message beside that box; the instructions
-  follow S-008 REQ-013's conflict rule (typed text kept, the disk text offered).
+  editor for the blocked, trusted and allow lists), `web/ui/components/mail_fields.ts` (what the parts share: the text
+  and choice fields, the fields each `auth` needs, the buttons, the hook that holds one call at a time, and the answers
+  of a test and of a sign-in's start), `web/ui/components/folder_box.ts` (a category's folder field) and
+  `web/ui/model/mail.ts` (pure: the known providers' server values for Google and Microsoft, the triage summary, the
+  order of categories and the key of each refusal). They replace `mail_cards.ts` and `mail_form.ts`. ADR-006 holds:
+  TypeScript modules with no build step.
+- **Saving.** A save sends one `mail.accounts.change` with its own fields only. The Senders, Sending and Connection
+  tabs each save as one. As built, the Triage tab differs from the one save per tab designed here: it saves in three
+  parts, each with its own button, the switch with the role, the instructions, and the categories. So a refused
+  category doesn't hold back the instructions, and the instructions' version token travels only with them. A
+  refusal names the key (REQ-001), which the model maps to the box that holds it, and the page shows the message
+  beside that box; the instructions follow S-008 REQ-013's conflict rule (typed text kept, the disk text offered).
+- **Tabs with addresses.** `web/ui/components/tabs.ts` takes the optional `shown` and `onShow`: a page that passes them
+  decides which tab shows and is told when another is chosen, so the account's page keeps the tab in the address. A
+  page that passes neither keeps the tab in the component, as before.
 - **The add sequence** keeps its values in the page until its last step, which calls `mail.accounts.create`, then
   `mail.accounts.signin` or the secret, then `mail.accounts.test`.
 - **Categories** are an ordered list with "Move up", "Move down", "Edit" and "Remove" buttons, all reachable from the
-  keyboard (S-006 REQ-020). The folder box uses a `datalist` filled from `mail.accounts.folders`, and says "new folder,
-  created when you save" when the typed name isn't in it.
-- **The Job page** shows the category in `job_email.ts`. The Board's search (S-006 REQ-002) runs in the page over the
+  keyboard (S-006 REQ-020). They are edited as a draft in the page and sent whole by "Save categories". The folder box
+  (`folder_box.ts`) is a combobox drawn in the page, a text box with a list of the folders `mail.accounts.folders`
+  returns, and says "is a new folder, created when you save" when the typed name isn't among them. It is not a
+  `datalist`, as first designed: a pick from a `datalist` with the keyboard does not work in headless Chrome, where
+  AC-018.4's test runs.
+- **The Job page** shows the category as "Mail category" in its details card (`web/ui/components/job_record.ts`),
+  beside the mail account and the request mark, not in `job_email.ts` as first designed. The Board's search (S-006 REQ-002) runs in the page over the
   jobs it holds: `matchesSearch` in the Board's model also matches the `mailCategory` that `jobs.list` returns, and
   the Board adds no filter control and no call.
 
