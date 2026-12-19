@@ -233,7 +233,10 @@ const Agents = () => {
     );
 };
 
-/** The side panel: what needs a team member, the agents, the next schedule fires, the next reminders, and creating a job directly. */
+/**
+ * The side panel: what needs a team member, the agents, the next schedule fires, the next reminders, and creating a job
+ * directly.
+ */
 const DeskSide = ({ feed }: { feed: FeedConnection | null | undefined }) =>
     h(
         "aside",

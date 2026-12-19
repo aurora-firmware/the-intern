@@ -38,7 +38,7 @@ const MAX_LIMIT = 500;
 /** Whether the delta is one after which the page and the card read `reminders.list` again. */
 export const shouldReadReminders = (delta: { type: string }): boolean => delta.type === "reminder_changed";
 
-/** The limit of the next read: one page, or every reminder already shown, so a read keeps what was loaded on request. */
+/** The limit of the next read: one page, or every reminder already shown, so a read keeps what was loaded. */
 export const limitToRead = (shown: number): number => Math.min(Math.max(shown, PAGE_SIZE), MAX_LIMIT);
 
 /** What the card and the page say of the two counts, each only when it is not 0. */

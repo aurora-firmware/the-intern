@@ -1,9 +1,9 @@
 /**
- * The Reminders page (S-011 REQ-014): every reminder in the order of `reminders.list`, with more on request, each with
- * its text, recipient, kind, next due time, state, the reason when it is late or not sent, its last outcome and where it
- * was set, linking the job. A team member cancels a waiting reminder after one confirmation; the service owns the rules,
- * and its refusal shows with the reminder it concerns. The page reads again on each instance snapshot and after each
- * `reminder_changed` delta (`useReminders`). It is reached from the card's See all and has no sidebar link.
+ * The Reminders page (S-011 REQ-014): every reminder in the order of `reminders.list`, with more on request, each
+ * with its text, recipient, kind, next due time, state, the reason when it is late or not sent, its last outcome and
+ * where it was set, linking the job. A team member cancels a waiting reminder after one confirmation; the service owns
+ * the rules, and its refusal shows with the reminder it concerns. The page reads again on each instance snapshot and
+ * after each `reminder_changed` delta (`useReminders`). It is reached from the card's See all and has no sidebar link.
  */
 import { type ComponentChildren, h } from "preact";
 import { useContext, useRef, useState } from "preact/hooks";

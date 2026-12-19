@@ -150,7 +150,9 @@ describe("where a reminder was set (S-011 AC-014.1)", () => {
         } as const;
         assert.deepEqual(originOf(reminder({ origin }), NOW), {
             job: "E-1",
-            text: `Set because the sender asked, in the email "Invoice 12" from Ana <ana@example.com> on ${timeText(DUE, NOW)}`,
+            text:
+                'Set because the sender asked, in the email "Invoice 12" from Ana <ana@example.com> ' +
+                `on ${timeText(DUE, NOW)}`,
         });
         assert.match(
             originOf(reminder({ origin: { ...origin, asked: false } }), NOW).text,

@@ -235,7 +235,7 @@ describe("the pages' independence of anything but the service in chrome", () => 
         await assertSelfContained(t, { port, proxy, targets: mailPagesToOpen(job) });
     });
 
-    it("sends every request with a Referer to the service's address, on the Reminders page, its question and the card", {
+    it("sends every request with a Referer to the service's address, on the Reminders page, its question, the card", {
         timeout: TEST_TIMEOUT_MS,
     }, async (t) => {
         const port = await startRemindersWorld();
