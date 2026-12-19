@@ -8,7 +8,8 @@ import type { Logger } from "../core/api/daemon.ts";
 import { reminderView } from "./reminder_feed.ts";
 import type { ReminderMailSettings } from "./reminder_model.ts";
 import { reminderOperations } from "./reminder_operations.ts";
-import type { Reminder } from "./reminder_store.ts";
+import { createReminderSender, type ReminderSender } from "./reminder_sender.ts";
+import { createReminderStore, type Reminder } from "./reminder_store.ts";
 import { createReminderTools } from "./reminder_tools.ts";
 import { REMINDERS_SCHEMA } from "./reminders_schema.ts";
 
@@ -36,8 +37,10 @@ export type RemindersComponent = {
 };
 
 export function createRemindersComponent(options: RemindersComponentOptions): RemindersComponent {
-    const { clock, reminderMail } = options;
+    const { clock, logger, reminderMail } = options;
     let core: CoreApi | undefined;
+    let sender: ReminderSender | undefined;
+    let stopListening: (() => void) | undefined;
 
     const settings = () => reminderMail.settings();
     const changed = (reminder: Reminder): void =>
@@ -50,11 +53,27 @@ export function createRemindersComponent(options: RemindersComponentOptions): Re
         operations: reminderOperations({ settings }),
         async start(ctx) {
             core = ctx;
+            const started = createReminderSender({
+                clock,
+                store: createReminderStore(ctx.jobs),
+                mail: reminderMail,
+                phase: () => ctx.phase(),
+                changed,
+                logger,
+            });
+            stopListening = ctx.accounts.status.onChange((account) => {
+                if (account.status === "ready") started.look();
+            });
+            started.start();
+            sender = started;
         },
         async stop() {
+            stopListening?.();
+            await sender?.stop();
+            sender = undefined;
             core = undefined;
         },
     };
 
-    return { component, settled: async () => undefined };
+    return { component, settled: async () => sender?.settled() };
 }

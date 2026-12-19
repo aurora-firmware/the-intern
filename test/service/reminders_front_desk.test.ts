@@ -249,14 +249,14 @@ describe("sending a reminder at its due time", () => {
                     subject: "Reminder: Renew the certificate.",
                     text: "Renew the certificate.\n\nDue: Friday 13 November 2026, 09:00",
                     autoSubmitted: "auto-generated",
-                    inReplyTo: undefined,
+                    inReplyTo: null,
                 },
                 {
                     recipients: [NOTICE],
                     subject: "Reminder: Daily.",
                     text: "Daily.\n\nDue: Friday 13 November 2026, 09:00",
                     autoSubmitted: "auto-generated",
-                    inReplyTo: undefined,
+                    inReplyTo: null,
                 },
             ],
         );
