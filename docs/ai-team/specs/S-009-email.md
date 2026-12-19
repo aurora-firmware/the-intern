@@ -1070,13 +1070,13 @@ the daemon's own record, never anything visible in the subject or body (REQ-016)
 
 ### REQ-010 — Monitored accounts: triage only while switched on, and never send
 
-The daemon SHALL never create a job, or give input to a job, from an email in a monitored account whose triage switch
-is off. While the switch is on, the daemon SHALL take in each email that arrives in the account's inbox after the switch
-was turned on (REQ-006), start one triage job for it unless its sender is blocked (REQ-027) or it is a reminder email The
-Intern sent (REQ-030), and never give it to a lead as input (REQ-009). Turning the switch off SHALL stop intake. Turning it on again SHALL start afresh, so mail that
-arrived while it was off starts nothing. The switch is the team's standing request: a team member asked for these jobs
-by switching triage on, as a team member asks for scheduled runs by adding a schedule entry (REQ-007; product owner,
-2026-12-18, CR-013).
+The daemon SHALL never create a job, or give input to a job, from an email in a monitored account whose triage switch is
+off. While the switch is on, the daemon SHALL take in each email that arrives in the account's inbox after the switch
+was turned on (REQ-006), start one triage job for it unless its sender is blocked (REQ-027) or it is a reminder email
+The Intern sent (REQ-030), and never give it to a lead as input (REQ-009). Turning the switch off SHALL stop intake.
+Turning it on again SHALL start afresh, so mail that arrived while it was off starts nothing. The switch is the team's
+standing request: a team member asked for these jobs by switching triage on, as a team member asks for scheduled runs by
+adding a schedule entry (REQ-007; product owner, 2026-12-18, CR-013).
 
 The triage job of a monitored account's email SHALL NOT take the request mark (REQ-008), so it owes no result reply
 (REQ-015). Its shipped instructions and the account's section of its lead's prompt (REQ-019, REQ-026) direct its lead
