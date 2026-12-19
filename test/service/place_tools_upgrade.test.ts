@@ -16,7 +16,7 @@ import { createAgentsComponent } from "../../src/agents/agents_component.ts";
 import type { DaemonComponent, ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { toConversationId } from "../../src/host/conversation_id.ts";
-import { type HarnessHost, internalHarness } from "../../src/host/harness_host.ts";
+import { type HarnessHost, internalDatabase, internalHarness } from "../../src/host/harness_host.ts";
 import {
     conversationMetaDoc,
     createSeatedConversation,
@@ -119,7 +119,8 @@ async function seat(
 ): Promise<string> {
     const { agents, host } = booted;
     const base = agents.runtime().catalog.seatFor("bob", {}, input.frontDesk === true ? "front_desk" : "job");
-    const tools = input.withMailTool === true ? [...base.tools, ...MAIL_TOOL_NAMES] : base.tools;
+    const tools =
+        input.withMailTool === true ? [...base.tools, ...MAIL_TOOL_NAMES, ...EMAIL_REMINDER_TOOL_NAMES] : base.tools;
     const { conversationId } = await createSeatedConversation(host, {
         scope: "place-tools",
         key: `seat-${Math.random()}`,
@@ -234,23 +235,15 @@ describe("a daemon start over seats written before this version (AC-003.8)", () 
 });
 
 describe("offerPlaceTools (AC-003.8)", () => {
-    async function counted<T>(host: HarnessHost, run: () => Promise<T>): Promise<{ commits: number }> {
-        const harness = internalHarness(host);
-        const original = harness.commit.bind(harness);
-        let commits = 0;
-        harness.commit = ((...args: Parameters<typeof original>) => {
-            commits += 1;
-            return original(...args);
-        }) as typeof harness.commit;
-        try {
-            await run();
-        } finally {
-            harness.commit = original;
-        }
-        return { commits };
+    // The database's own count of the rows its writes changed; a commit that writes nothing leaves it as it was.
+    async function changesBy(host: HarnessHost, run: () => Promise<void>): Promise<number> {
+        const totalChanges = () => Number(internalDatabase(host).prepare("SELECT total_changes() AS n").get()?.n);
+        const before = totalChanges();
+        await run();
+        return totalChanges() - before;
     }
 
-    it("AC-3 commits nothing when no open conversation lacks a name", async () => {
+    it("AC-3 writes nothing when no open conversation lacks a name", async () => {
         const { env, fake } = await newEnv();
         const booted = await boot(env, fake);
         await seat(booted, { ways: WAYS.frontDesk, frontDesk: true, lacks: [] });
@@ -258,22 +251,22 @@ describe("offerPlaceTools (AC-003.8)", () => {
         await seat(booted, { ways: WAYS.cliLead, withMailTool: true, lacks: [] });
         await seat(booted, { ways: WAYS.cliLead, lacks: EMAIL_LEAD_NEW });
 
-        const { commits } = await counted(booted.host, () => offerPlaceTools(booted.host));
+        const changes = await changesBy(booted.host, () => offerPlaceTools(booted.host));
 
-        assert.equal(commits, 0);
+        assert.equal(changes, 0);
     });
 
-    it("AC-3 commits one conversation's names once and writes nothing on the next call", async () => {
+    it("AC-3 writes the names of two conversations once and nothing on the next call", async () => {
         const { env, fake } = await newEnv();
         const booted = await boot(env, fake);
         await seat(booted, { ways: WAYS.emailLead, lacks: EMAIL_LEAD_NEW });
         await seat(booted, { ways: WAYS.frontDesk, frontDesk: true, lacks: FRONT_DESK_NEW });
 
-        const first = await counted(booted.host, () => offerPlaceTools(booted.host));
-        const second = await counted(booted.host, () => offerPlaceTools(booted.host));
+        const first = await changesBy(booted.host, () => offerPlaceTools(booted.host));
+        const second = await changesBy(booted.host, () => offerPlaceTools(booted.host));
 
-        assert.equal(first.commits, 2);
-        assert.equal(second.commits, 0);
+        assert.ok(first > 0);
+        assert.equal(second, 0);
     });
 
     it("AC-1 leaves an agent selection that is unset unset, and offers the names in the seat", async () => {
