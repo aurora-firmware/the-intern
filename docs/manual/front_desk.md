@@ -106,9 +106,10 @@ desk, newest first, under a message box: Enter or **Send** sends a message, Shif
 ends the current answer and drops the messages still queued. **Clear conversation** starts the front desk clean, see
 [Start with an empty context](#start-with-an-empty-context). The page shows the notices of the jobs the front desk
 created and the scheduled runs it started. A side panel shows the Blocked jobs, whether an agent is running, the next
-schedule fires, the next reminders and **+ Create a job directly**. The page has no conversation settings, no Redirect
-and no Skills panel: to compact the front desk's context now, run `bob conversations compact <id>` with the ID
+schedule fires and **+ Create a job directly**. The page has no conversation settings, no Redirect and no Skills
+panel: to compact the front desk's context now, run `bob conversations compact <id>` with the ID
 `bob conversations list` marks `front desk`.
+The side panel also has a card with the next reminders: see [Reminders](reminders.md#see-reminders).
 
 ## Chat on a terminal
 

@@ -109,8 +109,7 @@ The network listener also serves the same copy as a download: `GET /export` answ
 
 - The copy holds, as committed when the copy started: the jobs with their worklogs, histories and related links; the
   answers with their kept files; the saved mail with its attachments and the mail still owed; the scheduled runs and
-  skipped fires; the [reminders](reminders.md#export-import-and-rollback) with their numbers and states; and the
-  conversations and queued work.
+  skipped fires; the [reminders](reminders.md#export-import-and-rollback); and the conversations and queued work.
 - It doesn't hold `config.toml`, so back that up on its own. That file holds the roles, the registered workspaces, the
   skill search paths, the schedule entries, the mail accounts, the notice address and `[network]`. It doesn't hold the
   [secrets store](#where-the-intern-keeps-its-files) either.

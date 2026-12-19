@@ -306,10 +306,10 @@ and says why.
 Intake is the way an email becomes a job. For each owned account, The Intern takes in every email that arrives in its
 inbox after the account's first successful connection. Mail already in the inbox then, and mail in other folders,
 doesn't become a job. Intake doesn't filter on sender, content or auto-reply markers: reaching the address makes a team
-member's request. The one exception is a reminder email that The Intern sent itself: see
-[Replies to a reminder email](#replies-to-a-reminder-email). A new email becomes a job within the check interval, or
-within seconds when the server announces new mail
-at once. Its short number has the letter `E`. See [Short numbers](jobs.md#short-numbers).
+member's request. A new email becomes a job within the check interval, or within seconds when the server announces new
+mail at once. Its short number has the letter `E`. See [Short numbers](jobs.md#short-numbers).
+The one exception is a reminder email that The Intern sent itself: see
+[Replies to a reminder email](#replies-to-a-reminder-email).
 
 The Intern saves the email and each attachment as files, and starts a triage job. The job's first lead has the account's
 triage role. It reads the saved email and takes one decision:
@@ -368,8 +368,8 @@ none at its subdomains, such as `dev.example.com`. An empty or missing list allo
 allowed.
 
 If any recipient of an email isn't allowed, The Intern sends none of it. The agent is told which recipient isn't
-allowed, the job's history records the held-back email, and a held-back notice goes to the notice address. A
-[reminder](reminders.md#who-a-reminder-goes-to) is the exception: it goes to the notice address instead, with no
+allowed, the job's history records the held-back email, and a held-back notice goes to the notice address.
+A [reminder](reminders.md#who-a-reminder-goes-to) is the exception: it goes to the notice address instead, with no
 held-back notice.
 
 Change the list with `bob mail change <name> --allow <entry>` and `--disallow <entry>`. Repeat each option for several
@@ -377,9 +377,8 @@ entries.
 
 ## The notice address
 
-The notice address is the one address that The Intern writes to about its own work. A [reminder](reminders.md) that an
-agent decided on, or that has no other address it may use, goes there too. Set it with an owned account that has an SMTP
-server:
+The notice address is the one address that The Intern writes to about its own work. Set it with an owned account that
+has an SMTP server:
 
 ```
 bob mail notices set --to ops@example.com --from intern
@@ -401,12 +400,14 @@ notice_from = "intern"
 `bob mail notices` shows the settings, and `bob mail notices clear` removes them. `bob mail remove` refuses the account
 that sends the notices. Without a notice address, no notice is mailed: held-back mail, refused mail and blocked
 questions stay in the job's history, on the Job page and in `bob`.
+A [reminder](reminders.md) that an agent decided on, or that has no other address it may use, goes to the notice
+address too.
 
 ## What The Intern sends
 
-The Intern sends plain-text email, from the account the job came through or from the notice account. A reminder email
-goes from the account its reminder names. It sends nothing from a monitored account. An agent's own mail, through the
-mail tools, follows the allowlist too.
+The Intern sends plain-text email, from the account the job came through or from the notice account. It sends nothing
+from a monitored account. An agent's own mail, through the mail tools, follows the allowlist too.
+A reminder email goes from the account its reminder names.
 
 | Mail | To | When |
 | ---- | -- | ---- |

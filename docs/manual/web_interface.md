@@ -34,8 +34,7 @@ Front desk shows the same in its side panel. Both stay current without a reload.
 
 The dark sidebar on every page links to the Front desk, Board, Roles, Workspaces, Schedules, Mail, Models and Status.
 Each page has an address of its own, and the browser's back, forward and reload buttons work across them. The Usage
-report has no link in the sidebar; you reach it from the [Status](#status) page. The Reminders page has none either;
-you reach it from the Front desk page's reminders card:
+report has no link in the sidebar; you reach it from the [Status](#status) page:
 
 | Address                                | Page          |
 | -------------------------------------- | ------------- |
@@ -50,6 +49,8 @@ you reach it from the Front desk page's reminders card:
 | `/ui/#/status`                         | Status        |
 | `/ui/#/usage`                          | Usage report  |
 | `/ui/#/reminders`                      | Reminders     |
+
+The Reminders page has no link in the sidebar either: you reach it from the reminders card on the Front desk page.
 
 ## Share a job's address
 
