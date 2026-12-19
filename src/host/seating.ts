@@ -246,17 +246,15 @@ function lackedPlaceTools(meta: ConversationMeta): string[] {
 /**
  * Gives each conversation that isn't closed the names its place offers and its stored seat lacks, in one commit of its
  * own: in the stored seat and in the agent's tool selection, and nothing else (S-001 AC-003.8; architecture, "Seats
- * written before this version"). A seat that lacks none commits nothing. It runs at every start and keeps no record.
+ * written before this version"). A seat that lacks none writes nothing. It runs at every start and keeps no record.
  */
 export async function offerPlaceTools(host: HarnessHost): Promise<void> {
     const harness = internalHarness(host);
     for (const { id } of await host.listConversations()) {
         const conversationId = toConversationId(id);
-        const stored = await harness.snapshot(conversationMetaDoc, conversationId, context);
-        if (stored === undefined || stored.jobId === "" || stored.closed === true) continue;
-        if (lackedPlaceTools(stored as ConversationMeta).length === 0) continue;
         await harness.commit(async (tx) => {
             const meta = (await tx.doc(conversationMetaDoc, conversationId)) as ConversationMeta;
+            if (meta.jobId === "" || meta.closed === true) return;
             const lacked = lackedPlaceTools(meta);
             if (lacked.length === 0) return;
             meta.seat.tools.push(...lacked);
