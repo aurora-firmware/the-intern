@@ -26,7 +26,7 @@ Create as many accounts as you need. A role's agents use the accounts' mail only
 You can add an account in any of three ways:
 
 - Run [`bob mail create <name>`](commands.md#bob-mail-create-name-and-bob-mail-change-name).
-- Select **+ Add email account** on the Mail page, at `/ui/#/mail`, fill in the form and select **Add**.
+- Select **Add an account** on the Mail page, at `/ui/#/mail`, and follow its four steps.
   [Use the Mail page](#use-the-mail-page) describes it.
 - Edit `config.toml` by hand.
 - Ask the front desk. It creates the account without its secret. [Ask the front desk](#ask-the-front-desk) says what
@@ -77,7 +77,7 @@ allow = ["ana@example.com", "@example.com"]
 | `categories`             | No     | The account's triage categories, as `[[mail_account.categories]]` tables in their order. Without the key the account uses the default set of its kind. See [Categories](#categories). |
 
 The file uses `check_interval_seconds` and `triage_role`. The command takes `--check-interval` and `--triage-role`, and
-the Mail page labels them Check interval and Triage role. Any other key is refused. A refusal names the account, the
+the Mail page labels them **Check interval (seconds)**, on the Connection tab, and **Triage role**, on the Triage tab. Any other key is refused. A refusal names the account, the
 key and the reason. The service reads hand edits of `config.toml` only at startup. If an account breaks a rule, the
 service doesn't start. See [The configuration file](running_the_intern.md#the-configuration-file).
 
@@ -211,7 +211,8 @@ Keep that connection open, then open the address in the browser on your machine.
 `127.0.0.1:<port>` on your machine, and `ssh` carries it to The Intern. If no answer arrives within 10 minutes, the
 account stays `needs_sign_in`; run the command again, which picks a new port.
 
-The Mail page's **Sign in** button starts the same sign-in and shows a link to Google.
+On the Mail page, the last step of adding a `google` account and the **Sign in** button on the account's Connection
+tab start the same sign-in and show a link to Google, with the port to forward.
 
 After that, The Intern renews its access with nobody present. Google can still end a sign-in, for example when the
 mailbox's password changes or the sign-in goes unused for six months. The account then turns `needs_sign_in` with
@@ -264,7 +265,8 @@ port 587 with `starttls` for SMTP. Set the SMTP security and port yourself, beca
    any device, enter the code and sign in as the mailbox. The code works for 15 minutes. `bob` prints `intern is
    ready` when you finish.
 
-The Mail page's **Sign in** button shows the same code and address. The Intern renews the sign-in with nobody present.
+On the Mail page, the last step of adding a `microsoft` account and the **Sign in** button on the account's Connection
+tab show the same code and address. The Intern renews the sign-in with nobody present.
 When Microsoft refuses a renewal, the account turns `needs_sign_in` and you sign in again.
 
 ### App-only access for Microsoft 365
@@ -337,8 +339,8 @@ to a job that is Done becomes a new job related to it. So does a reply from a se
 job's lead. Any other email becomes a new triage job.
 
 The job's agents read a saved email and its attachments as files. The Job page shows the account, the sender, the
-subject, the saved message, the name and size of each attachment, the thread and the request mark. It offers no download
-of an attachment.
+subject, the saved message, the name and size of each attachment, the thread, the request mark and the mail category.
+It offers no download of an attachment.
 
 ### Triage of a monitored account
 
@@ -417,7 +419,7 @@ the account's section, and from then on the list is yours. Changing one account'
 account's. An account whose list you write empty, `categories = []`, triages with no categories, by its instructions
 alone.
 
-Change an account's categories on the Mail page, through the front desk, or with
+Change an account's categories on the Triage tab of its page on the Mail page, through the front desk, or with
 [`bob mail change <name> --categories <file>`](commands.md#the-categories-of-an-account), which takes the whole list
 as `bob mail show <name> --json` prints it.
 
@@ -453,8 +455,8 @@ is the first address of the email's `From` header.
   empty or missing list lets any sender ask.
 
 Add an entry with `bob mail change <name> --block <entry>` or `--trust <entry>`, and remove one with
-`--unblock <entry>` or `--untrust <entry>`. Repeat each option for several entries. The Mail page and the front desk
-change the lists too.
+`--unblock <entry>` or `--untrust <entry>`. Repeat each option for several entries. The Senders tab of an account's
+page on the Mail page and the front desk change the lists too.
 
 The lists act where mail is taken in: on an owned account, and on a monitored account whose triage is on. The notice
 address can't be blocked: a blocked entry that matches it is refused, and so is a notice address that a blocked list
@@ -561,9 +563,18 @@ the files a lead attaches.
 
 ## Use the Mail page
 
-The Mail page of the web interface, at `/ui/#/mail`, lists the accounts and lets you add, change, test, sign in and
-remove them, and set the notice address. It does what the `bob mail` commands do.
-[Mail](web_interface.md#mail) describes the page.
+The Mail page of the web interface, at `/ui/#/mail`, lists the accounts with their status and triage, adds an account
+in four steps, and sets the notice address. Select an account to open its page, which has four tabs:
+
+| Tab        | What you do there |
+| ---------- | ----------------- |
+| Triage     | Switch a monitored account's triage on or off, choose the triage role, write the account's instructions, and edit the categories with their folders. |
+| Senders    | Block senders and see how many emails the account skipped; for an owned account, name the trusted senders. |
+| Sending    | An owned account only: see whether the account can send, and edit the allowlist. |
+| Connection | Change the servers, the login, the sign-in and the check interval; test the connection, sign in, and remove the account. |
+
+The page does what the `bob mail` commands do. It can also return an account to the default categories, which no
+`bob mail` option does. [Mail](web_interface.md#mail) describes the page.
 
 ## Ask the front desk
 

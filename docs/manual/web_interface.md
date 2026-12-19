@@ -75,8 +75,8 @@ this week and Older. Each row shows the job's short number and title, "Completed
 lead's role. The switch above the rows chooses which jobs show: **Today**, the default, **7 days** or **All**. Under
 **All**, select **Load more** to add older ones.
 
-To find a job, type in **Find a job** at the top right. The Board then shows only the jobs whose short number, title or
-lead's role holds what you typed, in every column, the Done jobs it has loaded included, whatever the Done switch says.
+To find a job, type in **Find a job** at the top right. The Board then shows only the jobs whose short number, title,
+lead's role or mail category holds what you typed, in every column, the Done jobs it has loaded included, whatever the Done switch says.
 Clear the box to see every job again.
 
 Beside the columns, the overview shows what is going on:
@@ -105,7 +105,7 @@ The main column shows, from the top:
   The worklog and the history show one row for each entry: its time, who wrote it and the text.
 
 The side column shows **Details**: the status, the lead's role, where the job came from, and for a job that came by
-email the mail account and the request mark. Under it come **Finish the job** while the job isn't Done, **Related
+email the mail account, the request mark and the mail category. Under it come **Finish the job** while the job isn't Done, **Related
 jobs**, the lead conversation's **Skills** and its **Lead conversation settings**, folded.
 
 A Done job's answer comes first, before the justification, the worklog and the history. A job you created on these pages
@@ -168,8 +168,9 @@ A job that came by email shows an **Email** section on its Job page. Any other j
 - **Job thread**, the emails received and sent for the job, each with its direction, sender, recipients, subject and
   date.
 
-The **Details** card adds the **Mail account** the email reached and the **Request mark**, `Set` or `Not set`. The lead
-sets it when the email asks The Intern for something. See [Triage](email.md#triage).
+The **Details** card adds the **Mail account** the email reached, the **Request mark**, `Set` or `Not set`, and the
+**Mail category** the lead recorded, or `None`. The lead sets the mark when the email asks The Intern for something.
+See [Triage](email.md#triage).
 
 The page offers no download of an attachment, and it sends none to the browser. Only the job's agents read attachments,
 as files. The section stays current without a reload.
@@ -414,44 +415,115 @@ change there is a change to the role and affects only agents seated afterwards.
 
 ## Mail
 
-The Mail page lists the mail accounts. Above the list, it says in a sentence what each kind of account is for: an
-**owned** account is The Intern's own mailbox, where every new email becomes a job and from which The Intern may send;
-a **monitored** account is a person's or a shared mailbox, where agents read, sort and draft, and from which nothing is
-sent. [Email](email.md) explains the kinds, the statuses and the sign-in in full. The page stays current without a
-reload, and it does what the [`bob mail`](commands.md#mail) commands do.
+The Mail page lists the mail accounts, adds an account in four steps, and gives each account a page of its own with
+tabs. [Email](email.md) explains the kinds of account, the statuses, the sign-in and the triage settings in full. The
+page stays current without a reload, and it does what the [`bob mail`](commands.md#mail) commands do. When the service
+refuses an action, the page shows its message next to the box it concerns and changes nothing.
 
-While no account is owned, a warning stands where the accounts show: no email becomes a job, and The Intern can't send
-mail or notices until you add one.
+| Address                        | What it shows |
+| ------------------------------ | ------------- |
+| `/ui/#/mail`                   | The list of accounts and the notice settings. |
+| `/ui/#/mail/new`               | The steps that add an account. |
+| `/ui/#/mail/<name>/<tab>`      | An account's page. `<tab>` is `triage`, `senders`, `sending` or `connection`. |
 
-Each account is a card to read: its name and kind, its status as a coloured badge, its address, last error and last
-check, its servers, login and authentication, and, for an owned account, its triage role and allowlist. The status is
-`connecting`, `ready`, `needs_sign_in` or `failing`, and it changes on the card as the service checks the account. Each
-card has these actions:
+### The list of accounts
 
-- **Edit** shows the fields you can change: the secret (**Password** or **Client secret**, as its authentication needs),
-  the check interval, the triage role and the allowlist, one address per line. **Save** changes the account with the
-  fields as they stand and shows the card to read again; **Cancel** drops what you typed. There is no field for the
-  name, kind, address, servers, security, login, password command, client ID or tenant. Use `bob mail change` for
-  all but the name and the kind; to change those, remove the account and add it again.
-- **Test** logs in to the account's IMAP server and, when it has one, its SMTP server, and shows `IMAP: ok` or
-  `IMAP: failed` with the reason, and the same for SMTP. It sends nothing.
-- **Sign in** starts the sign-in of a `google` or `microsoft` account. For Microsoft the page shows the address and the
-  code to enter there. For Google it shows a link, with the port to forward when you open it from another machine. The
-  instructions go away once the account is `ready`. [Sign in with Google](email.md#sign-in-with-google) and
-  [Sign in with Microsoft](email.md#sign-in-with-microsoft) describe the steps.
-- **Remove** removes the account and its secrets. Its jobs and their saved mail stay. It asks for no confirmation.
+Under **Email accounts**, each account is one row: its name, kind, address and status as a coloured badge, then its
+triage in one line, such as "Triage on · triage role triage · 4 categories · 1 email skipped", with the time of the
+last skip, and its last error when it has one. The status is `connecting`, `ready`, `needs_sign_in` or `failing`, and
+it changes in the row as the service checks the account. Select a row to open the account's page.
 
-**+ Add email account**, under the accounts, opens the form that creates one from its name, kind, address, servers,
-login and authentication, with the fields that kind of authentication needs. Under **Kind** the form says what the
-chosen kind is for. **Add** creates the account and closes the form; **Cancel** closes it.
+While no account is owned, a warning stands above the rows: nobody can ask The Intern for work by email, and it can't
+send mail or notices until you add one.
+
+**Notice mail**, under the accounts, shows the **Notice address** and the **Sending account**, each "Not set" when
+unset. **Change** opens the two fields, with **Save** and **Cancel**. **Clear** shows once a notice address is set and
+removes both. See [The notice address](email.md#the-notice-address).
+
+The last line of the page says that the front desk can set all of this up for you, and that passwords, client
+secrets, password commands and sign-in stay with you. See [Ask the front desk](email.md#ask-the-front-desk).
+
+### Add an account
+
+**Add an account** opens four steps. The page keeps what you enter until the last step and creates nothing before it.
+**Back** returns to the step before, and **Cancel** leaves without adding anything.
+
+1. **Kind.** Select **Owned** or **Monitored**. Each choice says what the kind is for. The new account starts with the
+   default triage categories.
+2. **Provider and address.** Choose **Google**, **Microsoft** or **Another provider**, then fill in **Name of the
+   account** and **Address**. For Google and Microsoft the page fills in the servers, ports and security for you; for
+   another provider you fill in **IMAP host**, **IMAP port** and **IMAP security** and, for an owned account, the same
+   three for SMTP. **Login** stays empty when the login is the address.
+3. **Sign in.** Choose the **Sign-in**: `password`, `password_command`, `google`, `microsoft` or `microsoft_app`. The
+   page then shows the fields that sign-in needs: **Password**, **Password command (one part per line)**, **Client
+   ID**, **Tenant** or **Client secret**.
+4. **Test the connection.** **Add the account** creates the account. If the service refuses a value, the page goes
+   back to the step that holds its box and shows the refusal there. For a `google` or `microsoft` account the page
+   then starts the sign-in and shows what to do: for Microsoft the address to open and the code to enter there, for
+   Google a link, with the port to forward when you open it from another machine. Once the account is `ready`, the page
+   tests the connection. For any other sign-in it tests the connection at once. The result reads `IMAP: logged in`
+   or `IMAP: failed` with the reason, and the same for SMTP when the account has an SMTP server. **Test the
+   connection** tests again, **Open the account** goes to the account's page and **All accounts** to the list.
+
+[Sign in with Google](email.md#sign-in-with-google) and [Sign in with Microsoft](email.md#sign-in-with-microsoft)
+describe the sign-in steps.
+
+### An account's page
+
+An account's page shows its name, kind, address and status, a link **← All accounts**, and its tabs: **Triage**,
+**Senders**, **Sending** for an owned account only, and **Connection**. Each tab has an address, so you can link to it
+and the browser's back button returns to the tab before. After a save the page says in one line what it saved.
+
+**Triage** has three parts, and each saves on its own:
+
+- **Triage.** For a monitored account, the switch **Triage new mail in this mailbox**; an owned account has no switch
+  and the page says that every new email starts a triage job. **Triage role** chooses the role among the roles that
+  exist. **Save** saves both. When you turn the switch on, the page reminds you that mail already in the inbox starts
+  no job.
+- **Instructions.** **Instructions for this mailbox** holds the account's triage instructions, and **Save
+  instructions** saves them. If the file changed since the page read it, for example by a hand edit, the save is
+  refused, your text stays in the box, and **Use the text from disk** replaces it with the file's text.
+- **Categories.** The list says whether these are the default categories or the account's own. Each category shows
+  its name, its description and what it does, such as "Hand off to accounts, move to Invoices". **Move up** and **Move
+  down** reorder it, **Remove** takes it out, and **Edit** opens its fields, which **Done** closes: **Name**, **What
+  to do**, **Mail that belongs here**, **Role to hand off to** for a category that hands off, and **Move the email to
+  this folder**. **Add a category** adds one at the end. None of this is saved until you select **Save categories**,
+  which sends the whole list once. The line that follows names each folder The Intern created, and each one the mail
+  server refused. **Use the default categories**, shown for an account with categories of its own, returns the account
+  to the default set of its kind.
+
+The folder box suggests the mailbox's folders as you type, once the account is `ready`. Pick one with the arrow keys
+and Enter or with the mouse; Escape closes the list. Under the box the page says whether the folder exists in the
+mailbox or "is a new folder, created when you save". Leave the box empty to keep the email in the inbox. See
+[Category folders](email.md#category-folders).
+
+**Senders** holds **Blocked senders**, with the number of emails the account skipped and the time of the last one,
+and, for an owned account, **Trusted senders**. Type an address or an `@domain` in the box and select **Add**, or press
+Enter; select the ✕ of an entry to remove it. Each change is saved at once. See
+[Blocked and trusted senders](email.md#blocked-and-trusted-senders).
+
+**Sending**, for an owned account, says whether the account can send and through which SMTP server, and holds the
+allowlist under **Who The Intern may write to**. You add and remove entries as on the Senders tab. See
+[The allowlist](email.md#the-allowlist).
+
+**Connection** shows the servers, the login, the sign-in, how often the account checks for new mail, the last check
+and the last error. It has these actions:
+
+- **Change** opens the fields of the servers, their ports and security, the login, the **Sign-in** with the fields it
+  needs, and **Check interval (seconds)**. **Save** changes the account and **Cancel** drops what you typed. There is
+  no field for the name, the kind or the address. Change the address with `bob mail change <name> --address`; to change
+  the name or the kind, remove the account and add it again.
+- **Test the connection** logs in to the account's IMAP server and, when it has one, its SMTP server, and shows the
+  result as the last step of adding an account does. It sends nothing.
+- **Sign in** shows only for a `google` or `microsoft` account. It starts the sign-in and shows the address and the
+  code, or the link, as the last step of adding an account does. The instructions go away once the account is `ready`.
+- **Remove this account** removes the account and its secrets. It asks for no confirmation. Its jobs and their saved
+  mail stay. The list then says that the account was removed and links each Done job whose result reply was held; see
+  [Remove an owned account](email.md#remove-an-owned-account).
 
 A secret field, the password or the client secret, is never filled in. The service doesn't send a secret to the page.
 Leave the field empty and **Save** keeps the stored secret; type a new one to replace it. The page clears the field
 after each try.
-
-**Notice mail**, under the accounts, sets the notice address and the owned account that sends to it, with **Save** and
-**Clear**. See [The notice address](email.md#the-notice-address). When the service refuses an action, the page shows its
-message and changes nothing.
 
 ## Models
 
