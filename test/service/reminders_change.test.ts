@@ -17,7 +17,7 @@ import {
     startReminderRig,
 } from "../support/reminder_rig.ts";
 import { scaled } from "../support/time_scale.ts";
-import { pause, until } from "../support/wait.ts";
+import { until } from "../support/wait.ts";
 
 const TEST_TIMEOUT_MS = scaled(60_000);
 const WAIT_MS = scaled(20_000);
@@ -304,27 +304,59 @@ describe("a reminder whose email is being sent (AC-010.2, REQ-010)", () => {
         },
     );
 
-    scenario("keeps the new due time of a recurring reminder changed during the send", async () => {
+    scenario("keeps the new date of a recurring reminder changed during the send", async () => {
         const rig = await startReady(at(13, 8, 59));
         await rig.ask(set({ cron: "0 9 * * *" }));
         rig.server.pause();
         const look = rig.moveClock(at(13, 9));
         await untilSendBegins(rig);
 
-        const [result] = await rig.ask(change(1, { cron: "0 11 * * *" }));
+        const [result] = await rig.ask(change(1, { date: "2026-11-16", time: "10:00" }));
         rig.server.resume();
         await look;
 
         assert.equal(result?.isError, false, result?.text);
         const sent = await rig.reminder(1);
         assert.deepEqual(
-            [sent.state, sent.cron, sent.nextDueAt, sent.last?.outcome, sent.last?.dueAt],
-            ["waiting", "0 11 * * *", iso(13, 11), "sent", iso(13, 9)],
+            [sent.state, sent.cron, sent.at, sent.nextDueAt, sent.last?.outcome, sent.last?.dueAt],
+            ["waiting", undefined, iso(16, 10), iso(16, 10), "sent", iso(13, 9)],
         );
         assert.equal(rig.server.received().length, 1);
-        await rig.moveClock(at(13, 11));
+        await rig.moveClock(at(16, 10));
         assert.equal(rig.server.received().length, 2);
+        assert.equal((await rig.reminder(1)).state, "sent");
     });
+
+    for (const [name, interfere] of [
+        ["a change of its date", (rig: ReminderRig) => rig.ask(change(1, { date: "2026-11-16" }))],
+        ["a cancel", (rig: ReminderRig) => rig.ask(cancel(1))],
+    ] as const) {
+        scenario(`drops the wait of a send that has to wait when ${name} came meanwhile`, async () => {
+            const sending = Promise.withResolvers<void>();
+            const released = Promise.withResolvers<void>();
+            const rig = await startReady(at(13, 8, 59), {
+                wrapMail: () => ({
+                    send: async () => {
+                        sending.resolve();
+                        await released.promise;
+                        return { kind: "waiting", reason: "The server is down." };
+                    },
+                }),
+            });
+            await rig.ask(set({ cron: "0 9 * * *" }));
+            const look = rig.moveClock(at(13, 9));
+            await sending.promise;
+
+            const [result] = await interfere(rig);
+            released.resolve();
+            await look;
+
+            assert.equal(result?.isError, false, result?.text);
+            const after = await rig.reminder(1);
+            assert.equal(after.late, undefined);
+            assert.equal(((await rig.invoke("reminders.list")) as { late: number }).late, 0);
+        });
+    }
 
     scenario("sends nothing of a recurring reminder after the email it was cancelled during", async () => {
         const rig = await startReady(at(13, 8, 59));
@@ -372,31 +404,34 @@ describe("a look that has reminders waiting for their turn (REQ-010)", () => {
         );
     });
 
-    scenario("sends no email after a cancel that returned, also when the claim and the cancel meet", async () => {
-        const rig = await startReady(at(13, 8, 59));
-        await rig.ask(set({ date: "2026-11-13" }));
-        // Holds every other write of the daemon, so the cancel waits to write and the look reaches its claim.
-        const held = Promise.withResolvers<void>();
-        const holding = Promise.withResolvers<void>();
-        const transaction = rig.ctx.jobStore.transaction(async () => {
-            holding.resolve();
-            await held.promise;
+    scenario("refuses a cancel that meets the claim of its send, which leaves no email after a cancel", async () => {
+        // The claim reads the mail settings inside the serial section, before its first write: a cancel that starts
+        // there meets it half way, and without the section would write while the claim still goes on to send.
+        let onClaim: (() => void) | undefined;
+        const rig = await startReady(at(13, 8, 59), {
+            wrapMail: (mail) => ({
+                settings: () => {
+                    const meet = onClaim;
+                    onClaim = undefined;
+                    meet?.();
+                    return mail.settings();
+                },
+            }),
         });
-        await holding.promise;
-        const cancelling = CANCEL_WAYS[0]?.cancel(rig, 1) as Promise<Cancelled>;
-        await pause(scaled(300), "a write queued behind another transaction isn't exposed, and the look must meet it");
-        const look = rig.moveClock(at(13, 9));
-        await pause(scaled(300), "the look's claim, held behind the cancel, isn't exposed");
-        held.resolve();
+        await rig.ask(set({ date: "2026-11-13" }));
+        let cancelling: Promise<Cancelled> | undefined;
+        onClaim = () => {
+            cancelling = CANCEL_WAYS[0]?.cancel(rig, 1);
+        };
 
-        const [cancelled] = await Promise.all([cancelling, transaction, look]);
+        await rig.moveClock(at(13, 9));
 
-        const sentCount = rig.server.received().length;
-        assert.deepEqual(
-            [cancelled, sentCount],
-            [{ state: "cancelled" }, 0],
-            "a cancel that returned has no email behind it",
-        );
+        assert.deepEqual(await cancelling, {
+            refused: "Reminder 1 is waiting, and its email is being sent.",
+            code: "conflict",
+        });
+        assert.equal((await rig.reminder(1)).state, "sent");
+        assert.equal(rig.server.received().length, 1);
     });
 });
 

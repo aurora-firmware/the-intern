@@ -523,6 +523,11 @@ const INPUT_BUILDERS: Record<string, InputBuilder> = {
     },
     "reminders.list": async () => ({ input: {} }),
     "reminders.get": async () => ({ input: { number: 1 } }),
+    "reminders.cancel": async (fixture, _seed, way) => {
+        const key = `cancelled-${label(way)}`;
+        const { reminder } = await createReminderStore(fixture.ctx.jobStore).insertOnce(key, SEEDED_REMINDER);
+        return { input: { number: reminder.number }, maskedKeys: ["number"] };
+    },
     "submissions.withdraw": async (fixture, _seed, way) => {
         const conversationId = await fixture.runningConversation(`withdraw-${label(way)}`);
         const queued = { conversationId, content: "queued", requestId: "queued" };
@@ -607,6 +612,7 @@ const SCHEDULE_OPERATION_KINDS: Record<string, "read" | "control"> = {
 const REMINDER_OPERATION_KINDS: Record<string, "read" | "control"> = {
     "reminders.list": "read",
     "reminders.get": "read",
+    "reminders.cancel": "control",
 };
 
 /** S-004's Interfaces: the kind of each job operation. */
