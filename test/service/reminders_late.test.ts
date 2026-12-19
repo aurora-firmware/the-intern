@@ -229,27 +229,28 @@ describe("a due time that ends as not sent", () => {
         await setAll(rig, { date: "2026-11-13", address: ANA }, { ...DAILY, address: ANA }, { date: "2026-11-13" });
 
         await rig.moveClock(at(13, 9));
-        const refusedMail = async () =>
+        const outbox = async () =>
             (
                 await rig.ctx.jobStore.read((tx) =>
-                    tx.all<{ kind: string; recipients: string }>(
-                        "SELECT kind, recipients FROM intern_mail_outbox WHERE state = 'refused' ORDER BY rowid",
+                    tx.all<{ kind: string; recipients: string; state: string }>(
+                        "SELECT kind, recipients, state FROM intern_mail_outbox",
                     ),
                 )
-            ).map(({ kind, recipients }) => [kind, ...(JSON.parse(recipients) as string[])]);
-        await until("the two notices to be tried", async () => (await refusedMail()).length === 5, {
+            ).map(({ kind, recipients, state }) => [kind, ...(JSON.parse(recipients) as string[]), state]);
+        // A refusal and the notice it owes are one write, so every notice is in the outbox by now.
+        await until("each notice to be tried", async () => (await outbox()).every((row) => row.at(-1) === "refused"), {
             timeoutMs: WAIT_MS,
         });
         await rig.moveClock(at(13, 9, 1));
 
         const due = iso(13, 9);
         assert.deepEqual(tried, [`reminder:1:${due}`, `reminder:2:${due}`, `reminder:3:${due}`]);
-        assert.deepEqual((await refusedMail()).sort(), [
-            ["notice", NOTICE],
-            ["notice", NOTICE],
-            ["reminder", ANA],
-            ["reminder", ANA],
-            ["reminder", NOTICE],
+        assert.deepEqual((await outbox()).sort(), [
+            ["notice", NOTICE, "refused"],
+            ["notice", NOTICE, "refused"],
+            ["reminder", ANA, "refused"],
+            ["reminder", ANA, "refused"],
+            ["reminder", NOTICE, "refused"],
         ]);
         const [once, daily, toNotice] = [await rig.reminder(1), await rig.reminder(2), await rig.reminder(3)];
         const reason = once.last?.outcome === "not_sent" ? once.last.reason : "";
