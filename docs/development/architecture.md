@@ -440,7 +440,8 @@ The rest of `src/core/api/` re-exports what components build with: `tool.ts` (th
 section type, `defineConfigSection` and the configuration errors), `operations.ts` (`defineOperation`, the caller,
 `ServiceError` and the input checks), `jobs.ts` (job, seat and steer types, the job hook types, `MailHistoryEntry`,
 the core's refusals and `DEFAULT_LEAD_ROLE`), `daemon.ts` (the logger type, the directories, the durations and their
-defaults) and `accounts.ts` (the accounts layer's types and `CredentialFailure`).
+defaults), `accounts.ts` (the accounts layer's types and `CredentialFailure`) and `time.ts` (the cron reading, the
+next due time and the local time text).
 
 #### Job hooks
 
