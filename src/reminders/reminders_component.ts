@@ -16,18 +16,30 @@ import { REMINDERS_SCHEMA } from "./reminders_schema.ts";
 /** One email of a reminder; the key names it, and a key is never sent twice. */
 export type ReminderMailSend = { key: string; account: string; to: string; subject: string; text: string };
 
+/** What became of an email for good. `unknown` says that it may or may not have gone out. */
+export type ReminderMailOutcome = { kind: "sent" } | { kind: "refused"; answer: string } | { kind: "unknown" };
+
 /** What Reminders needs of Email. */
 export type ReminderMail = {
     settings(): ReminderMailSettings;
+    /** The outcome of a send with the key, or undefined when none began. */
+    outcomeOf(key: string): Promise<ReminderMailOutcome | undefined>;
     /** `waiting` says that the email can't go out now, and a later call tries again. */
-    send(mail: ReminderMailSend): Promise<{ kind: "sent" | "refused" | "unknown" | "waiting" }>;
+    send(mail: ReminderMailSend): Promise<ReminderMailOutcome | { kind: "waiting"; reason: string }>;
 };
+
+/** `reminder-set`: a set call has written its reminder. `reminder-due`: a look found one due and hasn't asked Email. */
+export type ReminderWritePoint = "reminder-set" | "reminder-due";
+
+export type ReminderWriteHook = (point: ReminderWritePoint) => Promise<void> | undefined;
 
 export type RemindersComponentOptions = {
     logger: Logger;
     /** The accounts layer's clock, so one clock moves the due times and the accounts' retries. */
     clock: AccountClock;
     reminderMail: ReminderMail;
+    /** Test-only: awaited at each point, so a test can kill the daemon there. */
+    afterWrite?: ReminderWriteHook;
 };
 
 export type RemindersComponent = {
@@ -37,20 +49,21 @@ export type RemindersComponent = {
 };
 
 export function createRemindersComponent(options: RemindersComponentOptions): RemindersComponent {
-    const { clock, logger, reminderMail } = options;
+    const { clock, logger, reminderMail, afterWrite } = options;
     let core: CoreApi | undefined;
     let sender: ReminderSender | undefined;
     let stopListening: (() => void) | undefined;
 
     const settings = () => reminderMail.settings();
+    const now = () => clock.now();
     const changed = (reminder: Reminder): void =>
-        core?.instanceFeed.publish({ type: "reminder_changed", reminder: reminderView(reminder, settings()) });
+        core?.instanceFeed.publish({ type: "reminder_changed", reminder: reminderView(reminder, settings(), now()) });
 
     const component: ComponentDefinition = {
         name: "reminders",
         schema: REMINDERS_SCHEMA,
-        tools: createReminderTools({ core: () => core, now: () => clock.now(), settings, changed }),
-        operations: reminderOperations({ settings }),
+        tools: createReminderTools({ core: () => core, now, settings, changed, ...(afterWrite && { afterWrite }) }),
+        operations: reminderOperations({ settings, now }),
         async start(ctx) {
             core = ctx;
             const started = createReminderSender({
@@ -60,12 +73,13 @@ export function createRemindersComponent(options: RemindersComponentOptions): Re
                 phase: () => ctx.phase(),
                 changed,
                 logger,
+                ...(afterWrite && { afterWrite }),
             });
+            sender = started;
             stopListening = ctx.accounts.status.onChange((account) => {
                 if (account.status === "ready") started.look();
             });
-            started.start();
-            sender = started;
+            await started.start();
         },
         async stop() {
             stopListening?.();

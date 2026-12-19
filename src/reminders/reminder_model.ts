@@ -129,6 +129,15 @@ export const readDueTime = ({ date, time, cron }: WhenRequest, now: Date): Remin
 export const nextDueAfter = (date: ReminderDate, ended: Date): Date | null =>
     date.cron === undefined ? null : nextDueTime(parseCron(date.cron), ended);
 
+/** The latest due time that has passed by `now`, from the one owed on; a recurring reminder owes only that (REQ-007). */
+export const latestDueAt = (date: ReminderDate, owed: Date, now: Date): Date => {
+    let latest = owed;
+    for (let next = nextDueAfter(date, owed); next !== null && next <= now; next = nextDueAfter(date, next)) {
+        latest = next;
+    }
+    return latest;
+};
+
 const sameAddress = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
 
 const isOwnedAddress = (settings: ReminderMailSettings, address: string): boolean =>
@@ -156,7 +165,8 @@ export const destinationOf = (
     return { to: isUsable ? recipient.address : notice.to, account: account.name, from: account.address };
 };
 
-const missingSetting = (settings: ReminderMailSettings): string =>
+/** Why `destinationOf` has no destination, naming the setting that is missing. */
+export const missingSetting = (settings: ReminderMailSettings): string =>
     settings.accounts.some((account) => account.canSend)
         ? "No email can be sent: the notice settings notice_from and notice_to of [mail] aren't set."
         : "No email can be sent: no mail account can send. It needs an owned mail account with an SMTP host " +

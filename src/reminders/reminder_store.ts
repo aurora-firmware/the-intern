@@ -9,8 +9,17 @@ import type { ReminderDate, ReminderDraft, ReminderRecipient, ReminderState } fr
 /** Where a reminder was set (REQ-001). */
 export type ReminderOrigin = { kind: "front_desk"; wayIn: string };
 
-/** The last due time that ended. `from` is the sending account's address. */
-export type LastOutcome = { dueAt: string; at: string; outcome: "sent"; to: string; from: string };
+/**
+ * The last due time that ended. `from` is the sending account's address. Both addresses are absent when the settings
+ * that named them were gone before the outcome was recorded.
+ */
+export type LastOutcome = { dueAt: string; at: string; to?: string; from?: string } & (
+    | { outcome: "sent" }
+    | { outcome: "not_sent"; reason: string }
+);
+
+/** Why a reminder's email is overdue; `reason` is there once a look found that the email can't go out. */
+export type Lateness = { since: string; reason?: string };
 
 export type Reminder = {
     number: number;
@@ -18,6 +27,8 @@ export type Reminder = {
     date: ReminderDate;
     /** The due time that comes next or is owed; null once the reminder has ended. */
     dueAt: Date | null;
+    /** Present exactly while the reminder is late for `dueAt` (REQ-009). */
+    late?: Lateness;
     state: ReminderState;
     recipient: ReminderRecipient;
     origin: ReminderOrigin;
@@ -38,7 +49,11 @@ export type ReminderStore = {
     list(page: ReminderPage): Promise<{ reminders: Reminder[]; cursor?: string }>;
     /** The waiting reminders whose due time has come, soonest first. */
     due(now: Date): Promise<Reminder[]>;
-    /** Records how a due time ended: the reminder waits for `nextDueAt`, or has ended as `sent` with none. */
+    /** Moves a recurring reminder to a later due time that it owes instead. */
+    moveDueTime(number: number, dueAt: Date): Promise<Reminder>;
+    /** Marks the reminder late, or gives a late one its new reason. */
+    markLate(number: number, late: Lateness): Promise<Reminder>;
+    /** Records how a due time ended, so it is late no more: the reminder waits for `nextDueAt`, or ends with none. */
     endDueTime(number: number, last: LastOutcome, nextDueAt: Date | null): Promise<Reminder>;
 };
 
@@ -52,6 +67,8 @@ type Row = {
     recipient_kind: ReminderRecipient["kind"];
     recipient_address: string | null;
     origin: string;
+    late_since: string | null;
+    late_reason: string | null;
     last: string | null;
     created_at: string;
 };
@@ -66,6 +83,9 @@ const toReminder = (row: Row): Reminder => ({
     text: row.text,
     date: row.cron === null ? { at: new Date(row.at as string) } : { cron: row.cron },
     dueAt: row.due_at === null ? null : new Date(row.due_at),
+    ...(row.late_since !== null && {
+        late: { since: row.late_since, ...(row.late_reason !== null && { reason: row.late_reason }) },
+    }),
     state: row.state,
     recipient:
         row.recipient_kind === "address"
@@ -110,6 +130,12 @@ async function readByNumber(tx: Reads, number: number): Promise<Reminder | undef
 }
 
 export function createReminderStore(jobs: Pick<CoreJobs, "read" | "transaction">): ReminderStore {
+    const update = (number: number, columns: string, ...values: (string | null)[]): Promise<Reminder> =>
+        jobs.transaction(async (tx) => {
+            await tx.run(`UPDATE intern_reminders_entries SET ${columns} WHERE number = ?`, ...values, number);
+            return (await readByNumber(tx, number)) as Reminder;
+        });
+
     return {
         get: (number) => jobs.read((tx) => readByNumber(tx, number)),
         byCallKey: (callKey) => jobs.read((tx) => readByCallKey(tx, callKey)),
@@ -160,16 +186,16 @@ export function createReminderStore(jobs: Pick<CoreJobs, "read" | "transaction">
                 );
                 return rows.map(toReminder);
             }),
+        moveDueTime: (number, dueAt) => update(number, "due_at = ?", dueAt.toISOString()),
+        markLate: (number, { since, reason }) =>
+            update(number, "late_since = ?, late_reason = ?", since, reason ?? null),
         endDueTime: (number, last, nextDueAt) =>
-            jobs.transaction(async (tx) => {
-                await tx.run(
-                    "UPDATE intern_reminders_entries SET state = ?, due_at = ?, last = ? WHERE number = ?",
-                    nextDueAt === null ? "sent" : "waiting",
-                    nextDueAt?.toISOString() ?? null,
-                    JSON.stringify(last),
-                    number,
-                );
-                return (await readByNumber(tx, number)) as Reminder;
-            }),
+            update(
+                number,
+                "state = ?, due_at = ?, last = ?, late_since = NULL, late_reason = NULL",
+                nextDueAt === null ? last.outcome : "waiting",
+                nextDueAt?.toISOString() ?? null,
+                JSON.stringify(last),
+            ),
     };
 }

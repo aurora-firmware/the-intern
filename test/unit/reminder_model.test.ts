@@ -8,6 +8,7 @@ import {
     destinationOf,
     draftReminder,
     dueTimeText,
+    latestDueAt,
     nextDueAfter,
     type ReminderMailSettings,
     ReminderRefusal,
@@ -73,6 +74,27 @@ describe("when a reminder is due (AC-002.1)", () => {
 
     it("ends a one-time reminder after its due time", () => {
         assert.equal(nextDueAfter(readDueTime({ date: "2026-11-13" }, NOW), new Date("2026-11-13T09:00+01:00")), null);
+    });
+});
+
+describe("the latest due time that has passed (REQ-007)", () => {
+    const monday = new Date("2026-11-09T09:00:00+01:00");
+    const latest = (date: Parameters<typeof latestDueAt>[0], now: string) =>
+        localTimeText(latestDueAt(date, monday, new Date(now)));
+
+    it("is the last one a recurring reminder missed, also when it comes due this very minute", () => {
+        const daily = { cron: "0 9 * * *" };
+        assert.equal(latest(daily, "2026-11-12T12:00:00+01:00"), "2026-11-12T09:00:00.000+01:00");
+        assert.equal(latest(daily, "2026-11-12T09:00:00+01:00"), "2026-11-12T09:00:00.000+01:00");
+        assert.equal(latest(daily, "2026-11-12T08:59:59+01:00"), "2026-11-11T09:00:00.000+01:00");
+    });
+
+    it("is the one owed while no later one has passed", () => {
+        assert.equal(latest({ cron: "0 9 * * 1" }, "2026-11-15T12:00:00+01:00"), localTimeText(monday));
+    });
+
+    it("is a one-time reminder's only due time, however long ago it was", () => {
+        assert.equal(latest({ at: monday }, "2028-11-12T12:00:00+01:00"), localTimeText(monday));
     });
 });
 

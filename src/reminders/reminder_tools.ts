@@ -14,6 +14,7 @@ import {
     type ReminderRequest,
 } from "./reminder_model.ts";
 import { createReminderStore, type Reminder, type ReminderOrigin } from "./reminder_store.ts";
+import type { ReminderWriteHook } from "./reminders_component.ts";
 
 export type ReminderToolsOptions = {
     /** The core, or undefined while the component isn't started. */
@@ -22,6 +23,7 @@ export type ReminderToolsOptions = {
     settings(): ReminderMailSettings;
     /** Called after the write of a reminder that is new. */
     changed(reminder: Reminder): void;
+    afterWrite?: ReminderWriteHook;
 };
 
 const textResult = (text: string, isError = false): InternToolResult => ({ text, ...(isError && { isError }) });
@@ -43,7 +45,9 @@ async function setReminder(
     const now = options.now();
     const draft = draftReminder(request, options.settings(), now);
     const { reminder, isNew } = await store.insertOnce(callKey, { ...draft, origin, createdAt: now });
-    if (isNew) options.changed(reminder);
+    if (!isNew) return reminder;
+    await options.afterWrite?.("reminder-set");
+    options.changed(reminder);
     return reminder;
 }
 

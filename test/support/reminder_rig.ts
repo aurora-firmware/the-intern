@@ -4,6 +4,7 @@
  */
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
+import { connect, createServer, type Server, type Socket } from "node:net";
 import { join } from "node:path";
 import { setImmediate as nextTurn } from "node:timers/promises";
 import { type FauxResponseFactory, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
@@ -25,6 +26,7 @@ import type { ReminderView } from "../../src/reminders/reminder_feed.ts";
 import { createRemindersComponent, type ReminderMail } from "../../src/reminders/reminders_component.ts";
 import type { Caller } from "../../src/service/operations.ts";
 import { deferCleanup } from "./cleanup.ts";
+import { freeLoopbackPort } from "./daemon_process.ts";
 import { type FakeMailServer, startFakeMailServer } from "./fake_mail_server.ts";
 import { createHermeticEnv, type HermeticEnv } from "./hermetic_env.ts";
 import { runTestDaemon, stopTestDaemon } from "./in_process_daemon.ts";
@@ -33,6 +35,8 @@ import { scaled } from "./time_scale.ts";
 import { until } from "./wait.ts";
 
 const WAIT_MS = scaled(20_000);
+// The fake model of `daemon_child.ts`, which a front desk that a child daemon created goes on with.
+const CHILD_MODEL = "faux-1";
 const CALLS_PREFIX = "calls: ";
 const IN_PROCESS: Caller = { actor: { kind: "team_member", wayIn: "command line" } };
 export const INTERN = "intern@example.com";
@@ -45,8 +49,71 @@ export type CallResult = { text: string; isError: boolean };
 
 export const NOTICE_TOML = `[mail]\nnotice_to = "${NOTICE}"\nnotice_from = "intern"\n\n`;
 
+/** Where the daemon reaches a mail server: the fake one's own ports, or those of a relay before it. */
+export type MailPorts = Pick<FakeMailServer, "imapPort" | "smtpPort">;
+
+export type MailRelay = MailPorts & {
+    /** Nothing listens on the two ports any more, and every connection through them is cut. */
+    stop(): Promise<void>;
+    /** Listens again, on the same two ports. */
+    start(): Promise<void>;
+};
+
+/**
+ * Stands between the daemon and the fake server, so that a test can make the server unreachable for a while.
+ * `isAnswerHeld` is asked at each piece the server sends: true keeps it from the daemon for good.
+ */
+export async function startMailRelay(
+    server: MailPorts,
+    options: { isAnswerHeld?: () => boolean } = {},
+): Promise<MailRelay> {
+    const sockets = new Set<Socket>();
+    const track = (socket: Socket, other: Socket): void => {
+        socket.setNoDelay(true);
+        sockets.add(socket);
+        socket.on("error", () => undefined);
+        socket.once("close", () => {
+            sockets.delete(socket);
+            other.destroy();
+        });
+    };
+    const relayTo = (target: number): Server =>
+        createServer((client) => {
+            const upstream = connect(target, "127.0.0.1");
+            track(client, upstream);
+            track(upstream, client);
+            client.on("data", (chunk) => upstream.write(chunk));
+            upstream.on("data", (chunk) => {
+                if (!options.isAnswerHeld?.()) client.write(chunk);
+            });
+        });
+    const [imapPort, smtpPort] = [await freeLoopbackPort(), await freeLoopbackPort()];
+    let servers: Server[] = [];
+    const listen = async (target: number, port: number): Promise<void> => {
+        const relay = relayTo(target);
+        await new Promise<void>((resolve, reject) => {
+            relay.once("error", reject);
+            relay.listen(port, "127.0.0.1", resolve);
+        });
+        servers.push(relay);
+    };
+    const start = async (): Promise<void> => {
+        await listen(server.imapPort, imapPort);
+        await listen(server.smtpPort, smtpPort);
+    };
+    const stop = async (): Promise<void> => {
+        const closed = servers.map((relay) => new Promise((resolve) => relay.close(resolve)));
+        servers = [];
+        for (const socket of sockets) socket.destroy();
+        await Promise.all(closed);
+    };
+    deferCleanup(stop);
+    await start();
+    return { imapPort, smtpPort, start, stop };
+}
+
 /** The owned account `intern` on the fake server; it can't send without an SMTP host. */
-export function internToml(server: FakeMailServer, options: { hasSmtp?: boolean; allow?: string[] } = {}): string {
+export function internToml(server: MailPorts, options: { hasSmtp?: boolean; allow?: string[] } = {}): string {
     const smtp = `smtp_host = "127.0.0.1"\nsmtp_port = ${server.smtpPort}\nsmtp_security = "none"\n`;
     return (
         `[[mail_account]]\nname = "intern"\nkind = "owned"\naddress = "${INTERN}"\nimap_host = "127.0.0.1"\n` +
@@ -61,13 +128,15 @@ export type ReminderRigOptions = {
     clockStart: Date;
     /** The text of `config.toml`; the account `intern` and the notice settings when left out. */
     configToml?: (server: FakeMailServer) => string;
+    /** The fake server to use, for a test that puts a relay before it; a new one when left out. */
+    server?: FakeMailServer;
     /** `false` leaves `intern` out of the fake server, so its logins fail until `letInternIn`. */
     isInternKnown?: boolean;
-    /** Puts a test's own functions before Email's, such as a send that throws. */
-    wrapMail?: (mail: ReminderMail) => ReminderMail;
+    /** A test's own functions in place of Email's, such as a send that throws; Email's serve where it gives none. */
+    wrapMail?: (mail: ReminderMail) => Partial<ReminderMail>;
     /** Runs once Email and Reminders have started, while the daemon is still starting. */
-    whileStarting?: (rig: Pick<ReminderRig, "moveClock" | "untilStatus">) => Promise<void>;
-    /** The directories and the server of a stopped rig, for a daemon that starts again on them. */
+    whileStarting?: (rig: Pick<ReminderRig, "moveClock" | "untilStatus" | "ctx">) => Promise<void>;
+    /** The directories, with their configuration, and the server of an earlier daemon, to start again on them. */
     restartOf?: { env: HermeticEnv; server: FakeMailServer };
 };
 
@@ -76,7 +145,7 @@ const textOf = (content: unknown): string =>
 
 export async function startReminderRig(options: ReminderRigOptions) {
     const env = options.restartOf?.env ?? (await createHermeticEnv());
-    const server = options.restartOf?.server ?? (await startFakeMailServer());
+    const server = options.restartOf?.server ?? options.server ?? (await startFakeMailServer());
     const letInternIn = () => server.addAccount({ address: INTERN, login: INTERN, password: PASSWORD });
     if (options.restartOf === undefined) {
         if (options.isInternKnown !== false) letInternIn();
@@ -84,7 +153,7 @@ export async function startReminderRig(options: ReminderRigOptions) {
         await writeFile(join(env.configDir, "config.toml"), toml);
     }
 
-    const fake = registerFauxProvider({ models: [{ id: "model-one", reasoning: true }] });
+    const fake = registerFauxProvider({ models: [{ id: "model-one", reasoning: true }, { id: CHILD_MODEL }] });
     deferCleanup(() => fake.unregister());
     let modelRequests = 0;
     let results: CallResult[] = [];
@@ -131,7 +200,7 @@ export async function startReminderRig(options: ReminderRigOptions) {
     const reminders = createRemindersComponent({
         logger,
         clock: accounts.clock,
-        reminderMail: options.wrapMail?.(mail.reminderMail) ?? mail.reminderMail,
+        reminderMail: { ...mail.reminderMail, ...options.wrapMail?.(mail.reminderMail) },
     });
     const moveClock = async (to: Date): Promise<void> => {
         clock.set(to);
@@ -148,7 +217,7 @@ export async function startReminderRig(options: ReminderRigOptions) {
         name: "probe",
         start: async (ctx) => {
             captured = ctx;
-            await options.whileStarting?.({ moveClock, untilStatus });
+            await options.whileStarting?.({ moveClock, untilStatus, ctx });
         },
     };
     const daemon = runTestDaemon({

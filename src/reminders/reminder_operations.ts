@@ -34,6 +34,7 @@ function parseNumber(raw: unknown): { number: number } {
 
 export function reminderOperations(options: {
     settings(): ReminderMailSettings;
+    now(): Date;
     // biome-ignore lint/suspicious/noExplicitAny: the operations have differing input and output types
 }): readonly Operation<CoreApi, any, any>[] {
     return [
@@ -48,8 +49,8 @@ export function reminderOperations(options: {
                         if (error instanceof RangeError) throw new ServiceError("invalid_input", error.message);
                         throw error;
                     });
-                const settings = options.settings();
-                return { reminders: reminders.map((reminder) => reminderView(reminder, settings)), ...rest };
+                const [settings, now] = [options.settings(), options.now()];
+                return { reminders: reminders.map((reminder) => reminderView(reminder, settings, now)), ...rest };
             },
         }),
         defineOperation<CoreApi, { number: number }, ReminderView>({
@@ -59,7 +60,7 @@ export function reminderOperations(options: {
             async run(core, { number }) {
                 const reminder = await createReminderStore(core.jobs).get(number);
                 if (reminder === undefined) throw new ServiceError("not_found", `There is no reminder ${number}.`);
-                return reminderView(reminder, options.settings());
+                return reminderView(reminder, options.settings(), options.now());
             },
         }),
     ];
