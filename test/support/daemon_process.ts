@@ -11,6 +11,7 @@ import type { Timings } from "../../src/daemon/constants.ts";
 import type { DeskCreatePoint } from "../../src/desk/desk_component.ts";
 import type { WritePoint } from "../../src/jobs/jobs_component.ts";
 import type { MailWritePoint } from "../../src/mail/mail_component.ts";
+import type { ReminderWritePoint } from "../../src/reminders/reminders_component.ts";
 import { ServiceError, type ServiceErrorCode } from "../../src/service/operations.ts";
 import type { DaemonStatus } from "../../src/service/status_operation.ts";
 import { deferCleanup } from "./cleanup.ts";
@@ -50,6 +51,7 @@ export const SHORT_READ_PERIOD_MS = 200;
  * `mail-request-complete`: the lead of a request job of an email marks the request, sets its definition of done and
  * completes with a result reply; its answer to the definition of done waits until the test calls `releaseRuns()`.
  * `desk-create-job`: an input `create job <text>` makes the answering agent call `create_job` with that text.
+ * `desk-set-reminder`: an input `set reminder <JSON arguments>` makes the answering agent call `set_reminder` with them.
  * All of the others answer anything else with an echo.
  */
 export type FakeScript =
@@ -69,6 +71,7 @@ export type FakeScript =
     | "long-output"
     | "long-output-failing-summary"
     | "desk-create-job"
+    | "desk-set-reminder"
     | "mail-request-complete";
 
 /** Recorded among the child's model requests at the point the host resumes, so a test can tell which came before. */
@@ -128,6 +131,8 @@ export type StartDaemonOptions = {
     jobCrashAt?: WritePoint;
     /** The child kills itself with `SIGKILL` the first time the mail component reaches this write point. */
     mailCrashAt?: MailWritePoint;
+    /** The child kills itself with `SIGKILL` the first time the reminders component reaches this write point. */
+    reminderCrashAt?: ReminderWritePoint;
     /** The child kills itself with `SIGKILL` just before, or just after, the commit that creates the front desk. */
     deskCrashAt?: DeskCreatePoint;
     /**

@@ -158,6 +158,7 @@ const FAILING_SUMMARY_DELAY_MS = 3000;
 /** An input starting with this text is answered with text and no tool call by the lead of `long-output`. */
 const TEXT_ONLY_INPUT_PREFIX = "text only: ";
 const DESK_CREATE_JOB_PREFIX = "create job ";
+const DESK_SET_REMINDER_PREFIX = "set reminder ";
 const INVOKE_MANY_CALL = {
     name: "invoke",
     arguments: {
@@ -216,6 +217,14 @@ function deskCreateJobReply(transcript: FakeTranscript): FakeReply {
     return { toolCall: { name: "create_job", arguments: { text: lastText.slice(DESK_CREATE_JOB_PREFIX.length) } } };
 }
 
+function deskSetReminderReply(transcript: FakeTranscript): FakeReply {
+    const lastText = lastUserText(transcript);
+    if (!lastText.startsWith(DESK_SET_REMINDER_PREFIX) || hasToolResult(transcript)) return `echo: ${lastText}`;
+    return {
+        toolCall: { name: "set_reminder", arguments: JSON.parse(lastText.slice(DESK_SET_REMINDER_PREFIX.length)) },
+    };
+}
+
 type Script = NonNullable<Switches["script"]>;
 
 /** The scripts whose runs wait for `releaseRuns()`, and which answers of them wait. */
@@ -259,6 +268,7 @@ function replyFor(script: Script, transcript: FakeTranscript): FakeReply {
     if (script === "long-output") return longOutputReply(transcript, false);
     if (script === "long-output-failing-summary") return longOutputReply(transcript, true);
     if (script === "desk-create-job") return deskCreateJobReply(transcript);
+    if (script === "desk-set-reminder") return deskSetReminderReply(transcript);
     if (script !== "bash-sleep") return echo;
     if (hasToolResult(transcript)) return "slept";
     const seconds = /^\d+(\.\d+)?$/.test(lastText) ? lastText : DEFAULT_SLEEP_SECONDS;
@@ -757,7 +767,12 @@ async function main(): Promise<void> {
         logger,
         ...(testClock && { clock: testClock }),
     });
-    const reminders = createRemindersComponent({ logger, clock: accounts.clock, reminderMail: mail.reminderMail });
+    const reminders = createRemindersComponent({
+        logger,
+        clock: accounts.clock,
+        reminderMail: mail.reminderMail,
+        ...(switches.reminderCrashAt !== undefined && { afterWrite: killingAt(switches.reminderCrashAt) }),
+    });
     const signIn = switches.signInProviders ? createFakeSignInProviders() : undefined;
     const daemon = runDaemon({
         agents,
