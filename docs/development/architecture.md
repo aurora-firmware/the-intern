@@ -406,7 +406,7 @@ A component outside the core, Email, Schedules or Reminders today, reaches the c
 | Group | Methods |
 |---|---|
 | `jobs` | `create` (as `jobs.create`), `leadConversation`, the job record reads `getJob`, `jobByKey`, `listJobs`, `listHistory`, `readAnswerFile`, the idempotent `resultOnce`, a component's own `transaction` and `read`, and the hooks `onStatusChange` and `onRead` (see Job hooks) |
-| `conversations` | `steer` (as `conversations.steer`), `read` (the job, whether it is the lead, the seat's role), `latestWayIn` (the way in of the latest team member input) |
+| `conversations` | `steer` (as `conversations.steer`), `read` (the job, whether it is the lead, the seat's role and tool names), `latestWayIn` (the way in of the latest team member input) |
 | `roles` | `exists`, `seatFor`, `addReferenceSource` |
 | `workspaces` | `isRegistered`, `defaultsOf` (a role's default workspaces), `addReferenceSource` |
 | `accounts` | The accounts layer (ADR-010) |
@@ -1823,7 +1823,8 @@ account is next ready.
 The mail component installs the pi-durable extension `intern.mail` with eight tools: `mail_list_folders`,
 `mail_search`, `mail_read`, `mail_save_attachments`, `mail_move`, `mail_set_flags`, `mail_save_draft` and `mail_send`.
 `mail` in a role's tools is a tool-set entry: `isKnownTool` accepts it, and `resolveSeat` turns it into the eight
-names for a job's conversation and into none for the front desk (REQ-011; S-001 REQ-003).
+names, `set_email_reminder` and `read_clock` (see Reminders (S-011)) for a job's conversation, and into none for the
+front desk (REQ-011; S-001 REQ-003).
 
 - **Connection.** One tools' connection per account, opened at the first call and closed after 5 idle minutes. Calls
   on one account wait in imapflow's mailbox lock. Read-only calls open a folder with EXAMINE.
@@ -2005,8 +2006,8 @@ routed or changed on the server (S-009 REQ-030).
   passes over one that is no longer waiting and due, is already being sent, or now goes from another account. Then it
   calls `send` with the key `reminder:<number>:<due time in UTC>`, so two sends of one key never overlap. A look
   passes over an account whose run still goes, which makes none of its reminders late, and one more look follows when
-  that run ends. A run that no look passed over starts no look when it ends, so a failing account causes no loop of
-  looks.
+  that run ends. A run that no look passed over starts no look when it ends, and a look that follows a run asks no
+  busy account for another one, so failing accounts cause no loop of looks.
 - **Settling.** An outcome is written to the reminder's row in one transaction, which also sets the state or the next
   due time, and publishes the delta after it. `waiting` sets `late_since` and the reason. A missing setting is found
   before `send` and handled the same way. With the owed due time and the reason unchanged, nothing is written or
