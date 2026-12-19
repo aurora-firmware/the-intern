@@ -399,9 +399,9 @@ small.
 
 ### The component API
 
-A component outside the core, Email, Schedules or Reminders today, reaches the core only through `src/core/api/` (ADR-017
-decision 1). `component.ts` holds `ComponentDefinition`, its hooks at their S-002 REQ-002 steps, and `CoreApi`, the
-one object every component's hooks and operations get:
+A component outside the core, Email, Schedules or Reminders today, reaches the core only through `src/core/api/`
+(ADR-017 decision 1). `component.ts` holds `ComponentDefinition`, its hooks at their S-002 REQ-002 steps, and
+`CoreApi`, the one object every component's hooks and operations get:
 
 | Group | Methods |
 |---|---|
@@ -3158,11 +3158,12 @@ are not described here.
   (`src/mail/mail_policy.ts`) and from the request's `writeOnCreate`. Email creates and migrates its `intern_mail_`
   tables in its own migrations, `src/mail/mail_schema.ts` (ADR-017 decision 3).
 - **Components reach the core only through the component API** (ADR-017 decisions 5 and 7). A component folder,
-  `src/mail/`, `src/schedules/` or `src/reminders/` today, imports nothing of `src/` but its own files and `src/core/api/`. The core
-  imports no component file, except the wiring, `src/cli/serve.ts` and `src/cli/component_schemas.ts`, and an `import
-  type` in `src/cli/`, which erases before the code runs (ADR-005). `test/unit/component_boundaries.test.ts` checks
-  both on every unit run and names each violation by file and line; its `COMPONENT_FOLDERS` lists the component
-  folders. Biome's `noRestrictedImports` can't tell an `import type` apart, so the check is a test, not a lint rule.
+  `src/mail/`, `src/schedules/` or `src/reminders/` today, imports nothing of `src/` but its own files and
+  `src/core/api/`. The core imports no component file, except the wiring, `src/cli/serve.ts` and
+  `src/cli/component_schemas.ts`, and an `import type` in `src/cli/`, which erases before the code runs (ADR-005).
+  `test/unit/component_boundaries.test.ts` checks both on every unit run and names each violation by file
+  and line; its `COMPONENT_FOLDERS` lists the component folders. Biome's
+  `noRestrictedImports` can't tell an `import type` apart, so the check is a test, not a lint rule.
 - **Every job source ends in the same service operation.** Every way in and job source submits through the service layer.
 - **The command table imports no daemon module besides the path layout.** A `bob` command reaches the daemon only
   through the client library, except `serve` and `import`, which load the daemon's code by a dynamic import inside
