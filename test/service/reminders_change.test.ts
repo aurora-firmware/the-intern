@@ -232,16 +232,20 @@ for (const way of CANCEL_WAYS) {
             }
         });
 
-        scenario("refuses a reminder that is sent, and one that doesn't exist", async () => {
+        scenario("refuses a reminder that is sent or not sent, and one that doesn't exist", async () => {
             const rig = await startReady(at(13, 8, 59));
-            await rig.ask(set({ date: "2026-11-13" }));
+            rig.server.refuseRecipient(ANA, "550 5.1.1 No such user");
+            await rig.ask(set({ date: "2026-11-13" }), set({ date: "2026-11-13", address: ANA }));
             await rig.moveClock(at(13, 9));
+            assert.equal((await rig.reminder(2)).state, "not_sent");
 
             const sent = await way.cancel(rig, 1);
+            const notSent = await way.cancel(rig, 2);
             const missing = await way.cancel(rig, 99);
 
-            assert.ok("refused" in sent && "refused" in missing);
+            assert.ok("refused" in sent && "refused" in notSent && "refused" in missing);
             assert.match(sent.refused, /Reminder 1 is sent/);
+            assert.match(notSent.refused, /Reminder 2 is not sent, and only a waiting reminder/);
             assert.match(missing.refused, /There is no reminder 99/);
             if (way.name === "reminders.cancel") assert.deepEqual([sent.code, missing.code], ["conflict", "not_found"]);
             assert.equal((await rig.reminder(1)).state, "sent");
@@ -462,14 +466,16 @@ describe("a change or a cancel tool call that is repeated with its tool call id 
 
     scenario("returns the refusal of the first call, and not a change that would work now", async () => {
         const rig = await startReady(at(12, 10));
-        await rig.ask(set({ date: "2026-11-13" }));
-        await rig.ask(cancel(1));
+        await rig.ask(set({ text: "First.", date: "2026-11-13" }));
 
-        const [first] = await rig.ask(change(1, { text: "No." }, "refused-call"));
-        // The same call id again: a refusal stays the answer to that call.
-        const [repeated] = await rig.ask(change(1, { text: "No." }, "refused-call"));
+        const [first] = await rig.ask(change(2, { text: "Changed." }, "refused-call"));
+        await rig.ask(set({ text: "Second.", date: "2026-11-14" }));
+        // The same call id again, when reminder 2 exists: a refusal stays the answer to that call.
+        const [repeated] = await rig.ask(change(2, { text: "Changed." }, "refused-call"));
 
         assert.equal(first?.isError, true);
+        assert.match(first?.text ?? "", /There is no reminder 2/);
         assert.deepEqual(repeated, first);
+        assert.equal((await rig.reminder(2)).text, "Second.");
     });
 });
