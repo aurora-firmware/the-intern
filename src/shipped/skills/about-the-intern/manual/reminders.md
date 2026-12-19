@@ -137,8 +137,11 @@ the reason. The email goes out as soon as it can:
 
 A reminder ends as not sent, and is never tried again, in two cases. The mail server refuses the email for good: the
 reason is the server's message, and the notice address gets one refused-mail notice, unless the reminder was for the
-notice address. Or the daemon stopped while the email was going out, so nobody knows whether it went: the reason says
-that it may or may not have gone out. A recurring reminder goes on with its next due time after either.
+notice address. Or the email was going out when the daemon stopped, or when the connection to the mail server broke
+after the server had the email and before it answered. Nobody knows whether it went, so the reason says that it may or
+may not have gone out. A connection that breaks before the server has the email is not one of these cases: the email
+waits, and The Intern tries again, as the list above says. A recurring reminder goes on with its next due time after
+either.
 
 A reminder sends at most one email for each due time.
 
