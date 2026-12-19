@@ -9,14 +9,12 @@ import type { ReminderDate, ReminderDraft, ReminderRecipient, ReminderState } fr
 /** Where a reminder was set (REQ-001). */
 export type ReminderOrigin = { kind: "front_desk"; wayIn: string };
 
-/**
- * The last due time that ended. `from` is the sending account's address. Both addresses are absent when the settings
- * that named them were gone before the outcome was recorded.
- */
-export type LastOutcome = { dueAt: string; at: string; to?: string; from?: string } & (
-    | { outcome: "sent" }
-    | { outcome: "not_sent"; reason: string }
-);
+/** Where an email goes, and the sending account's address. */
+export type SendAddresses = { to: string; from: string };
+
+/** The last due time that ended. */
+export type LastOutcome = { dueAt: string; at: string } & SendAddresses &
+    ({ outcome: "sent" } | { outcome: "not_sent"; reason: string });
 
 /** Why a reminder's email is overdue; `reason` is there once a look found that the email can't go out. */
 export type Lateness = { since: string; reason?: string };
@@ -33,6 +31,8 @@ export type Reminder = {
     recipient: ReminderRecipient;
     origin: ReminderOrigin;
     last?: LastOutcome;
+    /** The addresses of the latest send Email was asked for, kept until its due time ends. */
+    sending?: SendAddresses;
     createdAt: string;
 };
 
@@ -53,6 +53,11 @@ export type ReminderStore = {
     moveDueTime(number: number, dueAt: Date): Promise<Reminder>;
     /** Marks the reminder late, or gives a late one its new reason. */
     markLate(number: number, late: Lateness): Promise<Reminder>;
+    /**
+     * Keeps where an email is about to go, before Email is asked: after a crash the settings may name others, and
+     * Email's own row has the sending account's name only.
+     */
+    recordSending(number: number, addresses: SendAddresses): Promise<Reminder>;
     /** Records how a due time ended, so it is late no more: the reminder waits for `nextDueAt`, or ends with none. */
     endDueTime(number: number, last: LastOutcome, nextDueAt: Date | null): Promise<Reminder>;
 };
@@ -73,10 +78,18 @@ type Row = {
     created_at: string;
 };
 
+/** The `last` column: the last outcome, and beside it the addresses of a send whose due time hasn't ended. */
+type StoredLast = Partial<LastOutcome> & { sending?: SendAddresses };
+
 type Reads = Pick<JobTransaction, "get" | "all">;
 type Cursor = { number: number; dueAt: string | null };
 
 const SELECT = "SELECT * FROM intern_reminders_entries";
+
+const readLast = (text: string | null): Pick<Reminder, "last" | "sending"> => {
+    const { sending, ...last } = JSON.parse(text ?? "{}") as StoredLast;
+    return { ...(last.outcome !== undefined && { last: last as LastOutcome }), ...(sending && { sending }) };
+};
 
 const toReminder = (row: Row): Reminder => ({
     number: row.number,
@@ -92,7 +105,7 @@ const toReminder = (row: Row): Reminder => ({
             ? { kind: "address", address: row.recipient_address as string }
             : { kind: "notice" },
     origin: JSON.parse(row.origin) as ReminderOrigin,
-    ...(row.last !== null && { last: JSON.parse(row.last) as LastOutcome }),
+    ...readLast(row.last),
     createdAt: row.created_at,
 });
 
@@ -189,6 +202,8 @@ export function createReminderStore(jobs: Pick<CoreJobs, "read" | "transaction">
         moveDueTime: (number, dueAt) => update(number, "due_at = ?", dueAt.toISOString()),
         markLate: (number, { since, reason }) =>
             update(number, "late_since = ?, late_reason = ?", since, reason ?? null),
+        recordSending: (number, { to, from }) =>
+            update(number, "last = json_set(COALESCE(last, '{}'), '$.sending', json(?))", JSON.stringify({ to, from })),
         endDueTime: (number, last, nextDueAt) =>
             update(
                 number,

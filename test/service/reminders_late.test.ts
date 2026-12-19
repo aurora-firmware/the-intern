@@ -340,46 +340,85 @@ describe("a reminder whose settings are gone at its due time", () => {
 
         const sent = await rig.reminder(1);
         assert.deepEqual([sent.state, sent.late], ["sent", undefined]);
-        assert.deepEqual(sent.last, { dueAt: iso(13, 9), at: iso(13, 9, 1), outcome: "sent" });
+        assert.deepEqual(sent.last, {
+            dueAt: iso(13, 9),
+            at: iso(13, 9, 1),
+            outcome: "sent",
+            to: NOTICE,
+            from: INTERN,
+        });
         assert.equal(rig.server.received().length, 1);
+    });
+
+    scenario("keeps the address it went to when an earlier look had another one (REQ-009)", async () => {
+        const other = "other@example.com";
+        let isDown = true;
+        const rig = await startReady(at(13, 8, 59), {
+            wrapMail: (mail) => ({
+                send: async (email) =>
+                    isDown
+                        ? { kind: "waiting", reason: "The server is down." }
+                        : (losingOutcomes(mail).send as ReminderMail["send"])(email),
+            }),
+        });
+        await setAll(rig, { date: "2026-11-13" });
+        await rig.moveClock(at(13, 9));
+        isDown = false;
+        await rig.invoke("mail.notices.set", { ...notice, to: other });
+        await rig.moveClock(at(13, 9, 1));
+        assert.deepEqual(
+            (await rig.emails()).map(({ recipients }) => recipients),
+            [[other]],
+        );
+        await rig.invoke("mail.notices.set", notice);
+
+        await rig.moveClock(at(13, 9, 2));
+
+        assert.equal((await rig.reminder(1)).last?.to, other);
     });
 });
 
 describe("the reminder_changed delta of a late reminder", () => {
-    scenario("comes when it turns late and when its reason or owed due time changes, and only then", async () => {
-        let result: Awaited<ReturnType<ReminderMail["send"]>> = { kind: "waiting", reason: "The server is down." };
-        const asked: string[] = [];
-        const rig = await startReady(at(13, 8, 59), {
-            wrapMail: () => ({
-                send: async ({ key }) => {
-                    asked.push(key);
-                    return result;
-                },
-            }),
-        });
-        await setAll(rig, DAILY);
+    scenario(
+        "comes when it turns late and when its reason or owed due time changes, and only then (REQ-011)",
+        async () => {
+            let result: Awaited<ReturnType<ReminderMail["send"]>> = { kind: "waiting", reason: "The server is down." };
+            const asked: string[] = [];
+            const rig = await startReady(at(13, 8, 59), {
+                wrapMail: () => ({
+                    send: async ({ key }) => {
+                        asked.push(key);
+                        return result;
+                    },
+                }),
+            });
+            await setAll(rig, DAILY);
 
-        const changes = await changesWhile(rig, async () => {
-            await rig.moveClock(at(13, 9));
-            await rig.moveClock(at(13, 9, 1));
-            result = { kind: "waiting", reason: "It needs signing in." };
-            await rig.moveClock(at(13, 9, 2));
-            await rig.moveClock(at(13, 9, 3));
-            await rig.moveClock(at(14, 9));
-            await rig.moveClock(at(14, 9, 1));
-            result = { kind: "sent" };
-            await rig.moveClock(at(14, 9, 2));
-        });
+            const changes = await changesWhile(rig, async () => {
+                await rig.moveClock(at(13, 9));
+                await rig.moveClock(at(13, 9, 1));
+                result = { kind: "waiting", reason: "It needs signing in." };
+                await rig.moveClock(at(13, 9, 2));
+                await rig.moveClock(at(13, 9, 3));
+                await rig.moveClock(at(14, 9));
+                await rig.moveClock(at(14, 9, 1));
+                result = { kind: "sent" };
+                await rig.moveClock(at(14, 9, 2));
+                result = { kind: "waiting", reason: "The server is down." };
+                await rig.moveClock(at(15, 9));
+            });
 
-        assert.equal(asked.length, 7, "each look asked Email");
-        assert.deepEqual(
-            changes.map(({ late, nextDueAt, last }) => [late, nextDueAt, last?.dueAt]),
-            [
-                [{ dueAt: iso(13, 9), reason: "The server is down." }, iso(14, 9), undefined],
-                [{ dueAt: iso(13, 9), reason: "It needs signing in." }, iso(14, 9), undefined],
-                [{ dueAt: iso(14, 9), reason: "It needs signing in." }, iso(15, 9), undefined],
-                [undefined, iso(15, 9), iso(14, 9)],
-            ],
-        );
-    });
+            assert.equal(asked.length, 8, "each look asked Email");
+            assert.deepEqual(
+                changes.map(({ late, nextDueAt, last }) => [late, nextDueAt, last?.dueAt]),
+                [
+                    [{ dueAt: iso(13, 9), reason: "The server is down." }, iso(14, 9), undefined],
+                    [{ dueAt: iso(13, 9), reason: "It needs signing in." }, iso(14, 9), undefined],
+                    [{ dueAt: iso(14, 9), reason: "It needs signing in." }, iso(15, 9), undefined],
+                    [undefined, iso(15, 9), iso(14, 9)],
+                    [{ dueAt: iso(15, 9), reason: "The server is down." }, iso(16, 9), iso(14, 9)],
+                ],
+            );
+        },
+    );
 });

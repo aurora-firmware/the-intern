@@ -7,15 +7,8 @@
 import type { AccountClock } from "../core/api/accounts.ts";
 import type { Logger } from "../core/api/daemon.ts";
 import type { DaemonPhase } from "../core/api/operations.ts";
-import {
-    type Destination,
-    destinationOf,
-    latestDueAt,
-    missingSetting,
-    nextDueAfter,
-    reminderEmail,
-} from "./reminder_model.ts";
-import type { LastOutcome, Reminder, ReminderStore } from "./reminder_store.ts";
+import { destinationOf, latestDueAt, missingSetting, nextDueAfter, reminderEmail } from "./reminder_model.ts";
+import type { LastOutcome, Reminder, ReminderStore, SendAddresses } from "./reminder_store.ts";
 import type { ReminderMail, ReminderMailOutcome, ReminderWriteHook } from "./reminders_component.ts";
 
 const MINUTE_MS = 60_000;
@@ -63,12 +56,13 @@ export function createReminderSender(options: ReminderSenderOptions): ReminderSe
     async function settle(
         reminder: DueReminder,
         outcome: ReminderMailOutcome,
-        destination: Destination | undefined,
+        { to, from }: SendAddresses,
     ): Promise<Reminder> {
         const last: LastOutcome = {
             dueAt: reminder.dueAt.toISOString(),
             at: clock.now().toISOString(),
-            ...(destination && { to: destination.to, from: destination.from }),
+            to,
+            from,
             ...(outcome.kind === "sent"
                 ? { outcome: "sent" }
                 : { outcome: "not_sent", reason: outcome.kind === "refused" ? outcome.answer : UNKNOWN_REASON }),
@@ -90,7 +84,8 @@ export function createReminderSender(options: ReminderSenderOptions): ReminderSe
      */
     async function findOwed(found: DueReminder): Promise<DueReminder | undefined> {
         const known = await mail.outcomeOf(keyOf(found));
-        const current = known ? await settle(found, known, destinationOf(found.recipient, mail.settings())) : found;
+        // Recorded before Email was first asked, so a reminder whose outcome it knows has them.
+        const current = known ? await settle(found, known, found.sending as SendAddresses) : found;
         const { dueAt, date, number } = current;
         const now = clock.now();
         if (dueAt === null || dueAt > now) return undefined;
@@ -108,7 +103,8 @@ export function createReminderSender(options: ReminderSenderOptions): ReminderSe
         const settings = mail.settings();
         const destination = destinationOf(owed.recipient, settings);
         if (destination === undefined) return markLate(owed, missingSetting(settings));
-        const { to, account } = destination;
+        const { to, from, account } = destination;
+        if (owed.sending?.to !== to || owed.sending.from !== from) await store.recordSending(owed.number, { to, from });
         const result = await mail.send({ key: keyOf(owed), account, to, ...reminderEmail(owed.text, owed.dueAt) });
         if (result.kind === "waiting") return markLate(owed, result.reason);
         await settle(owed, result, destination);

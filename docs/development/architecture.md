@@ -1939,7 +1939,7 @@ ADR-001 decision 4; everything else can change inside its module. It applies onc
 | `origin` | JSON: the front desk and its way in, or the job's id and short number, asked or decided, and the original email's account, `Message-ID`, `References`, sender, subject and date |
 | `origin_key` | The account and the original email's identity, for REQ-006's repeat rule; null for the front desk |
 | `late_since`, `late_reason` | `late_since` is set when a look finds it can't send, or at the start when the due time passed while the daemon wasn't running, then with no reason; both are cleared when the due time ends or a change of the date drops it. The reminder is late exactly while `late_since` is set |
-| `last` | JSON: the last outcome |
+| `last` | JSON: the last outcome. Beside it, `sending`: where an email goes and the sending account's address, written before Email is asked and gone once the due time ends. An outcome settled after a crash takes its addresses from it, because the settings may have changed and Email's row holds only the account's name |
 | `created_at` | When it was set |
 
 - **Setting once.** One transaction looks up `call_key`, applies the repeat rule and inserts. A call run again finds

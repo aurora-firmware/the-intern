@@ -3,7 +3,7 @@
  * A child daemon is killed at the point a test names, then a daemon of this process starts on the same directories.
  */
 import assert from "node:assert/strict";
-import { rm, writeFile } from "node:fs/promises";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { type DaemonProcess, type StartDaemonOptions, startDaemon } from "../support/daemon_process.ts";
@@ -110,15 +110,20 @@ describe("kill -9 around the email of a reminder (AC-019.2)", () => {
         assert.equal(atFirst.late, undefined);
         assert.ok(atFirst.last?.outcome === "not_sent");
         assert.match(atFirst.last.reason, /may or may not have gone out/);
+        assert.deepEqual([atFirst.last.to, atFirst.last.from], [NOTICE, INTERN]);
         assert.deepEqual(await rig.reminder(1), atFirst);
         assert.equal(server.received().length, 1);
     });
 
-    scenario("shows as sent an email whose outcome only Email had recorded", async () => {
+    scenario("shows as sent, to where it went, an email whose outcome only Email had recorded", async () => {
         const instance = await instanceWithReminder(await startFakeMailServer());
         const child = await startChild(instance.env, { mailCrashAt: "mail-sent" });
         await reachDueTime(child);
         await untilKilled(child);
+        const configFile = join(instance.env.configDir, "config.toml");
+        const changed = (await readFile(configFile, "utf8")).replace(NOTICE, "other@example.com");
+        assert.match(changed, /other@example.com/);
+        await writeFile(configFile, changed);
 
         const rig = await restart(instance);
         const atFirst = await rig.reminder(1);
