@@ -51,8 +51,8 @@ export const SHORT_READ_PERIOD_MS = 200;
  * `mail-request-complete`: the lead of a request job of an email marks the request, sets its definition of done and
  * completes with a result reply; its answer to the definition of done waits until the test calls `releaseRuns()`.
  * `desk-create-job`: an input `create job <text>` makes the answering agent call `create_job` with that text.
- * `desk-set-reminder`: an input `set reminder <JSON arguments>` makes the answering agent call `set_reminder` with them,
- * and `set email reminder <JSON arguments>`, to a job's agent, `set_email_reminder`.
+ * `desk-set-reminder`: an input `set reminder <JSON arguments>` makes the answering agent call `set_reminder` with
+ * them, and `set email reminder <JSON arguments>`, to a job's agent, `set_email_reminder`.
  * All of the others answer anything else with an echo.
  */
 export type FakeScript =

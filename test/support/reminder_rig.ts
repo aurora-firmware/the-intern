@@ -176,9 +176,9 @@ export const roleToml = (name: string, tools: string[]): string =>
     `[roles.${name}]\ntools = ${JSON.stringify(tools)}\nskills = []\n\n`;
 
 /**
- * The fake server behind a relay that holds both directions of every connection from `pause` to `resume`. The fake's own
- * `pause` holds no SMTP connection that opens after it, because its SMTP library sets the paused socket going again, and
- * a reminder's email always opens one.
+ * The fake server behind a relay that holds both directions of every connection from `pause` to `resume`. The fake's
+ * own `pause` holds no SMTP connection that opens after it, because its SMTP library sets the paused socket going
+ * again, and a reminder's email always opens one.
  */
 async function startHoldableServer(): Promise<FakeMailServer> {
     const server = await startFakeMailServer();
@@ -381,7 +381,7 @@ export async function startReminderRig(options: ReminderRigOptions) {
         daemon.catalogue.invoke(name, input, caller);
     let inputs = 0;
 
-    /** A team member's input to the conversation over the local socket; settles with the results of the agent's calls. */
+    /** A team member's input to the conversation over the local socket; settles with the results of the calls. */
     async function askIn(conversationId: string, calls: ScriptedCall[]): Promise<CallResult[]> {
         const content = callsText(...calls);
         runs.delete(content);

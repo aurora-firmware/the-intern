@@ -1,7 +1,7 @@
 /**
  * What Email gives Reminders (S-009 REQ-030; ADR-001 decision 4): the mail settings, the email a reminder is set from,
- * and one email for a key, sent at most once with no job behind it. Email keeps what became of a key in its outbox row; when to send, and to whom, is
- * the caller's to decide.
+ * and one email for a key, sent at most once with no job behind it. Email keeps what became of a key in its outbox row;
+ * when to send, and to whom, is the caller's to decide.
  */
 import type { AccountStatusView, Credential } from "../core/api/accounts.ts";
 import { ImapFailure } from "./imap_client.ts";

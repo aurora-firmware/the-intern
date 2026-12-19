@@ -417,8 +417,8 @@ describe("a look that has reminders waiting for their turn (REQ-010)", () => {
         },
     );
 
-    // Both moments read the mail settings inside the serial section, before their first write. A cancel that starts there
-    // meets them half way, and without the section would write while they still go on from the row they read.
+    // Both moments read the mail settings inside the serial section, before their first write. A cancel that starts
+    // there meets them half way, and without the section would write while they still go on from the row they read.
     for (const { moment, read, outcome, state, sent } of [
         {
             moment: "takes a cancel that meets the look, which then sends nothing",

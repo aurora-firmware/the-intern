@@ -59,7 +59,8 @@ async function startWithBoss(...emails: string[]) {
     for (const email of emails) server.deliver(BOSS, email);
     const rig = await startReady(at(12, 10), {
         configToml: (own) =>
-            `${NOTICE_TOML}${internToml(own)}${accountToml({ name: "boss", address: BOSS, server, kind: "monitored" })}`,
+            `${NOTICE_TOML}${internToml(own)}` +
+            accountToml({ name: "boss", address: BOSS, server, kind: "monitored" }),
     });
     await rig.untilStatus("boss", "ready");
     return rig;
@@ -548,7 +549,7 @@ describe("the email of a reminder set from an email (AC-008.1)", () => {
                     },
                 ],
             );
-            // S-009 AC-016.1's check of the headers: standard ones only, and nothing internal in the one the daemon makes up.
+            // S-009 AC-016.1's check of the headers: standard ones only, and nothing internal in the `Message-ID`.
             const allowed = MAIL_HEADERS.map((name) => name.toLowerCase());
             for (const [index, { raw }] of rig.server.received().entries()) {
                 const head = raw.toString("latin1").split("\r\n\r\n", 1)[0] as string;
