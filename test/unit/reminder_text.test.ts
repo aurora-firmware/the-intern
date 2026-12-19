@@ -105,7 +105,10 @@ describe("the list of reminders (AC-012.1)", () => {
 
     it("names the states sent and cancelled, AC-012.1", () => {
         const text = remindersText(
-            list(reminder({ state: "sent", nextDueAt: undefined }), reminder({ state: "cancelled", nextDueAt: undefined })),
+            list(
+                reminder({ state: "sent", nextDueAt: undefined }),
+                reminder({ state: "cancelled", nextDueAt: undefined }),
+            ),
         );
 
         assert.deepEqual(
