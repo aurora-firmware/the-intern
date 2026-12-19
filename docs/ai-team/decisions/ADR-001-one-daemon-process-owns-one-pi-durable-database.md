@@ -24,7 +24,7 @@ and must take in each email exactly once and send each at most once (S-009 REQ-0
 ## Decision
 
 The Intern is one daemon process that owns one SQLite file per instance, holding pi-durable's tables and the job
-store. pi-durable sits behind a narrow host, and durability comes from pi-durable, apart from the three bounded
+store. pi-durable sits behind a narrow host, and durability comes from pi-durable, apart from the four bounded
 exceptions in decision 4.
 
 1. **One process, one database per instance.** The file lives in the state directory, and nothing but the daemon reads
@@ -58,7 +58,7 @@ exceptions in decision 4.
    worker thread. Their number, 32, is built in and changes only with a release (S-002 REQ-009). Work beyond it waits
    in a stored arrival order (S-002 REQ-010). CPU-heavy work runs in child processes.
 4. **Durability belongs to the runtime.** Resume, exactly-once admission, queued input and checkpoints come from
-   pi-durable. The daemon writes no retry loop, intake table or recovery of its own, except the three bounded
+   pi-durable. The daemon writes no retry loop, intake table or recovery of its own, except the four bounded
    exceptions below. The host sets `settings.restartLimit` to `Infinity`, so every start resumes every unfinished task
    (S-002 REQ-008); a finite limit needs S-002 amended first. It also sets `settings.afterFailedRun` to `"continue"`:
    input queued during a run that fails, such as one that ends at a failed automatic compaction, is taken by the next
@@ -196,6 +196,31 @@ exceptions in decision 4.
      store write.
    - Nothing else: no timer that checks jobs, and no job field rebuilt from mail facts. A new mail fact, another
      recovery path or another pairing amends this decision first.
+
+   **Fourth bounded exception: Reminders' own facts, and sending from them** (amended 2026-12-18 for S-011; until the
+   product owner approves S-011, there are three exceptions and this one doesn't apply; S-011 REQ-007, REQ-009,
+   REQ-019).
+   - The facts are the rows of Reminders' own table: each reminder with its text, date, recipient, origin, state, the
+     due time it owes, and its last outcome. A reminder belongs to no job, so no row pairs with a job write or with a
+     pi-durable change, and no repair rule touches one.
+   - A due time is owed by the reminder's own row: it waits and its due time has passed. Every minute, and when a mail
+     account turns ready, Reminders looks for owed due times and asks Email to send each. The look is a timer over
+     stored dates, as the scheduler is; it holds no input and retries no failed job store write.
+   - Email sends it by the third exception's effect sandwich, with a row that names no job and is keyed by the reminder
+     and its due time. The row is written only when sending begins, already `sending` with its `Message-ID`, and turns
+     `sent`, `refused` or `may_not_have_gone_out`. A key that has a row is never sent again: the call returns its
+     outcome. A failure the server reports before it takes the message removes the row, so nothing but the next look
+     sends it, and a cancel or a change in between holds. A refusal owes its notice in the same transaction, also with
+     no job.
+   - Email's outcome and the reminder's row are two transactions. A crash between them leaves the due time owed and its
+     key settled, so Reminders' first pass at step 8, before any listener opens, records that outcome and sends
+     nothing. The same pass marks as late each due time that passed while the daemon was down and has no outcome. A
+     row left `sending` turns `may_not_have_gone_out` at step 7, as every row of the third exception does. Reminders
+     has no other repair.
+   - One more upgrade write, a conversion and no recovery: at startup step 7, each open conversation gets the tools its
+     place offers in the running version and its stored seat lacks. It changes nothing else of the seat.
+   - Nothing else: a reminder starts no job, submits no input and changes no job. Another fact, another sender or
+     another timer amends this decision first.
 5. **A storage error ends the process.** When a storage error closes the harness, the daemon logs it, stops taking
    calls and exits non-zero within the 10-second stop bound, and the supervisor restarts it (S-002 REQ-004, REQ-007).
    An error from the daemon's own `commit()` or `mintId()`, and a failed job store write (S-004 REQ-020), are storage
@@ -208,6 +233,7 @@ exceptions in decision 4.
 - A crash is a resume. The daemon's own recovery is the redelivery, the four repair rules, the turn-end check and
   Email's intake and outbox, and each is code that only a crash exercises, so each needs a kill test (S-001 REQ-017,
   S-004 AC-018.1, AC-008.4, S-009 AC-021.1, AC-022.1, AC-022.2).
+- Reminders' sending needs kill tests too (S-011 AC-019.1, AC-019.2).
 - An email whose sending a crash cut short is never sent again, so its recipient may not get it; the job's history says
   so.
 - A pi upgrade touches only the host module and the-intern's extensions.
