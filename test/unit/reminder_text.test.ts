@@ -4,7 +4,7 @@
  */
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
-import { localTime, reminderText, remindersText } from "../../src/cli/reminder_text.ts";
+import { localTime, remindersText, reminderText } from "../../src/cli/reminder_text.ts";
 import type { ReminderView } from "../../src/reminders/reminder_feed.ts";
 
 // Kolkata is UTC+5:30 all year, so a local time differs from the UTC one by hours and minutes.
