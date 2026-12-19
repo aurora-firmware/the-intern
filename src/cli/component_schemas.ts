@@ -5,9 +5,11 @@
  */
 import type { SchemaOwner } from "../jobs/job_store.ts";
 import { MAIL_SCHEMA } from "../mail/mail_schema.ts";
+import { REMINDERS_SCHEMA } from "../reminders/reminders_schema.ts";
 import { SCHEDULES_SCHEMA } from "../schedules/schedules_schema.ts";
 
 export const COMPONENT_SCHEMAS: readonly SchemaOwner[] = [
     { name: "mail", schema: MAIL_SCHEMA },
     { name: "schedules", schema: SCHEDULES_SCHEMA },
+    { name: "reminders", schema: REMINDERS_SCHEMA },
 ];

@@ -124,7 +124,8 @@ an error exit, and unfinished work resumes from its checkpoints.
   whose count is `JOB_SCHEMA_VERSION`, kept in `intern_schema`. A component that owns tables declares `schema: {
   version, migrations }` on its `ComponentDefinition`, and its version is its row in `intern_component_schema
   (component, version)`. Email's `intern_mail_*` tables are Email's (`src/mail/mail_schema.ts`), and the skipped
-  fires are Schedules' `intern_schedules_skips` (`src/schedules/schedules_schema.ts`). Core migration 9 creates
+  fires are Schedules' `intern_schedules_skips` (`src/schedules/schedules_schema.ts`). Reminders are Reminders'
+  `intern_reminders_entries` (`src/reminders/reminders_schema.ts`). Core migration 9 creates
   `intern_component_schema`, so a release from before the decision, which reads only `intern_schema`, refuses every
   file written after it.
   - **History stays replayable.** Core migrations 3 and 6 created `intern_schedule_skips` and the mail tables until
@@ -149,7 +150,8 @@ an error exit, and unfinished work resumes from its checkpoints.
   - **The import step** (`src/host/database_import.ts`) refuses a newer core or component version in the same way,
     reading `intern_component_schema` with `readComponentSchemaVersions`. It runs without the daemon, so `bob import`
     passes it `COMPONENT_SCHEMAS` from `src/cli/component_schemas.ts`, the release's components with tables;
-    `test/unit/component_schemas.test.ts` keeps that list equal to the mail and schedules components' definitions.
+    `test/unit/component_schemas.test.ts` keeps that list equal to the mail, schedules and reminders components'
+    definitions.
   - **S-010's upgrade, switch-back and rollback** read no version themselves: they classify the new version's startup
     report (`unreadableDatabase`, ADR-013 decision 6) and restore a database with the previous version's import step,
     so each carries the checks of the version that runs it, and `src/install/` is unchanged.
@@ -313,7 +315,7 @@ A requirement number with no spec named in this section is S-001's.
 | Role prompt | Builds what the model sees before each model request: the common prompt, the role's instruction file, the lead's duty, the workspace's instructions (`AGENTS.md`/`CLAUDE.md`) and the listing of the agent's enabled skills | Reads every part again for each request and stays byte-stable while none of them changes (AC-005.4; S-008 REQ-007, REQ-015; ADR-009 decision 6). Built under Skills and instructions below |
 | Agent coordination | Agent-callable handoff, agent invocation and steer capabilities; parking and continuing invoking conversations; the report-back clean-up step; the depth cap and the worker threads | Every role is offered the same coordination capabilities in a job's conversations, and none in the front desk (REQ-022). Consumes seating, conversation reset, compaction and fork, conversation creation, the inbox of the target conversation, and each conversation's own `intern.conversation` document (below) |
 | Entry routing | Starts a job's lead conversation for each job source with the role it names (`bob` when it names none) and records its origin; at startup, makes sure the front desk exists and records its conversation id (REQ-021); serves team members' requests to reset conversations | Holds no channel knowledge beyond choosing the role and recording the origin. Called by the Jobs component when a job is created, and by startup for the front desk |
-| Front-desk tools | The tools offered only in the front desk: the job tools that name a job, the state reads, the steering of a job's conversations and the schedule tools (REQ-022) | Calls the job operations (S-004), the `schedules.*` operations (S-007) and the same paths as `conversations.submit` and `conversations.abort`, recording the jobs and the input it passes on as from the front desk (REQ-023) |
+| Front-desk tools | The tools offered only in the front desk: the job tools that name a job, the state reads, the steering of a job's conversations, the schedule tools and the reminder tools with the current date (REQ-022) | Calls the job operations (S-004), the `schedules.*` operations (S-007) and the same paths as `conversations.submit` and `conversations.abort`, recording the jobs and the input it passes on as from the front desk (REQ-023) |
 | Monitoring | Lists conversations with their job, lead flag, front-desk mark, seats, origins, status, invocation links and live transcripts | Read-only. Abort, reset and steer go through other components |
 
 **The conversation's own document.** Each conversation's `intern.conversation` document holds the conversation's parked
@@ -397,14 +399,14 @@ small.
 
 ### The component API
 
-A component outside the core, Email or Schedules today, reaches the core only through `src/core/api/` (ADR-017
+A component outside the core, Email, Schedules or Reminders today, reaches the core only through `src/core/api/` (ADR-017
 decision 1). `component.ts` holds `ComponentDefinition`, its hooks at their S-002 REQ-002 steps, and `CoreApi`, the
 one object every component's hooks and operations get:
 
 | Group | Methods |
 |---|---|
 | `jobs` | `create` (as `jobs.create`), `leadConversation`, the job record reads `getJob`, `jobByKey`, `listJobs`, `listHistory`, `readAnswerFile`, the idempotent `resultOnce`, a component's own `transaction` and `read`, and the hooks `onStatusChange` and `onRead` (see Job hooks) |
-| `conversations` | `steer` (as `conversations.steer`), `read` (the job, whether it is the lead, the seat's role) |
+| `conversations` | `steer` (as `conversations.steer`), `read` (the job, whether it is the lead, the seat's role), `latestWayIn` (the way in of the latest team member input) |
 | `roles` | `exists`, `seatFor`, `addReferenceSource` |
 | `workspaces` | `isRegistered`, `defaultsOf` (a role's default workspaces), `addReferenceSource` |
 | `accounts` | The accounts layer (ADR-010) |
@@ -3156,7 +3158,7 @@ are not described here.
   (`src/mail/mail_policy.ts`) and from the request's `writeOnCreate`. Email creates and migrates its `intern_mail_`
   tables in its own migrations, `src/mail/mail_schema.ts` (ADR-017 decision 3).
 - **Components reach the core only through the component API** (ADR-017 decisions 5 and 7). A component folder,
-  `src/mail/` or `src/schedules/` today, imports nothing of `src/` but its own files and `src/core/api/`. The core
+  `src/mail/`, `src/schedules/` or `src/reminders/` today, imports nothing of `src/` but its own files and `src/core/api/`. The core
   imports no component file, except the wiring, `src/cli/serve.ts` and `src/cli/component_schemas.ts`, and an `import
   type` in `src/cli/`, which erases before the code runs (ADR-005). `test/unit/component_boundaries.test.ts` checks
   both on every unit run and names each violation by file and line; its `COMPONENT_FOLDERS` lists the component

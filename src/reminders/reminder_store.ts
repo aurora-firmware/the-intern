@@ -1,0 +1,175 @@
+/**
+ * The reminder store (S-011 REQ-001, REQ-019; ADR-001 decision 4): reads and writes `intern_reminders_entries` in job
+ * store transactions of the component API (ADR-017 decision 2).
+ */
+import type { CoreJobs } from "../core/api/component.ts";
+import type { JobTransaction } from "../core/api/jobs.ts";
+import type { ReminderDate, ReminderDraft, ReminderRecipient, ReminderState } from "./reminder_model.ts";
+
+/** Where a reminder was set (REQ-001). */
+export type ReminderOrigin = { kind: "front_desk"; wayIn: string };
+
+/** The last due time that ended. `from` is the sending account's address. */
+export type LastOutcome = { dueAt: string; at: string; outcome: "sent"; to: string; from: string };
+
+export type Reminder = {
+    number: number;
+    text: string;
+    date: ReminderDate;
+    /** The due time that comes next or is owed; null once the reminder has ended. */
+    dueAt: Date | null;
+    state: ReminderState;
+    recipient: ReminderRecipient;
+    origin: ReminderOrigin;
+    last?: LastOutcome;
+    createdAt: string;
+};
+
+export type NewReminder = ReminderDraft & { origin: ReminderOrigin; createdAt: Date };
+
+export type ReminderPage = { state?: ReminderState; limit: number; cursor?: string };
+
+export type ReminderStore = {
+    get(number: number): Promise<Reminder | undefined>;
+    byCallKey(callKey: string): Promise<Reminder | undefined>;
+    /** Keeps the reminder unless the call already set one, and returns the one kept (REQ-019). */
+    insertOnce(callKey: string, reminder: NewReminder): Promise<{ reminder: Reminder; isNew: boolean }>;
+    /** The waiting ones first, soonest first, then the others, newest first. A cursor it didn't return throws. */
+    list(page: ReminderPage): Promise<{ reminders: Reminder[]; cursor?: string }>;
+    /** The waiting reminders whose due time has come, soonest first. */
+    due(now: Date): Promise<Reminder[]>;
+    /** Records how a due time ended: the reminder waits for `nextDueAt`, or has ended as `sent` with none. */
+    endDueTime(number: number, last: LastOutcome, nextDueAt: Date | null): Promise<Reminder>;
+};
+
+type Row = {
+    number: number;
+    text: string;
+    at: string | null;
+    cron: string | null;
+    due_at: string | null;
+    state: ReminderState;
+    recipient_kind: ReminderRecipient["kind"];
+    recipient_address: string | null;
+    origin: string;
+    last: string | null;
+    created_at: string;
+};
+
+type Reads = Pick<JobTransaction, "get" | "all">;
+type Cursor = { number: number; dueAt: string | null };
+
+const SELECT = "SELECT * FROM intern_reminders_entries";
+
+const toReminder = (row: Row): Reminder => ({
+    number: row.number,
+    text: row.text,
+    date: row.cron === null ? { at: new Date(row.at as string) } : { cron: row.cron },
+    dueAt: row.due_at === null ? null : new Date(row.due_at),
+    state: row.state,
+    recipient:
+        row.recipient_kind === "address"
+            ? { kind: "address", address: row.recipient_address as string }
+            : { kind: "notice" },
+    origin: JSON.parse(row.origin) as ReminderOrigin,
+    ...(row.last !== null && { last: JSON.parse(row.last) as LastOutcome }),
+    createdAt: row.created_at,
+});
+
+const encodeCursor = (cursor: Cursor): string => Buffer.from(JSON.stringify(cursor)).toString("base64url");
+
+const decodeCursor = (text: string): Cursor => {
+    try {
+        const { number, dueAt } = JSON.parse(Buffer.from(text, "base64url").toString("utf8")) as Partial<Cursor>;
+        if (Number.isInteger(number) && (dueAt === null || typeof dueAt === "string")) {
+            return { number: number as number, dueAt };
+        }
+    } catch {
+        // Falls through to the error below.
+    }
+    throw new RangeError("cursor is not one reminders.list returned");
+};
+
+// The condition for what the list's order puts after the cursor; only a waiting reminder has a due time.
+const afterCursor = ({ number, dueAt }: Cursor): { sql: string; params: (string | number)[] } =>
+    dueAt === null
+        ? { sql: "due_at IS NULL AND number < ?", params: [number] }
+        : {
+              sql: "(due_at IS NULL OR due_at > ? OR (due_at = ? AND number > ?))",
+              params: [dueAt, dueAt, number],
+          };
+
+async function readByCallKey(tx: Reads, callKey: string): Promise<Reminder | undefined> {
+    const row = await tx.get<Row>(`${SELECT} WHERE call_key = ?`, callKey);
+    return row && toReminder(row);
+}
+
+async function readByNumber(tx: Reads, number: number): Promise<Reminder | undefined> {
+    const row = await tx.get<Row>(`${SELECT} WHERE number = ?`, number);
+    return row && toReminder(row);
+}
+
+export function createReminderStore(jobs: Pick<CoreJobs, "read" | "transaction">): ReminderStore {
+    return {
+        get: (number) => jobs.read((tx) => readByNumber(tx, number)),
+        byCallKey: (callKey) => jobs.read((tx) => readByCallKey(tx, callKey)),
+        insertOnce: (callKey, { text, date, dueAt, recipient, origin, createdAt }) =>
+            jobs.transaction(async (tx) => {
+                const known = await readByCallKey(tx, callKey);
+                if (known !== undefined) return { reminder: known, isNew: false };
+                await tx.run(
+                    `INSERT INTO intern_reminders_entries
+                        (call_key, text, at, cron, due_at, state, recipient_kind, recipient_address, origin, created_at)
+                     VALUES (?, ?, ?, ?, ?, 'waiting', ?, ?, ?, ?)`,
+                    callKey,
+                    text,
+                    date.at?.toISOString() ?? null,
+                    date.cron ?? null,
+                    dueAt.toISOString(),
+                    recipient.kind,
+                    recipient.address ?? null,
+                    JSON.stringify(origin),
+                    createdAt.toISOString(),
+                );
+                return { reminder: (await readByCallKey(tx, callKey)) as Reminder, isNew: true };
+            }),
+        list: ({ state, limit, cursor }) =>
+            jobs.read(async (tx) => {
+                const after = cursor === undefined ? undefined : afterCursor(decodeCursor(cursor));
+                const conditions = [...(state === undefined ? [] : ["state = ?"]), ...(after ? [after.sql] : [])];
+                const rows = await tx.all<Row>(
+                    `${SELECT} ${conditions.length === 0 ? "" : `WHERE ${conditions.join(" AND ")}`}
+                     ORDER BY due_at IS NULL, due_at, CASE WHEN due_at IS NULL THEN -number ELSE number END LIMIT ?`,
+                    ...(state === undefined ? [] : [state]),
+                    ...(after?.params ?? []),
+                    limit + 1,
+                );
+                const shown = rows.slice(0, limit);
+                const last = shown.at(-1);
+                return {
+                    reminders: shown.map(toReminder),
+                    ...(rows.length > limit &&
+                        last && { cursor: encodeCursor({ number: last.number, dueAt: last.due_at }) }),
+                };
+            }),
+        due: (now) =>
+            jobs.read(async (tx) => {
+                const rows = await tx.all<Row>(
+                    `${SELECT} WHERE state = 'waiting' AND due_at <= ? ORDER BY due_at, number`,
+                    now.toISOString(),
+                );
+                return rows.map(toReminder);
+            }),
+        endDueTime: (number, last, nextDueAt) =>
+            jobs.transaction(async (tx) => {
+                await tx.run(
+                    "UPDATE intern_reminders_entries SET state = ?, due_at = ?, last = ? WHERE number = ?",
+                    nextDueAt === null ? "sent" : "waiting",
+                    nextDueAt?.toISOString() ?? null,
+                    JSON.stringify(last),
+                    number,
+                );
+                return (await readByNumber(tx, number)) as Reminder;
+            }),
+    };
+}

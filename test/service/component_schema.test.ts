@@ -26,6 +26,7 @@ import {
     readJobSchemaVersion,
 } from "../../src/jobs/job_store.ts";
 import { MAIL_SCHEMA } from "../../src/mail/mail_schema.ts";
+import { REMINDERS_SCHEMA } from "../../src/reminders/reminders_schema.ts";
 import { SCHEDULES_SCHEMA } from "../../src/schedules/schedules_schema.ts";
 import { buildBaselineJobStore } from "../support/baseline_job_schema.ts";
 import { deferCleanup } from "../support/cleanup.ts";
@@ -70,9 +71,18 @@ describe("the components' schemas in a database file", () => {
         await migrateJobStore(db, COMPONENT_SCHEMAS);
 
         assert.equal(await readJobSchemaVersion(db), JOB_SCHEMA_VERSION);
-        assert.deepEqual(await componentRows(db), { mail: MAIL_SCHEMA.version, schedules: SCHEDULES_SCHEMA.version });
+        assert.deepEqual(await componentRows(db), {
+            mail: MAIL_SCHEMA.version,
+            schedules: SCHEDULES_SCHEMA.version,
+            reminders: REMINDERS_SCHEMA.version,
+        });
         const names = (await internSchema(db)).filter((row) => row.type === "table").map((row) => row.name);
-        for (const table of [...MAIL_TABLES, "intern_schedules_skips", "intern_component_schema"]) {
+        for (const table of [
+            ...MAIL_TABLES,
+            "intern_schedules_skips",
+            "intern_reminders_entries",
+            "intern_component_schema",
+        ]) {
             assert.ok(names.includes(table), table);
         }
         assert.equal(names.includes("intern_schedule_skips"), false);

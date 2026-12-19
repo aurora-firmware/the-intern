@@ -9,6 +9,7 @@ import { describe, it } from "node:test";
 import { type FauxResponseFactory, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { getApiProvider, registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
+import { createAccounts } from "../../src/accounts/accounts.ts";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
 import type { ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
@@ -20,6 +21,7 @@ import { readConversationMeta } from "../../src/host/seating.ts";
 import { STEER_RECORD_KIND } from "../../src/host/steering.ts";
 import { blockJob, startJob } from "../../src/jobs/job_actions.ts";
 import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
+import { createRemindersComponent } from "../../src/reminders/reminders_component.ts";
 import { SKILL_TOOL_NAME } from "../../src/roles/role_model.ts";
 import type { Caller } from "../../src/service/operations.ts";
 import { deferCleanup } from "../support/cleanup.ts";
@@ -107,6 +109,15 @@ async function start() {
     const agents = await createAgentsComponent({ logger: quietLogger });
     const jobs = await createJobsComponent({ agents, logger: quietLogger, turnEndRule: false });
     const desk = await createDeskComponent({ agents, jobs, logger: quietLogger });
+    // Installs the front desk's reminder tools; no test of this file calls one or lets a reminder come due.
+    const reminders = createRemindersComponent({
+        logger: quietLogger,
+        clock: createAccounts().clock,
+        reminderMail: {
+            settings: () => ({ accounts: [], allows: () => true }),
+            send: async () => assert.fail("no reminder of this file comes due"),
+        },
+    });
     let captured: ServiceContext | undefined;
     const daemon = runTestDaemon({
         flags: { configDir: env.configDir, stateDir: env.stateDir, dataDir: env.dataDir, runtimeDir: env.runtimeDir },
@@ -118,6 +129,7 @@ async function start() {
             agents.component,
             jobs.component,
             desk.component,
+            reminders.component,
             {
                 name: "probe",
                 start: async (ctx) => {

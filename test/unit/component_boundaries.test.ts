@@ -10,7 +10,7 @@ import { dirname, join, posix, relative } from "node:path";
 import { describe, it } from "node:test";
 
 /** The component folders. A new component adds its folder here. */
-const COMPONENT_FOLDERS = ["src/mail", "src/schedules"] as const;
+const COMPONENT_FOLDERS = ["src/mail", "src/schedules", "src/reminders"] as const;
 
 const CORE_API_FOLDER = "src/core/api";
 /** The wiring, which imports the components it creates and lists. */

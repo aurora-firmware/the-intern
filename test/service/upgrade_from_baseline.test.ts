@@ -17,6 +17,7 @@ import {
     readJobSchemaVersion,
 } from "../../src/jobs/job_store.ts";
 import { MAIL_SCHEMA } from "../../src/mail/mail_schema.ts";
+import { REMINDERS_SCHEMA } from "../../src/reminders/reminders_schema.ts";
 import { SCHEDULES_SCHEMA } from "../../src/schedules/schedules_schema.ts";
 import { BASELINE_JOB_SCHEMA_VERSION, buildBaselineJobStore } from "../support/baseline_job_schema.ts";
 import { startDaemon } from "../support/daemon_process.ts";
@@ -144,6 +145,7 @@ describe("the upgrade from a database of the baseline release", () => {
             assert.deepEqual(Object.fromEntries(await readComponentSchemaVersions(db)), {
                 mail: MAIL_SCHEMA.version,
                 schedules: SCHEDULES_SCHEMA.version,
+                reminders: REMINDERS_SCHEMA.version,
             });
             const oldSkips = await db.get("SELECT name FROM sqlite_master WHERE name = 'intern_schedule_skips'");
             assert.equal(oldSkips, undefined);

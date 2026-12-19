@@ -29,6 +29,7 @@ import { createNetworkListenerComponent, type NetworkListenerComponent } from ".
 import { networkSection } from "../../src/listeners/network_section.ts";
 import { createMailComponent, type MailComponentOptions, type MailWritePoint } from "../../src/mail/mail_component.ts";
 import type { InternModels } from "../../src/models/model_runtime.ts";
+import { createRemindersComponent } from "../../src/reminders/reminders_component.ts";
 import { createSchedulesComponent } from "../../src/schedules/schedules_component.ts";
 import { createJob, type JobView } from "../../src/service/job_operations.ts";
 import { type Caller, defineOperation, ServiceError, type ServiceErrorCode } from "../../src/service/operations.ts";
@@ -756,6 +757,7 @@ async function main(): Promise<void> {
         logger,
         ...(testClock && { clock: testClock }),
     });
+    const reminders = createRemindersComponent({ logger, clock: accounts.clock, reminderMail: mail.reminderMail });
     const signIn = switches.signInProviders ? createFakeSignInProviders() : undefined;
     const daemon = runDaemon({
         agents,
@@ -781,6 +783,7 @@ async function main(): Promise<void> {
             desk.component,
             mail.component,
             schedules.component,
+            reminders.component,
             createLocalSocketComponent(),
             ...(network ? [network.component] : []),
             ...createComponents(switches, hold.promise),

@@ -59,6 +59,8 @@ export type CoreConversations = {
     steer(conversationId: string, input: SteerInput): Promise<{ held: boolean; submissionId?: string }>;
     /** The conversation's job, whether it is the lead and its seat's role; undefined for an unknown one. */
     read(conversationId: string): Promise<ConversationFacts | undefined>;
+    /** The way in of the latest team member input the conversation took; undefined when it took none. */
+    latestWayIn(conversationId: string): Promise<string | undefined>;
 };
 
 export type CoreRoles = {
