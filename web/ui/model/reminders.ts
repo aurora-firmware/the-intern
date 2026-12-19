@@ -71,6 +71,12 @@ export const stateText = ({ state, late }: ReminderItem): string => {
 export const nextDueText = ({ nextDueAt }: ReminderItem, now: Date): string =>
     nextDueAt === undefined ? "None" : timeText(nextDueAt, now);
 
+/** When the card says the reminder is due: the time owed while it is late, the next due time otherwise. */
+export const dueOnCardText = ({ late, nextDueAt }: ReminderItem, now: Date): string => {
+    if (late !== undefined) return `Late since ${timeText(late.dueAt, now)}`;
+    return nextDueAt === undefined ? "" : timeText(nextDueAt, now);
+};
+
 /** Why the reminder is late, or why it was not sent; nothing for one that is neither. */
 export const reasonText = ({ late, state, last }: ReminderItem, now: Date): string | undefined => {
     if (late !== undefined) {

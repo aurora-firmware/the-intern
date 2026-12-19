@@ -1,0 +1,85 @@
+/* The Reminders page and the Front desk's reminders card (S-011 REQ-013, REQ-014): reminders as cards that list their
+   facts, and a card of the next ones. The state is always written, so colour is never the only cue (S-006 REQ-020). */
+
+.reminders-intro {
+    margin: 0 0 1rem;
+}
+
+.reminders-counts {
+    margin: 0 0 1rem;
+    font-weight: 600;
+}
+
+.reminders > .card + .card,
+.reminders > .reminders-more {
+    margin-top: 1rem;
+}
+
+.reminder {
+    display: grid;
+    gap: 0.5rem;
+    padding: 1.125rem 1.25rem;
+}
+
+.reminder-title {
+    margin: 0;
+    font-size: 1.0625rem;
+    font-weight: 600;
+}
+
+.reminder > .reminder-text {
+    max-width: 70ch;
+    margin: 0;
+    font-size: 1.125rem;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.reminder-facts {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: 0.25rem 1rem;
+    margin: 0;
+}
+
+.reminder-facts > dt {
+    color: var(--color-text-secondary);
+}
+
+.reminder-facts > dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+
+.reminder-actions {
+    margin-top: 0.25rem;
+}
+
+.reminders-card-list {
+    display: grid;
+    gap: 0.625rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.reminders-card-list > .reminder-item {
+    display: grid;
+    gap: 0.125rem;
+    overflow-wrap: anywhere;
+}
+
+.reminders-card-list .reminder-text {
+    font-weight: 600;
+}
+
+@media (max-width: 40rem) {
+    .reminder-facts {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 0;
+    }
+
+    .reminder-facts > dd {
+        margin-bottom: 0.375rem;
+    }
+}

@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
     countsText,
+    dueOnCardText,
     firstLine,
     kindText,
     lastOutcomeText,
@@ -94,6 +95,14 @@ describe("the words of a reminder (S-011 AC-014.1)", () => {
     it("says the next due time, or that there is none once it ended or while a one-time one is late", () => {
         assert.equal(nextDueText(reminder(), NOW), timeText(NEXT, NOW));
         assert.equal(nextDueText(reminder({ nextDueAt: undefined, state: "sent" }), NOW), "None");
+    });
+
+    it("says on the card when a reminder is due, and that a late one is late since its owed due time (REQ-013)", () => {
+        assert.equal(dueOnCardText(reminder(), NOW), timeText(NEXT, NOW));
+        assert.equal(
+            dueOnCardText(reminder({ late: { dueAt: DUE }, nextDueAt: NEXT }), NOW),
+            `Late since ${timeText(DUE, NOW)}`,
+        );
     });
 
     it("gives the late reason, or the late time alone when no look has found one", () => {

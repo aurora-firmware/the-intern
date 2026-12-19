@@ -10,12 +10,12 @@ import type { Browser, BrowserContext, Page } from "playwright-core";
 import { launchBrowser, pageUrl } from "../support/browser.ts";
 import { refuseOperations } from "../support/hold_read.ts";
 import { pastTimeText } from "../support/local_time_text.ts";
-import { pageUntil } from "../support/page_wait.ts";
 import { type ReminderRig, type ScriptedCall, startReminderRig } from "../support/reminder_rig.ts";
 import { scaled } from "../support/time_scale.ts";
 import { until } from "../support/wait.ts";
 
 const WAIT_MS = scaled(30_000);
+const POLL_MS = 100;
 const TEST_TIMEOUT_MS = scaled(120_000);
 const TIME_ZONE = "Asia/Kolkata";
 const REFUSED = "ana@example.com";
@@ -87,17 +87,23 @@ async function openPage(browser: Browser, port: number, path: string): Promise<P
     return page;
 }
 
+const WAIT = { timeout: WAIT_MS, polling: POLL_MS };
+
+/** Waits until `condition`, run in the page with `argument`, answers something true. */
+const pageWhen = (page: Page, condition: (argument: string) => unknown, argument = "") =>
+    page.waitForFunction(condition, argument, WAIT);
+
 const textsOf = (page: Page, selector: string) => page.locator(selector).allTextContents();
 
 /** Waits until the selector's elements show exactly these texts, in this order. */
 const untilTexts = (page: Page, selector: string, expected: string[]) =>
-    pageUntil(
-        page,
+    page.waitForFunction<boolean, [string, string[]]>(
         ([each, wanted]: [string, string[]]) => {
             const shown = [...document.querySelectorAll(each)].map((element) => element.textContent ?? "");
             return shown.length === wanted.length && shown.every((text, index) => text === wanted[index]);
         },
         [selector, expected],
+        WAIT,
     );
 
 describe("the reminders card on the Front desk page (S-011 AC-013.1, REQ-013)", () => {
@@ -193,7 +199,7 @@ describe("the Reminders page (S-011 AC-014.1, REQ-014)", () => {
 
         await page.locator(MORE).click();
 
-        await pageUntil(page, (selector) => document.querySelectorAll(selector).length === 22, PAGE_CARDS);
+        await pageWhen(page, (selector) => document.querySelectorAll(selector).length === 22, PAGE_CARDS);
         assert.equal(await page.locator(MORE).count(), 0, "no more to ask for");
     });
 
@@ -267,11 +273,11 @@ describe("seeing a reminder on the Reminders page (S-011 AC-014.1)", () => {
         assert.equal(await shown(3, "next"), pastTimeText(at(25, 9).toISOString(), TIME_ZONE));
         assert.equal(
             await shown(3, "origin-text"),
-            `Set because the sender asked, in the email "Invoice 12" from Ana <${REFUSED}> on ${invoiceDate}`,
+            `Set because the sender asked, in the email "Invoice 12" from ${REFUSED} on ${invoiceDate}`,
         );
         assert.equal(await shown(2, "state"), "Waiting, late");
         assert.match(await shown(2, "reason"), /^Late since .*: .*notice_from and notice_to/);
-        assert.equal(await shown(2, "origin-text"), "Front desk, by web interface");
+        assert.equal(await shown(2, "origin-text"), "Front desk, by command line");
         assert.equal(await shown(1, "state"), "Not sent");
         assert.match(await shown(1, "reason"), /No such user/);
         assert.match(await shown(1, "last"), /^Not sent for .* to ana@example\.com from intern@example\.com$/);
@@ -287,7 +293,7 @@ describe("seeing a reminder on the Reminders page (S-011 AC-014.1)", () => {
         await untilTexts(page, `${PAGE_CARDS} .reminder-number`, ["2", "3", "1"]);
 
         await page.locator(`${fieldOf(3, "origin")} a`).click();
-        await pageUntil(page, (hash) => window.location.hash === hash, `#/jobs/${job}`);
+        await pageWhen(page, (hash) => window.location.hash === hash, `#/jobs/${job}`);
         await page.goBack();
         await untilTexts(page, `${PAGE_CARDS} .reminder-number`, ["2", "3", "1"]);
         await page.reload();
@@ -316,7 +322,7 @@ describe("seeing a reminder on the Reminders page (S-011 AC-014.1)", () => {
         await first.locator(`${cardOf(3)} .reminder-cancel`).click();
         await first.locator(question).waitFor({ timeout: WAIT_MS });
         await first.locator(`${question} .reminder-cancel-keep`).click();
-        await pageUntil(first, (selector) => document.querySelector(selector) === null, question);
+        await pageWhen(first, (selector) => document.querySelector(selector) === null, question);
         assert.equal(cancelCalls, 0, "declining called nothing");
         assert.equal((await rig.reminder(3)).state, "waiting");
 
@@ -324,11 +330,15 @@ describe("seeing a reminder on the Reminders page (S-011 AC-014.1)", () => {
         await first.keyboard.press("Enter");
         await first.locator(question).waitFor({ timeout: WAIT_MS });
         await first.keyboard.press("Tab");
-        await pageUntil(first, () => document.activeElement?.classList.contains("reminder-cancel-confirm") === true);
+        await pageWhen(
+            first,
+            () => document.activeElement?.classList.contains("reminder-cancel-confirm") === true,
+            undefined,
+        );
         await first.keyboard.press("Enter");
 
         for (const page of [first, second]) {
-            await pageUntil(
+            await pageWhen(
                 page,
                 (selector) => document.querySelector(selector)?.textContent === "Cancelled",
                 fieldOf(3, "state"),
@@ -384,7 +394,7 @@ describe("seeing a reminder on the Reminders page (S-011 AC-014.1)", () => {
 
         await rig.stop();
 
-        await pageUntil(page, () => document.querySelector(".connection-banner") !== null);
+        await pageWhen(page, () => document.querySelector(".connection-banner") !== null);
         assert.equal(await confirm.isDisabled(), true);
         assert.equal(await page.locator(`${cardOf(3)} .reminder-cancel`).isDisabled(), true);
     });
