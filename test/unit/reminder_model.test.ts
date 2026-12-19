@@ -448,7 +448,7 @@ describe("what setting a reminder from automatic mail refuses (REQ-015)", () => 
             refusalOf(() => draft(email, true)),
             /automatic email.*sender didn't ask/,
         );
-        assert.deepEqual(draft(email, false).recipient, { kind: "notice", address: "ops@example.com" });
+        assert.deepEqual(draft(email, false).recipient, { kind: "notice", account: "sales" });
     });
 
     it("treats a person's reply to a reminder email as ordinary mail (REQ-015)", () => {
