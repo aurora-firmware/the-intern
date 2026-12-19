@@ -29,6 +29,13 @@ describe("parseRoute", () => {
         assert.deepEqual(parseRoute("#/status"), { page: "status" });
     });
 
+    it("answers the Reminders page for its address and no other (S-011 AC-014.1)", () => {
+        assert.deepEqual(parseRoute("#/reminders"), { page: "reminders" });
+        for (const hash of ["#/reminders/", "#/reminders/3", "#/Reminders"]) {
+            assert.deepEqual(parseRoute(hash), { page: "unknown" }, hash);
+        }
+    });
+
     it("answers unknown for any other hash", () => {
         for (const hash of [
             "#/nope",
@@ -69,6 +76,7 @@ describe("routeHash", () => {
         assert.equal(routeHash({ page: "job", number: "W-3" }), "#/jobs/W-3");
         assert.equal(routeHash({ page: "desk" }), "#/desk");
         assert.equal(routeHash({ page: "models" }), "#/models");
+        assert.equal(routeHash({ page: "reminders" }), "#/reminders");
         assert.equal(routeHash({ page: "role", name: "code review" }), "#/roles/code%20review");
         assert.equal(routeHash({ page: "unknown" }), "#/");
     });
