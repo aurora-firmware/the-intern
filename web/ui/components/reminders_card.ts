@@ -94,7 +94,7 @@ export const RemindersCard = ({ feed }: { feed: FeedConnection | null | undefine
                     h(
                         "span",
                         { class: "caption reminder-to" },
-                        "To ",
+                        reminder.recipient.address === undefined ? null : "To ",
                         h("span", { "data-verbatim": "" }, recipientText(reminder)),
                     ),
                     h("span", { class: "caption reminder-when" }, dueOnCardText(reminder, new Date())),
