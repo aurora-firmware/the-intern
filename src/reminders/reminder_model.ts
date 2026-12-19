@@ -42,8 +42,39 @@ export type ReminderDate = { at: Date; cron?: never } | { cron: string; at?: nev
 
 export type ReminderRequest = WhenRequest & { text: string; address?: string };
 
-/** The kind of the recipient, fixed when the reminder is set, and the address it was set with. */
-export type ReminderRecipient = { kind: "address"; address: string } | { kind: "notice"; address?: never };
+/** What an email says of itself; a part it lacks is absent. */
+export type EmailParts = {
+    messageId?: string;
+    references?: string[];
+    sender?: string;
+    subject?: string;
+    date?: string;
+};
+
+/** The email a reminder is set from, as Email reads it. */
+export type OriginalEmail = EmailParts & {
+    /** The account it came through; a monitored one has the address of its mailbox. */
+    account: { name: string; kind: "owned" } | { name: string; kind: "monitored"; address: string };
+    /** It is an automatic email, such as an out-of-office reply. */
+    isAutomatic: boolean;
+    isReminderEmail: boolean;
+    answersReminderEmail: boolean;
+};
+
+export type EmailReminderRequest = WhenRequest & {
+    text: string;
+    /** Whether the email's sender asked for the reminder; otherwise the agent decided on it. */
+    isAsked: boolean;
+};
+
+/**
+ * The kind of the recipient, fixed when the reminder is set, and the address it was set with: a `sender` has none when
+ * the email names none. `account` is the one the original email came through, which sends the reminder while it can.
+ */
+export type ReminderRecipient =
+    | { kind: "address" | "mailbox"; address: string; account?: never }
+    | { kind: "sender"; address?: string; account: string }
+    | { kind: "notice"; address?: never; account?: string };
 
 export type ReminderDraft = {
     text: string;
@@ -167,21 +198,33 @@ const isAllowed = (settings: ReminderMailSettings, account: string, address: str
     (settings.notice !== undefined && sameAddress(address, settings.notice.to)) || settings.allows(account, address);
 
 /**
- * Where an email for the recipient goes now, or undefined while no email can be sent for it. A named address that the
- * settings no longer let through falls back to the notice address (REQ-005).
+ * Who a reminder set from an email goes to (REQ-005): the one place that picks the kind, from the facts of the email.
+ * An email in a monitored account never leads to its sender.
+ */
+export const recipientOf = ({ account, sender }: OriginalEmail, isAsked: boolean): ReminderRecipient => {
+    if (account.kind === "monitored") return { kind: "mailbox", address: account.address };
+    if (!isAsked) return { kind: "notice", account: account.name };
+    return { kind: "sender", ...(sender !== undefined && { address: sender }), account: account.name };
+};
+
+/**
+ * Where an email for the recipient goes now, or undefined while no email can be sent for it. An address that is
+ * missing, or that the settings don't let through, falls back to the notice address; the account stays (REQ-005).
  */
 export const destinationOf = (
     recipient: ReminderRecipient,
     settings: ReminderMailSettings,
 ): Destination | undefined => {
     const { notice } = settings;
-    const account = settings.accounts.find(({ name, canSend }) => canSend && name === notice?.from);
-    if (notice === undefined || account === undefined) return undefined;
+    const { address } = recipient;
+    const sending = settings.accounts.filter(({ canSend }) => canSend);
+    const account =
+        sending.find(({ name }) => name === recipient.account) ?? sending.find(({ name }) => name === notice?.from);
+    if (account === undefined) return undefined;
     const isUsable =
-        recipient.kind === "address" &&
-        isAllowed(settings, account.name, recipient.address) &&
-        !isOwnedAddress(settings, recipient.address);
-    return { to: isUsable ? recipient.address : notice.to, account: account.name, from: account.address };
+        address !== undefined && isAllowed(settings, account.name, address) && !isOwnedAddress(settings, address);
+    const to = isUsable ? address : notice?.to;
+    return to === undefined ? undefined : { to, account: account.name, from: account.address };
 };
 
 /** Why `destinationOf` has no destination, naming the setting that is missing. */
@@ -191,6 +234,12 @@ export const missingSetting = (settings: ReminderMailSettings): string =>
         : "No email can be sent: no mail account can send. It needs an owned mail account with an SMTP host " +
           "(smtp_host), and the notice settings notice_from and notice_to of [mail].";
 
+const refuseOwnedAddress = (address: string, settings: ReminderMailSettings): void => {
+    if (isOwnedAddress(settings, address)) {
+        throw new ReminderRefusal(`${address} is the address of an owned mail account.`);
+    }
+};
+
 const readRecipient = (
     address: string | undefined,
     account: string,
@@ -199,9 +248,7 @@ const readRecipient = (
     if (address === undefined) return { kind: "notice" };
     const trimmed = address.trim();
     if (!ADDRESS_PATTERN.test(trimmed)) throw new ReminderRefusal(`"${address}" isn't one email address.`);
-    if (isOwnedAddress(settings, trimmed)) {
-        throw new ReminderRefusal(`${trimmed} is the address of an owned mail account.`);
-    }
+    refuseOwnedAddress(trimmed, settings);
     if (!isAllowed(settings, account, trimmed)) {
         throw new ReminderRefusal(`The allowlist of the mail account ${account} doesn't allow ${trimmed}.`);
     }
@@ -269,9 +316,61 @@ export const draftReminder = (
     return { text, date, dueAt, recipient: readRecipient(address, sender.account, settings) };
 };
 
-/** The email of a reminder in a thread of its own, for the due time (REQ-008). */
-export const reminderEmail = (text: string, dueAt: Date): { subject: string; text: string } => {
+/** The reminder an agent's request sets from the email, or a `ReminderRefusal` (REQ-002, REQ-005, REQ-006). */
+export const draftEmailReminder = (
+    { text, isAsked, ...when }: EmailReminderRequest,
+    email: OriginalEmail,
+    settings: ReminderMailSettings,
+    now: Date,
+): ReminderDraft => {
+    if (text.trim() === "") throw new ReminderRefusal("The text is empty.");
+    const { dueAt, ...date } = readDueTime(when, now);
+    const recipient = recipientOf(email, isAsked);
+    if (recipient.address !== undefined) refuseOwnedAddress(recipient.address, settings);
+    if (destinationOf(recipient, settings) === undefined) throw new ReminderRefusal(missingSetting(settings));
+    return { text, date, dueAt, recipient };
+};
+
+/** What names an original email: no second reminder is set from it for the same date (REQ-006). */
+export const originKeyOf = ({ account, messageId, sender, subject, date }: OriginalEmail): string =>
+    JSON.stringify(
+        messageId === undefined
+            ? [account.name, sender ?? null, subject ?? null, date ?? null]
+            : [account.name, messageId],
+    );
+
+/** A reminder's email; one in a thread names the emails before it. */
+export type ReminderEmailParts = { subject: string; text: string; inReplyTo?: string; references?: string[] };
+
+const emailDateText = (date: string): string => {
+    const at = new Date(date);
+    return Number.isNaN(at.getTime()) ? date : dueTimeText(at);
+};
+
+const aboutOriginal = ({ subject, sender, date }: EmailParts): string => {
+    const parts = [
+        ...(subject === undefined ? [] : [`Subject: ${subject}`]),
+        ...(sender === undefined ? [] : [`From: ${sender}`]),
+        ...(date === undefined ? [] : [`Date: ${emailDateText(date)}`]),
+    ];
+    return parts.length === 0 ? "" : `\n\nOriginal email:\n${parts.join("\n")}`;
+};
+
+/**
+ * The email of a reminder for the due time (REQ-008). One set from an email also shows that email, and is a reply to it
+ * when it goes to its sender; every other one starts a thread of its own.
+ */
+export const reminderEmail = (
+    text: string,
+    dueAt: Date,
+    original?: { email: EmailParts; isReply: boolean },
+): ReminderEmailParts => {
     const body = text.trim();
     const firstLine = (body.split(/\r\n|\r|\n/, 1)[0] as string).trimEnd();
-    return { subject: `Reminder: ${firstLine}`, text: `${body}\n\nDue: ${dueTimeText(dueAt)}` };
+    const { messageId, references = [], subject } = original?.isReply ? original.email : {};
+    return {
+        subject: subject ?? `Reminder: ${firstLine}`,
+        text: `${body}\n\nDue: ${dueTimeText(dueAt)}${original ? aboutOriginal(original.email) : ""}`,
+        ...(messageId !== undefined && { inReplyTo: messageId, references: [...references, messageId] }),
+    };
 };

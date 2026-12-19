@@ -1,19 +1,24 @@
 /**
- * The pure rules of reminders: when one is due (S-011 REQ-002), who a front desk reminder goes to (REQ-005, REQ-006),
- * and the email it sends (REQ-008).
+ * The pure rules of reminders: when one is due (S-011 REQ-002), who one goes to (REQ-005, REQ-006), when it repeats an
+ * earlier one (REQ-006), and the email it sends (REQ-008).
  */
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import {
     destinationOf,
+    draftEmailReminder,
     draftReminder,
     dueTimeText,
     latestDueAt,
     nextDueAfter,
+    type OriginalEmail,
+    originKeyOf,
     type ReminderMailSettings,
+    type ReminderRecipient,
     ReminderRefusal,
     type ReminderRequest,
     readDueTime,
+    recipientOf,
     reminderEmail,
 } from "../../src/reminders/reminder_model.ts";
 import { localTimeText } from "../../src/time/due_times.ts";
@@ -235,5 +240,248 @@ describe("the email of a front desk reminder (REQ-008)", () => {
 
     it("writes a due time in local time with its weekday", () => {
         assert.equal(dueTimeText(new Date("2027-07-04T05:05:00Z")), "Sunday 4 July 2027, 07:05");
+    });
+});
+
+const ANA = "ana@example.com";
+const BOSS = { name: "boss", address: "boss@example.com", kind: "monitored", canSend: false } as const;
+const SALES = { name: "sales", address: "sales@example.com", kind: "owned", canSend: true } as const;
+const CANT_SEND = { ...SALES, canSend: false };
+
+const original = (changes: Partial<OriginalEmail> = {}): OriginalEmail => ({
+    account: { name: "sales", kind: "owned" },
+    messageId: "<invoice@example.com>",
+    references: [],
+    sender: ANA,
+    subject: "Invoice 12",
+    date: "2026-11-12T08:30:00.000Z",
+    isAutomatic: false,
+    isReminderEmail: false,
+    answersReminderEmail: false,
+    ...changes,
+});
+const inMailbox = { account: { name: "boss", kind: "monitored", address: BOSS.address } } as const;
+const withoutSender = (): OriginalEmail => {
+    const { sender: _sender, ...rest } = original();
+    return rest;
+};
+
+describe("who a reminder set from an email goes to, and from which account (AC-005.2)", () => {
+    const TO_SENDER: ReminderRecipient = { kind: "sender", address: ANA, account: "sales" };
+    const DECIDED: ReminderRecipient = { kind: "notice", account: "sales" };
+    const TO_MAILBOX: ReminderRecipient = { kind: "mailbox", address: BOSS.address };
+    const fromSales = { account: "sales", from: SALES.address };
+    const fromNotice = { account: "intern", from: INTERN.address };
+    const accounts = [INTERN, SALES, BOSS];
+    /** Allows every address but for the account named. */
+    const denying = (denied: string) => ({ allows: (account: string) => account !== denied });
+
+    it("fixes the kind by the account and by who decided", () => {
+        assert.deepEqual(recipientOf(original(), true), TO_SENDER);
+        assert.deepEqual(recipientOf(original(), false), DECIDED);
+        assert.deepEqual(recipientOf(original(inMailbox), true), TO_MAILBOX);
+        assert.deepEqual(recipientOf(original(inMailbox), false), TO_MAILBOX);
+        assert.deepEqual(recipientOf(withoutSender(), true), { kind: "sender", account: "sales" });
+    });
+
+    for (const [name, recipient, changes, expected] of [
+        ["the sender, from the email's account", TO_SENDER, {}, { ...fromSales, to: ANA }],
+        ["the notice address, from the email's account", DECIDED, {}, { ...fromSales, to: "ops@example.com" }],
+        ["the mailbox, from the notice account", TO_MAILBOX, {}, { ...fromNotice, to: BOSS.address }],
+        [
+            "the sender from the notice account when the email's account has no SMTP host",
+            TO_SENDER,
+            { accounts: [INTERN, CANT_SEND] },
+            { ...fromNotice, to: ANA },
+        ],
+        [
+            "the notice address from the notice account when the email's account has no SMTP host",
+            DECIDED,
+            { accounts: [INTERN, CANT_SEND] },
+            { ...fromNotice, to: "ops@example.com" },
+        ],
+        [
+            "the sender from the notice account when the email's account is removed",
+            TO_SENDER,
+            { accounts: [INTERN] },
+            { ...fromNotice, to: ANA },
+        ],
+        [
+            "the notice address, still from the email's account, when that account doesn't allow the sender",
+            TO_SENDER,
+            denying("sales"),
+            { ...fromSales, to: "ops@example.com" },
+        ],
+        [
+            "the sender when only the notice account, which doesn't send it, doesn't allow them",
+            TO_SENDER,
+            denying("intern"),
+            { ...fromSales, to: ANA },
+        ],
+        [
+            "the notice address when the notice account sends it and doesn't allow the sender",
+            TO_SENDER,
+            { accounts: [INTERN], ...denying("intern") },
+            { ...fromNotice, to: "ops@example.com" },
+        ],
+        [
+            "the notice address when the notice account doesn't allow the mailbox",
+            TO_MAILBOX,
+            denying("intern"),
+            { ...fromNotice, to: "ops@example.com" },
+        ],
+        [
+            "the notice address, from the email's account, when the email names no sender",
+            { kind: "sender", account: "sales" },
+            {},
+            { ...fromSales, to: "ops@example.com" },
+        ],
+        [
+            "the notice address when the sender's address has become an owned account's",
+            TO_SENDER,
+            { accounts: [...accounts, { ...CANT_SEND, name: "ana", address: "Ana@Example.com" }] },
+            { ...fromSales, to: "ops@example.com" },
+        ],
+        [
+            "the notice address when the mailbox's address has become an owned account's",
+            TO_MAILBOX,
+            { accounts: [INTERN, { ...CANT_SEND, name: "boss", address: BOSS.address }] },
+            { ...fromNotice, to: "ops@example.com" },
+        ],
+    ] as [string, ReminderRecipient, Partial<ReminderMailSettings>, unknown][]) {
+        it(`goes to ${name}`, () => {
+            assert.deepEqual(destinationOf(recipient, settingsWith({ accounts, ...changes })), expected);
+        });
+    }
+
+    it("reaches the sender with no notice settings, and nobody when it would fall back to the notice address", () => {
+        const settings = { accounts, allows: () => true };
+        assert.deepEqual(destinationOf(TO_SENDER, settings), { ...fromSales, to: ANA });
+        for (const recipient of [DECIDED, TO_MAILBOX, { kind: "sender", account: "sales" } as const]) {
+            assert.equal(destinationOf(recipient, settings), undefined, recipient.kind);
+        }
+        assert.equal(destinationOf(TO_SENDER, { ...settings, accounts: [CANT_SEND] }), undefined);
+    });
+});
+
+describe("what setting a reminder from an email refuses (REQ-006)", () => {
+    const settings = settingsWith({ accounts: [INTERN, SALES, BOSS] });
+    const draft = (email: OriginalEmail, isAsked: boolean, using = settings, text = "Pay it.") =>
+        draftEmailReminder({ text, date: "2026-11-13", isAsked }, email, using, NOW);
+
+    it("keeps the text, the date and the recipient otherwise", () => {
+        const dueAt = new Date("2026-11-13T09:00:00+01:00");
+        assert.deepEqual(draft(original(), true), {
+            text: "Pay it.",
+            date: { at: dueAt },
+            dueAt,
+            recipient: { kind: "sender", address: ANA, account: "sales" },
+        });
+    });
+
+    it("refuses an empty text, and a date that has passed", () => {
+        assert.match(
+            refusalOf(() => draft(original(), true, settings, " \n")),
+            /text is empty/,
+        );
+        assert.match(
+            refusalOf(() =>
+                draftEmailReminder({ text: "x", date: "2026-11-11", isAsked: true }, original(), settings, NOW),
+            ),
+            /isn't later than now/,
+        );
+    });
+
+    it("refuses the address of an owned account, in any letter case, only when it is the recipient", () => {
+        const fromOwned = original({ sender: "Intern@Example.com" });
+        assert.match(
+            refusalOf(() => draft(fromOwned, true)),
+            /Intern@Example.com is the address of an owned mail account/,
+        );
+        assert.equal(draft(fromOwned, false).recipient.kind, "notice");
+    });
+
+    it("names the missing setting when no email can be sent for it", () => {
+        const noNotice = { accounts: [INTERN, SALES], allows: () => true };
+        assert.equal(draft(original(), true, noNotice).recipient.kind, "sender");
+        assert.match(
+            refusalOf(() => draft(original(), false, noNotice)),
+            /notice_from.*notice_to/,
+        );
+        assert.match(
+            refusalOf(() => draft(original(), true, { ...noNotice, accounts: [CANT_SEND] })),
+            /no mail account can send.*smtp_host/,
+        );
+    });
+});
+
+describe("the identity of an original email, for the repeat rule (REQ-006)", () => {
+    const withoutId = (changes: Partial<OriginalEmail> = {}): OriginalEmail => {
+        const { messageId: _messageId, ...rest } = original(changes);
+        return rest;
+    };
+
+    it("is its account and Message-ID, whatever else differs", () => {
+        const key = originKeyOf(original());
+        assert.equal(originKeyOf(original({ sender: "bo@example.com", subject: "Other" })), key);
+        assert.notEqual(originKeyOf(original({ messageId: "<other@example.com>" })), key);
+        assert.notEqual(originKeyOf(original({ account: { name: "intern", kind: "owned" } })), key);
+    });
+
+    it("is its account, sender, subject and date when it has no Message-ID", () => {
+        const key = originKeyOf(withoutId());
+        assert.equal(originKeyOf(withoutId()), key);
+        for (const changes of [
+            { account: { name: "intern", kind: "owned" } },
+            { sender: "bo@example.com" },
+            { subject: "Other" },
+            { date: "2026-11-12T08:31:00.000Z" },
+        ] as Partial<OriginalEmail>[]) {
+            assert.notEqual(originKeyOf(withoutId(changes)), key, JSON.stringify(changes));
+        }
+    });
+});
+
+describe("the email of a reminder set from an email (REQ-008)", () => {
+    const dueAt = new Date("2026-11-13T09:00:00+01:00");
+    const about = "Original email:\nSubject: Invoice 12\nFrom: ana@example.com\nDate: Thursday 12 November 2026, 09:30";
+    const text = `Pay it.\n\nDue: Friday 13 November 2026, 09:00\n\n${about}`;
+
+    it("replies in the original email's thread, with its subject, when it goes to its sender", () => {
+        const email = original({ references: ["<older@example.com>"] });
+        assert.deepEqual(reminderEmail("Pay it.", dueAt, { email, isReply: true }), {
+            subject: "Invoice 12",
+            text,
+            inReplyTo: "<invoice@example.com>",
+            references: ["<older@example.com>", "<invoice@example.com>"],
+        });
+    });
+
+    it("starts a thread of its own when it goes to someone else", () => {
+        assert.deepEqual(reminderEmail("Pay it.", dueAt, { email: original(), isReply: false }), {
+            subject: "Reminder: Pay it.",
+            text,
+        });
+    });
+
+    it("keeps the subject and names no earlier email when the original has no Message-ID", () => {
+        const { messageId: _messageId, ...email } = original({ references: ["<older@example.com>"] });
+        assert.deepEqual(reminderEmail("Pay it.", dueAt, { email, isReply: true }), { subject: "Invoice 12", text });
+    });
+
+    it("leaves out each part the original email lacks", () => {
+        const lines = (email: Parameters<typeof reminderEmail>[2] & object) =>
+            reminderEmail("Pay it.", dueAt, email).text.split("\n").slice(4);
+        assert.deepEqual(lines({ email: { subject: "Invoice 12" }, isReply: false }), [
+            "Original email:",
+            "Subject: Invoice 12",
+        ]);
+        assert.deepEqual(lines({ email: {}, isReply: false }), []);
+        assert.deepEqual(reminderEmail("Pay it.", dueAt, { email: {}, isReply: true }).subject, "Reminder: Pay it.");
+    });
+
+    it("shows a date it can't read as the email wrote it", () => {
+        const { text: shown } = reminderEmail("Pay it.", dueAt, { email: { date: "yesterday" }, isReply: false });
+        assert.match(shown, /\nDate: yesterday$/);
     });
 });

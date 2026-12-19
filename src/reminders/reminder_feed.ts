@@ -2,7 +2,13 @@
  * What Reminders shows of a reminder (S-011 Interfaces, Contract): the one view `reminders.list`, `reminders.get` and
  * the instance feed's `reminder_changed` delta carry.
  */
-import { destinationOf, nextDueAfter, type ReminderMailSettings, type ReminderState } from "./reminder_model.ts";
+import {
+    destinationOf,
+    nextDueAfter,
+    type ReminderMailSettings,
+    type ReminderRecipient,
+    type ReminderState,
+} from "./reminder_model.ts";
 import type { LastOutcome, Reminder, ReminderOrigin } from "./reminder_store.ts";
 
 /** A reminder as the service returns it; times are ISO 8601 in UTC. */
@@ -14,7 +20,7 @@ export type ReminderView = {
     /** Of a late reminder, the due time still to come. */
     nextDueAt?: string;
     /** `address` is the one it would go to now, absent while none can be used. */
-    recipient: { kind: "address" | "notice"; address?: string };
+    recipient: { kind: ReminderRecipient["kind"]; address?: string };
     origin: ReminderOrigin;
     state: ReminderState;
     /** Present while the reminder is late: the due time it owes an email for, and why a look couldn't send it. */
