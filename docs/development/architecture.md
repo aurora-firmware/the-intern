@@ -3302,8 +3302,10 @@ error result and the run goes on.
 - **Volatile: what a monitored triage job may do** (decisions 11, 12 and 16, taken for an MVP and expected to move
   with use). Its origin is one caller in intake, its
   routing one branch of the route, and what it may not do is the lead-mark check and the prompt part's text.
-- **Deferred:** the Triage tab's "try it" check, reminders about a monitored email, front desk tools for roles,
-  workspaces, skills and models, and editing the default set itself. No requirement of CR-013 needs them.
+- **Deferred:** the Triage tab's "try it" check, front desk tools for roles, workspaces, skills and models, and
+  editing the default set itself. No requirement of CR-013 needs them. Reminders about a monitored email are S-011's.
+  Its check that intake leaves a reminder email alone (S-009 REQ-030) must cover the monitored route of this section,
+  and it is built with S-011: no Reminders code exists on this branch.
 
 ### Checks
 

@@ -131,8 +131,9 @@ Journeys, in priority order:
 - **Deleting saved mail on its own.** Saved mail lives as long as its job, as the rest of the job record does.
 - **A "try it" check of triage.** The Mail page offers no way to run an account's triage on a sample email; it is
   left for a later request (CR-013).
-- **Reminders about an email.** A monitored account's triage job creates no follow-up job and sets no reminder
-  (CR-013 decision 7); reminders are left for a later request.
+- **Reminders about an email** are S-011's. A monitored account's triage job creates no follow-up job (CR-013
+  decision 7); its lead may set a reminder, which goes to the mailbox's own address and never to the email's sender
+  (S-011 REQ-004, REQ-005).
 - **Front desk tools for roles, workspaces, skills and models.** The front desk gains mail settings tools only
   (CR-013 decision 10). That it can't change roles, workspaces, skills or models is a known gap, left for a later
   request.
@@ -1011,8 +1012,8 @@ job's status (REQ-027). An email arriving in an owned inbox, except a reminder e
 - when the job is held for a removed account (REQ-003), become a new triage job related to it, as for a Done job
   (product owner, 2026-12-13, CR-011); once the job is no longer held, replies reach its lead again
 
-An email arriving in the inbox of a monitored account whose triage is on SHALL always become a new triage job and
-never reach a lead as input. When its `In-Reply-To` or `References` names a recorded `Message-ID` of a job of the same
+An email arriving in the inbox of a monitored account whose triage is on, except a reminder email The Intern sent
+(REQ-030), SHALL always become a new triage job and never reach a lead as input. When its `In-Reply-To` or `References` names a recorded `Message-ID` of a job of the same
 account, the new job SHALL be related to that job, whatever its status (REQ-010; product owner, 2026-12-18, CR-013).
 
 An email that names no recorded `Message-ID` SHALL become a new triage job, except a reminder email The Intern sent
@@ -1071,8 +1072,8 @@ the daemon's own record, never anything visible in the subject or body (REQ-016)
 
 The daemon SHALL never create a job, or give input to a job, from an email in a monitored account whose triage switch
 is off. While the switch is on, the daemon SHALL take in each email that arrives in the account's inbox after the switch
-was turned on (REQ-006), start one triage job for it unless its sender is blocked (REQ-027), and never give it to a lead
-as input (REQ-009). Turning the switch off SHALL stop intake. Turning it on again SHALL start afresh, so mail that
+was turned on (REQ-006), start one triage job for it unless its sender is blocked (REQ-027) or it is a reminder email The
+Intern sent (REQ-030), and never give it to a lead as input (REQ-009). Turning the switch off SHALL stop intake. Turning it on again SHALL start afresh, so mail that
 arrived while it was off starts nothing. The switch is the team's standing request: a team member asked for these jobs
 by switching triage on, as a team member asks for scheduled runs by adding a schedule entry (REQ-007; product owner,
 2026-12-18, CR-013).
