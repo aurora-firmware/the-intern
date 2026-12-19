@@ -1,7 +1,7 @@
 /**
  * The Job page's email section (S-009 REQ-018, S-006 REQ-003): what `jobs.get` returns of a job that came by email.
  * Each attachment shows its name and size and nothing else: no route or operation sends one to a browser. The mail
- * account and the request mark sit in the page's details card.
+ * account, the request mark and the mail category sit in the page's details card.
  */
 import { h } from "preact";
 import { emailDateText } from "../model/email_date.ts";
@@ -26,6 +26,8 @@ export type EmailJobRecord = Omit<JobRecord, "request"> & {
     request: JobRecord["request"] & { text?: string };
     email?: EmailDetails;
     requestMark?: string;
+    /** The category the lead recorded with the set category tool (S-009 REQ-028); absent while it recorded none. */
+    mailCategory?: string | null;
 };
 
 const TEXT_STYLE = "margin: 0; overflow-wrap: anywhere; white-space: pre-wrap;";
