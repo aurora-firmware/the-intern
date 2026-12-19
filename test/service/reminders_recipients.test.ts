@@ -180,27 +180,30 @@ describe("who the email of a reminder set from an email goes to (REQ-005)", () =
         assert.equal((await rig.reminder(2)).recipient.kind, "sender", "the kind stays when it falls back");
     });
 
-    scenario("goes to the sender from the notice account when a Done job's account is removed", async () => {
-        const { rig, sales, toSales } = await startWithSales();
-        const job = await rig.emailJob(invoice(), toSales);
-        await rig.askLead(job, setFromEmail());
-        await rig.invoke("jobs.update", { job: job.id, definitionOfDone: "The invoice is paid." });
-        await rig.invoke("jobs.complete", { job: job.id, justification: "Done.", answer: "It is done." });
-        const jobNow = async () => [
-            // The stored job: `jobs.get` also shows the address of the email's account, which the settings hold.
-            await rig.ctx.jobStore.getJob(job.id),
-            await rig.invoke("jobs.history.list", { job: job.id }),
-        ];
-        const before = await jobNow();
+    scenario(
+        "goes to the sender from the notice account when a Done job's account is removed (S-009 AC-030.1)",
+        async () => {
+            const { rig, sales, toSales } = await startWithSales();
+            const job = await rig.emailJob(invoice(), toSales);
+            await rig.askLead(job, setFromEmail());
+            await rig.invoke("jobs.update", { job: job.id, definitionOfDone: "The invoice is paid." });
+            await rig.invoke("jobs.complete", { job: job.id, justification: "Done.", answer: "It is done." });
+            const jobNow = async () => [
+                // The stored job: `jobs.get` also shows the address of the email's account, which the settings hold.
+                await rig.ctx.jobStore.getJob(job.id),
+                await rig.invoke("jobs.history.list", { job: job.id }),
+            ];
+            const before = await jobNow();
 
-        const removal = await rig.invoke("mail.accounts.remove", { name: "sales" });
-        await rig.moveClock(at(9));
+            const removal = await rig.invoke("mail.accounts.remove", { name: "sales" });
+            await rig.moveClock(at(9));
 
-        assert.deepEqual(removal, { heldResultReplies: [] });
-        assert.deepEqual(await sentBy(rig.server), [{ to: [ANA], from: INTERN, subject: "Invoice 12" }]);
-        assert.deepEqual(await jobNow(), before);
-        assert.deepEqual(sales.received(), []);
-    });
+            assert.deepEqual(removal, { heldResultReplies: [] });
+            assert.deepEqual(await sentBy(rig.server), [{ to: [ANA], from: INTERN, subject: "Invoice 12" }]);
+            assert.deepEqual(await jobNow(), before);
+            assert.deepEqual(sales.received(), []);
+        },
+    );
 });
 
 describe("the front desk and a reminder set from an email (AC-010.1)", () => {

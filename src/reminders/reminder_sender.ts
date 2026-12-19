@@ -145,11 +145,10 @@ export function createReminderSender(options: ReminderSenderOptions): ReminderSe
 
     /**
      * Within the section: the reminder with the due time it owes an email for now, past one whose outcome Email knows,
-     * as after a crash before it was recorded here, and at the latest one it missed. Undefined when it owes none, and
-     * while its email is being sent, when Email can't tell that send from one a crash cut short.
+     * as after a crash before it was recorded here, and at the latest one it missed. Undefined when it owes none. Not
+     * for one whose email is being sent: Email can't tell that send from one a crash cut short.
      */
     async function findOwed(number: number): Promise<DueReminder | undefined> {
-        if (beingSent.has(number)) return undefined;
         let current = await store.get(number);
         if (!isDue(current)) return undefined;
         const known = await mail.outcomeOf(keyOf(current));

@@ -385,28 +385,37 @@ describe("a reminder whose email is being sent (AC-010.2, REQ-010)", () => {
 });
 
 describe("a look that has reminders waiting for their turn (REQ-010)", () => {
-    scenario("starts no email of one that was cancelled meanwhile, and sends a change made meanwhile", async () => {
-        const rig = await startReady(at(13, 8, 59));
-        await rig.ask(
-            set({ text: "First.", date: "2026-11-13" }),
-            set({ text: "Cancelled meanwhile.", date: "2026-11-13", address: ANA }),
-            set({ text: "Changed meanwhile.", date: "2026-11-13" }),
-        );
-        rig.server.pause();
-        const look = rig.moveClock(at(13, 9));
-        await untilSendBegins(rig);
+    scenario(
+        "starts no email of one that was cancelled or put off meanwhile, and sends a change made meanwhile",
+        async () => {
+            const rig = await startReady(at(13, 8, 59));
+            await rig.ask(
+                set({ text: "First.", date: "2026-11-13" }),
+                set({ text: "Cancelled meanwhile.", date: "2026-11-13", address: ANA }),
+                set({ text: "Changed meanwhile.", date: "2026-11-13" }),
+                set({ text: "Put off meanwhile.", date: "2026-11-13" }),
+            );
+            rig.server.pause();
+            const look = rig.moveClock(at(13, 9));
+            await untilSendBegins(rig);
 
-        assert.deepEqual(await CANCEL_WAYS[0]?.cancel(rig, 2), { state: "cancelled" });
-        const [result] = await rig.ask(change(3, { text: "Changed, and then sent." }));
-        rig.server.resume();
-        await look;
+            assert.deepEqual(await CANCEL_WAYS[0]?.cancel(rig, 2), { state: "cancelled" });
+            const [result, putOff] = await rig.ask(
+                change(3, { text: "Changed, and then sent." }),
+                change(4, { date: "2026-11-16" }),
+            );
+            rig.server.resume();
+            await look;
 
-        assert.equal(result?.isError, false, result?.text);
-        assert.deepEqual(
-            (await rig.emails()).map(({ subject }) => subject),
-            ["Reminder: First.", "Reminder: Changed, and then sent."],
-        );
-    });
+            assert.equal(result?.isError, false, result?.text);
+            assert.equal(putOff?.isError, false, putOff?.text);
+            assert.deepEqual(
+                (await rig.emails()).map(({ subject }) => subject),
+                ["Reminder: First.", "Reminder: Changed, and then sent."],
+            );
+            assert.doesNotMatch(rig.logs(), /a reminder could not be sent/);
+        },
+    );
 
     // Both moments read the mail settings inside the serial section, before their first write. A cancel that starts there
     // meets them half way, and without the section would write while they still go on from the row they read.
