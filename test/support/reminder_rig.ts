@@ -22,7 +22,7 @@ import { localSocketPath } from "../../src/listeners/socket_path.ts";
 import { createMailComponent } from "../../src/mail/mail_component.ts";
 import { type ParsedMessage, parseMessage } from "../../src/mail/mime.ts";
 import type { ReminderView } from "../../src/reminders/reminder_feed.ts";
-import { createRemindersComponent } from "../../src/reminders/reminders_component.ts";
+import { createRemindersComponent, type ReminderMail } from "../../src/reminders/reminders_component.ts";
 import type { Caller } from "../../src/service/operations.ts";
 import { deferCleanup } from "./cleanup.ts";
 import { type FakeMailServer, startFakeMailServer } from "./fake_mail_server.ts";
@@ -63,6 +63,10 @@ export type ReminderRigOptions = {
     configToml?: (server: FakeMailServer) => string;
     /** `false` leaves `intern` out of the fake server, so its logins fail until `letInternIn`. */
     isInternKnown?: boolean;
+    /** Puts a test's own functions before Email's, such as a send that throws. */
+    wrapMail?: (mail: ReminderMail) => ReminderMail;
+    /** Runs once Email and Reminders have started, while the daemon is still starting. */
+    whileStarting?: (rig: Pick<ReminderRig, "moveClock" | "untilStatus">) => Promise<void>;
     /** The directories and the server of a stopped rig, for a daemon that starts again on them. */
     restartOf?: { env: HermeticEnv; server: FakeMailServer };
 };
@@ -110,18 +114,41 @@ export async function startReminderRig(options: ReminderRigOptions) {
     );
 
     const clock = createTestClock(options.clockStart);
-    const logger = createLogger({ stream: { write: () => true } });
+    let log = "";
+    const logger = createLogger({
+        stream: {
+            write: (chunk) => {
+                log += chunk;
+                return true;
+            },
+        },
+    });
     const agents = await createAgentsComponent({ logger });
     const jobs = await createJobsComponent({ agents, logger, turnEndRule: false });
     const desk = await createDeskComponent({ agents, jobs, logger });
     const accounts = createAccounts({ clock });
     const mail = await createMailComponent({ logger, accounts });
-    const reminders = createRemindersComponent({ logger, clock: accounts.clock, reminderMail: mail.reminderMail });
+    const reminders = createRemindersComponent({
+        logger,
+        clock: accounts.clock,
+        reminderMail: options.wrapMail?.(mail.reminderMail) ?? mail.reminderMail,
+    });
+    const moveClock = async (to: Date): Promise<void> => {
+        clock.set(to);
+        // The clock's waits end in promise callbacks, which all run before the next turn of the event loop.
+        await nextTurn();
+        await reminders.settled();
+    };
+    const untilStatus = (name: string, status: string) =>
+        until(`${name} to be ${status}`, () => accounts.status.get("mail", name)?.status === status, {
+            timeoutMs: WAIT_MS,
+        });
     let captured: ServiceContext | undefined;
     const probe: DaemonComponent = {
         name: "probe",
         start: async (ctx) => {
             captured = ctx;
+            await options.whileStarting?.({ moveClock, untilStatus });
         },
     };
     const daemon = runTestDaemon({
@@ -189,17 +216,10 @@ export async function startReminderRig(options: ReminderRigOptions) {
             return results;
         },
         /** Moves the clock; settles once the look this started, if any, has ended. */
-        async moveClock(to: Date): Promise<void> {
-            clock.set(to);
-            // The clock's waits end in promise callbacks, which all run before the next turn of the event loop.
-            await nextTurn();
-            await reminders.settled();
-        },
+        moveClock,
+        logs: () => log,
         status: (name: string) => accounts.status.get("mail", name),
-        untilStatus: (name: string, status: string) =>
-            until(`${name} to be ${status}`, () => accounts.status.get("mail", name)?.status === status, {
-                timeoutMs: WAIT_MS,
-            }),
+        untilStatus,
         /** The emails the server took, in order, each with the address it went to. */
         emails: (): Promise<(ParsedMessage & { recipients: string[] })[]> =>
             Promise.all(

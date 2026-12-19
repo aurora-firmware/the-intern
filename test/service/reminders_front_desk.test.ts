@@ -45,6 +45,14 @@ async function startReady(clockStart = THURSDAY): Promise<ReminderRig> {
     return rig;
 }
 
+/** Settles once Email has written the row of the one email being sent. */
+const untilSendBegins = (rig: ReminderRig) =>
+    until(
+        "the send to begin",
+        async () => (await rig.ctx.jobStore.read((tx) => tx.all("SELECT key FROM intern_mail_outbox"))).length === 1,
+        { timeoutMs: WAIT_MS },
+    );
+
 describe("setting a reminder in the front desk", () => {
     scenario("keeps one for a named address and a weekly one for the notice address (AC-003.1)", async () => {
         const rig = await startReady();
@@ -322,17 +330,86 @@ describe("sending a reminder at its due time", () => {
         },
     );
 
+    scenario("sends nothing while the daemon starts, and looks again once it is ready (REQ-020)", async () => {
+        const first = await startReady(at(13, 8, 50));
+        await first.ask(set({ date: "2026-11-13", address: ANA }));
+        await first.stop();
+        let sentWhileStarting: number | undefined;
+
+        const second = await startReminderRig({
+            clockStart: at(13, 8, 59),
+            restartOf: first,
+            whileStarting: async ({ moveClock, untilStatus }) => {
+                await untilStatus("intern", "ready");
+                await moveClock(at(13, 9));
+                sentWhileStarting = first.server.received().length;
+            },
+        });
+
+        assert.equal(sentWhileStarting, 0);
+        await second.moveClock(at(13, 9, 1));
+        assert.equal(first.server.received().length, 1);
+    });
+
+    scenario("looks again after a look that a later minute found running (REQ-020)", async () => {
+        const rig = await startReady(at(13, 8, 59));
+        await rig.ask(set({ date: "2026-11-13" }), set({ date: "2026-11-13", time: "09:01", address: ANA }));
+        rig.server.pause();
+        const firstLook = rig.moveClock(at(13, 9));
+        await untilSendBegins(rig);
+
+        const secondLook = rig.moveClock(at(13, 9, 1));
+        rig.server.resume();
+        await Promise.all([firstLook, secondLook]);
+
+        assert.deepEqual(
+            (await rig.emails()).map(({ recipients }) => recipients),
+            [[NOTICE], [ANA]],
+        );
+    });
+
+    scenario("sends the others of a look when one of them fails, and logs the failure (REQ-020)", async () => {
+        const rig = await startReminderRig({
+            clockStart: at(13, 8, 59),
+            wrapMail: (mail) => ({
+                settings: () => mail.settings(),
+                send: async (email) => {
+                    if (email.to === NOTICE) throw new Error("the composer broke");
+                    return mail.send(email);
+                },
+            }),
+        });
+        await rig.untilStatus("intern", "ready");
+        await rig.ask(set({ date: "2026-11-13" }), set({ date: "2026-11-13", address: ANA }));
+
+        await rig.moveClock(at(13, 9));
+
+        assert.equal((await rig.reminder(1)).state, "waiting");
+        assert.equal((await rig.reminder(2)).state, "sent");
+        assert.match(rig.logs(), /a reminder could not be sent.*the composer broke/);
+    });
+
+    scenario("goes on with the next look after one that can't read the reminders (REQ-020)", async () => {
+        const rig = await startReady(at(13, 8, 59));
+        await rig.ask(set({ date: "2026-11-13", address: ANA }));
+        const writeOrigin = (origin: string) =>
+            rig.ctx.jobStore.transaction((tx) => tx.run("UPDATE intern_reminders_entries SET origin = ?", origin));
+        await writeOrigin("not JSON");
+        await rig.moveClock(at(13, 9));
+        assert.match(rig.logs(), /the look for due reminders failed/);
+
+        await writeOrigin('{"kind":"front_desk","wayIn":"command line"}');
+        await rig.moveClock(at(13, 9, 1));
+
+        assert.equal((await rig.reminder(1)).state, "sent");
+    });
+
     scenario("ends a send in flight before the daemon stops (REQ-019)", async () => {
         const rig = await startReady(at(13, 8, 59));
         await rig.ask(set({ date: "2026-11-13", address: ANA }));
         rig.server.pause();
         const moved = rig.moveClock(at(13, 9));
-        await until(
-            "the send to begin",
-            async () =>
-                (await rig.ctx.jobStore.read((tx) => tx.all("SELECT key FROM intern_mail_outbox"))).length === 1,
-            { timeoutMs: WAIT_MS },
-        );
+        await untilSendBegins(rig);
 
         const stopped = rig.stop();
         rig.server.resume();
