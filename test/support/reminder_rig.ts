@@ -21,6 +21,7 @@ import { createLogger } from "../../src/daemon/logger.ts";
 import { createDeskComponent } from "../../src/desk/desk_component.ts";
 import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
 import { createLocalSocketComponent } from "../../src/listeners/local_socket.ts";
+import { createNetworkListenerComponent } from "../../src/listeners/network_listener.ts";
 import { localSocketPath } from "../../src/listeners/socket_path.ts";
 import { createMailComponent } from "../../src/mail/mail_component.ts";
 import { type ParsedMessage, parseMessage } from "../../src/mail/mime.ts";
@@ -234,6 +235,8 @@ export type ReminderRigOptions = {
     whileStarting?: (rig: Pick<ReminderRig, "moveClock" | "untilStatus" | "ctx">) => Promise<void>;
     /** Durations the daemon is started with in place of the built-in ones. */
     timings?: Partial<Timings>;
+    /** Serves the web interface on a free port of the loopback address, which the rig's `port` gives. */
+    hasNetworkListener?: boolean;
     /** The directories, with their configuration, and the server of an earlier daemon, to start again on them. */
     restartOf?: { env: HermeticEnv; server: FakeMailServer };
 };
@@ -258,7 +261,9 @@ export async function startReminderRig(options: ReminderRigOptions) {
     const letInternIn = () => server.addAccount({ address: INTERN, login: INTERN, password: PASSWORD });
     if (options.restartOf === undefined) {
         if (options.isInternKnown !== false) letInternIn();
-        const toml = options.configToml?.(server) ?? `${NOTICE_TOML}${internToml(server)}`;
+        // The configured port is never used: the listener takes a free one.
+        const network = options.hasNetworkListener === true ? `[network]\naddress = "127.0.0.1"\nport = 1\n\n` : "";
+        const toml = network + (options.configToml?.(server) ?? `${NOTICE_TOML}${internToml(server)}`);
         await writeFile(join(env.configDir, "config.toml"), toml);
         // A role of the team's own can't be seated without its instruction file.
         const folder = join(env.dataDir, "instructions/roles");
@@ -340,6 +345,8 @@ export async function startReminderRig(options: ReminderRigOptions) {
             await options.whileStarting?.({ moveClock, untilStatus, ctx });
         },
     };
+    const network =
+        options.hasNetworkListener === true ? createNetworkListenerComponent({ freePort: true }) : undefined;
     const daemon = runTestDaemon({
         agents,
         jobs,
@@ -356,6 +363,7 @@ export async function startReminderRig(options: ReminderRigOptions) {
             reminders.component,
             probe,
             createLocalSocketComponent(),
+            ...(network ? [network] : []),
         ],
         operations: [...agents.operations, ...jobs.operations, ...desk.operations],
         accounts,
@@ -376,6 +384,10 @@ export async function startReminderRig(options: ReminderRigOptions) {
     });
     await until("the daemon to be ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_MS });
     const ctx = captured as ServiceContext;
+    const port =
+        network === undefined
+            ? undefined
+            : await until("the network listener", () => network.address()?.port, { timeoutMs: WAIT_MS });
     const client = createClient(nodeTransport({ socketPath: localSocketPath(env.runtimeDir) }));
     const invoke = (name: string, input: unknown = {}, caller: Caller = IN_PROCESS) =>
         daemon.catalogue.invoke(name, input, caller);
@@ -402,6 +414,7 @@ export async function startReminderRig(options: ReminderRigOptions) {
 
     return {
         env,
+        port,
         server,
         ctx,
         reminders,
