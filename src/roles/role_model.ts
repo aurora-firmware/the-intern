@@ -4,7 +4,8 @@ import { JOB_TOOL_NAMES } from "../jobs/job_model.ts";
 
 export const SHIPPED_TOOL_NAMES = ["read", "write", "edit", "bash"] as const;
 export const COORDINATION_TOOL_NAMES = ["handoff", "invoke", "steer"] as const;
-// `mail` is a tool-set entry that stands for the eight mail tools; a tool set never names one of them (S-001 REQ-003).
+// `mail` is a tool-set entry that stands for the eight mail tools and the two that set a reminder from an email; a tool
+// set never names one of them (S-001 REQ-003, S-011 REQ-004).
 export const MAIL_TOOL_SET_ENTRY = "mail";
 export const MAIL_TOOL_NAMES = [
     "mail_list_folders",
@@ -16,6 +17,9 @@ export const MAIL_TOOL_NAMES = [
     "mail_save_draft",
     "mail_send",
 ] as const;
+
+/** Offered wherever the mail tools are, and to the lead of a job that came by email (S-004 REQ-013). */
+export const EMAIL_REMINDER_TOOL_NAMES = ["set_email_reminder", "read_clock"] as const;
 
 const ROLE_NAME_PATTERN = /^[a-z][a-z0-9-]{0,39}$/;
 
@@ -93,7 +97,7 @@ export const SKILL_TOOL_NAME = "skill";
 const expandRoleTools = (tools: readonly string[], place: SeatPlace): string[] =>
     tools.flatMap((tool) => {
         if (tool !== MAIL_TOOL_SET_ENTRY) return [tool];
-        return place === "job" ? [...MAIL_TOOL_NAMES] : [];
+        return place === "job" ? [...MAIL_TOOL_NAMES, ...EMAIL_REMINDER_TOOL_NAMES] : [];
     });
 
 const placeTools = (place: SeatPlace): readonly string[] => [

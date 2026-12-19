@@ -4,20 +4,30 @@
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { MAIL_HEADERS } from "../../src/mail/mail_model.ts";
+import type { JobView } from "../../src/service/job_operations.ts";
+import type { Caller } from "../../src/service/operations.ts";
 import {
     accountToml,
+    type CallResult,
+    callsText,
     INTERN,
     internToml,
+    NOTICE,
     NOTICE_TOML,
     type ReminderRig,
     type ReminderRigOptions,
     rawEmail,
+    roleToml,
+    type ScriptedCall,
     startReminderRig,
     startServerOf,
 } from "../support/reminder_rig.ts";
 import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
 
 const TEST_TIMEOUT_MS = scaled(60_000);
+const WAIT_MS = scaled(20_000);
 const ANA = "ana@example.com";
 const BOSS = "boss@example.com";
 const UID_VALIDITY = 7;
@@ -208,5 +218,367 @@ describe("reading the original email (REQ-004)", () => {
         });
         assert.ok(read.kind === "read", JSON.stringify(read));
         assert.deepEqual([read.email.isAutomatic, read.email.isReminderEmail], [true, true]);
+    });
+});
+
+/** The call of a job's agent; `senderAsked` is true unless the arguments say otherwise. */
+const set = (args: Record<string, unknown> = {}, id?: string): ScriptedCall => ({
+    name: "set_email_reminder",
+    arguments: { text: "Pay the invoice.", date: "2026-11-13", senderAsked: true, ...args },
+    ...(id !== undefined && { id }),
+});
+
+const answerOf = (result: CallResult | undefined) => {
+    assert.equal(result?.isError, false, result?.text);
+    return JSON.parse(result?.text as string);
+};
+
+const assertRefused = (result: CallResult | undefined, reason: RegExp): void => {
+    assert.equal(result?.isError, true, result?.text);
+    assert.match(result?.text ?? "", reason);
+};
+
+const jobOf = async (rig: ReminderRig, input: Record<string, unknown>, caller?: Caller) =>
+    (await rig.invoke("jobs.create", { text: "a job", ...input }, caller)) as JobView;
+
+const SCHEDULE: Caller = { actor: { kind: "job_source", source: "schedule" } };
+const SCHEDULED = { origin: { kind: "schedule", entry: "daily", fireTime: at(12, 9).toISOString() } };
+// One role whose tool set names `mail`, and one whose set doesn't.
+const ROLES = `${roleToml("mailer", ["read", "mail"])}${roleToml("plain", ["read"])}`;
+
+describe("setting a reminder from the email of a job (REQ-004)", () => {
+    scenario("records the job, who decided and the email as the daemon read it (AC-001.1)", async () => {
+        const rig = await startReady();
+        await rig.emailJob({ from: "someone@example.com", subject: "Earlier", messageId: "<earlier@example.com>" });
+        const job = await rig.emailJob(INVOICE);
+        assert.equal(job.number, "E-2");
+
+        const [result] = await rig.askLead(job, set());
+
+        assert.deepEqual(answerOf(result), { number: 1, address: ANA, nextDue: "Friday 13 November 2026, 09:00" });
+        const { origin, recipient, state, text } = await rig.reminder(1);
+        assert.deepEqual(origin, {
+            kind: "job",
+            job: "E-2",
+            asked: true,
+            email: {
+                messageId: INVOICE.messageId,
+                account: "intern",
+                sender: ANA,
+                subject: INVOICE.subject,
+                date: SENT_AT.toISOString(),
+            },
+        });
+        assert.deepEqual([recipient, state, text], [{ kind: "sender", address: ANA }, "waiting", "Pay the invoice."]);
+    });
+
+    scenario("goes to the sender who asked, and to the notice address when the agent decided (AC-004.1)", async () => {
+        const rig = await startReady();
+        const asked = await rig.emailJob(INVOICE);
+        const decided = await rig.emailJob({ from: "billing@supplier.example", messageId: "<b@supplier.example>" });
+
+        await rig.askLead(asked, set());
+        await rig.askLead(decided, set({ senderAsked: false }));
+
+        const [first, second] = [await rig.reminder(1), await rig.reminder(2)];
+        assert.deepEqual(first.recipient, { kind: "sender", address: ANA });
+        assert.deepEqual(second.recipient, { kind: "notice", address: NOTICE });
+        assert.deepEqual(
+            [first, second].map(({ origin }) => origin.kind === "job" && origin.asked),
+            [true, false],
+        );
+    });
+
+    scenario("takes another email the job received, by its saved path (REQ-004)", async () => {
+        const rig = await startReady();
+        const job = await rig.emailJob(INVOICE);
+        const headers = [`In-Reply-To: ${INVOICE.messageId}`];
+        rig.server.deliver(INTERN, rawEmail({ from: "bo@example.com", messageId: "<second@example.com>", headers }));
+        const second = await rig.untilSaved("<second@example.com>");
+
+        const [result] = await rig.askLead(
+            job,
+            set({ savedEmail: `${rig.ctx.dirs.mailDir}/${second.id}/message.eml` }),
+        );
+
+        assert.equal(answerOf(result).address, "bo@example.com");
+    });
+
+    scenario("keeps one reminder for a tool call id, also once its date has passed (AC-019.1)", async () => {
+        const rig = await startReady();
+        const job = await rig.emailJob(INVOICE);
+        const [first, repeated] = await rig.askLead(job, set({}, "the-call"), set({}, "the-call"));
+        await rig.moveClock(at(13, 9));
+        const [late] = await rig.askLead(job, set({}, "the-call"));
+
+        assert.equal(answerOf(first).number, 1);
+        assert.deepEqual(answerOf(repeated), answerOf(first));
+        assert.equal(answerOf(late).number, 1);
+        assert.equal((await rig.listed()).length, 1);
+    });
+});
+
+describe("who is offered the tool that sets a reminder from an email (AC-004.2)", () => {
+    const DESK_TOOLS = ["set_reminder", "change_reminder", "cancel_reminder", "list_reminders"];
+    const JOB_TOOLS = ["set_email_reminder", "read_clock"];
+
+    /** Whether the model was offered the two tools in the request that answered the input naming the calls. */
+    const isOffered = (rig: ReminderRig, calls: ScriptedCall[]): boolean => {
+        const offered = rig.toolsOffered(...calls) ?? [];
+        assert.ok(offered.includes("read_job"), "the request of a job's agent was seen");
+        assert.deepEqual(
+            DESK_TOOLS.filter((name) => offered.includes(name)),
+            [],
+        );
+        const found = JOB_TOOLS.filter((name) => offered.includes(name));
+        assert.ok(found.length === 0 || found.length === JOB_TOOLS.length, `offered only ${found}`);
+        return found.length > 0;
+    };
+
+    const startWithRoles = () =>
+        startReady(at(12, 10), {
+            configToml: (server) => `${NOTICE_TOML}${internToml(server, { triageRole: "plain" })}${ROLES}`,
+        });
+
+    scenario("is the lead of an email job and each agent whose role names mail, and no other agent", async () => {
+        const rig = await startWithRoles();
+        const look = { name: "read_job", arguments: {} };
+        const emailJob = await rig.emailJob(INVOICE);
+        const scheduled = await jobOf(rig, { role: "mailer", ...SCHEDULED }, SCHEDULE);
+        const typed = await jobOf(rig, { role: "plain" });
+
+        const invokedCalls = [look, look];
+        const invoke = {
+            name: "invoke",
+            arguments: {
+                agents: [{ role: "plain", contextMode: "clean", jobPrompt: callsText(...invokedCalls) }],
+                // biome-ignore lint/suspicious/noThenProperty: `then` is the invoke tool's parameter name
+                then: "parked",
+            },
+        };
+        await rig.askLead(emailJob, invoke);
+        await until("the invoked agent's request", () => rig.toolsOffered(...invokedCalls) !== undefined, {
+            timeoutMs: WAIT_MS,
+        });
+        assert.equal(isOffered(rig, [invoke]), true, "the lead of the email job");
+        assert.equal(isOffered(rig, invokedCalls), false, "the agent that lead invoked");
+
+        await rig.askLead(scheduled, look);
+        assert.equal(isOffered(rig, [look]), true, "the scheduled job's lead, whose role names mail");
+        await rig.askLead(typed, look);
+        assert.equal(isOffered(rig, [look]), false, "the command-line job's lead");
+    });
+
+    scenario("stays the lead of an email job after a handoff to a role that doesn't name mail", async () => {
+        const rig = await startReady(at(12, 10), {
+            configToml: (server) => `${NOTICE_TOML}${internToml(server)}${ROLES}`,
+        });
+        const job = await rig.emailJob(INVOICE);
+        const handoff = { name: "handoff", arguments: { role: "plain", contextMode: "full" } };
+        const [handedOff] = await rig.askLead(job, handoff);
+        assert.equal(handedOff?.isError, false, handedOff?.text);
+
+        const [result] = await rig.askLead(job, set());
+
+        assert.equal(answerOf(result).number, 1);
+        assert.equal(isOffered(rig, [set()]), true);
+        assert.equal(rig.toolsOffered(set())?.includes("mail_read"), false, "the new agent has no mail tools");
+    });
+
+    scenario("refuses a call that doesn't say who decided, and sets nothing", async () => {
+        const rig = await startWithRoles();
+        const job = await rig.emailJob(INVOICE);
+
+        const [result] = await rig.askLead(job, {
+            name: "set_email_reminder",
+            arguments: { text: "Pay it.", date: "2026-11-13" },
+        });
+
+        assertRefused(result, /senderAsked/);
+        assert.deepEqual(await rig.listed(), []);
+    });
+
+    scenario("gives the lead of an email job the clock's local date, weekday and time (AC-016.2)", async () => {
+        const rig = await startReady(at(12, 10, 5));
+        const job = await rig.emailJob(INVOICE);
+
+        const [result] = await rig.askLead(job, { name: "read_clock", arguments: {} });
+
+        assert.deepEqual(answerOf(result), { date: "2026-11-12", weekday: "Thursday", time: "10:05" });
+        assert.deepEqual(await rig.listed(), []);
+    });
+});
+
+describe("what setting a reminder from an email refuses (REQ-006)", () => {
+    scenario("names the missing setting when no email can be sent for it (AC-006.1)", async () => {
+        const rig = await startReady(at(12, 10), { configToml: (server) => internToml(server, { hasSmtp: false }) });
+        const job = await rig.emailJob(INVOICE);
+
+        const [asked, decided] = await rig.askLead(job, set(), set({ senderAsked: false }));
+
+        for (const result of [asked, decided]) {
+            assertRefused(result, /^set_email_reminder was refused: No email can be sent: no mail account can send/);
+        }
+        assert.deepEqual(await rig.listed(), []);
+    });
+
+    scenario("refuses the same email for the same date, naming the cancelled reminder, not another date", async () => {
+        const rig = await startReady();
+        const job = await rig.emailJob(INVOICE);
+        await rig.askLead(job, set());
+        await rig.invoke("reminders.cancel", { number: 1 });
+
+        const [repeated, decided, later, weekly, weeklyAgain] = await rig.askLead(
+            job,
+            set(),
+            set({ senderAsked: false, text: "In other words.", time: "09:00" }),
+            set({ date: "2026-11-20" }),
+            set({ date: undefined, cron: "0 9 * * 1" }),
+            set({ date: undefined, cron: "0 9  * * 1" }),
+        );
+
+        for (const result of [repeated, decided])
+            assertRefused(result, /Reminder 1, which is cancelled, was already set/);
+        assert.equal(answerOf(later).number, 2);
+        assert.equal(answerOf(weekly).number, 3);
+        assertRefused(weeklyAgain, /Reminder 3, which is waiting, was already set/);
+        assert.equal((await rig.listed()).length, 3);
+    });
+
+    scenario("sets one from each of two emails for the same date (AC-006.2)", async () => {
+        const rig = await startReady();
+        const first = await rig.emailJob(INVOICE);
+        const second = await rig.emailJob({ ...INVOICE, messageId: "<invoice-13@example.com>" });
+
+        assert.equal(answerOf((await rig.askLead(first, set()))[0]).number, 1);
+        assert.equal(answerOf((await rig.askLead(second, set()))[0]).number, 2);
+    });
+
+    scenario("refuses an original email it can't use, and the agent's run goes on (AC-006.3)", async () => {
+        const server = await startServerOf(BOSS);
+        server.setUidValidity(BOSS, UID_VALIDITY);
+        server.deliver(BOSS, rawEmail({ from: "x@other.org", subject: "No id", date: INVOICE.date }));
+        const broken = await startServerOf("broken@example.com");
+        await broken.stop();
+        const monitored = (name: string, address: string, its: typeof server) =>
+            accountToml({ name, address, server: its, kind: "monitored" });
+        const rig = await startReady(at(12, 10), {
+            configToml: (own) =>
+                `${NOTICE_TOML}${internToml(own, { triageRole: "plain" })}${monitored("boss", BOSS, server)}` +
+                `${monitored("broken", "broken@example.com", broken)}${ROLES}`,
+        });
+        await rig.untilStatus("boss", "ready");
+        await rig.untilStatus("broken", "failing");
+        const typed = await jobOf(rig, { role: "mailer" });
+
+        const results = await rig.askLead(
+            typed,
+            set(),
+            set({ message: inBoss(9) }),
+            set({ message: { ...inBoss(1), account: "broken" } }),
+            set({ message: inBoss(1), savedEmail: "/nowhere/message.eml" }),
+            set({ message: inBoss(1) }),
+            set({ message: inBoss(1) }),
+        );
+        const withoutMail = await rig.askLead(await rig.emailJob(INVOICE), set({ message: inBoss(1) }));
+
+        assert.equal(results.length, 6);
+        assertRefused(results[0], /this job didn't come by email/);
+        assertRefused(results[1], /no message with UID 9/);
+        assertRefused(results[2], /"broken" is failing, not ready/);
+        assertRefused(results[3], /not both/);
+        assert.equal(answerOf(results[4]).number, 1);
+        assertRefused(results[5], /Reminder 1, which is waiting, was already set/);
+        assertRefused(withoutMail[0], /you have no mail tools/);
+        assert.equal((await rig.listed()).length, 1);
+    });
+});
+
+describe("the email of a reminder set from an email (AC-008.1)", () => {
+    scenario(
+        "replies in the thread to the sender, and starts its own thread otherwise, with no internals",
+        async () => {
+            const rig = await startReady();
+            const job = await rig.emailJob({ ...INVOICE, headers: ["References: <older@example.com>"] });
+            const { messageId: _messageId, ...withoutId } = INVOICE;
+            const second = await rig.emailJob({ ...withoutId, subject: "No id" });
+            await rig.askLead(job, set(), set({ text: "The invoice is due.", senderAsked: false, time: "09:01" }));
+            await rig.askLead(second, set({ text: "Call Ana.", time: "09:02" }));
+
+            for (const minute of [0, 1, 2]) await rig.moveClock(at(13, 9, minute));
+
+            const bodyOf = (text: string, time: string, subject: string) =>
+                `${text}\n\nDue: Friday 13 November 2026, ${time}\n\nOriginal email:\nSubject: ${subject}\n` +
+                `From: ${ANA}\nDate: Thursday 12 November 2026, 09:30`;
+            const emails = await rig.emails();
+            // The subject and the body are compared whole, so they show no Message-ID, number, role or tool name.
+            assert.deepEqual(
+                emails.map(({ recipients, subject, text, inReplyTo, references, autoSubmitted }) => ({
+                    recipients,
+                    subject,
+                    text: text.trim(),
+                    inReplyTo,
+                    references,
+                    autoSubmitted,
+                })),
+                [
+                    {
+                        recipients: [ANA],
+                        subject: "Invoice 12",
+                        text: bodyOf("Pay the invoice.", "09:00", "Invoice 12"),
+                        inReplyTo: INVOICE.messageId,
+                        references: ["<older@example.com>", INVOICE.messageId],
+                        autoSubmitted: "auto-generated",
+                    },
+                    {
+                        recipients: [NOTICE],
+                        subject: "Reminder: The invoice is due.",
+                        text: bodyOf("The invoice is due.", "09:01", "Invoice 12"),
+                        inReplyTo: null,
+                        references: [],
+                        autoSubmitted: "auto-generated",
+                    },
+                    {
+                        recipients: [ANA],
+                        subject: "No id",
+                        text: bodyOf("Call Ana.", "09:02", "No id"),
+                        inReplyTo: null,
+                        references: [],
+                        autoSubmitted: "auto-generated",
+                    },
+                ],
+            );
+            // S-009 AC-016.1's check of the headers: standard ones only, and nothing internal in the one the daemon makes up.
+            const allowed = MAIL_HEADERS.map((name) => name.toLowerCase());
+            for (const [index, { raw }] of rig.server.received().entries()) {
+                const head = raw.toString("latin1").split("\r\n\r\n", 1)[0] as string;
+                const names = head.split("\r\n").flatMap((line) => /^([\w-]+):/.exec(line)?.[1] ?? []);
+                assert.deepEqual(
+                    names.filter((name) => !allowed.includes(name.toLowerCase())),
+                    [],
+                );
+                assert.match(
+                    emails[index]?.messageId ?? "",
+                    /^<[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}@example\.com>$/,
+                );
+            }
+        },
+    );
+
+    scenario("sends the next one of a recurring reminder in the same thread (REQ-008)", async () => {
+        const rig = await startReady();
+        const job = await rig.emailJob(INVOICE);
+        await rig.askLead(job, set({ date: undefined, cron: "0 9 * * *" }));
+
+        await rig.moveClock(at(13, 9));
+        await rig.moveClock(at(14, 9));
+
+        assert.deepEqual(
+            (await rig.emails()).map(({ recipients, inReplyTo }) => [recipients, inReplyTo]),
+            [
+                [[ANA], INVOICE.messageId],
+                [[ANA], INVOICE.messageId],
+            ],
+        );
     });
 });

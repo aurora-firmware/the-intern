@@ -1,12 +1,13 @@
 /**
- * The reminders daemon component (S-011): its own table, the front desk's tools, the read operations and the look that
- * sends what is due. It reaches Email only through `reminderMail`, which the wiring passes in (ADR-017 decision 5).
+ * The reminders daemon component (S-011): its own table, the tools of the front desk and of a job's agents, the read
+ * operations and the look that sends what is due. It reaches Email only through `reminderMail`, which the wiring passes
+ * in (ADR-017 decision 5).
  */
 import type { AccountClock } from "../core/api/accounts.ts";
 import type { ComponentDefinition, CoreApi } from "../core/api/component.ts";
 import type { Logger } from "../core/api/daemon.ts";
 import { reminderView } from "./reminder_feed.ts";
-import type { ReminderMailSettings } from "./reminder_model.ts";
+import type { OriginalEmail, ReminderEmailParts, ReminderMailSettings } from "./reminder_model.ts";
 import { reminderOperations } from "./reminder_operations.ts";
 import { createReminderSender, type ReminderSender } from "./reminder_sender.ts";
 import { createReminderStore, type Reminder } from "./reminder_store.ts";
@@ -14,7 +15,10 @@ import { createReminderTools } from "./reminder_tools.ts";
 import { REMINDERS_SCHEMA } from "./reminders_schema.ts";
 
 /** One email of a reminder; the key names it, and a key is never sent twice. */
-export type ReminderMailSend = { key: string; account: string; to: string; subject: string; text: string };
+export type ReminderMailSend = ReminderEmailParts & { key: string; account: string; to: string };
+
+/** A message in a mail account, as the mail tools name one. */
+export type MailboxMessage = { account: string; folder: string; uidValidity: number; uid: number };
 
 /** What became of an email for good. `unknown` says that it may or may not have gone out. */
 export type ReminderMailOutcome = { kind: "sent" } | { kind: "refused"; answer: string } | { kind: "unknown" };
@@ -22,6 +26,13 @@ export type ReminderMailOutcome = { kind: "sent" } | { kind: "refused"; answer: 
 /** What Reminders needs of Email. */
 export type ReminderMail = {
     settings(): ReminderMailSettings;
+    /**
+     * Reads the email that started the job, another one the job received, by its saved path, or a message in a mail
+     * account. Refused with the reason when there is none, or when the account isn't ready.
+     */
+    readOriginal(
+        which: { job: string; savedPath?: string } | MailboxMessage,
+    ): Promise<{ kind: "read"; email: OriginalEmail } | { kind: "refused"; reason: string }>;
     /** The outcome of a send with the key, or undefined when none began. */
     outcomeOf(key: string): Promise<ReminderMailOutcome | undefined>;
     /** `waiting` says that the email can't go out now, and a later call tries again. */
@@ -67,6 +78,7 @@ export function createRemindersComponent(options: RemindersComponentOptions): Re
             sender: () => sender,
             now,
             settings,
+            readOriginal: (which) => reminderMail.readOriginal(which),
             changed,
             ...(afterWrite && { afterWrite }),
         }),

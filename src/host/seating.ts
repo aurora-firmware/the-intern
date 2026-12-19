@@ -16,7 +16,7 @@ import {
     type Tx,
 } from "@earendil-works/pi-durable";
 import { FRONT_DESK_EXTENSION_NAME, JOB_CONVERSATION_EXTENSION_NAMES } from "../desk/desk_model.ts";
-import type { Seat } from "../roles/role_model.ts";
+import { EMAIL_REMINDER_TOOL_NAMES, type Seat } from "../roles/role_model.ts";
 import { parseConversationId, toConversationId } from "./conversation_id.ts";
 import { type HarnessHost, internalHarness, toAgentSpec } from "./harness_host.ts";
 import { createConversationOnce } from "./idempotency.ts";
@@ -144,6 +144,15 @@ function extensionSelectionFor(origin: Origin): { add: Extension[]; remove: Exte
     return { add: named([FRONT_DESK_EXTENSION_NAME]), remove: named(JOB_CONVERSATION_EXTENSION_NAMES) };
 }
 
+const EMAIL_WAY_IN = "email";
+
+/** Whether an email started the job of a conversation with this origin: the one place that names such an origin. */
+const isEmailOrigin = (origin: Origin): boolean => origin.kind === "request" && origin.wayIn === EMAIL_WAY_IN;
+
+/** The seat's tools and those its place in the job adds, whatever its role's tool set names (S-004 REQ-013). */
+const toolsFor = (seat: Seat, { origin, isLead }: ConversationMeta): string[] =>
+    isLead && isEmailOrigin(origin) ? [...new Set([...seat.tools, ...EMAIL_REMINDER_TOOL_NAMES])] : seat.tools;
+
 async function writeSeat(
     tx: Tx,
     conversationId: string,
@@ -151,7 +160,7 @@ async function writeSeat(
     meta: ConversationMeta,
     previous: Seat | null,
 ): Promise<void> {
-    const { seat } = change;
+    const seat = { ...change.seat, tools: toolsFor(change.seat, meta) };
     const id = toConversationId(conversationId);
     await configure(tx, id, {
         ...toAgentSpec({ model: seat.model, cwd: seat.workspace }),

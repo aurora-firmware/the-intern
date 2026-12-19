@@ -212,6 +212,7 @@ async function startFixture(options: FixtureOptions = {}): Promise<Fixture> {
         clock: accounts.clock,
         reminderMail: {
             settings: () => REMINDER_MAIL_SETTINGS,
+            readOriginal: async () => assert.fail("no test of this file sets a reminder from an email"),
             outcomeOf: async () => undefined,
             send: async () => assert.fail("no reminder of this file comes due"),
         },

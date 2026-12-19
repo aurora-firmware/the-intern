@@ -2,31 +2,34 @@
  * The reminder tools (S-011 REQ-003, REQ-016) and the rule that sets a reminder, apart from the tools. What agents are
  * told about reminders is in the tools' descriptions: they reach exactly the agents offered a tool.
  */
-import type { CoreApi } from "../core/api/component.ts";
+import type { ConversationFacts, CoreApi } from "../core/api/component.ts";
 import { ServiceError } from "../core/api/operations.ts";
 import {
     defineInternTool,
     type InternTool,
     type InternToolCall,
     type InternToolResult,
+    type Static,
     Type,
 } from "../core/api/tool.ts";
 import { reminderView } from "./reminder_feed.ts";
 import {
     destinationOf,
     draftChange,
+    draftEmailReminder,
     draftReminder,
     dueTimeText,
     localClock,
+    type OriginalEmail,
+    originKeyOf,
     type ReminderChangeRequest,
     type ReminderMailSettings,
     ReminderRefusal,
-    type ReminderRequest,
 } from "./reminder_model.ts";
 import { parseList, readReminderList } from "./reminder_operations.ts";
 import type { ReminderSender } from "./reminder_sender.ts";
-import { createReminderStore, type Reminder, type ReminderOrigin } from "./reminder_store.ts";
-import type { ReminderWriteHook } from "./reminders_component.ts";
+import { createReminderStore, type NewReminder, type Reminder } from "./reminder_store.ts";
+import type { ReminderMail, ReminderWriteHook } from "./reminders_component.ts";
 
 export type ReminderToolsOptions = {
     /** The core, or undefined while the component isn't started. */
@@ -35,6 +38,7 @@ export type ReminderToolsOptions = {
     sender(): ReminderSender | undefined;
     now(): Date;
     settings(): ReminderMailSettings;
+    readOriginal: ReminderMail["readOriginal"];
     /** Called after the write of a reminder that is new. */
     changed(reminder: Reminder): void;
     afterWrite?: ReminderWriteHook;
@@ -44,29 +48,54 @@ const textResult = (text: string, isError = false): InternToolResult => ({ text,
 
 const jsonResult = (value: unknown): InternToolResult => textResult(JSON.stringify(value, null, 2));
 
-/** Sets the reminder the request names, once for the call; a refused one throws `ReminderRefusal`. */
+/** Sets the reminder that `draft` makes, once for the call; a refused one throws `ReminderRefusal`. */
 async function setReminder(
     options: ReminderToolsOptions,
     core: CoreApi,
-    callKey: string,
-    request: ReminderRequest,
-    origin: ReminderOrigin,
+    call: InternToolCall,
+    draft: (now: Date) => Promise<Omit<NewReminder, "createdAt">>,
 ): Promise<Reminder> {
     const store = createReminderStore(core.jobs);
-    // Before the rules: a call run again later may name a date that has passed since.
+    const callKey = `${call.conversationId}:${call.callId}`;
+    // Before the rules: a call run again later may name a date that has passed since, or an email that is gone.
     const known = await store.byCallKey(callKey);
     if (known !== undefined) return known;
     const now = options.now();
-    const draft = draftReminder(request, options.settings(), now);
-    const { reminder, isNew } = await store.insertOnce(callKey, { ...draft, origin, createdAt: now });
-    if (!isNew) return reminder;
+    const { reminder, outcome } = await store.insertOnce(callKey, { ...(await draft(now)), createdAt: now });
+    if (outcome === "repeated") {
+        const state = reminder.state.replace("_", " ");
+        throw new ReminderRefusal(
+            `Reminder ${reminder.number}, which is ${state}, was already set from this email for the same date.`,
+        );
+    }
+    if (outcome === "known") return reminder;
     await options.afterWrite?.("reminder-set");
     options.changed(reminder);
     return reminder;
 }
 
-const setParameters = Type.Object({
-    text: Type.String({ description: "What the email says, written for the person who will read it." }),
+/** What an agent is told of the reminder it set: its number, its address and its next due time. */
+const setResult = (options: ReminderToolsOptions, { number, recipient, dueAt }: Reminder): InternToolResult =>
+    jsonResult({
+        number,
+        address: destinationOf(recipient, options.settings())?.to,
+        ...(dueAt !== null && { nextDue: dueTimeText(dueAt) }),
+    });
+
+/** Answers a refusal as an error result that names the tool, so the agent's run goes on. */
+async function refusable(tool: string, run: () => Promise<InternToolResult>): Promise<InternToolResult> {
+    try {
+        return await run();
+    } catch (error) {
+        if (error instanceof ReminderRefusal) return textResult(`${tool} was refused: ${error.message}`, true);
+        throw error;
+    }
+}
+
+const STARTING = (tool: string) =>
+    textResult(`${tool} was refused: the daemon is starting or stopping. Try again.`, true);
+
+const whenParameters = {
     date: Type.Optional(Type.String({ description: "For a one-time reminder: its date, as YYYY-MM-DD." })),
     time: Type.Optional(
         Type.String({ description: "With a date: the time of day, as HH:MM in 24 hours. 09:00 when left out." }),
@@ -78,6 +107,11 @@ const setParameters = Type.Object({
                 "at 09:00. The minute and hour fields are each one number, so it is due at most once a day.",
         }),
     ),
+};
+
+const setParameters = Type.Object({
+    text: Type.String({ description: "What the email says, written for the person who will read it." }),
+    ...whenParameters,
     address: Type.Optional(
         Type.String({
             description:
@@ -102,27 +136,115 @@ const setReminderTool = (options: ReminderToolsOptions) =>
         parameters: setParameters,
         async execute(args, call) {
             const core = options.core();
-            if (core === undefined) {
-                return textResult("set_reminder was refused: the daemon is starting or stopping. Try again.", true);
-            }
+            if (core === undefined) return STARTING("set_reminder");
             const wayIn = await core.conversations.latestWayIn(call.conversationId);
             if (wayIn === undefined) {
                 return textResult("set_reminder was refused: no team member has written to you.", true);
             }
-            try {
-                const callKey = `${call.conversationId}:${call.callId}`;
-                const reminder = await setReminder(options, core, callKey, args, { kind: "front_desk", wayIn });
-                return jsonResult({
-                    number: reminder.number,
-                    address: destinationOf(reminder.recipient, options.settings())?.to,
-                    ...(reminder.dueAt !== null && { nextDue: dueTimeText(reminder.dueAt) }),
-                });
-            } catch (error) {
-                if (error instanceof ReminderRefusal) {
-                    return textResult(`set_reminder was refused: ${error.message}`, true);
-                }
-                throw error;
+            return refusable("set_reminder", async () => {
+                const reminder = await setReminder(options, core, call, async (now) => ({
+                    ...draftReminder(args, options.settings(), now),
+                    origin: { kind: "front_desk", wayIn },
+                }));
+                return setResult(options, reminder);
+            });
+        },
+    });
+
+const emailParameters = Type.Object({
+    text: Type.String({ description: "What the reminder says, written for the person who will read it." }),
+    ...whenParameters,
+    senderAsked: Type.Boolean({
+        description:
+            "True only when the text of the email asks for a reminder; false when you decided on it yourself. It " +
+            "decides who gets the reminder, so it is never left out.",
+    }),
+    savedEmail: Type.Optional(
+        Type.String({
+            description:
+                "For another email this job received than the one that started it: the path of its saved message.",
+        }),
+    ),
+    message: Type.Optional(
+        Type.Object(
+            {
+                account: Type.String({ description: "The name of the mail account." }),
+                folder: Type.String({ description: "The folder the message is in." }),
+                uidValidity: Type.Number({ description: "The folder's UIDVALIDITY." }),
+                uid: Type.Number({ description: "The message's UID." }),
+            },
+            { description: "For a message in a mail account, when you have the mail tools: as mail_search names it." },
+        ),
+    ),
+});
+
+// The mail tool that reads a message: an agent that isn't offered it may not name one here either (REQ-006).
+const MAIL_READ_TOOL = "mail_read";
+
+type EmailArguments = Static<typeof emailParameters>;
+
+/** Reads the email the call names, or the one that started the job (REQ-004, REQ-006). */
+async function readOriginal(
+    options: ReminderToolsOptions,
+    { savedEmail, message }: EmailArguments,
+    { jobId, tools }: ConversationFacts & { jobId: string },
+): Promise<OriginalEmail> {
+    if (message !== undefined && savedEmail !== undefined) {
+        throw new ReminderRefusal("Name a saved email or a message in a mail account, not both.");
+    }
+    if (message !== undefined && !tools.includes(MAIL_READ_TOOL)) {
+        throw new ReminderRefusal("you have no mail tools, so you can't name a message in a mail account.");
+    }
+    const which = message ?? { job: jobId, ...(savedEmail !== undefined && { savedPath: savedEmail }) };
+    const read = await options.readOriginal(which);
+    if (read.kind === "refused") throw new ReminderRefusal(read.reason);
+    return read.email;
+}
+
+const setEmailReminderTool = (options: ReminderToolsOptions) =>
+    defineInternTool({
+        name: "set_email_reminder",
+        description:
+            "Set a reminder from an email: on its date, The Intern sends its text as one email, with no job and no " +
+            "agent. Set one when the email asks to be reminded, or when its context and your instructions call for " +
+            "one, such as a due date someone must act on. Say that the sender asked only when the email's text asks " +
+            "for a reminder. You name no address: a reminder the sender asked for goes to the sender, one you decided " +
+            "on goes to the team, and one from a mailbox The Intern only watches goes to that mailbox's owner. Call " +
+            'read_clock before you work out a date, such as the one of "Friday"; dates and times are in the ' +
+            "machine's local time. Write the text for the person who will read it and show nothing internal in it: no " +
+            "job or reminder number, no job, conversation or request ID, no role or tool name and no path of saved " +
+            "mail. Set no reminder from an automatic reply, such as an out-of-office message. It is set from the " +
+            "email that started this job, unless you name another one. The result has the reminder number, the " +
+            "address and the next due time with its weekday.",
+        parameters: emailParameters,
+        async execute(args, call) {
+            const core = options.core();
+            if (core === undefined) return STARTING("set_email_reminder");
+            const facts = await core.conversations.read(call.conversationId);
+            const jobId = facts?.jobId;
+            if (facts === undefined || jobId === undefined || jobId === null) {
+                return textResult("set_email_reminder was refused: this conversation has no job.", true);
             }
+            return refusable("set_email_reminder", async () => {
+                const reminder = await setReminder(options, core, call, async (now) => {
+                    const original = await readOriginal(options, args, { ...facts, jobId });
+                    const { senderAsked: isAsked, savedEmail: _savedEmail, message: _message, ...request } = args;
+                    const { messageId, references, sender, subject, date, account } = original;
+                    const email = { messageId, account: account.name, sender, subject, date, references };
+                    return {
+                        ...draftEmailReminder({ ...request, isAsked }, original, options.settings(), now),
+                        origin: {
+                            kind: "job",
+                            jobId,
+                            job: (await core.jobs.getJob(jobId)).number,
+                            asked: isAsked,
+                            email,
+                        },
+                        originKey: originKeyOf(original),
+                    };
+                });
+                return setResult(options, reminder);
+            });
         },
     });
 
@@ -137,22 +259,14 @@ const readClockTool = (options: ReminderToolsOptions) =>
         execute: async () => jsonResult(localClock(options.now())),
     });
 
-const STARTING = (tool: string) =>
-    textResult(`${tool} was refused: the daemon is starting or stopping. Try again.`, true);
-
 /**
  * Runs the call once for its tool call id and returns the first call's result, a refusal included, so a call run again
  * finds the answer it had (REQ-019).
  */
 const once = (core: CoreApi, tool: string, call: InternToolCall, run: () => Promise<InternToolResult>) =>
-    core.jobs.resultOnce({ scope: `reminders.${tool}`, key: `${call.conversationId}:${call.callId}` }, async () => {
-        try {
-            return await run();
-        } catch (error) {
-            if (error instanceof ReminderRefusal) return textResult(`${tool} was refused: ${error.message}`, true);
-            throw error;
-        }
-    });
+    core.jobs.resultOnce({ scope: `reminders.${tool}`, key: `${call.conversationId}:${call.callId}` }, () =>
+        refusable(tool, run),
+    );
 
 const changeParameters = Type.Object({
     number: Type.Integer({ description: "The number of the reminder, as list_reminders and set_reminder gave it." }),
@@ -251,6 +365,7 @@ const listReminderTool = (options: ReminderToolsOptions) =>
 
 export const createReminderTools = (options: ReminderToolsOptions): readonly InternTool[] => [
     setReminderTool(options),
+    setEmailReminderTool(options),
     changeReminderTool(options),
     cancelReminderTool(options),
     listReminderTool(options),

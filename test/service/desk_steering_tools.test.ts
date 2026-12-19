@@ -115,6 +115,7 @@ async function start() {
         clock: createAccounts().clock,
         reminderMail: {
             settings: () => ({ accounts: [], allows: () => true }),
+            readOriginal: async () => assert.fail("no test of this file sets a reminder from an email"),
             outcomeOf: async () => undefined,
             send: async () => assert.fail("no reminder of this file comes due"),
         },

@@ -14,6 +14,7 @@ import {
     missingSetting,
     nextDueAfter,
     type ReminderChange,
+    type ReminderEmailParts,
     ReminderMissing,
     refuseChange,
     reminderEmail,
@@ -62,6 +63,13 @@ type Claim = { reminder: DueReminder; destination: Destination };
 const nextWholeMinute = (now: Date): Date => new Date((Math.floor(now.getTime() / MINUTE_MS) + 1) * MINUTE_MS);
 
 const keyOf = ({ number, dueAt }: DueReminder): string => `reminder:${number}:${dueAt.toISOString()}`;
+
+/** The reminder's email; one set from an email replies to it when it goes to the sender (REQ-008). */
+const emailOf = ({ text, dueAt, origin, recipient }: DueReminder, to: string): ReminderEmailParts => {
+    if (origin.kind === "front_desk") return reminderEmail(text, dueAt);
+    const isReply = recipient.kind === "sender" && recipient.address === to;
+    return reminderEmail(text, dueAt, { email: origin.email, isReply });
+};
 
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
@@ -189,7 +197,7 @@ export function createReminderSender(options: ReminderSenderOptions): ReminderSe
                 key: keyOf(reminder),
                 account,
                 to,
-                ...reminderEmail(reminder.text, reminder.dueAt),
+                ...emailOf(reminder, to),
             });
             if (result.kind === "waiting") await markLate(reminder, result.reason);
             else await settle(reminder, result, destination);

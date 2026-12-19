@@ -52,7 +52,8 @@ export function createCoreApi(ctx: ServiceContext, parts: CoreParts): CoreApiPar
             async read(conversationId) {
                 const meta = await readConversationMeta(ctx.host, conversationId);
                 if (meta === undefined) return undefined;
-                return { jobId: meta.jobId, isLead: meta.isLead, role: meta.seat.role };
+                const { role, tools } = meta.seat;
+                return { jobId: meta.jobId, isLead: meta.isLead, role, tools };
             },
             latestWayIn: (conversationId) => latestWayIn(ctx.host, conversationId),
         },

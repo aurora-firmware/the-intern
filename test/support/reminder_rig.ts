@@ -4,7 +4,7 @@
  * front desk and in a job.
  */
 import assert from "node:assert/strict";
-import { writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { connect, createServer, type Server, type Socket } from "node:net";
 import { join } from "node:path";
 import { setImmediate as nextTurn } from "node:timers/promises";
@@ -125,23 +125,40 @@ export type AccountToml = {
     /** `false` leaves the SMTP host out, so an owned account can't send. */
     hasSmtp?: boolean;
     allow?: string[];
+    /** The role of the lead of an owned account's jobs; `triage`, which has the mail tools, when left out. */
+    triageRole?: string;
 };
 
 /** A mail account's section, for a server that knows its address with the rig's password. */
-export function accountToml({ name, address, server, kind = "owned", hasSmtp, allow }: AccountToml): string {
+export function accountToml({
+    name,
+    address,
+    server,
+    kind = "owned",
+    hasSmtp,
+    allow,
+    triageRole,
+}: AccountToml): string {
     const isOwned = kind === "owned";
     const smtp = `smtp_host = "127.0.0.1"\nsmtp_port = ${server.smtpPort}\nsmtp_security = "none"\n`;
     return (
         `[[mail_account]]\nname = "${name}"\nkind = "${kind}"\naddress = "${address}"\nimap_host = "127.0.0.1"\n` +
         `imap_port = ${server.imapPort}\nimap_security = "none"\n${isOwned && hasSmtp !== false ? smtp : ""}` +
         `${isOwned ? `allow = ${JSON.stringify(allow ?? [])}\n` : ""}` +
+        `${triageRole === undefined ? "" : `triage_role = "${triageRole}"\n`}` +
         `auth = "password_command"\npassword_command = ["printf", "%s", "${PASSWORD}"]\n\n`
     );
 }
 
 /** The owned account `intern` on the fake server; it can't send without an SMTP host. */
-export const internToml = (server: MailPorts, options: { hasSmtp?: boolean; allow?: string[] } = {}): string =>
-    accountToml({ name: "intern", address: INTERN, server, ...options });
+export const internToml = (
+    server: MailPorts,
+    options: Pick<AccountToml, "hasSmtp" | "allow" | "triageRole"> = {},
+): string => accountToml({ name: "intern", address: INTERN, server, ...options });
+
+/** A team role's section, with the tools its tool set names. */
+export const roleToml = (name: string, tools: string[]): string =>
+    `[roles.${name}]\ntools = ${JSON.stringify(tools)}\nskills = []\n\n`;
 
 /** Another fake server, for a second account: one server serves one address. */
 export async function startServerOf(address: string): Promise<FakeMailServer> {
@@ -202,8 +219,9 @@ function toolNamesOf(context: Parameters<FauxResponseFactory>[0]): string[] {
     const inEffect = new Set<string>();
     for (const message of context.messages) {
         if (message.role !== "system") continue;
-        for (const tool of message.toolsAdded ?? []) inEffect.add(tool.name);
+        // In this order, as pi does: a tool whose declaration changed is in both.
         for (const tool of message.toolsRemoved ?? []) inEffect.delete(tool.name);
+        for (const tool of message.toolsAdded ?? []) inEffect.add(tool.name);
     }
     return [...inEffect];
 }
@@ -216,6 +234,12 @@ export async function startReminderRig(options: ReminderRigOptions) {
         if (options.isInternKnown !== false) letInternIn();
         const toml = options.configToml?.(server) ?? `${NOTICE_TOML}${internToml(server)}`;
         await writeFile(join(env.configDir, "config.toml"), toml);
+        // A role of the team's own can't be seated without its instruction file.
+        const folder = join(env.dataDir, "instructions/roles");
+        for (const [, role] of toml.matchAll(/^\[roles\.(\w+)\]$/gm)) {
+            await mkdir(folder, { recursive: true });
+            await writeFile(join(folder, `${role}.md`), "Do the work.\n");
+        }
     }
 
     const fake = registerFauxProvider({ models: [{ id: "model-one", reasoning: true }, { id: CHILD_MODEL }] });
@@ -324,7 +348,8 @@ export async function startReminderRig(options: ReminderRigOptions) {
     await until("the daemon to be ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_MS });
     const ctx = captured as ServiceContext;
     const client = createClient(nodeTransport({ socketPath: localSocketPath(env.runtimeDir) }));
-    const invoke = (name: string, input: unknown = {}) => daemon.catalogue.invoke(name, input, IN_PROCESS);
+    const invoke = (name: string, input: unknown = {}, caller: Caller = IN_PROCESS) =>
+        daemon.catalogue.invoke(name, input, caller);
     let inputs = 0;
 
     /** A team member's input to the conversation over the local socket; settles with the results of the agent's calls. */

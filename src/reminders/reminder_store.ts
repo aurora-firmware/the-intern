@@ -5,6 +5,7 @@
 import type { CoreJobs } from "../core/api/component.ts";
 import type { JobTransaction } from "../core/api/jobs.ts";
 import {
+    type EmailParts,
     NOT_SENT_COUNT_DAYS,
     type ReminderChange,
     type ReminderDate,
@@ -13,8 +14,13 @@ import {
     type ReminderState,
 } from "./reminder_model.ts";
 
-/** Where a reminder was set (REQ-001). */
-export type ReminderOrigin = { kind: "front_desk"; wayIn: string };
+/** The original email as a reminder keeps it: its parts and the account it came through. */
+export type EmailOrigin = EmailParts & { account: string };
+
+/** Where a reminder was set (REQ-001): the front desk, or a job, by its id and short number, and an email. */
+export type ReminderOrigin =
+    | { kind: "front_desk"; wayIn: string }
+    | { kind: "job"; jobId: string; job: string; asked: boolean; email: EmailOrigin };
 
 /** Where an email goes, and the sending account's address. */
 export type SendAddresses = { to: string; from: string };
@@ -43,7 +49,11 @@ export type Reminder = {
     createdAt: string;
 };
 
-export type NewReminder = ReminderDraft & { origin: ReminderOrigin; createdAt: Date };
+/** `originKey` names the original email for the repeat rule; a front desk reminder has none. */
+export type NewReminder = ReminderDraft & { origin: ReminderOrigin; originKey?: string; createdAt: Date };
+
+/** `known`: the call itself set the reminder earlier. `repeated`: another one is set from the email for the date. */
+export type InsertOutcome = { reminder: Reminder; outcome: "new" | "known" | "repeated" };
 
 export type ReminderPage = { state?: ReminderState; limit: number; cursor?: string };
 
@@ -53,8 +63,11 @@ export type ReminderList = { reminders: Reminder[]; cursor?: string; late: numbe
 export type ReminderStore = {
     get(number: number): Promise<Reminder | undefined>;
     byCallKey(callKey: string): Promise<Reminder | undefined>;
-    /** Keeps the reminder unless the call already set one, and returns the one kept (REQ-019). */
-    insertOnce(callKey: string, reminder: NewReminder): Promise<{ reminder: Reminder; isNew: boolean }>;
+    /**
+     * Keeps the reminder unless the call already set one (REQ-019), or one is set from the same email for the same date,
+     * in whatever state (REQ-006), and returns the one kept.
+     */
+    insertOnce(callKey: string, reminder: NewReminder): Promise<InsertOutcome>;
     /**
      * The waiting ones first, soonest first, then the others, newest first. A cursor it didn't return throws. `late`
      * counts the late reminders, and `notSent` those whose last outcome is not sent and of the last 7 days before `now`.
@@ -111,6 +124,15 @@ const readLast = (text: string | null): Pick<Reminder, "last" | "sending"> => {
     return { ...(last.outcome !== undefined && { last: last as LastOutcome }), ...(sending && { sending }) };
 };
 
+/** The origin, and the recipient with the account the original email came through, which only the origin holds. */
+const readOrigin = (row: Row): Pick<Reminder, "origin" | "recipient"> => {
+    const origin = JSON.parse(row.origin) as ReminderOrigin;
+    const address = row.recipient_address === null ? {} : { address: row.recipient_address };
+    const isFromAccount = row.recipient_kind === "sender" || row.recipient_kind === "notice";
+    const account = isFromAccount && origin.kind === "job" ? { account: origin.email.account } : {};
+    return { origin, recipient: { kind: row.recipient_kind, ...address, ...account } as ReminderRecipient };
+};
+
 const toReminder = (row: Row): Reminder => ({
     number: row.number,
     text: row.text,
@@ -120,11 +142,7 @@ const toReminder = (row: Row): Reminder => ({
         late: { since: row.late_since, ...(row.late_reason !== null && { reason: row.late_reason }) },
     }),
     state: row.state,
-    recipient:
-        row.recipient_kind === "address"
-            ? { kind: "address", address: row.recipient_address as string }
-            : { kind: "notice" },
-    origin: JSON.parse(row.origin) as ReminderOrigin,
+    ...readOrigin(row),
     ...readLast(row.last),
     createdAt: row.created_at,
 });
@@ -157,6 +175,17 @@ async function readByCallKey(tx: Reads, callKey: string): Promise<Reminder | und
     return row && toReminder(row);
 }
 
+/** The first reminder set from the email for the same date and time, or the same cron expression. */
+async function readRepeated(tx: Reads, originKey: string, date: ReminderDate): Promise<Reminder | undefined> {
+    const row = await tx.get<Row>(
+        `${SELECT} WHERE origin_key = ? AND (at = ? OR cron = ?) ORDER BY number LIMIT 1`,
+        originKey,
+        date.at?.toISOString() ?? null,
+        date.cron ?? null,
+    );
+    return row && toReminder(row);
+}
+
 async function readByNumber(tx: Reads, number: number): Promise<Reminder | undefined> {
     const row = await tx.get<Row>(`${SELECT} WHERE number = ?`, number);
     return row && toReminder(row);
@@ -172,14 +201,17 @@ export function createReminderStore(jobs: Pick<CoreJobs, "read" | "transaction">
     return {
         get: (number) => jobs.read((tx) => readByNumber(tx, number)),
         byCallKey: (callKey) => jobs.read((tx) => readByCallKey(tx, callKey)),
-        insertOnce: (callKey, { text, date, dueAt, recipient, origin, createdAt }) =>
+        insertOnce: (callKey, { text, date, dueAt, recipient, origin, originKey, createdAt }) =>
             jobs.transaction(async (tx) => {
                 const known = await readByCallKey(tx, callKey);
-                if (known !== undefined) return { reminder: known, isNew: false };
+                if (known !== undefined) return { reminder: known, outcome: "known" };
+                const repeated = originKey === undefined ? undefined : await readRepeated(tx, originKey, date);
+                if (repeated !== undefined) return { reminder: repeated, outcome: "repeated" };
                 await tx.run(
                     `INSERT INTO intern_reminders_entries
-                        (call_key, text, at, cron, due_at, state, recipient_kind, recipient_address, origin, created_at)
-                     VALUES (?, ?, ?, ?, ?, 'waiting', ?, ?, ?, ?)`,
+                        (call_key, text, at, cron, due_at, state, recipient_kind, recipient_address, origin,
+                         origin_key, created_at)
+                     VALUES (?, ?, ?, ?, ?, 'waiting', ?, ?, ?, ?, ?)`,
                     callKey,
                     text,
                     date.at?.toISOString() ?? null,
@@ -188,9 +220,10 @@ export function createReminderStore(jobs: Pick<CoreJobs, "read" | "transaction">
                     recipient.kind,
                     recipient.address ?? null,
                     JSON.stringify(origin),
+                    originKey ?? null,
                     createdAt.toISOString(),
                 );
-                return { reminder: (await readByCallKey(tx, callKey)) as Reminder, isNew: true };
+                return { reminder: (await readByCallKey(tx, callKey)) as Reminder, outcome: "new" };
             }),
         list: ({ state, limit, cursor }, now) =>
             jobs.read(async (tx) => {
