@@ -31,6 +31,9 @@ The front desk is seated as the shipped `desk` role (see
   changes and removes an entry, runs an entry now, and reads an entry's history: the jobs it started and the due times
   it skipped. It acts as you would with `bob schedules` (see [Schedules](commands.md#schedules)). A job an entry
   already started goes on after the entry is removed.
+- **Set and manage reminders.** When you ask, it sets a reminder, lists reminders, changes one that is waiting and
+  cancels one, and it reads the machine's date to work out a date such as "Friday". A reminder is an email that The
+  Intern sends on a date. See [Reminders](reminders.md).
 - **Add roles and skills.** It gives you the steps, or creates a job that does it for you. See
   [Adding roles and skills](adding_roles_and_skills.md).
 - **Maintain jobs.** It can change a job's title, description and definition of done, add to a worklog and relate jobs.
@@ -103,8 +106,8 @@ desk, newest first, under a message box: Enter or **Send** sends a message, Shif
 ends the current answer and drops the messages still queued. **Clear conversation** starts the front desk clean, see
 [Start with an empty context](#start-with-an-empty-context). The page shows the notices of the jobs the front desk
 created and the scheduled runs it started. A side panel shows the Blocked jobs, whether an agent is running, the next
-schedule fires and **+ Create a job directly**. The page has no conversation settings, no Redirect and no Skills
-panel: to compact the front desk's context now, run `bob conversations compact <id>` with the ID
+schedule fires, the next reminders and **+ Create a job directly**. The page has no conversation settings, no Redirect
+and no Skills panel: to compact the front desk's context now, run `bob conversations compact <id>` with the ID
 `bob conversations list` marks `front desk`.
 
 ## Chat on a terminal
