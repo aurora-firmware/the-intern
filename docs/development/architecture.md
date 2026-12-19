@@ -854,8 +854,8 @@ sidebar link) reads:
 
 **Times on the Mail, Schedules and Job pages** (REQ-005 widened). Each time passes through `timeText`
 (`web/ui/model/time_text.ts`), as the Board and the activity do, with the page's `now`: the Mail page's last check
-(`web/ui/pages/mail_account.ts`, the Connection tab), the Schedules page's next due time and each run's and skipped fire's time
-(`web/ui/components/schedule_entries.ts`), and each email's date in a Job page's email section
+(`web/ui/pages/mail_account.ts`, the Connection tab), the Schedules page's next due time and each run's and skipped
+fire's time (`web/ui/components/schedule_entries.ts`), and each email's date in a Job page's email section
 (`web/ui/components/job_email.ts`). The service's answers keep their ISO 8601 strings; only the text the page shows
 changes. A skipped fire is keyed by its `dueTime` as it is today, not by the text shown. An email's date is what
 postal-mime read from its `Date` header: an ISO 8601 string when the header parses, which the page shows through
@@ -3086,9 +3086,9 @@ error result and the run goes on.
   `datalist`, as first designed: a pick from a `datalist` with the keyboard does not work in headless Chrome, where
   AC-018.4's test runs.
 - **The Job page** shows the category as "Mail category" in its details card (`web/ui/components/job_record.ts`),
-  beside the mail account and the request mark, not in `job_email.ts` as first designed. The Board's search (S-006 REQ-002) runs in the page over the
-  jobs it holds: `matchesSearch` in the Board's model also matches the `mailCategory` that `jobs.list` returns, and
-  the Board adds no filter control and no call.
+  beside the mail account and the request mark, not in `job_email.ts` as first designed. The Board's search (S-006
+  REQ-002) runs in the page over the jobs it holds: `matchesSearch` in the Board's model also matches the
+  `mailCategory` that `jobs.list` returns, and the Board adds no filter control and no call.
 
 ### Seams and deferred decisions
 
