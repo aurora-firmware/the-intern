@@ -1,8 +1,8 @@
 /**
  * The `bob reminders` commands against a daemon (S-011 REQ-012, AC-012.1; S-005 REQ-007): `list`, `show` and `cancel`
  * with the text and with `--json`, the refusals with S-005's exit code, the options that reach `reminders.list`, and
- * `bob follow` printing nothing for a reminder's change. The daemon is the reminder rig's, on the fake model against the
- * fake mail server under the test clock.
+ * `bob follow` printing nothing for a reminder's change. The daemon is the reminder rig's, on the fake model against
+ * the fake mail server under the test clock.
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";

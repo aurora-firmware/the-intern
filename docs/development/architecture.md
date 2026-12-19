@@ -252,8 +252,8 @@ an error exit, and unfinished work resumes from its checkpoints.
   `reminders_commands.ts`, `skills_commands.ts`, `instructions_commands.ts`), and the top-level commands are `serve`,
   `status`, `usage`, `export`, `import`, `follow` and
   `chat` (`instance_commands.ts`, `follow_commands.ts`, `chat_command.ts`, `chat_terminal.ts`). Text output is built in
-  `job_text.ts`, `conversation_text.ts`, `reminder_text.ts` and `feed_text.ts`. Data an agent or a team member wrote goes through
-  `terminal_text.ts` first (`flat`, `block` and `continued`), which removes control sequences and line breaks that would
+  `job_text.ts`, `conversation_text.ts`, `reminder_text.ts` and `feed_text.ts`. Data an agent or a team member wrote
+  goes through `terminal_text.ts` first (`flat`, `block` and `continued`), which removes control sequences and line breaks that would
   forge a line, and `writeLine` and `writeError` strip any that remain. `output.ts` writes data to standard output,
   errors to standard error and `--json` answers as one line. `chat_screen.ts` writes the front desk's answers on a
   terminal as they stream: a line of the answer that has ended goes above the prompt once, in one piece with no line
