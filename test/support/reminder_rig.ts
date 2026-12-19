@@ -61,6 +61,10 @@ export type MailRelay = MailPorts & {
     stop(): Promise<void>;
     /** Listens again, on the same two ports. */
     start(): Promise<void>;
+    /** Takes connections and passes nothing on in either direction, as a server that hangs. */
+    pause(): void;
+    /** Passes on what the pause held back, and what comes after it. */
+    resume(): void;
 };
 
 /**
@@ -72,6 +76,7 @@ export async function startMailRelay(
     options: { isAnswerHeld?: () => boolean } = {},
 ): Promise<MailRelay> {
     const sockets = new Set<Socket>();
+    let isPaused = false;
     const track = (socket: Socket, other: Socket): void => {
         socket.setNoDelay(true);
         sockets.add(socket);
@@ -90,6 +95,8 @@ export async function startMailRelay(
             upstream.on("data", (chunk) => {
                 if (!options.isAnswerHeld?.()) client.write(chunk);
             });
+            // After the listeners, which set a socket going.
+            if (isPaused) for (const socket of [client, upstream]) socket.pause();
         });
     const [imapPort, smtpPort] = [await freeLoopbackPort(), await freeLoopbackPort()];
     let servers: Server[] = [];
@@ -113,7 +120,15 @@ export async function startMailRelay(
     };
     deferCleanup(stop);
     await start();
-    return { imapPort, smtpPort, start, stop };
+    const pause = (): void => {
+        isPaused = true;
+        for (const socket of sockets) socket.pause();
+    };
+    const resume = (): void => {
+        isPaused = false;
+        for (const socket of sockets) socket.resume();
+    };
+    return { imapPort, smtpPort, start, stop, pause, resume };
 }
 
 export type AccountToml = {
@@ -160,9 +175,20 @@ export const internToml = (
 export const roleToml = (name: string, tools: string[]): string =>
     `[roles.${name}]\ntools = ${JSON.stringify(tools)}\nskills = []\n\n`;
 
+/**
+ * The fake server behind a relay that holds both directions of every connection from `pause` to `resume`. The fake's own
+ * `pause` holds no SMTP connection that opens after it, because its SMTP library sets the paused socket going again, and
+ * a reminder's email always opens one.
+ */
+async function startHoldableServer(): Promise<FakeMailServer> {
+    const server = await startFakeMailServer();
+    const { pause, resume, imapPort, smtpPort } = await startMailRelay(server);
+    return { ...server, pause, resume, imapPort, smtpPort };
+}
+
 /** Another fake server, for a second account: one server serves one address. */
 export async function startServerOf(address: string): Promise<FakeMailServer> {
-    const server = await startFakeMailServer();
+    const server = await startHoldableServer();
     server.addAccount({ address, login: address, password: PASSWORD });
     return server;
 }
@@ -228,7 +254,7 @@ function toolNamesOf(context: Parameters<FauxResponseFactory>[0]): string[] {
 
 export async function startReminderRig(options: ReminderRigOptions) {
     const env = options.restartOf?.env ?? (await createHermeticEnv());
-    const server = options.restartOf?.server ?? options.server ?? (await startFakeMailServer());
+    const server = options.restartOf?.server ?? options.server ?? (await startHoldableServer());
     const letInternIn = () => server.addAccount({ address: INTERN, login: INTERN, password: PASSWORD });
     if (options.restartOf === undefined) {
         if (options.isInternKnown !== false) letInternIn();
@@ -293,10 +319,13 @@ export async function startReminderRig(options: ReminderRigOptions) {
         clock: accounts.clock,
         reminderMail: { ...mail.reminderMail, ...options.wrapMail?.(mail.reminderMail) },
     });
-    const moveClock = async (to: Date): Promise<void> => {
+    const setClock = async (to: Date): Promise<void> => {
         clock.set(to);
         // The clock's waits end in promise callbacks, which all run before the next turn of the event loop.
         await nextTurn();
+    };
+    const moveClock = async (to: Date): Promise<void> => {
+        await setClock(to);
         await reminders.settled();
     };
     const untilStatus = (name: string, status: string) =>
@@ -428,6 +457,8 @@ export async function startReminderRig(options: ReminderRigOptions) {
             ),
         /** Moves the clock; settles once the look this started, if any, and every send have ended. */
         moveClock,
+        /** Moves the clock; settles once a look this started, if any, has begun. */
+        setClock,
         logs: () => log,
         status: (name: string) => accounts.status.get("mail", name),
         untilStatus,

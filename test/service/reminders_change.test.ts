@@ -408,35 +408,46 @@ describe("a look that has reminders waiting for their turn (REQ-010)", () => {
         );
     });
 
-    scenario("refuses a cancel that meets the claim of its send, which leaves no email after a cancel", async () => {
-        // The claim reads the mail settings inside the serial section, before its first write: a cancel that starts
-        // there meets it half way, and without the section would write while the claim still goes on to send.
-        let onClaim: (() => void) | undefined;
-        const rig = await startReady(at(13, 8, 59), {
-            wrapMail: (mail) => ({
-                settings: () => {
-                    const meet = onClaim;
-                    onClaim = undefined;
-                    meet?.();
-                    return mail.settings();
-                },
-            }),
-        });
-        await rig.ask(set({ date: "2026-11-13" }));
-        let cancelling: Promise<Cancelled> | undefined;
-        onClaim = () => {
-            cancelling = CANCEL_WAYS[0]?.cancel(rig, 1);
-        };
+    // Both moments read the mail settings inside the serial section, before their first write. A cancel that starts there
+    // meets them half way, and without the section would write while they still go on from the row they read.
+    for (const { moment, read, outcome, state, sent } of [
+        {
+            moment: "takes a cancel that meets the look, which then sends nothing",
+            read: 1,
+            outcome: { state: "cancelled" },
+            state: "cancelled",
+            sent: 0,
+        },
+        {
+            moment: "refuses a cancel that meets the claim of its send, which leaves no email after a cancel",
+            read: 2,
+            outcome: { refused: "Reminder 1 is waiting, and its email is being sent.", code: "conflict" },
+            state: "sent",
+            sent: 1,
+        },
+    ]) {
+        scenario(moment, async () => {
+            let reads = Number.POSITIVE_INFINITY;
+            let cancelling: Promise<Cancelled> | undefined;
+            const rig: ReminderRig = await startReady(at(13, 8, 59), {
+                wrapMail: (mail) => ({
+                    settings: () => {
+                        reads -= 1;
+                        if (reads === 0) cancelling = CANCEL_WAYS[0]?.cancel(rig, 1);
+                        return mail.settings();
+                    },
+                }),
+            });
+            await rig.ask(set({ date: "2026-11-13" }));
+            reads = read;
 
-        await rig.moveClock(at(13, 9));
+            await rig.moveClock(at(13, 9));
 
-        assert.deepEqual(await cancelling, {
-            refused: "Reminder 1 is waiting, and its email is being sent.",
-            code: "conflict",
+            assert.deepEqual(await cancelling, outcome);
+            assert.equal((await rig.reminder(1)).state, state);
+            assert.equal(rig.server.received().length, sent);
         });
-        assert.equal((await rig.reminder(1)).state, "sent");
-        assert.equal(rig.server.received().length, 1);
-    });
+    }
 });
 
 describe("a change or a cancel tool call that is repeated with its tool call id (AC-019.1)", () => {

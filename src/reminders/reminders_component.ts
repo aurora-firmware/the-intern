@@ -55,7 +55,7 @@ export type RemindersComponentOptions = {
 
 export type RemindersComponent = {
     component: ComponentDefinition;
-    /** Test-only: resolves once no look runs. */
+    /** Test-only: resolves once no look and no send runs. */
     settled(): Promise<void>;
 };
 

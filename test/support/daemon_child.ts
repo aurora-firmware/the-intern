@@ -159,6 +159,7 @@ const FAILING_SUMMARY_DELAY_MS = 3000;
 const TEXT_ONLY_INPUT_PREFIX = "text only: ";
 const DESK_CREATE_JOB_PREFIX = "create job ";
 const DESK_SET_REMINDER_PREFIX = "set reminder ";
+const SET_EMAIL_REMINDER_PREFIX = "set email reminder ";
 const INVOKE_MANY_CALL = {
     name: "invoke",
     arguments: {
@@ -219,10 +220,16 @@ function deskCreateJobReply(transcript: FakeTranscript): FakeReply {
 
 function deskSetReminderReply(transcript: FakeTranscript): FakeReply {
     const lastText = lastUserText(transcript);
-    if (!lastText.startsWith(DESK_SET_REMINDER_PREFIX) || hasToolResult(transcript)) return `echo: ${lastText}`;
-    return {
-        toolCall: { name: "set_reminder", arguments: JSON.parse(lastText.slice(DESK_SET_REMINDER_PREFIX.length)) },
-    };
+    if (hasToolResult(transcript)) return `echo: ${lastText}`;
+    for (const [prefix, name] of [
+        [DESK_SET_REMINDER_PREFIX, "set_reminder"],
+        [SET_EMAIL_REMINDER_PREFIX, "set_email_reminder"],
+    ] as const) {
+        if (lastText.startsWith(prefix)) {
+            return { toolCall: { name, arguments: JSON.parse(lastText.slice(prefix.length)) } };
+        }
+    }
+    return `echo: ${lastText}`;
 }
 
 type Script = NonNullable<Switches["script"]>;

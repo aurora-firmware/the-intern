@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, it } from "node:test";
+import type { JobView } from "../../src/service/job_operations.ts";
 import { type DaemonProcess, type StartDaemonOptions, startDaemon } from "../support/daemon_process.ts";
 import { type FakeMailServer, startFakeMailServer } from "../support/fake_mail_server.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
@@ -16,6 +17,7 @@ import {
     type MailPorts,
     NOTICE,
     NOTICE_TOML,
+    rawEmail,
     startMailRelay,
     startReminderRig,
 } from "../support/reminder_rig.ts";
@@ -158,6 +160,48 @@ describe("kill -9 between writing a reminder and answering its set call (AC-019.
         const callId = callKeys[0]?.call_key.slice(`${conversationId}:`.length);
         assert.ok(callId, "the reminder holds the call's id");
         const [repeated] = await rig.ask({ name: "set_reminder", arguments: REMINDER, id: callId });
+
+        assert.equal(repeated?.isError, false, repeated?.text);
+        assert.equal(JSON.parse(repeated?.text as string).number, 1);
+        assert.equal((await rig.listed()).length, 1);
+    });
+
+    scenario("keeps one reminder set from an email when a job's agent repeats the call with its id", async () => {
+        const env = await createHermeticEnv();
+        const server = await startFakeMailServer();
+        server.addAccount({ address: INTERN, login: INTERN, password: "pw" });
+        await writeFile(join(env.configDir, "config.toml"), `${NOTICE_TOML}${internToml(server)}`);
+        const child = await startChild(env, { script: "desk-set-reminder", reminderCrashAt: "reminder-set" });
+        const options = { timeoutMs: WAIT_MS };
+        await until("intake to watch", () => child.stderr().includes("mail intake watching"), options);
+        server.deliver(INTERN, rawEmail({ from: "ana@example.com", messageId: "<invoice@example.com>" }));
+        const job = await until(
+            "the email's job",
+            async () => ((await child.invoke("jobs.list", {})) as { jobs: JobView[] }).jobs[0],
+            options,
+        );
+        const conversationId = await until(
+            "the job's lead",
+            async () => ((await child.invoke("jobs.get", { job: job.id })) as JobView).leadConversation,
+            options,
+        );
+        const content = `set email reminder ${JSON.stringify({ ...REMINDER, senderAsked: true })}`;
+        await child
+            .invoke("conversations.submit", { conversationId, content, requestId: "input-of-the-child" })
+            .catch(() => undefined);
+        await untilKilled(child);
+
+        const rig = await restart({ env, server });
+        const [row] = await rig.ctx.jobStore.read((tx) =>
+            tx.all<{ call_key: string }>("SELECT call_key FROM intern_reminders_entries"),
+        );
+        const callId = row?.call_key.slice(`${conversationId}:`.length);
+        assert.ok(callId, "the reminder holds the call's id");
+        const [repeated] = await rig.askLead(job, {
+            name: "set_email_reminder",
+            arguments: { ...REMINDER, senderAsked: true },
+            id: callId,
+        });
 
         assert.equal(repeated?.isError, false, repeated?.text);
         assert.equal(JSON.parse(repeated?.text as string).number, 1);
