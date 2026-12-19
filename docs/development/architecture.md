@@ -1994,12 +1994,19 @@ routed or changed on the server (S-009 REQ-030).
   the daemon wasn't running, so it gets `late_since` with no reason, a recurring one at its latest passed due time. No
   client can be connected yet, so every first read shows it late. The next look sends it or adds the reason.
 - The look runs at each whole minute of the clock and when a mail account turns `ready`, from step 8 on, and does
-  nothing while the daemon isn't ready. Looks run one at a time, and a trigger during one runs another after it. A stop
-  ends the looks and waits for a send in flight within the stop bound, as the outbox does.
-- For each `waiting` reminder whose `due_at` has passed, it settles a known outcome of that due time, moves a
-  recurring one to its latest passed due time, works out the recipient and account, and calls `send` with the key
-  `reminder:<number>:<due time in UTC>`. Reminders of one account go one after another, and different accounts side by
-  side, so a server that hangs holds up only its own.
+  nothing while the daemon isn't ready. Looks run one at a time, and a trigger during one runs another after it. A look
+  starts sends and doesn't wait for them, so a server that hangs delays no later look (REQ-020). A stop ends the looks,
+  begins no further send and waits for every send in flight within the stop bound, as the outbox does.
+- For each `waiting` reminder whose `due_at` has passed and whose email isn't being sent, it settles a known outcome of
+  that due time, moves a recurring one to its latest passed due time, and works out the recipient and account. Then it
+  starts one run for each account that has reminders to send and no run yet.
+- **An account's run** sends its reminders one after another, and the runs of different accounts go side by side, so a
+  server that hangs holds up only its own. Before each send, the run claims the reminder: it reads the row again and
+  passes over one that is no longer waiting and due, is already being sent, or now goes from another account. Then it
+  calls `send` with the key `reminder:<number>:<due time in UTC>`, so two sends of one key never overlap. A look
+  passes over an account whose run still goes, which makes none of its reminders late, and one more look follows when
+  that run ends. A run that no look passed over starts no look when it ends, so a failing account causes no loop of
+  looks.
 - **Settling.** An outcome is written to the reminder's row in one transaction, which also sets the state or the next
   due time, and publishes the delta after it. `waiting` sets `late_since` and the reason. A missing setting is found
   before `send` and handled the same way. With the owed due time and the reason unchanged, nothing is written or
