@@ -19,6 +19,7 @@ import {
     ReminderMissing,
     ReminderRefusal,
     refuseChange,
+    refuseRepeat,
     reminderEmail,
 } from "./reminder_model.ts";
 import type { LastOutcome, Reminder, ReminderStore, SendAddresses } from "./reminder_store.ts";
@@ -53,7 +54,7 @@ export type ReminderSender = {
     /**
      * Writes a change to a waiting reminder (REQ-010). Refuses with `ReminderConflict` a reminder that doesn't wait,
      * and a one-time one whose email is being sent; with `ReminderMissing` one that doesn't exist; and with
-     * `ReminderRefusal` a new address for one set from an email.
+     * `ReminderRefusal` a new address for one set from an email, and a date another one from that email has (REQ-006).
      */
     change(number: number, change: ReminderChange): Promise<Reminder>;
     /** Cancels a waiting reminder as `change` refuses; no email of it begins after this returns (REQ-010). */
@@ -162,7 +163,7 @@ export function createReminderSender(options: ReminderSenderOptions): ReminderSe
         return { ...moved, dueAt: latest };
     }
 
-    /** Within the section: where the email goes as the settings are now; one with nowhere to go turns late (REQ-007). */
+    /** Within the section: where the email goes as the settings are now. With nowhere to go it turns late (REQ-007). */
     async function findDestination(current: DueReminder): Promise<Destination | undefined> {
         const settings = mail.settings();
         const destination = destinationOf(current.recipient, settings);
@@ -339,7 +340,9 @@ export function createReminderSender(options: ReminderSenderOptions): ReminderSe
                             "date can be changed.",
                     );
                 }
-                return store.change(number, change);
+                const { reminder, outcome } = await store.change(number, change);
+                if (outcome === "repeated") throw refuseRepeat(reminder);
+                return reminder;
             }),
         cancel: (number) => modify(number, "cancelled", () => store.cancel(number)),
     };

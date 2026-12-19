@@ -55,6 +55,9 @@ export type NewReminder = ReminderDraft & { origin: ReminderOrigin; originKey?: 
 /** `known`: the call itself set the reminder earlier. `repeated`: another one is set from the email for the date. */
 export type InsertOutcome = { reminder: Reminder; outcome: "new" | "known" | "repeated" };
 
+/** The reminder as changed, or, as `repeated`, the other one the change would repeat. */
+export type ChangeOutcome = { reminder: Reminder; outcome: "changed" | "repeated" };
+
 export type ReminderPage = { state?: ReminderState; limit: number; cursor?: string };
 
 /** One page of the list, with the two counts over all reminders (REQ-011). */
@@ -64,8 +67,8 @@ export type ReminderStore = {
     get(number: number): Promise<Reminder | undefined>;
     byCallKey(callKey: string): Promise<Reminder | undefined>;
     /**
-     * Keeps the reminder unless the call already set one (REQ-019), or one is set from the same email for the same date,
-     * in whatever state (REQ-006), and returns the one kept.
+     * Keeps the reminder unless the call already set one (REQ-019), or one is set from the same email for the same
+     * date, in whatever state (REQ-006), and returns the one kept.
      */
     insertOnce(callKey: string, reminder: NewReminder): Promise<InsertOutcome>;
     /**
@@ -84,8 +87,11 @@ export type ReminderStore = {
      * Email's own row has the sending account's name only.
      */
     recordSending(number: number, addresses: SendAddresses): Promise<Reminder>;
-    /** Writes what a change names; a new due time drops the lateness, so the email it owed is no longer owed. */
-    change(number: number, change: ReminderChange): Promise<Reminder>;
+    /**
+     * Writes what a change names; a new due time drops the lateness, so the email it owed is no longer owed. Writes
+     * nothing when it would repeat another reminder from the same email (REQ-006), and returns that one as `repeated`.
+     */
+    change(number: number, change: ReminderChange): Promise<ChangeOutcome>;
     /** Ends the reminder as cancelled, with no due time and no lateness. */
     cancel(number: number): Promise<Reminder>;
     /** Records the outcome of a send whose reminder no longer waits for that due time, and changes nothing else. */
@@ -175,13 +181,19 @@ async function readByCallKey(tx: Reads, callKey: string): Promise<Reminder | und
     return row && toReminder(row);
 }
 
-/** The first reminder set from the email for the same date and time, or the same cron expression. */
-async function readRepeated(tx: Reads, originKey: string, date: ReminderDate): Promise<Reminder | undefined> {
+/** The first reminder set from the email for the same date and time or the same cron, leaving out number `except`. */
+async function readRepeated(
+    tx: Reads,
+    originKey: string,
+    date: ReminderDate,
+    except: number | null = null,
+): Promise<Reminder | undefined> {
     const row = await tx.get<Row>(
-        `${SELECT} WHERE origin_key = ? AND (at = ? OR cron = ?) ORDER BY number LIMIT 1`,
+        `${SELECT} WHERE origin_key = ? AND (at = ? OR cron = ?) AND number IS NOT ? ORDER BY number LIMIT 1`,
         originKey,
         date.at?.toISOString() ?? null,
         date.cron ?? null,
+        except,
     );
     return row && toReminder(row);
 }
@@ -192,11 +204,12 @@ async function readByNumber(tx: Reads, number: number): Promise<Reminder | undef
 }
 
 export function createReminderStore(jobs: Pick<CoreJobs, "read" | "transaction">): ReminderStore {
+    const updateIn = async (tx: JobTransaction, number: number, columns: string, values: (string | null)[]) => {
+        await tx.run(`UPDATE intern_reminders_entries SET ${columns} WHERE number = ?`, ...values, number);
+        return (await readByNumber(tx, number)) as Reminder;
+    };
     const update = (number: number, columns: string, ...values: (string | null)[]): Promise<Reminder> =>
-        jobs.transaction(async (tx) => {
-            await tx.run(`UPDATE intern_reminders_entries SET ${columns} WHERE number = ?`, ...values, number);
-            return (await readByNumber(tx, number)) as Reminder;
-        });
+        jobs.transaction((tx) => updateIn(tx, number, columns, values));
 
     return {
         get: (number) => jobs.read((tx) => readByNumber(tx, number)),
@@ -287,7 +300,19 @@ export function createReminderStore(jobs: Pick<CoreJobs, "read" | "transaction">
             }
             if (recipient !== undefined)
                 write("recipient_kind = ?, recipient_address = ?", recipient.kind, recipient.address ?? null);
-            return update(number, columns.join(", "), ...values);
+            return jobs.transaction(async (tx) => {
+                const row = await tx.get<{ origin_key: string | null }>(
+                    "SELECT origin_key FROM intern_reminders_entries WHERE number = ?",
+                    number,
+                );
+                const originKey = row?.origin_key ?? null;
+                const repeated =
+                    due === undefined || originKey === null
+                        ? undefined
+                        : await readRepeated(tx, originKey, due, number);
+                if (repeated !== undefined) return { reminder: repeated, outcome: "repeated" };
+                return { reminder: await updateIn(tx, number, columns.join(", "), values), outcome: "changed" };
+            });
         },
         cancel: (number) => update(number, "state = 'cancelled', due_at = NULL, late_since = NULL, late_reason = NULL"),
         recordLast: (number, last) => update(number, "last = ?", JSON.stringify(last)),

@@ -286,6 +286,12 @@ export const draftChange = (
     };
 };
 
+/** The refusal of a second reminder from one email for the same date, which names the first (REQ-006). */
+export const refuseRepeat = ({ number, state }: { number: number; state: ReminderState }): ReminderRefusal =>
+    new ReminderRefusal(
+        `Reminder ${number}, which is ${state.replace("_", " ")}, was already set from this email for the same date.`,
+    );
+
 /** The refusal of a change or a cancel of this reminder, or undefined when it can be (REQ-010). */
 export const refuseChange = (
     reminder: { number: number; state: ReminderState },

@@ -25,6 +25,7 @@ import {
     type ReminderChangeRequest,
     type ReminderMailSettings,
     ReminderRefusal,
+    refuseRepeat,
 } from "./reminder_model.ts";
 import { parseList, readReminderList } from "./reminder_operations.ts";
 import type { ReminderSender } from "./reminder_sender.ts";
@@ -62,12 +63,7 @@ async function setReminder(
     if (known !== undefined) return known;
     const now = options.now();
     const { reminder, outcome } = await store.insertOnce(callKey, { ...(await draft(now)), createdAt: now });
-    if (outcome === "repeated") {
-        const state = reminder.state.replace("_", " ");
-        throw new ReminderRefusal(
-            `Reminder ${reminder.number}, which is ${state}, was already set from this email for the same date.`,
-        );
-    }
+    if (outcome === "repeated") throw refuseRepeat(reminder);
     if (outcome === "known") return reminder;
     await options.afterWrite?.("reminder-set");
     options.changed(reminder);
@@ -208,13 +204,13 @@ const setEmailReminderTool = (options: ReminderToolsOptions) =>
             "Set a reminder from an email: on its date, The Intern sends its text as one email, with no job and no " +
             "agent. Set one when the email asks to be reminded, or when its context and your instructions call for " +
             "one, such as a due date someone must act on. Say that the sender asked only when the email's text asks " +
-            "for a reminder. You name no address: a reminder the sender asked for goes to the sender, one you decided " +
-            "on goes to the team, and one from a mailbox The Intern only watches goes to that mailbox's owner. Call " +
-            'read_clock before you work out a date, such as the one of "Friday"; dates and times are in the ' +
-            "machine's local time. Write the text for the person who will read it and show nothing internal in it: no " +
-            "job or reminder number, no job, conversation or request ID, no role or tool name and no path of saved " +
-            "mail. Set no reminder from an automatic reply, such as an out-of-office message. It is set from the " +
-            "email that started this job, unless you name another one. The result has the reminder number, the " +
+            "for a reminder. You name no address: a reminder the sender asked for goes to the sender, one you " +
+            "decided on goes to the team, and one from a mailbox The Intern only watches goes to that mailbox's " +
+            'owner. Call read_clock before you work out a date, such as the one of "Friday"; dates and times are in ' +
+            "the machine's local time. Write the text for the person who will read it and show nothing internal in " +
+            "it: no job or reminder number, no job, conversation or request ID, no role or tool name and no path of " +
+            "saved mail. Set no reminder from an automatic reply, such as an out-of-office message. It is set from " +
+            "the email that started this job, unless you name another one. The result has the reminder number, the " +
             "address and the next due time with its weekday.",
         parameters: emailParameters,
         async execute(args, call) {

@@ -178,6 +178,15 @@ describe("who the email of a reminder set from an email goes to (REQ-005)", () =
         ]);
         assert.deepEqual(removed.received(), []);
         assert.equal((await rig.reminder(2)).recipient.kind, "sender", "the kind stays when it falls back");
+        const lasts = [await rig.reminder(1), await rig.reminder(2), await rig.reminder(3)].map(({ last }) => last);
+        assert.deepEqual(
+            lasts.map((last) => [last?.to, last?.from]),
+            [
+                [ANA, INTERN],
+                [OTHER_NOTICE, SALES],
+                [OTHER_NOTICE, SALES],
+            ],
+        );
     });
 
     scenario(
@@ -234,6 +243,71 @@ describe("the front desk and a reminder set from an email (AC-010.1)", () => {
         assert.deepEqual(sales.received(), []);
         await rig.moveClock(at(9, 5));
         assert.deepEqual(await sentBy(sales), [{ to: [ANA], from: SALES, subject: "Invoice 12" }]);
+    });
+});
+
+describe("a change of date and the repeat rule (REQ-010, REQ-006)", () => {
+    const changeTo = (number: number, args: Record<string, unknown>): ScriptedCall => ({
+        name: "change_reminder",
+        arguments: { number, ...args },
+    });
+    const ON_THE_DAY = { date: "2026-11-13", time: "09:00" };
+    const WEEKLY = { date: undefined, cron: "0 9 * * 1" };
+
+    const assertRepeats = (result: CallResult | undefined, reason: RegExp): void => {
+        assert.equal(result?.isError, true, result?.text);
+        assert.match(result?.text ?? "", reason);
+    };
+
+    scenario("refuses the date of another reminder from the same email, in any state, naming that one", async () => {
+        const { rig, sales, toSales } = await startWithSales();
+        const job = await rig.emailJob(invoice(), toSales);
+        await rig.askLead(job, setFromEmail(), setFromEmail({ time: "09:05" }), setFromEmail(WEEKLY));
+
+        const [onWaiting, onWeekly] = await rig.ask(changeTo(2, ON_THE_DAY), changeTo(2, { cron: "0 9 * * 1" }));
+        await rig.invoke("reminders.cancel", { number: 1 });
+        const [onCancelled] = await rig.ask(changeTo(2, { ...ON_THE_DAY, text: "Reworded." }));
+
+        assertRepeats(onWaiting, /Reminder 1, which is waiting, was already set from this email for the same date/);
+        assertRepeats(onWeekly, /Reminder 3, which is waiting, was already set from this email for the same date/);
+        assertRepeats(onCancelled, /Reminder 1, which is cancelled, was already set from this email/);
+        const second = await rig.reminder(2);
+        assert.deepEqual([second.nextDueAt, second.text], [at(9, 5).toISOString(), "Pay the invoice."]);
+        await rig.moveClock(at(9));
+        assert.deepEqual(sales.received(), []);
+    });
+
+    scenario("never refuses a reminder because of itself", async () => {
+        const { rig, toSales } = await startWithSales();
+        const job = await rig.emailJob(invoice(), toSales);
+        await rig.askLead(job, setFromEmail(), setFromEmail(WEEKLY));
+
+        const results = await rig.ask(
+            changeTo(1, { text: "Only the text." }),
+            changeTo(1, { ...ON_THE_DAY, text: "The same date." }),
+            changeTo(2, { cron: "0 9 * * 1", text: "The same cron." }),
+        );
+
+        for (const result of results) answerOf(result);
+        assert.equal(results.length, 3);
+        assert.deepEqual(
+            [(await rig.reminder(1)).text, (await rig.reminder(2)).text],
+            ["The same date.", "The same cron."],
+        );
+    });
+
+    scenario("takes the date of a reminder from another email, and of one set in the front desk", async () => {
+        const { rig, toSales } = await startWithSales();
+        const first = await rig.emailJob(invoice(), toSales);
+        const other = await rig.emailJob(invoice("<other@example.com>"), toSales);
+        await rig.askLead(first, setFromEmail());
+        await rig.askLead(other, setFromEmail({ time: "09:05" }));
+        await rig.ask(setAtDesk({ text: "One." }), setAtDesk({ text: "Two.", time: "09:05" }));
+
+        const results = await rig.ask(changeTo(2, ON_THE_DAY), changeTo(4, ON_THE_DAY));
+
+        assert.equal(results.length, 2);
+        for (const result of results) answerOf(result);
     });
 });
 
