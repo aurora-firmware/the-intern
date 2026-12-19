@@ -1,14 +1,17 @@
 /**
- * What Email gives Reminders (S-009 REQ-030; ADR-001 decision 4): the mail settings, and one email for a key, sent at
- * most once with no job behind it. Email keeps what became of a key in its outbox row; when to send, and to whom, is
+ * What Email gives Reminders (S-009 REQ-030; ADR-001 decision 4): the mail settings, the email a reminder is set from,
+ * and one email for a key, sent at most once with no job behind it. Email keeps what became of a key in its outbox row; when to send, and to whom, is
  * the caller's to decide.
  */
 import type { AccountStatusView, Credential } from "../core/api/accounts.ts";
+import { ImapFailure } from "./imap_client.ts";
 import { isAllowed, type MailAccount, type MailKind, type MailNotice } from "./mail_model.ts";
-import { type OutboxRow, REMINDER_KIND, readMail, writeMail } from "./mail_store.ts";
-import { composeMessage } from "./mime.ts";
+import { type MailMessageRow, type OutboxRow, REMINDER_KIND, readMail, writeMail } from "./mail_store.ts";
+import { readParsed, refOf } from "./mail_tool_support.ts";
+import { composeMessage, type ParsedMessage, parseOrUnreadable } from "./mime.ts";
 import type { MailJobs, Outbox } from "./outbox.ts";
 import { sendRaw } from "./smtp_client.ts";
+import { MailToolRefusal, type ToolConnections } from "./tool_connection.ts";
 
 export type ReminderEmail = {
     /** Names the email: a key that has an outcome is never sent again. */
@@ -44,8 +47,34 @@ export type ReminderMailSettings = {
     allows(account: string, address: string): boolean;
 };
 
+/** A message in a mail account, named as the mail tools name one. */
+export type MailboxMessage = { account: string; folder: string; uidValidity: number; uid: number };
+
+/** The email that started the job, another one the job received, by a path in its saved copy, or a mailbox message. */
+export type OriginalEmailRef = { job: string; savedPath?: string } | MailboxMessage;
+
+/** What an email says of itself, as the daemon reads it; a part it lacks is absent. */
+export type OriginalEmail = {
+    /** The account it came through; a monitored one has the address of its mailbox. */
+    account: { name: string; kind: "owned" } | { name: string; kind: "monitored"; address: string };
+    messageId?: string;
+    references: string[];
+    sender?: string;
+    subject?: string;
+    date?: string;
+    /** Its `Auto-Submitted` header is there and isn't `no` (RFC 3834). */
+    isAutomatic: boolean;
+    isReminderEmail: boolean;
+    /** Its `In-Reply-To` or `References` name a reminder email. */
+    answersReminderEmail: boolean;
+};
+
+export type OriginalEmailRead = { kind: "read"; email: OriginalEmail } | { kind: "refused"; reason: string };
+
 export type ReminderMail = {
     settings(): ReminderMailSettings;
+    /** Reads the email a reminder is set from, or says why it can't. */
+    readOriginal(which: OriginalEmailRef): Promise<OriginalEmailRead>;
     outcomeOf(key: string): Promise<ReminderOutcome | undefined>;
     /** Sends once for the key. Calls with one key must follow one another, never overlap. */
     send(mail: ReminderEmail): Promise<ReminderSendResult>;
@@ -63,6 +92,8 @@ export type ReminderMailContext = {
 export type ReminderMailDeps = {
     /** Throws while the mail component isn't started. */
     context(): ReminderMailContext;
+    /** The mail tools' connections, which read a mailbox message. */
+    connections: Pick<ToolConnections, "use">;
     credential(account: MailAccount): Promise<Credential>;
     status(name: string): AccountStatusView | undefined;
     /** The account turns `needs_sign_in` for a credential failure of that kind, else `failing`. */
@@ -76,7 +107,83 @@ function outcomeOfRow(row: OutboxRow): ReminderOutcome {
     return { kind: "unknown" };
 }
 
+const refused = (reason: string): OriginalEmailRead => ({ kind: "refused", reason });
+
+// The value may be followed by parameters or a comment (RFC 3834).
+const isAutomatic = (autoSubmitted: string | null): boolean =>
+    autoSubmitted !== null && !/^\s*no\s*([;(]|$)/i.test(autoSubmitted);
+
+// A saved copy is in a folder named by the email's id, so the id says which email a path means after an import too.
+const isInCopyOf = (row: MailMessageRow, savedPath: string): boolean => savedPath.split("/").includes(row.id);
+
 export function createReminderMail(deps: ReminderMailDeps): ReminderMail {
+    const accountNamed = (name: string) => deps.context().accounts.find((account) => account.name === name);
+
+    /** The facts of an email; only an owned inbox saves emails, so one of an unknown account came through such. */
+    async function originalOf(
+        accountName: string,
+        account: MailAccount | undefined,
+        parsed: ParsedMessage,
+    ): Promise<OriginalEmailRead> {
+        const { messageId, references, from, subject, date } = parsed;
+        const answered = [...(parsed.inReplyTo === null ? [] : [parsed.inReplyTo]), ...references];
+        const [isReminderEmail, answersReminderEmail] = await readMail(deps.context().jobStore, async (tx) => {
+            let answersOne = false;
+            for (const id of answered) answersOne ||= await tx.isReminderEmail(id);
+            return [messageId !== null && (await tx.isReminderEmail(messageId)), answersOne] as const;
+        });
+        return {
+            kind: "read",
+            email: {
+                account:
+                    account?.kind === "monitored"
+                        ? { name: accountName, kind: "monitored", address: account.address }
+                        : { name: accountName, kind: "owned" },
+                ...(messageId && { messageId }),
+                references,
+                ...(from && { sender: from }),
+                ...(subject && { subject }),
+                ...(date && { date }),
+                isAutomatic: isAutomatic(parsed.autoSubmitted),
+                isReminderEmail,
+                answersReminderEmail,
+            },
+        };
+    }
+
+    async function readSaved(job: string, savedPath: string | undefined): Promise<OriginalEmailRead> {
+        const { starting, received } = await readMail(deps.context().jobStore, async (tx) => ({
+            starting: await tx.startingEmailOf(job),
+            received: savedPath === undefined ? [] : await tx.emailRowsOf(job),
+        }));
+        const row =
+            savedPath === undefined
+                ? starting
+                : [...(starting ? [starting] : []), ...received].find((saved) => isInCopyOf(saved, savedPath));
+        if (row === undefined) {
+            return refused(
+                savedPath === undefined
+                    ? "this job didn't come by email, so name the email."
+                    : `this job received no email saved at ${savedPath}.`,
+            );
+        }
+        const parsed = await parseOrUnreadable(row.raw ?? "");
+        return originalOf(row.account, accountNamed(row.account), parsed);
+    }
+
+    async function readInMailbox(message: MailboxMessage): Promise<OriginalEmailRead> {
+        try {
+            const { account, parsed } = await deps.connections.use(message.account, async (imap, used) => ({
+                account: used,
+                parsed: await readParsed(imap, refOf(message)),
+            }));
+            return await originalOf(account.name, account, parsed);
+        } catch (error) {
+            if (error instanceof MailToolRefusal || error instanceof ImapFailure) return refused(error.message);
+            throw error;
+        }
+    }
+
     async function outcomeOf(key: string): Promise<ReminderOutcome | undefined> {
         const row = await readMail(deps.context().jobStore, (tx) => tx.outboxByKey(key));
         return row && outcomeOfRow(row);
@@ -182,6 +289,7 @@ export function createReminderMail(deps: ReminderMailDeps): ReminderMail {
                 },
             };
         },
+        readOriginal: (which) => ("job" in which ? readSaved(which.job, which.savedPath) : readInMailbox(which)),
         outcomeOf,
         send,
     };

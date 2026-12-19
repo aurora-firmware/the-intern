@@ -185,6 +185,7 @@ export async function createMailComponent(options: MailComponentOptions): Promis
                 connectionTimeoutMs: connectionTimeoutMs(),
             };
         },
+        connections: toolConnections,
         credential: (account) => accounts.credentialFor(authOf(account), scopesOf(account)),
         status: (name) => accountStatus.get(MAIL_OWNER, name),
         fail: (name, error) => accountStatus.report(MAIL_OWNER, name, outcomeOfFailure(error)),

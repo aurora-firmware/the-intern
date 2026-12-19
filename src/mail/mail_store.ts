@@ -437,6 +437,15 @@ async function emailRowsOf(tx: SqlExecutor, job: string): Promise<MailMessageRow
     return rows.map(toMessage);
 }
 
+/** The saved email that started the job; undefined for a job that didn't come by email. */
+async function startingEmailOf(tx: SqlExecutor, job: string): Promise<MailMessageRow | undefined> {
+    const row = await tx.get<MessageColumns>(
+        "SELECT * FROM intern_mail_messages WHERE id = (SELECT mail_message FROM intern_jobs WHERE id = ?)",
+        job,
+    );
+    return row && toMessage(row);
+}
+
 /** The store's functions bound to one job store transaction. */
 export function bindMailStore(tx: JobTransaction) {
     return {
@@ -465,6 +474,7 @@ export function bindMailStore(tx: JobTransaction) {
         releaseHeldMail: (job: string, account: string) => releaseHeldMail(tx, job, account),
         newestQuestion: (job: string) => newestQuestion(tx, job),
         emailRowsOf: (job: string) => emailRowsOf(tx, job),
+        startingEmailOf: (job: string) => startingEmailOf(tx, job),
     };
 }
 
