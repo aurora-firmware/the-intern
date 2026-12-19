@@ -311,6 +311,7 @@ export const MAIL_HEADERS: readonly string[] = [
     "Content-Transfer-Encoding",
     "Content-Disposition",
     "Content-ID",
+    "Auto-Submitted",
 ];
 
 export type MailNoticeText = { subject: string; text: string };

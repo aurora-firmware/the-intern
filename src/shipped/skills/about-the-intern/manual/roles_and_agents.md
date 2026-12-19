@@ -17,7 +17,7 @@ The Intern ships three roles:
 | Role  | What it is for                                                                                          |
 | ----- | ------------------------------------------------------------------------------------------------------- |
 | `bob` | Leads jobs. It is the default lead: a job starts with `bob` unless its source names another role. As a lead, `bob` does the work itself, hands it to a better-suited role or invokes other agents for parts of it, and checks their reports. How every lead defines, asks, verifies and completes a job comes from `lead.md`, which you can edit; an agent invoked for a part carries it out as `part.md` says. See [Skills and instructions](skills_and_instructions.md#the-internal-folder). |
-| `desk` | Assists team members in the [front desk](front_desk.md). It answers questions about the work from jobs, conversations, status and usage, turns every request for real work into a job instead of doing it, reports the new job's short number, sets up and runs schedules, and passes answers and steering to a job's conversations when a team member asks. |
+| `desk` | Assists team members in the [front desk](front_desk.md). It answers questions about the work from jobs, conversations, status and usage, turns every request for real work into a job instead of doing it, reports the new job's short number, sets up and runs schedules, sets, changes and cancels reminders, and passes answers and steering to a job's conversations when a team member asks. |
 | `triage` | Leads the triage job of an email that reaches an owned mail account. See [The `triage` role](#the-triage-role). |
 
 To add a role step by step, see [Adding roles and skills](adding_roles_and_skills.md#add-a-role).
@@ -103,7 +103,8 @@ does, `bob skills list` shows it as missing.
 
 The `desk` role has an empty tool set: it changes no file and runs no command. In the front desk it is offered the `skill`
 tool and the tools for reading jobs, conversations, and the daemon's status and usage; for creating and editing jobs; for schedule
-entries; and for passing input to or stopping a job's conversations. See [The front desk and `bob chat`](front_desk.md).
+entries; for reminders and the current date; and for passing input to or stopping a job's conversations. See
+[The front desk and `bob chat`](front_desk.md).
 
 ### The `mail` tool set entry
 
@@ -113,6 +114,12 @@ a job's conversation, and each names the mail account it acts on. The front desk
 its seat has. A role that doesn't name `mail` gets none. Write `mail` in the list as you write `read`, as in
 `tools = ["read", "mail"]`. See [Email](email.md) for the accounts the tools reach, and for what a monitored account
 refuses.
+
+Two more job tools go with the mail tools: setting a reminder from an email, and reading the current date, which an
+agent calls before it works out a date such as "Friday". An agent of a role that names `mail` is offered both in a job's
+conversation, and so is the lead of a job that came by email, whatever its role's tools say. The front desk has its own
+reminder tools and the current date tool, and it is offered those whatever its role's tools say. See
+[Reminders](reminders.md#set-a-reminder-from-an-email).
 
 The `mark_request` job tool isn't one of the mail tools. The lead of a job that came by email is offered it whatever
 its role's tools say, and any other agent or job is refused. See [The request mark](jobs.md#the-request-mark).

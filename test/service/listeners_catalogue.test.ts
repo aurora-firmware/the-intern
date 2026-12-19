@@ -10,6 +10,7 @@ import { describe, it } from "node:test";
 import { getApiProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { SqliteStorage } from "@earendil-works/pi-durable/storage/sqlite";
+import { createAccounts } from "../../src/accounts/accounts.ts";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
 import type { DaemonComponent, RunningDaemon, ServiceContext } from "../../src/daemon/daemon.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
@@ -20,6 +21,9 @@ import { createJobsComponent } from "../../src/jobs/jobs_component.ts";
 import { createLocalSocketComponent } from "../../src/listeners/local_socket.ts";
 import { createNetworkListenerComponent } from "../../src/listeners/network_listener.ts";
 import { localSocketPath } from "../../src/listeners/socket_path.ts";
+import type { ReminderMailSettings } from "../../src/reminders/reminder_model.ts";
+import { createReminderStore } from "../../src/reminders/reminder_store.ts";
+import { createRemindersComponent } from "../../src/reminders/reminders_component.ts";
 import { createSchedulesComponent } from "../../src/schedules/schedules_component.ts";
 import { type Caller, ServiceError, type ServiceErrorCode } from "../../src/service/operations.ts";
 import { createFakeModel, type FakeTranscript } from "../support/fake_model.ts";
@@ -42,6 +46,21 @@ const IN_PROCESS: Caller = { actor: { kind: "team_member", wayIn: "command line"
 /** The entry every way reads, and the one a run on demand starts. */
 const SEEDED_SCHEDULE = "nightly";
 const SEEDED_SCHEDULE_TOML = `[[schedule]]\nname = "${SEEDED_SCHEDULE}"\ncron = "0 2 * * *"\nrequest = "Check the backups."\n`;
+/** The mail settings the reminder reads work an address out from; this fixture has no mail component. */
+const REMINDER_MAIL_SETTINGS: ReminderMailSettings = {
+    accounts: [{ name: "intern", address: "intern@example.com", kind: "owned", canSend: true }],
+    notice: { from: "intern", to: "ops@example.com" },
+    allows: () => true,
+};
+/** The reminder every way reads. */
+const SEEDED_REMINDER = {
+    text: "Renew the certificate.",
+    date: { cron: "0 9 * * 1" },
+    dueAt: new Date("2126-11-18T09:00:00.000Z"),
+    recipient: { kind: "notice" },
+    origin: { kind: "front_desk", wayIn: "command line" },
+    createdAt: new Date("2026-11-12T09:00:00.000Z"),
+} as const;
 const quietLogger = createLogger({ stream: { write: () => true } });
 
 /** The HTTP status S-003's Interfaces table gives each code, written out so a changed mapping is caught. */
@@ -187,6 +206,17 @@ async function startFixture(options: FixtureOptions = {}): Promise<Fixture> {
     const agents = await createAgentsComponent({ logger: quietLogger });
     const jobs = await createJobsComponent({ agents, logger: quietLogger, turnEndRule: false });
     const schedules = await createSchedulesComponent({ logger: quietLogger });
+    const accounts = createAccounts();
+    const reminders = createRemindersComponent({
+        logger: quietLogger,
+        clock: accounts.clock,
+        reminderMail: {
+            settings: () => REMINDER_MAIL_SETTINGS,
+            readOriginal: async () => assert.fail("no test of this file sets a reminder from an email"),
+            outcomeOf: async () => undefined,
+            send: async () => assert.fail("no reminder of this file comes due"),
+        },
+    });
     const storageSwitch: StorageSwitch = { isFailing: false };
     let captured: ServiceContext | undefined;
     const probe: DaemonComponent = {
@@ -208,6 +238,7 @@ async function startFixture(options: FixtureOptions = {}): Promise<Fixture> {
             agents.component,
             jobs.component,
             schedules.component,
+            reminders.component,
             probe,
             createLocalSocketComponent(),
             network,
@@ -236,6 +267,7 @@ async function startFixture(options: FixtureOptions = {}): Promise<Fixture> {
     await until("the daemon to be ready", () => daemon.phase() === "ready", { timeoutMs: WAIT_TIMEOUT_MS });
     assert.ok(captured, "the probe component has started");
     const ctx = captured;
+    await createReminderStore(ctx.jobStore).insertOnce("seeded", SEEDED_REMINDER);
     const socketPath = localSocketPath(env.runtimeDir);
 
     const invoke = (name: string, input: unknown) => daemon.catalogue.invoke(name, input, IN_PROCESS);
@@ -490,6 +522,13 @@ const INPUT_BUILDERS: Record<string, InputBuilder> = {
         await fixture.invoke("schedules.create", { name, cron: "30 3 * * *", request: "Run on demand." });
         return { input: { name }, names: [name], maskedKeys: ["fireTime"] };
     },
+    "reminders.list": async () => ({ input: {} }),
+    "reminders.get": async () => ({ input: { number: 1 } }),
+    "reminders.cancel": async (fixture, _seed, way) => {
+        const key = `cancelled-${label(way)}`;
+        const { reminder } = await createReminderStore(fixture.ctx.jobStore).insertOnce(key, SEEDED_REMINDER);
+        return { input: { number: reminder.number }, maskedKeys: ["number"] };
+    },
     "submissions.withdraw": async (fixture, _seed, way) => {
         const conversationId = await fixture.runningConversation(`withdraw-${label(way)}`);
         const queued = { conversationId, content: "queued", requestId: "queued" };
@@ -570,6 +609,13 @@ const SCHEDULE_OPERATION_KINDS: Record<string, "read" | "control"> = {
     "schedules.run": "control",
 };
 
+/** S-011's Interfaces: the kind of each reminder operation. */
+const REMINDER_OPERATION_KINDS: Record<string, "read" | "control"> = {
+    "reminders.list": "read",
+    "reminders.get": "read",
+    "reminders.cancel": "control",
+};
+
 /** S-004's Interfaces: the kind of each job operation. */
 const JOB_OPERATION_KINDS: Record<string, "read" | "control"> = {
     "jobs.create": "control",
@@ -604,6 +650,15 @@ describe("catalogue through both listeners", () => {
         const listed = new Map(fixture.daemon.catalogue.list().map(({ name, kind }) => [name, kind]));
 
         for (const [name, kind] of Object.entries(SCHEDULE_OPERATION_KINDS)) {
+            assert.equal(listed.get(name), kind, `${name} is listed as ${kind}`);
+        }
+    });
+
+    it("lists every reminder operation with its kind", async () => {
+        const fixture = await startFixture();
+        const listed = new Map(fixture.daemon.catalogue.list().map(({ name, kind }) => [name, kind]));
+
+        for (const [name, kind] of Object.entries(REMINDER_OPERATION_KINDS)) {
             assert.equal(listed.get(name), kind, `${name} is listed as ${kind}`);
         }
     });

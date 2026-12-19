@@ -122,8 +122,7 @@ describe("an earlier version's removed-account mail", () => {
         deferCleanup(() => after.close());
         assert.equal(await readJobSchemaVersion(after), 11);
         assert.equal(JOB_SCHEMA_VERSION, 11);
-        assert.equal((await readComponentSchemaVersions(after)).get("mail"), 3);
-        assert.equal(MAIL_SCHEMA.version, 3);
+        assert.equal((await readComponentSchemaVersions(after)).get("mail"), MAIL_SCHEMA.version);
         const rows = await after.all<{ state: string }>("SELECT state FROM intern_mail_outbox");
         assert.deepEqual(
             rows.map((row) => row.state),

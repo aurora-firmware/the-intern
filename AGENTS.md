@@ -14,7 +14,8 @@ The Intern (`bob`) is one TypeScript/Node package that embeds pi as a library on
 The package, its tooling and the product code exist: S-001 to S-009 are built, from the service and its control
 endpoint to the command line, the web interface, the schedules, the skills and instructions and the email. S-010 is
 built too, up to installation and service setup: the program installs from a release and the service starts at boot.
-Specs after S-010 are still to come.
+S-011 adds reminders: emails The Intern sends on a date, set in the front desk or by an agent from an email.
+Specs after S-011 are still to come.
 
 The Linux demonstration of S-010 (trial pre-releases v0.16.0-rc.1 and v0.16.0-rc.2, since deleted: boot with nobody
 logged in, `kill -9`, upgrade and rollback) ran in a privileged systemd container on a Linux x64 host, by product owner decision, not on a

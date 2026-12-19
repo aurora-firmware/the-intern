@@ -3,6 +3,7 @@ import type { Page } from "playwright-core";
 import { launchBrowser, pageUrl } from "../support/browser.ts";
 import { startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
+import { reminderFormPages, startRemindersWorld } from "../support/opened_forms.ts";
 import { pageUntil } from "../support/page_wait.ts";
 import { scaled } from "../support/time_scale.ts";
 
@@ -119,6 +120,21 @@ describe("space between labels, fields and buttons in chrome (B-089, S-006 REQ-0
             return complete === undefined || cancel === undefined ? -1 : cancel.left - complete.right;
         });
         t.assert.equal(gapPx >= MIN_FINISH_GAP_PX, true, `Cancel is ${gapPx}px from Complete`);
+    });
+
+    it("keeps the Reminders page's buttons apart, with the question Cancel asks open", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const port = await startRemindersWorld();
+        const browser = await launchBrowser(t, "chrome");
+        if (browser === undefined) return;
+        const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+        await page.goto(pageUrl(port, "/ui/#/reminders"));
+        const [asking] = reminderFormPages();
+        await pageUntil(page, `document.querySelector(${JSON.stringify(asking?.ready)}) !== null`);
+        await asking?.open(page);
+
+        t.assert.deepEqual(await crowdingOn(page), []);
     });
 
     // A page whose form opens on request names the button that opens it and the form's button to wait for.

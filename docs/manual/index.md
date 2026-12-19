@@ -23,6 +23,12 @@ See [Email](email.md): the owned and monitored kinds of account, the `[[mail_acc
 `bob mail` commands, signing in with a password, Google or Microsoft, the allowlist and the notice address, triage and
 the request mark, the mail The Intern sends, the connection security choices and what an export leaves out.
 
+## Setting reminders
+
+See [Reminders](reminders.md): set one in the front desk or let an agent set one from an email, who it goes to and from
+which account, dates and times, the settings it needs, late and not sent reminders, changing and cancelling, the card,
+the page and the commands, and what an import or a rollback does to them.
+
 ## Adding roles and skills
 
 See [Adding roles and skills](adding_roles_and_skills.md): add a role, add a skill and choose the skills of a role.

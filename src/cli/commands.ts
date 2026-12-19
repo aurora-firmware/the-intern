@@ -12,6 +12,7 @@ import { INSTRUCTIONS_COMMANDS } from "./instructions_commands.ts";
 import { JOBS_COMMANDS } from "./jobs_commands.ts";
 import { MAIL_COMMANDS } from "./mail_commands.ts";
 import { MODEL_SIGNIN_COMMANDS } from "./model_signin_commands.ts";
+import { REMINDERS_COMMANDS } from "./reminders_commands.ts";
 import { ROLES_COMMANDS } from "./roles_commands.ts";
 import { SCHEDULES_COMMANDS } from "./schedules_commands.ts";
 import type { ServeFlags } from "./serve.ts";
@@ -65,6 +66,7 @@ export const COMMANDS: readonly CommandSpec[] = [
     ...ROLES_COMMANDS,
     ...MODEL_SIGNIN_COMMANDS,
     ...SCHEDULES_COMMANDS,
+    ...REMINDERS_COMMANDS,
     ...SKILLS_COMMANDS,
     ...INSTRUCTIONS_COMMANDS,
     ...MAIL_COMMANDS,

@@ -48,6 +48,9 @@ report has no link in the sidebar; you reach it from the [Status](#status) page:
 | `/ui/#/models`                         | Models        |
 | `/ui/#/status`                         | Status        |
 | `/ui/#/usage`                          | Usage report  |
+| `/ui/#/reminders`                      | Reminders     |
+
+The Reminders page has no link in the sidebar either: you reach it from the reminders card on the Front desk page.
 
 ## Share a job's address
 
@@ -276,6 +279,9 @@ Beside the chat, a side panel shows, from the top:
 - **Agents**: "An agent is running" or "No agent is running".
 - **Next schedule fires**: the next five due schedule entries, soonest first, each with its due time and a link to the
   Schedules page. Select **More fires** to see more, or **All schedules** to open the Schedules page.
+- **Reminders**: the next three waiting reminders, soonest first, each with the first line of its text, who it goes to
+  and its due time, or "Late since" and the time it owes. A line such as "2 late, 1 not sent in the last 7 days" shows
+  while any reminder is late or wasn't sent in the last 7 days. **See all** opens the [Reminders page](#reminders).
 - **+ Create a job directly**, folded. Open it to give a job directly: type what should be done and, if you want, a
   title, then select **Create job**. The job gets a number starting with `W`, and its Job page opens.
 
@@ -411,6 +417,22 @@ current without a reload. [Schedules](schedules.md) describes the entries, the s
 Each entry has a collapsed **Skills** control that opens the [Skills panel](#the-skills-panel) of the entry's role, or
 of `bob` when the entry names none. It shows the role's skills, so you can check what a scheduled run starts with. A
 change there is a change to the role and affects only agents seated afterwards.
+
+## Reminders
+
+The Reminders page lists every reminder, 20 at first and 20 more each time you select **More reminders**. It has
+no link in the sidebar: open it with **See all** on the Front desk page's reminders card, or by its address,
+`/ui/#/reminders`. The waiting reminders come first, soonest first, then the others, the newest set first. Each shows
+its text, **To**, **Kind**, **Next due**, **State**, the **Reason** when it is late or wasn't sent, **Last outcome** and
+where it was **Set**, with a link to the job when an agent set it from an email. Times are in the browser's local time.
+
+**To** is the address the reminder would go to now, and reads "No address can be used" while the notice settings or the
+sending account are missing. **Last outcome** names the addresses an email really went to and from.
+
+**Cancel** on a waiting reminder opens a question, "Cancel reminder 3? No email is sent for it.", with **Keep it**
+and **Cancel it**. The page stays current without a reload, so a reminder you cancel in one browser shows cancelled in
+another. It has no way to set or change a reminder: ask the [front desk](front_desk.md). [Reminders](reminders.md)
+describes what each state and reason means.
 
 ## Mail
 
@@ -603,6 +625,8 @@ After you sign in on the Models page and choose a model, the page removes the ba
   the [Skills panel](#the-skills-panel) lists. An agent's other file changes appear only in its tool calls and results.
 - **No creating or deleting skill folders or files.** You edit the text of files that exist.
 - **No login and no encryption.** See the warning above.
+- **No setting or changing of reminders.** The Reminders page lists and cancels them. Set and change one through the
+  front desk.
 - **No page for knowledge sources.** It comes with its feature.
 - **No import.** It stays on the command line.
 - **No export to a path on the service's machine.** The browser downloads the file; use

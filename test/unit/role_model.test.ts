@@ -5,6 +5,7 @@ import { JOB_TOOL_NAMES } from "../../src/jobs/job_model.ts";
 import {
     applyRoleChange,
     COORDINATION_TOOL_NAMES,
+    EMAIL_REMINDER_TOOL_NAMES,
     MAIL_TOOL_NAMES,
     MAIL_TOOL_SET_ENTRY,
     type RoleDefinition,
@@ -203,12 +204,24 @@ describe("the mail tool-set entry", () => {
         assert.equal(seat.tools.indexOf("mail_list_folders"), 1);
     });
 
+    it("adds the tools that set a reminder from an email to the mail tools of a job seat (S-011 AC-004.2)", () => {
+        const { tools } = resolveSeat(role({ tools: ["read", "mail"] }), defaults);
+        assert.deepEqual([...EMAIL_REMINDER_TOOL_NAMES], ["set_email_reminder", "read_clock"]);
+        assert.deepEqual(tools.slice(0, 11), ["read", ...MAIL_TOOL_NAMES, ...EMAIL_REMINDER_TOOL_NAMES]);
+
+        const without = resolveSeat(role({ tools: ["read"] }), defaults).tools;
+        assert.deepEqual(
+            EMAIL_REMINDER_TOOL_NAMES.filter((name) => without.includes(name)),
+            [],
+        );
+    });
+
     it("drops mail in a front desk seat", () => {
         const seat = resolveSeat(role({ tools: ["read", "mail"] }), defaults, {}, "front_desk");
         assert.deepEqual(seat.tools, ["read", ...FRONT_DESK_TOOL_NAMES, SKILL_TOOL_NAME]);
     });
 
-    for (const name of MAIL_TOOL_NAMES) {
+    for (const name of [...MAIL_TOOL_NAMES, ...EMAIL_REMINDER_TOOL_NAMES]) {
         it(`refuses ${name} named directly as an unknown tool`, () => {
             const error = invalidField(role({ tools: [name] }));
             assert.equal(error.field, "tools");

@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import type { AgentsComponent } from "../../src/agents/agents_component.ts";
 import { createCoreApi } from "../../src/daemon/core_api.ts";
 import type { ServiceContext } from "../../src/daemon/daemon.ts";
+import { STEER_RECORD_KIND } from "../../src/host/steering.ts";
 
 const SEAT = { role: "bob", model: null, workspace: "/work" };
 
@@ -59,6 +60,24 @@ describe("the component API the daemon builds", () => {
 
         assert.equal(core.phase(), "ready");
         assert.deepEqual(await core.jobs.jobByKey("k"), { id: "job of k" });
+    });
+
+    it("finds the way in of the latest team member input in a conversation, over every page of its entries", async () => {
+        const steer = (actor: object) => ({ kind: STEER_RECORD_KIND, data: { actor } });
+        const pages = [
+            { entries: [steer({ kind: "team_member", wayIn: "command line" })], next: "second" },
+            {
+                entries: [
+                    steer({ kind: "team_member", wayIn: "web interface" }),
+                    steer({ kind: "agent", conversationId: "c-2" }),
+                    { kind: "pi.assistant", data: {} },
+                ],
+            },
+        ];
+        const readEntries = async (_id: string, page: { after?: string }) => pages[page.after === "second" ? 1 : 0];
+        const core = createCoreApi({ host: { readEntries } } as unknown as ServiceContext, {});
+
+        assert.equal(await core.conversations.latestWayIn("c-1"), "web interface");
     });
 
     it("refuses a role question or a job creation when the daemon was started without the core component", async () => {

@@ -43,6 +43,7 @@ describe("the shipped about-the-intern skill", () => {
             "jobs.md",
             "front_desk.md",
             "email.md",
+            "reminders.md",
         ]) {
             assert.ok(pages.includes(page), `${page} is copied`);
         }

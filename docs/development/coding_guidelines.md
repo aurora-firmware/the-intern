@@ -41,12 +41,12 @@ accepted ADRs win over this document; when they disagree, fix this document. The
 
 ## Module structure
 
-- **Pure core.** Decision logic (schedule parsing and validation, settings mapping, transcript mapping) imports
-  neither pi-durable nor I/O, and is tested without a harness.
+- **Pure core.** Decision logic (schedule parsing and validation, due times, reminder rules, settings mapping,
+  transcript mapping) imports neither pi-durable nor I/O, and is tested without a harness.
 - **pi-durable sits behind a narrow host module plus the-intern's own extensions** (ADR-001). Nothing else imports
   pi-durable. The API changes between releases; this keeps an upgrade to a few files.
-- **Components reach the core only through `src/core/api/`** (ADR-017). A component (Email, Schedules) imports
-  nothing of the core but `src/core/api/` and no other component's files, and the core imports no component file
+- **Components reach the core only through `src/core/api/`** (ADR-017). A component (Email, Schedules, Reminders)
+  imports nothing of the core but `src/core/api/` and no other component's files, and the core imports no component file
   outside the wiring. A unit test checks it; [architecture.md](architecture.md), Module rule, has the exceptions, and
   Daemon internals, Adding a component, the steps.
 - **Every job source ends in the same service operation.** A way in or a job source (a team member, a schedule, a
@@ -62,6 +62,10 @@ accepted ADRs win over this document; when they disagree, fix this document. The
   the secrets store and account status, and imports no mail library and no pi package. `src/mail/` holds the mail
   configuration, intake, outbox and tools, and reaches the mail libraries (`imapflow`, `nodemailer`, `postal-mime`)
   only through its own adapter modules, so a library change touches those files alone (ADR-010).
+- **Reminders' rules are pure, and it knows Email only by an interface.** `src/reminders/reminder_model.ts` and the due
+  times of `src/time/due_times.ts`, which a component imports through `src/core/api/time.ts`, take the time as an
+  argument. Reminders declares the mail functions it needs itself, and the wiring passes Email's in (ADR-017
+  decision 5).
 - **The job model and the job store stay free of pi packages.** `src/jobs/job_model.ts` imports nothing, and
   `src/jobs/job_store.ts` reaches the database only through the host's `HostDatabase`. A job store write never runs
   inside a pi-durable `commit()`, and a pi-durable commit never runs inside a job store transaction.
@@ -115,7 +119,7 @@ client" changes by amending [ADR-005](../ai-team/decisions/ADR-005-commands-load
 
 - **Don't write recovery or retry code** (ADR-001). Resume, `requestId` dedup and the follow-up queue are library
   features. If you find yourself writing a retry loop or an intake table, check the library first. Decision 4 allows
-  three bounded exceptions, and nothing else:
+  four bounded exceptions, and nothing else:
   - The-intern's own facts about a conversation (held messages, awaiting links, parked state, the abort mark, the
     closed mark, the enabled set, creation keys) are pi-durable documents committed with the change they describe,
     and the only recovery is redelivering the input they show as undelivered, made safe to repeat by request ids.
@@ -129,6 +133,9 @@ client" changes by amending [ADR-005](../ai-team/decisions/ADR-005-commands-load
     repeat by the saved email's row, its `mail.intake` key and its `mail:<savedId>` request id. Owed mail is written
     in the job write that owes it, and sending is an effect sandwich whose only recovery turns a row left `sending`
     into "may not have gone out". Connection retries to a mail server are the only retry loop.
+  - Reminders' facts are `intern_reminders_entries` rows. A reminder that waits and whose due time has passed owes an
+    email. A look at each whole minute, and when a mail account turns ready, asks Email to send it under a key made of
+    the reminder and its due time, and a key is never sent twice.
 - **Effect sandwich.** Commit the intent, perform the effect, commit the outcome. A handler reopened in an intent phase
   must assume the effect may have happened.
 - **Never mark an effectful tool `replay: "safe"`.** Effects are checkpointed, not exactly-once.

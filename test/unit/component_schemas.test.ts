@@ -8,15 +8,18 @@ import { createAccounts } from "../../src/accounts/accounts.ts";
 import { COMPONENT_SCHEMAS } from "../../src/cli/component_schemas.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { createMailComponent } from "../../src/mail/mail_component.ts";
+import { createRemindersComponent } from "../../src/reminders/reminders_component.ts";
 import { createSchedulesComponent } from "../../src/schedules/schedules_component.ts";
 
 describe("the release's component schemas", () => {
-    it("are those of the mail and schedules components, by name", async () => {
+    it("are those of the mail, schedules and reminders components, by name", async () => {
         const logger = createLogger({ stream: { write: () => true } });
-        const mail = await createMailComponent({ logger, accounts: createAccounts() });
+        const accounts = createAccounts();
+        const mail = await createMailComponent({ logger, accounts });
         const schedules = await createSchedulesComponent({ logger });
-
-        const declared = [mail.component, schedules.component].map(({ name, schema }) => ({ name, schema }));
+        const reminders = createRemindersComponent({ logger, clock: accounts.clock, reminderMail: mail.reminderMail });
+        const components = [mail.component, schedules.component, reminders.component];
+        const declared = components.map(({ name, schema }) => ({ name, schema }));
 
         assert.deepEqual(COMPONENT_SCHEMAS, declared);
     });
