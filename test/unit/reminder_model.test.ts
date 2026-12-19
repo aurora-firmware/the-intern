@@ -415,6 +415,54 @@ describe("what setting a reminder from an email refuses (REQ-006)", () => {
     });
 });
 
+describe("what setting a reminder from automatic mail refuses (REQ-015)", () => {
+    const settings = settingsWith({ accounts: [INTERN, SALES, BOSS] });
+    const draft = (email: OriginalEmail, isAsked: boolean) =>
+        draftEmailReminder({ text: "Pay it.", date: "2026-11-13", isAsked }, email, settings, NOW);
+    const AUTOMATIC = { isAutomatic: true };
+    const REMINDER_REPLY = { ...AUTOMATIC, answersReminderEmail: true };
+
+    it("refuses a reminder email, as asked and as decided, in a monitored mailbox too (AC-015.2)", () => {
+        for (const email of [original({ isReminderEmail: true }), original({ ...inMailbox, isReminderEmail: true })]) {
+            for (const isAsked of [true, false]) {
+                assert.match(
+                    refusalOf(() => draft(email, isAsked)),
+                    /reminder email.*no reminder is set from it/,
+                );
+            }
+        }
+    });
+
+    it("refuses an automatic reply to a reminder email, as asked and as decided (AC-015.1)", () => {
+        for (const isAsked of [true, false]) {
+            assert.match(
+                refusalOf(() => draft(original(REMINDER_REPLY), isAsked)),
+                /automatic reply to a reminder email.*no reminder is set from it/,
+            );
+        }
+    });
+
+    it("refuses other automatic mail as asked, and sets the reminder for the notice address as decided (AC-015.2)", () => {
+        const email = original({ ...AUTOMATIC, sender: "billing@supplier.example" });
+        assert.match(
+            refusalOf(() => draft(email, true)),
+            /automatic email.*sender didn't ask/,
+        );
+        assert.deepEqual(draft(email, false).recipient, { kind: "notice", address: "ops@example.com" });
+    });
+
+    it("treats a person's reply to a reminder email as ordinary mail (REQ-015)", () => {
+        const reply = original({ answersReminderEmail: true });
+        assert.deepEqual(draft(reply, true).recipient, { kind: "sender", address: ANA, account: "sales" });
+        assert.equal(draft(reply, false).recipient.kind, "notice");
+    });
+
+    it("does not refuse ordinary mail for the facts it lacks (REQ-015)", () => {
+        assert.equal(draft(original(), true).recipient.kind, "sender");
+        assert.equal(draft(original(AUTOMATIC), false).recipient.kind, "notice");
+    });
+});
+
 describe("the identity of an original email, for the repeat rule (REQ-006)", () => {
     const withoutId = (changes: Partial<OriginalEmail> = {}): OriginalEmail => {
         const { messageId: _messageId, ...rest } = original(changes);

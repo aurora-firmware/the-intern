@@ -322,7 +322,31 @@ export const draftReminder = (
     return { text, date, dueAt, recipient: readRecipient(address, sender.account, settings) };
 };
 
-/** The reminder an agent's request sets from the email, or a `ReminderRefusal` (REQ-002, REQ-005, REQ-006). */
+/**
+ * Refuses a reminder from a reminder email, from an automatic reply to one, and from any other automatic email when the
+ * sender asked for it; an agent may still decide on one from that (REQ-015). A person's reply to a reminder email is
+ * ordinary mail.
+ */
+const refuseAutomaticMail = (
+    { isAutomatic, isReminderEmail, answersReminderEmail }: OriginalEmail,
+    isAsked: boolean,
+) => {
+    if (isReminderEmail) {
+        throw new ReminderRefusal("The email is a reminder email The Intern sent, so no reminder is set from it.");
+    }
+    if (isAutomatic && answersReminderEmail) {
+        throw new ReminderRefusal(
+            "The email is an automatic reply to a reminder email, so no reminder is set from it.",
+        );
+    }
+    if (isAutomatic && isAsked) {
+        throw new ReminderRefusal(
+            "The email is an automatic email, so its sender didn't ask for a reminder. Set one only as your own decision.",
+        );
+    }
+};
+
+/** The reminder an agent's request sets from the email, or a `ReminderRefusal` (REQ-002, REQ-005, REQ-006, REQ-015). */
 export const draftEmailReminder = (
     { text, isAsked, ...when }: EmailReminderRequest,
     email: OriginalEmail,
@@ -330,6 +354,7 @@ export const draftEmailReminder = (
     now: Date,
 ): ReminderDraft => {
     if (text.trim() === "") throw new ReminderRefusal("The text is empty.");
+    refuseAutomaticMail(email, isAsked);
     const { dueAt, ...date } = readDueTime(when, now);
     const recipient = recipientOf(email, isAsked);
     if (recipient.address !== undefined) refuseOwnedAddress(recipient.address, settings);
