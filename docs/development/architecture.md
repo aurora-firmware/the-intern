@@ -247,12 +247,12 @@ an error exit, and unfinished work resumes from its checkpoints.
   usage errors and the notice for a reserved group, and otherwise runs the command and returns its exit code. The table
   lists `CommandSpec` entries (group, verb, positionals, options, `isData`, `callsService`, `run`), and the parser adds
   `--help` to each, `--json` to a data command and `--runtime-dir` to a command that calls the service. The groups are
-  `jobs`, `conversations`, `roles`, `workspaces`, `models`, `schedules`, `skills` and `instructions`
-  (`jobs_commands.ts`, `conversations_commands.ts`, `roles_commands.ts`, `schedules_commands.ts`, `skills_commands.ts`,
-  `instructions_commands.ts`), and the top-level commands are `serve`,
+  `jobs`, `conversations`, `roles`, `workspaces`, `models`, `schedules`, `reminders`, `skills` and
+  `instructions` (`jobs_commands.ts`, `conversations_commands.ts`, `roles_commands.ts`, `schedules_commands.ts`,
+  `reminders_commands.ts`, `skills_commands.ts`, `instructions_commands.ts`), and the top-level commands are `serve`,
   `status`, `usage`, `export`, `import`, `follow` and
   `chat` (`instance_commands.ts`, `follow_commands.ts`, `chat_command.ts`, `chat_terminal.ts`). Text output is built in
-  `job_text.ts`, `conversation_text.ts` and `feed_text.ts`. Data an agent or a team member wrote goes through
+  `job_text.ts`, `conversation_text.ts`, `reminder_text.ts` and `feed_text.ts`. Data an agent or a team member wrote goes through
   `terminal_text.ts` first (`flat`, `block` and `continued`), which removes control sequences and line breaks that would
   forge a line, and `writeLine` and `writeError` strip any that remain. `output.ts` writes data to standard output,
   errors to standard error and `--json` answers as one line. `chat_screen.ts` writes the front desk's answers on a

@@ -14,8 +14,8 @@ configuration file, cache or history of its own.
 
 A command is a group and a verb, such as `bob jobs list`, or a top-level command, such as `bob chat`. The top-level
 commands are `serve`, `status`, `usage`, `export`, `import`, `follow`, `chat`, `upgrade`, `rollback` and `uninstall`.
-The groups are `jobs`, `conversations`, `roles`, `workspaces`, `models`, `schedules`, `skills`, `instructions`, `mail`
-and `service`.
+The groups are `jobs`, `conversations`, `roles`, `workspaces`, `models`, `schedules`, `skills`, `instructions`, `mail`,
+`reminders` and `service`.
 
 In the usage lines below, `<name>` is a required argument. Options come after the arguments and take a value unless
 this page calls them a switch. Give an option once, except those marked "repeat".
@@ -473,6 +473,40 @@ sends only the options you give. The service checks every value, and a refusal e
 | `--model <value>` | The model of the run's lead. |
 | `--thinking <value>` | The thinking level of the run's lead. |
 | `--workspace <value>` | The workspace of the run. |
+
+## Reminders
+
+`<number>` is a reminder's number, the whole number the service gave it when it was set. A reminder is an email The
+Intern sends at a due time; the front desk and a job's agents set them. All times print in the machine's local time,
+as `2026-11-13 09:00`.
+
+| Command | What it does |
+| --- | --- |
+| `bob reminders list` | List reminders, the waiting ones first, one line each with its number, the first line of its text, its recipient, its next due time and its state. JSON: an object with `reminders`, `late`, `notSent` and, when more follow, `cursor`. |
+| `bob reminders show <number>` | Show one reminder: its whole text, schedule, recipient, state, origin and last outcome. JSON: the reminder. |
+| `bob reminders cancel <number>` | Cancel a waiting reminder. It prints `<number> cancelled`. JSON: the reminder. |
+
+`list` writes the state as `waiting`, `sent`, `not sent` or `cancelled`. A waiting reminder that is late reads
+`waiting, late since <due time>`, and a late or not sent one ends with the reason. A reminder with no recipient address
+yet reads `to (no address)`, and one with no next due time `next (none)`. When more reminders follow, the last line is
+`More reminders: --cursor <cursor>`.
+
+`show` prints these lines: `Reminder <number>`, `Text:`, `Recipient:` with the address and its kind, `When:` (`once`
+with the time, or `recurring` with the cron expression), `Next due:`, `State:`, `Late:` while it is late, `Origin:`,
+`Last:` once a due time has ended, and `Set:`. A reminder set from an email shows the job's short number on `Origin:`,
+then `Email:` with the subject, sender and date, `Message-ID:` and `Mail account:` of the original email, as far as the
+email has them. `Last:` names the due time, when it ended, the addresses, and for a reminder not sent, the reason.
+
+`list` takes these options, and `--json` prints the service's answer unchanged:
+
+| Option | Meaning |
+| --- | --- |
+| `--state <value>` | Only reminders in this state: `waiting`, `sent`, `not_sent` or `cancelled`. |
+| `--limit <value>` | The most reminders to list. |
+| `--cursor <value>` | Continue after the cursor an earlier listing printed. |
+
+The service checks every value. An unknown state, a number it doesn't know, and `cancel` of a reminder that isn't
+waiting or whose email is being sent each exit 1 with the service's reason on standard error.
 
 ## Mail
 

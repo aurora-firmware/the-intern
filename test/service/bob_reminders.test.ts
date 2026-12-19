@@ -280,7 +280,7 @@ describe("bob reminders cancel (AC-012.1)", () => {
 
             assert.equal(result.status, EXIT_REFUSED);
             assert.equal(result.stdout, "");
-            assert.match(result.stderr, /conflict|sent/i);
+            assert.match(result.stderr, /Reminder 1 is sent, and only a waiting reminder can be cancelled\./);
             assert.deepEqual(await rig.reminder(1), before);
         },
     );
