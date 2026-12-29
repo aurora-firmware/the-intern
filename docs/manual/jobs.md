@@ -116,10 +116,15 @@ the front desk, or with the `jobs.resume` operation shown below. A repeat of a m
 the same `requestId`, reaches the lead no second time, so it doesn't resume the job. Use a new `requestId` for a new
 answer.
 
-The Intern blocks a job on the lead's behalf in two cases, with the daemon as author in the history:
+The Intern blocks a job on the lead's behalf in these cases, with the daemon as author in the history:
 
-- A lead's turn ends with the job In progress and nothing left to wait for, and the job has no definition of done. The
-  reason is "no definition of done".
+- A lead's turn ends on a [pi agent error](running_the_intern.md#when-a-model-request-fails) with the job In progress
+  and nothing left to wait for. The job becomes Blocked at once, with no reminder, whether or not it has a definition
+  of done. The reason names the model and the error's message, for example "pi agent error on
+  openai-codex/gpt-5.5: You have hit your ChatGPT usage limit". A stop you made, or mail the job holds for a removed
+  account, keeps its own reason.
+- A lead's turn ends otherwise with the job In progress and nothing left to wait for, and the job has no definition of
+  done. The reason is "no definition of done".
 - A lead's turn ends the same way twice: the lead first gets one reminder to continue, block or complete, and when it
   stops again the reason is "the lead stopped without completing or blocking".
 

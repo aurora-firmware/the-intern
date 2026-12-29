@@ -190,9 +190,17 @@ keeps running. `bob status`, the Status page and a banner on every web page say 
 
 ### When a model request fails
 
-A provider can refuse a request, for example when it stops supporting a model. A job whose lead fails this way still
-becomes Blocked with its usual reason, such as "the lead stopped without completing or blocking". To find the provider's
-message, look in any of these places:
+A pi agent error is a reason The Intern can't run model requests on a model. Either a request on the model failed, for
+example because the sign-in ended, the account reached its usage limit or the provider stopped offering the model, or
+a conversation is on a model The Intern doesn't know. There is one error for each model. It keeps the time of the first
+failure and the message of the latest one, and it stays after a restart.
+
+When the turn of a job's lead ends on a pi agent error and the lead has nothing left to wait for, the job becomes
+Blocked at once, with the model and the message as its reason. The lead gets no reminder. See
+[A Blocked job](jobs.md#a-blocked-job) for the cases that keep another reason.
+
+Run [`bob status`](commands.md#bob-status) to see each error: the model, the message, since when, the jobs it blocked,
+the conversations on the model, and what to do. To find the message of one failed request, look in any of these places:
 
 - the **Activity** tab of the Job page, or the Front desk page;
 - `bob conversations show <id>`, `bob jobs follow <job>` or `bob chat`;
