@@ -5,8 +5,11 @@
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { resolveInstanceDirs } from "../../src/daemon/state_layout.ts";
+import { openHostDatabase } from "../../src/host/harness_host.ts";
 import { REMINDER_TEXT } from "../../src/jobs/turn_end_rule.ts";
-import type { DaemonProcess } from "../support/daemon_process.ts";
+import type { DaemonStatus } from "../../src/service/status_operation.ts";
+import { type DaemonProcess, MODEL_ERROR_MESSAGE } from "../support/daemon_process.ts";
 import type { HermeticEnv } from "../support/hermetic_env.ts";
 import {
     assertBlockedAsStopped,
@@ -460,6 +463,62 @@ describe("kill -9 as a lead's turn ends with its job In progress", () => {
             timeoutMs: scaled(30_000),
         });
         assert.deepEqual(await repairsOf(second, job.id), []);
+    });
+});
+
+describe("kill -9 as a lead's turn ends on a pi agent error", () => {
+    const REASON_OF_ERROR = `pi agent error on faux/faux-1: ${MODEL_ERROR_MESSAGE}`;
+
+    async function removeErrorRow(env: HermeticEnv): Promise<void> {
+        const db = await openHostDatabase(
+            resolveInstanceDirs({ flags: env, env: env.env, homeDir: env.root }).databaseFile,
+        );
+        try {
+            await db.run("DELETE FROM intern_model_errors");
+        } finally {
+            await db.close();
+        }
+    }
+
+    /** The next start's first calls find the job Blocked with the error, its lead parked, and the error reported. */
+    async function assertBlockedWithError(env: HermeticEnv, job: JobView): Promise<void> {
+        const second = start(env, "model-error", undefined, true);
+        await second.ready;
+        const stored = (await jobOf(second, job.id)) as JobView & { number: string };
+        assert.deepEqual([stored.status, stored.blockedReason], ["blocked", REASON_OF_ERROR]);
+        const leadId = job.leadConversation as string;
+        assert.equal((await listingOf(second, leadId)).status, "parked");
+        assert.equal(await steersWith(second, leadId, REMINDER_TEXT), 0, "no reminder was submitted");
+        const { modelErrors } = (await second.invoke("daemon.status", {})) as DaemonStatus;
+        assert.deepEqual(
+            modelErrors.map(({ model, message, jobs }) => ({ model, message, jobs })),
+            [{ model: "faux/faux-1", message: MODEL_ERROR_MESSAGE, jobs: [stored.number] }],
+        );
+    }
+
+    it("blocks the job with the error at the next start, and reports it when the kill came before its row, ac_008_13", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async () => {
+        const env = await hermetic();
+        const first = start(env, "model-error", "turn-ended", true);
+        await first.ready;
+        const job = await createJob(first, "fail for good");
+        await untilKilled(first);
+        await removeErrorRow(env);
+
+        await assertBlockedWithError(env, job);
+    });
+
+    it("keeps the block and the error when the kill came right after the block was written, ac_008_13", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async () => {
+        const env = await hermetic();
+        const first = start(env, "model-error", "job-blocked", true);
+        await first.ready;
+        const job = await createJob(first, "fail for good");
+        await untilKilled(first);
+
+        await assertBlockedWithError(env, job);
     });
 });
 

@@ -531,7 +531,8 @@ describe("the mark of a job blocked for a pi agent error", () => {
 
     it("commits with the row the block writes, or neither does", async () => {
         const { db, store, job, isMarked, block } = await openStarted();
-        const insert = "INSERT INTO intern_model_errors (model, kind, message, since) VALUES ('m/a', 'failed', 'x', 't')";
+        const insert =
+            "INSERT INTO intern_model_errors (model, kind, message, since) VALUES ('m/a', 'failed', 'x', 't')";
         const failingWrite = async (tx: { run(sql: string): Promise<void> }) => {
             await tx.run(insert);
             throw new Error("the row is refused");

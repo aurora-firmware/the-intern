@@ -4,6 +4,7 @@
  * from the test process.
  */
 import { fork } from "node:child_process";
+import { rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import type { ProviderEndpoints } from "../../src/accounts/providers.ts";
@@ -15,6 +16,7 @@ import type { ReminderWritePoint } from "../../src/reminders/reminders_component
 import { ServiceError, type ServiceErrorCode } from "../../src/service/operations.ts";
 import type { DaemonStatus } from "../../src/service/status_operation.ts";
 import { deferCleanup } from "./cleanup.ts";
+import type { FakeReply } from "./fake_model.ts";
 import type { HermeticEnv } from "./hermetic_env.ts";
 import { guardProcess } from "./process_guard.ts";
 import { scaled } from "./time_scale.ts";
@@ -55,6 +57,10 @@ export const SHORT_READ_PERIOD_MS = 200;
  * `desk-create-job`: an input `create job <text>` makes the answering agent call `create_job` with that text.
  * `desk-set-reminder`: an input `set reminder <JSON arguments>` makes the answering agent call `set_reminder` with
  * them, and `set email reminder <JSON arguments>`, to a job's agent, `set_email_reminder`.
+ * `steps`: an input made by `stepsInput` is answered by its steps, one for each model request, so a test decides in the
+ * input what the agent does and which provider message a request fails with. The input `HELD_INPUT`, which a step may give an
+ * invoked agent, waits until the test calls `releaseRuns()`, and a compaction summary request fails with
+ * `SUMMARY_ERROR_MESSAGE`.
  * All of the others answer anything else with an echo.
  */
 export type FakeScript =
@@ -77,13 +83,36 @@ export type FakeScript =
     | "desk-set-reminder"
     | "mail-request-complete"
     | "model-error"
-    | "model-error-controls";
+    | "model-error-controls"
+    | "steps";
+
+/** An input of the `steps` script: the agent's answer to each model request that follows it, in order. */
+export const stepsInput = (...steps: FakeReply[]): string => JSON.stringify({ steps });
+
+/** An input of the `steps` script whose answer waits until the test calls `releaseRuns()`. */
+export const HELD_INPUT = "hold this answer";
+
+/** The provider message a compaction summary request of the `steps` script fails with. */
+export const SUMMARY_ERROR_MESSAGE = "the summary request was refused";
 
 /** The provider message every model request of the `model-error` script fails with. */
 export const MODEL_ERROR_MESSAGE = "The 'faux-1' model is not supported when using this account.";
 
 /** A provider message that carries a colour sequence, a C1 control, a reordering character and a line break. */
 export const CONTROL_ERROR_MESSAGE = "bad\u001b[31mred\u001b[0m \u009b2J \u202eon\nsecond line";
+
+/** A model the pi agent folder's own `models.json` adds beside the fake one, and which nothing answers for. */
+export const SECOND_MODEL = "second/model-two";
+
+/** Adds `SECOND_MODEL` to the pi agent folder, so a seat can name it until `removeSecondModel` takes it away. */
+export async function writeSecondModel(env: HermeticEnv): Promise<void> {
+    const [provider, id] = SECOND_MODEL.split("/") as [string, string];
+    const models = [{ id, reasoning: false }];
+    const config = { baseUrl: "http://127.0.0.1:1", api: "openai-completions", apiKey: "not-a-real-key", models };
+    await writeFile(join(env.piAgentDir, "models.json"), JSON.stringify({ providers: { [provider]: config } }));
+}
+
+export const removeSecondModel = (env: HermeticEnv): Promise<void> => rm(join(env.piAgentDir, "models.json"));
 
 /** Recorded among the child's model requests at the point the host resumes, so a test can tell which came before. */
 export const RESUME_MARKER = "<host resumed>";
@@ -136,6 +165,8 @@ export type StartDaemonOptions = {
     model?: string;
     checkModel?: string;
     holdStart?: boolean;
+    /** A component holds each job at its lead's turn end with this line, as Email does for a removed account. */
+    holdAtTurnEnd?: string;
     /** `false` applies no turn-end rule to leads (`true` by default), for tests about conversations, not jobs. */
     turnEndRule?: boolean;
     /** The child kills itself with `SIGKILL` the first time the Jobs component reaches this write point. */

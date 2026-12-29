@@ -35,10 +35,12 @@ import { createJob, type JobView } from "../../src/service/job_operations.ts";
 import { type Caller, defineOperation, ServiceError, type ServiceErrorCode } from "../../src/service/operations.ts";
 import {
     CONTROL_ERROR_MESSAGE,
+    HELD_INPUT,
     MODEL_ERROR_MESSAGE,
     NETWORK_STATE_OPERATION,
     RESUME_MARKER,
     type StartDaemonOptions,
+    SUMMARY_ERROR_MESSAGE,
 } from "./daemon_process.ts";
 import { createFakeModel, type FakeReply, type FakeTranscript } from "./fake_model.ts";
 import { createFakeSignInProviders } from "./fake_sign_in_provider.ts";
@@ -238,11 +240,26 @@ function deskSetReminderReply(transcript: FakeTranscript): FakeReply {
     return `echo: ${lastText}`;
 }
 
+const STEPS_INPUT_PREFIX = '{"steps":';
+
+/** The newest input's step for this request: the answers after that input say how many steps are done. */
+function stepsReply(transcript: FakeTranscript): FakeReply {
+    const lastText = lastUserText(transcript);
+    if (lastText.includes(SUMMARY_REQUEST_TAG)) return { modelError: SUMMARY_ERROR_MESSAGE };
+    const input = lastText.split("\n\n").find((paragraph) => paragraph.startsWith(STEPS_INPUT_PREFIX));
+    if (input === undefined) return `echo: ${lastText}`;
+    const answered = transcript.slice(transcript.findLastIndex((turn) => turn.role === "user"));
+    const { steps } = JSON.parse(input) as { steps: FakeReply[] };
+    return steps[answered.filter((turn) => turn.role === "assistant").length] ?? "done";
+}
+
 type Script = NonNullable<Switches["script"]>;
 
 /** The scripts whose runs wait for `releaseRuns()`, and which answers of them wait. */
 const GATED_ANSWERS: Partial<Record<Script, (transcript: FakeTranscript) => boolean>> = {
     gated: () => true,
+    // A lead's first input holds the request text in a paragraph of its own.
+    steps: (transcript) => lastUserText(transcript).split("\n\n").includes(HELD_INPUT),
     "block-with-reason": isAnswerToBlock,
     "mail-request-complete": (transcript) => toolResultCount(transcript) === MAIL_REQUEST_COMPLETE_AT,
     "invoke-many": (transcript) => lastUserText(transcript).startsWith(INVOKED_JOB_PROMPT_PREFIX),
@@ -282,6 +299,7 @@ function replyFor(script: Script, transcript: FakeTranscript): FakeReply {
     if (script === "long-output-failing-summary") return longOutputReply(transcript, true);
     if (script === "desk-create-job") return deskCreateJobReply(transcript);
     if (script === "desk-set-reminder") return deskSetReminderReply(transcript);
+    if (script === "steps") return stepsReply(transcript);
     if (script === "model-error") return { modelError: MODEL_ERROR_MESSAGE };
     if (script === "model-error-controls") return { modelError: CONTROL_ERROR_MESSAGE };
     if (script !== "bash-sleep") return echo;
@@ -461,7 +479,15 @@ function createComponents(switches: Switches, release: Promise<void>): DaemonCom
     if (switches.script === "bash-sleep") {
         components.push({ name: "bash", extensions: [createBashExtension()] });
     }
-    const { checkModel } = switches;
+    const { checkModel, holdAtTurnEnd } = switches;
+    if (holdAtTurnEnd !== undefined) {
+        components.push({
+            name: "hold-at-turn-end",
+            async checkModels(ctx: ServiceContext) {
+                ctx.jobs.onTurnEnd(async () => ({ line: holdAtTurnEnd }));
+            },
+        });
+    }
     if (checkModel !== undefined) {
         components.push({
             name: "check-model",

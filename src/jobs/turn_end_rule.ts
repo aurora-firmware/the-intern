@@ -1,11 +1,12 @@
 /**
  * The turn-end rule (S-004 REQ-008): when a lead's turn ends with its job In progress and nothing left to wait for,
- * the daemon either reminds the lead once or blocks the job. The daemon is the actor of the reminder and the author of
+ * the daemon either reminds the lead once or blocks the job, at once when the turn ended on a pi agent error. The daemon is the actor of the reminder and the author of
  * the block (S-001 v0.7 REQ-007).
  */
 import { hasQueuedUserInput, hasSubmissionWithRequestId, isStopMarkLive } from "../host/conversation_control.ts";
 import type { HarnessHost } from "../host/harness_host.ts";
 import { watchInstance } from "../host/host_observation.ts";
+import { lastModelFailure } from "../host/model_failure.ts";
 import { endedWithNoModel } from "../host/model_wait.ts";
 import { readConversationMeta } from "../host/seating.ts";
 import { type SteerInput, steerConversation } from "../host/steering.ts";
@@ -87,7 +88,8 @@ export async function submitReminder(host: HarnessHost, reminder: PendingReminde
  * Judges the job once its lead has stopped, and blocks it when the rule says so. It acts only for a job that the job
  * store holds, that is In progress, and whose lead waits for nothing. A reminder is spent when pi-durable already holds
  * a submission with its request id, which names the number of times the job has blocked or resumed. A caller that
- * already knows the job's lead conversation passes it, so the check does not look it up again. Returns the reminder
+ * already knows the job's lead conversation passes it, so the check does not look it up again. A turn that ended on a
+ * pi agent error blocks the job with it, after a stop and a component's hold and before the reminder. Returns the reminder
  * the lead is owed, which the caller submits.
  */
 export async function evaluateTurnEnd(
@@ -110,7 +112,7 @@ export async function evaluateTurnEnd(
         if (line !== undefined) {
             // biome-ignore lint/suspicious/noThenProperty: `then` is the field name the specification gives the hold
             const hold = { line, then: "resume" } as const;
-            await blockJob(deps, job.id, line, { kind: "daemon" }, undefined, hold);
+            await blockJob(deps, job.id, line, { kind: "daemon" }, undefined, { hold });
             return undefined;
         }
     }
@@ -119,13 +121,16 @@ export async function evaluateTurnEnd(
         ctx.jobStore.listHistory(job.id, { limit: STORE_PAGE_SIZE, ...(cursor && { cursor }) }),
     );
     const requestId = reminderRequestId(job.id, blockResumeCount(history));
+    const modelError = await lastModelFailure(ctx.host, leadId);
     const decision = turnEndDecision({
         definitionOfDone: job.definitionOfDone,
         isReminderSpent: await hasSubmissionWithRequestId(ctx.host, leadId, requestId),
         isStopped,
+        ...(modelError !== undefined && { modelError }),
     });
-    if (decision.kind === "block") {
-        await blockJob(deps, job.id, decision.reason, { kind: "daemon" });
+    if (decision.kind !== "remind") {
+        const cause = decision.kind === "block_for_model_error" ? { modelError } : {};
+        await blockJob(deps, job.id, decision.reason, { kind: "daemon" }, undefined, cause);
         return undefined;
     }
     return { leadId, input: { content: REMINDER_TEXT, mode: "followUp", actor: { kind: "daemon" }, requestId } };
@@ -138,8 +143,8 @@ export async function checkTurnEnd(deps: JobActionDeps, jobId: string, knownLead
 }
 
 /**
- * Checks the job of each lead conversation whose run finishes, unless the run ended with `no_model`, which is no turn
- * end (ADR-014 decision 2), and of another conversation of a job whose lead is
+ * Checks the job of each lead conversation whose run finishes, unless the run ended because its seat has no model,
+ * which is no turn end (ADR-014 decision 2), and of another conversation of a job whose lead is
  * stopped, and of each lead handed to `leadStopped`, one at a time in the order the runs finished. `ready`
  * settles once the watch is in place, so runs that resume after a restart are seen.
  */

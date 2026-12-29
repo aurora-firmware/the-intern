@@ -14,8 +14,22 @@ import { withClient } from "./connection.ts";
 import { writeError, writeJson, writeLine } from "./output.ts";
 import { flat } from "./terminal_text.ts";
 
+function modelErrorLines(error: DaemonStatus["modelErrors"][number]): string[] {
+    const conversations = error.conversations.map(
+        ({ conversationId, job, role }) => `${conversationId} (${job === null ? "front desk" : `${job}, ${role}`})`,
+    );
+    return [
+        `Pi agent error: ${flat(error.model)}`,
+        `  Message: ${flat(error.message)}`,
+        `  Since: ${error.since}`,
+        `  Affected jobs: ${error.jobs.join(", ") || "none"}`,
+        `  Affected conversations: ${conversations.join(", ") || "none"}`,
+        `  What to do: ${error.whatToDo}`,
+    ];
+}
+
 function statusLines(status: DaemonStatus): string[] {
-    const { instance, versions, workerThreads, noDefaultModel } = status;
+    const { instance, versions, workerThreads, noDefaultModel, modelErrors } = status;
     const lines = [
         `Phase: ${status.phase}`,
         `Started: ${status.startedAt}`,
@@ -29,6 +43,7 @@ function statusLines(status: DaemonStatus): string[] {
         `Worker threads in use: ${workerThreads.inUse}`,
         `Worker threads waiting: ${workerThreads.waiting.length}`,
     ];
+    lines.push(...modelErrors.flatMap(modelErrorLines));
     if (noDefaultModel !== null) lines.push(noDefaultModel.message);
     return lines;
 }

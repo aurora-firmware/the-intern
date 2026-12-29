@@ -24,7 +24,7 @@ import {
     type SqliteDatabase,
     type Storage,
 } from "../host/harness_host.ts";
-import { logCompactionFailures, logModelFailures } from "../host/host_observation.ts";
+import { logCompactionFailures, watchModelFailures } from "../host/host_observation.ts";
 import { componentToolsExtension } from "../host/intern_tools.ts";
 import { recordOpenedVersions, runningVersions } from "../host/versions.ts";
 import {
@@ -34,6 +34,7 @@ import {
     type JobStore,
     migrateJobStore,
 } from "../jobs/job_store.ts";
+import { createModelErrors, type ModelErrors } from "../models/model_errors.ts";
 import { createModelRuntime, type InternModels, resolvePiAgentFolder } from "../models/model_runtime.ts";
 import { createSignIn, type SignIn } from "../models/signin.ts";
 import { conversationControlOperations } from "../service/conversation_control_operations.ts";
@@ -70,6 +71,7 @@ export type ServiceContext = CoreApi & {
     host: HarnessHost;
     admission: Admission;
     models: InternModels;
+    modelErrors: ModelErrors;
     signIn: SignIn;
     feed: ObservationFeed;
     instanceFeed: InstanceFeed;
@@ -223,6 +225,7 @@ export function runDaemon(options: DaemonOptions): RunningDaemon {
     let phase: DaemonPhase = "starting";
     let admission: Admission | undefined;
     let modelRuntime: InternModels | undefined;
+    let modelErrors: ModelErrors | undefined;
     let isHostClosedByStorageFailure = false;
     const serviceLabel = options.env.BOB_SERVICE_LABEL || null;
     let furthestStep = 0;
@@ -240,6 +243,7 @@ export function runDaemon(options: DaemonOptions): RunningDaemon {
         components: () => Object.assign({}, ...components.map((component) => component.status?.() ?? {})),
         noDefaultModel: () => (modelRuntime?.noDefaultModel() ? { piAgentDir: folder.path, own: folder.isOwn } : null),
         defaultModel: () => modelRuntime?.defaultChoice() ?? null,
+        modelErrors: async () => modelErrors?.list() ?? [],
     };
     // The operations are rejected by phase until ready, so the context is complete by the time any of them runs.
     const context = { status, dirs, logger, timings, accounts } as ServiceContext;
@@ -328,6 +332,7 @@ export function runDaemon(options: DaemonOptions): RunningDaemon {
         host: HarnessHost;
         gateAdmission: Admission;
         jobStore: JobStore;
+        errors: ModelErrors;
     }> {
         const models = await createModelRuntime({
             folder,
@@ -367,9 +372,19 @@ export function runDaemon(options: DaemonOptions): RunningDaemon {
             onWriteFailure: (error) => void exitAfterFailure("job store write failed; the daemon exits", error),
         });
         // Subscribed here, before the host resumes, so a run resumed at startup is heard.
-        const modelLog = logModelFailures(host, logger, async (jobId) => (await jobStore.getJob(jobId)).number);
-        undoStack.push(async () => modelLog.stop());
-        return { models, signIn, host, gateAdmission, jobStore };
+        const errors = createModelErrors({ host, jobStore });
+        modelErrors = errors;
+        const failureWatch = watchModelFailures(host, {
+            logger,
+            jobNumber: async (jobId) => (await jobStore.getJob(jobId)).number,
+            record: errors.record,
+        });
+        undoStack.push(async () => {
+            // The status is answered while the daemon stops, when the database may be closed.
+            modelErrors = undefined;
+            await failureWatch.stop();
+        });
+        return { models, signIn, host, gateAdmission, jobStore, errors };
     }
 
     async function runComponents(hook: "checkModels" | "ensureWorkspaces" | "repair" | "afterResume"): Promise<void> {
@@ -424,6 +439,7 @@ export function runDaemon(options: DaemonOptions): RunningDaemon {
                 host: runtime.host,
                 admission: runtime.gateAdmission,
                 models: runtime.models,
+                modelErrors: runtime.errors,
                 signIn: runtime.signIn,
                 jobStore: runtime.jobStore,
                 config: store,

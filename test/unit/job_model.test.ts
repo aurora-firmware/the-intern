@@ -177,6 +177,26 @@ describe("turn-end rule", () => {
         }
     });
 
+    const modelError = { model: "faux/faux-1", message: "usage limit reached" };
+
+    it("blocks with the pi agent error, its model and message, and sends no reminder, ac_008_10", () => {
+        for (const definitionOfDone of ["d", "  "]) {
+            for (const isReminderSpent of [false, true]) {
+                assert.deepEqual(turnEndDecision({ definitionOfDone, isReminderSpent, isStopped: false, modelError }), {
+                    kind: "block_for_model_error",
+                    reason: "pi agent error on faux/faux-1: usage limit reached",
+                });
+            }
+        }
+    });
+
+    it("keeps a team member's stop as the reason over a pi agent error, ac_008_12", () => {
+        assert.deepEqual(
+            turnEndDecision({ definitionOfDone: "d", isReminderSpent: false, isStopped: true, modelError }),
+            { kind: "block", reason: "stopped by a team member" },
+        );
+    });
+
     it("derives request ids", () => {
         assert.equal(reminderRequestId("job-1", 2), "reminder:job-1:2");
         assert.equal(resumeRequestId("job-1", 3), "resume:job-1:3");

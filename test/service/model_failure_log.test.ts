@@ -1,7 +1,7 @@
 /**
  * A model request that fails is logged to standard error: one ERROR line per failed generation, with its conversation,
- * its job when it has one, the model and the provider's message. It changes nothing else: a job's lead still gets the
- * reminder and the job blocks with the reason of S-004 REQ-008.
+ * its job when it has one, the model and the provider's message. A job blocks at its lead's first failed run (S-004
+ * REQ-008), so each run of the lead gives one line.
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
@@ -79,7 +79,7 @@ describe("a model request that fails", () => {
         assert.ok(line?.endsWith(' error="badred 2J on second line"'), JSON.stringify(line));
     });
 
-    it("is logged with the job for each failed run of its lead, and the job blocks as before", {
+    it("is logged with the job for each failed run of its lead, and each blocks the job with the error", {
         timeout: TEST_TIMEOUT_MS,
     }, async () => {
         const daemon = await boot(await createHermeticEnv(), "model-error");
@@ -93,12 +93,12 @@ describe("a model request that fails", () => {
         await daemon.invoke("jobs.update", { job: number, definitionOfDone: "the report is filed" });
         await daemon.invoke("jobs.resume", { job: number });
 
-        // The first run, then the resumed run and the run of the reminder.
-        const lines = await failureLines(daemon, 3);
+        // The first run, then the resumed run: no reminder starts another.
+        const lines = await failureLines(daemon, 2);
         await waitForJobStatus(statusOf(id), "blocked");
         const job = await jobOf(daemon, id);
-        assert.equal(job.blockedReason, "the lead stopped without completing or blocking");
-        assert.equal(lines.length, 3, daemon.stderr());
+        assert.equal(job.blockedReason, `pi agent error on faux/faux-1: ${MODEL_ERROR_MESSAGE}`);
+        assert.equal(lines.length, 2, daemon.stderr());
         for (const line of lines) {
             assertLine(line, job.leadConversation ?? "");
             assert.ok(line.includes(` job=${number} `), line);

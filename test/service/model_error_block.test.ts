@@ -1,0 +1,181 @@
+/**
+ * A lead's turn that ends on a pi agent error blocks its job with the error (S-004 REQ-008), what keeps its own rule,
+ * and the mark of such a job (REQ-006). The crash cases are in `jobs_crash.test.ts`.
+ */
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { REMINDER_TEXT } from "../../src/jobs/turn_end_rule.ts";
+import type { DaemonStatus } from "../../src/service/status_operation.ts";
+import {
+    type DaemonProcess,
+    HELD_INPUT,
+    removeSecondModel,
+    SECOND_MODEL,
+    startDaemon,
+    stepsInput,
+    writeSecondModel,
+} from "../support/daemon_process.ts";
+import type { FakeReply } from "../support/fake_model.ts";
+import { HELPER_ROLE } from "../support/helper_role.ts";
+import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { waitForJobStatus } from "../support/job_status.ts";
+import {
+    createJob,
+    DAEMON_AUTHOR,
+    historyOf,
+    type JobView,
+    jobOf,
+    STOPPED_REASON,
+    steersWith,
+    TEST_TIMEOUT_MS,
+    untilStatus,
+} from "../support/jobs_crash_support.ts";
+import { scaled } from "../support/time_scale.ts";
+import { until } from "../support/wait.ts";
+
+const FAKE_MODEL = "faux/faux-1";
+const WAIT_MS = scaled(30_000);
+const MESSAGE = "the account has no access to this model";
+const ERROR_REASON = `pi agent error on ${FAKE_MODEL}: ${MESSAGE}`;
+const HOLD_LINE = "the mail the job owes is held";
+const FAILURE: FakeReply = { modelError: MESSAGE };
+const DEFINE: FakeReply = { toolCall: { name: "update_job", arguments: { definitionOfDone: "the report is filed" } } };
+const INVOKE_HELD: FakeReply = {
+    toolCall: {
+        name: "invoke",
+        arguments: {
+            agents: [{ role: HELPER_ROLE, contextMode: "clean", jobPrompt: HELD_INPUT }],
+            // biome-ignore lint/suspicious/noThenProperty: `then` is the invoke tool's parameter name
+            then: "steerable",
+        },
+    },
+};
+
+async function boot(env: HermeticEnv, holdAtTurnEnd?: string): Promise<DaemonProcess> {
+    const daemon = startDaemon({
+        hermetic: env,
+        script: "steps",
+        ...(holdAtTurnEnd !== undefined && { holdAtTurnEnd }),
+    });
+    await daemon.ready;
+    return daemon;
+}
+
+const errorsOf = async (daemon: DaemonProcess) =>
+    ((await daemon.invoke("daemon.status", {})) as DaemonStatus).modelErrors;
+
+const untilJobIs = (daemon: DaemonProcess, job: JobView, status: string) =>
+    waitForJobStatus(async () => (await jobOf(daemon, job.id)).status, status);
+
+/** The job's last block is by the daemon with the reason, its lead is parked, and it got no reminder. */
+async function assertBlockedByDaemon(daemon: DaemonProcess, job: JobView, reason: string): Promise<void> {
+    const lead = job.leadConversation as string;
+    assert.equal((await jobOf(daemon, job.id)).blockedReason, reason);
+    const history = await historyOf(daemon, job.id);
+    assert.deepEqual(history.findLast((entry) => entry.new === "blocked")?.author, DAEMON_AUTHOR);
+    assert.deepEqual(history.findLast((entry) => entry.new === reason)?.author, DAEMON_AUTHOR);
+    assert.equal(await steersWith(daemon, lead, REMINDER_TEXT), 0, "no reminder was submitted");
+    await untilStatus(daemon, lead, "parked");
+}
+
+describe("a lead's turn that ends on a pi agent error", () => {
+    for (const [name, steps] of [
+        ["an empty", [FAILURE]],
+        ["a written", [DEFINE, FAILURE]],
+    ] as const) {
+        it(`blocks the job at once with ${name} definition of done, ac_008_10`, {
+            timeout: TEST_TIMEOUT_MS,
+        }, async () => {
+            const daemon = await boot(await createHermeticEnv());
+
+            const job = await createJob(daemon, stepsInput(...steps));
+            await untilJobIs(daemon, job, "blocked");
+
+            await assertBlockedByDaemon(daemon, job, ERROR_REASON);
+        });
+    }
+
+    it("blocks the job when its seat names a model the service no longer knows, with no request, ac_008_11", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async () => {
+        const env = await createHermeticEnv();
+        await writeSecondModel(env);
+        const first = await boot(env);
+        const job = await createJob(first, "the text of the lead");
+        const lead = job.leadConversation as string;
+        await untilJobIs(first, job, "blocked");
+        await untilStatus(first, lead, "parked");
+        await first.invoke("conversations.seat", { conversationId: lead, role: "bob", model: SECOND_MODEL });
+        first.signal("SIGTERM");
+        await first.exited;
+        await removeSecondModel(env);
+        const second = await boot(env);
+
+        await second.invoke("conversations.submit", { conversationId: lead, content: "go on", requestId: "go-on" });
+        const message = `Model ${SECOND_MODEL} is not available`;
+        const reason = `pi agent error on ${SECOND_MODEL}: ${message}`;
+        await until("the block with the error", async () => (await jobOf(second, job.id)).blockedReason === reason, {
+            timeoutMs: WAIT_MS,
+        });
+
+        await assertBlockedByDaemon(second, job, reason);
+        const [error, ...others] = await errorsOf(second);
+        assert.deepEqual([error?.model, error?.kind, error?.message, others], [SECOND_MODEL, "unknown", message, []]);
+        assert.equal(error?.conversations[0]?.conversationId, lead);
+        const requests = (await second.invoke("test.modelRequests", {})) as { firstUserText: string }[];
+        assert.ok(!requests.some(({ firstUserText }) => firstUserText.includes("the text of the lead")));
+    });
+
+    it("leaves the job In progress while the lead awaits an agent, and a stop then keeps its reason, ac_008_12", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async () => {
+        const daemon = await boot(await createHermeticEnv({ helperRole: true }));
+        const job = await createJob(daemon, stepsInput(INVOKE_HELD, FAILURE));
+        const lead = job.leadConversation as string;
+        await until("the pi agent error", async () => (await errorsOf(daemon)).length === 1, { timeoutMs: WAIT_MS });
+        await untilStatus(daemon, lead, "idle");
+        // The rule takes the leads' stops one at a time, so once a later job is Blocked this lead's stop was judged.
+        const marker = await createJob(daemon, stepsInput(FAILURE));
+        await untilJobIs(daemon, marker, "blocked");
+        assert.equal((await jobOf(daemon, job.id)).status, "in_progress");
+
+        await daemon.invoke("conversations.abort", { conversationId: lead });
+        await untilJobIs(daemon, job, "blocked");
+
+        await assertBlockedByDaemon(daemon, job, STOPPED_REASON);
+        const { number } = (await jobOf(daemon, marker.id)) as JobView & { number: string };
+        assert.deepEqual((await errorsOf(daemon))[0]?.jobs, [number], "the stopped job is no affected job");
+    });
+
+    it("blocks a job whose mail is held with the hold, ac_008_12", { timeout: TEST_TIMEOUT_MS }, async () => {
+        const daemon = await boot(await createHermeticEnv(), HOLD_LINE);
+
+        const job = await createJob(daemon, stepsInput(FAILURE));
+        await untilJobIs(daemon, job, "blocked");
+
+        await assertBlockedByDaemon(daemon, job, HOLD_LINE);
+        const [error] = await errorsOf(daemon);
+        assert.deepEqual([error?.message, error?.jobs], [MESSAGE, []]);
+    });
+
+    it("no longer counts the job once it is answered and its lead blocks it with a question", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async () => {
+        const daemon = await boot(await createHermeticEnv());
+        const job = await createJob(daemon, stepsInput(FAILURE));
+        await untilJobIs(daemon, job, "blocked");
+        assert.equal((await errorsOf(daemon))[0]?.jobs.length, 1);
+        const lead = job.leadConversation as string;
+        await untilStatus(daemon, lead, "parked");
+
+        const content = stepsInput({ toolCall: { name: "block_job", arguments: { reason: "which build?" } } });
+        await daemon.invoke("conversations.submit", { conversationId: lead, content, requestId: "answer" });
+        await until("the question", async () => (await jobOf(daemon, job.id)).blockedReason === "which build?", {
+            timeoutMs: WAIT_MS,
+        });
+
+        const [error] = await errorsOf(daemon);
+        assert.deepEqual([error?.message, error?.jobs], [MESSAGE, []]);
+        assert.ok(error?.conversations.some(({ conversationId }) => conversationId === lead));
+    });
+});

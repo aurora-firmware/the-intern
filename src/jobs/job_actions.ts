@@ -12,6 +12,7 @@ import {
     parkConversation,
     unparkConversation,
 } from "../host/invocation.ts";
+import type { ModelFailure } from "../host/model_failure.ts";
 import { readConversationMeta } from "../host/seating.ts";
 import { leadConversationOf } from "../service/job_operations.ts";
 import type { JobAuthor } from "./job_model.ts";
@@ -47,7 +48,8 @@ async function activeInvocationOf(ctx: ServiceContext, jobId: string): Promise<s
 /**
  * Blocks the job with the reason, then parks its lead conversation to wait for an answer. The question text, the block
  * tool's mail text, goes to the job store's status-change hooks, which may refuse the block or write with it. A
- * `hold` is the daemon's held block at a lead's turn end: the line is the reason.
+ * `hold` is the daemon's held block at a lead's turn end: the line is the reason. A `modelError` is the pi agent error
+ * the daemon blocks the job for: the job's mark and the error, when it is missing, are written with the block.
  */
 export async function blockJob(
     deps: JobActionDeps,
@@ -55,9 +57,10 @@ export async function blockJob(
     reason: string,
     author: JobAuthor,
     questionText?: string,
-    hold?: { line: string; then: "resume" },
+    cause: { hold?: { line: string; then: "resume" }; modelError?: ModelFailure } = {},
 ): Promise<Job> {
     const { ctx, options } = deps;
+    const { hold, modelError } = cause;
     const job = await ctx.jobStore.getJob(jobId);
     const activeInvocation = await activeInvocationOf(ctx, job.id);
     const leadId = await leadConversationOf(ctx.host, job.id);
@@ -72,6 +75,9 @@ export async function blockJob(
             ...(blockedAfterEntry !== null && { blockedAfterEntry }),
             ...(questionText !== undefined && { questionText }),
             ...(hold !== undefined && { hold }),
+            ...(modelError !== undefined && {
+                modelErrorWrite: (tx) => ctx.modelErrors.addMissing(tx, modelError),
+            }),
         },
         author,
     );
