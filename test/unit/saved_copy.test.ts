@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { composeMessage, parseMessage, parseOrUnreadable } from "../../src/mail/mime.ts";
 import { hasSavedCopy, savedCopyPaths, writeSavedCopy } from "../../src/mail/saved_copy.ts";
@@ -84,6 +84,28 @@ describe("writeSavedCopy", () => {
         assert.equal(await readFile(paths.attachments[1] ?? "", "utf8"), "second");
     });
 
+    it("shortens_a_name_beyond_255_bytes_with_its_prefix_and_keeps_the_extension_req_007", async () => {
+        const name = `${"а".repeat(130)}.pdf`;
+        const raw = await composeWith([{ filename: name, content: Buffer.from("x") }]);
+        await writeSavedCopy(mailDir, "m1", raw);
+        const [path = ""] = savedCopyPaths(mailDir, "m1", [name]).attachments;
+        assert.ok(Buffer.byteLength(basename(path)) <= 255);
+        assert.match(basename(path), /^1-а+\.pdf$/);
+        assert.equal(await readFile(path, "utf8"), "x");
+    });
+
+    it("keeps_two_long_attachments_of_one_name_apart_req_007", async () => {
+        const name = `${"a".repeat(300)}.txt`;
+        const raw = await composeWith([
+            { filename: name, content: Buffer.from("first") },
+            { filename: name, content: Buffer.from("second") },
+        ]);
+        await writeSavedCopy(mailDir, "m1", raw);
+        const [first = "", second = ""] = savedCopyPaths(mailDir, "m1", [name, name]).attachments;
+        assert.equal(await readFile(first, "utf8"), "first");
+        assert.equal(await readFile(second, "utf8"), "second");
+    });
+
     it("removes_path_separators_and_control_characters_from_attachment_names", async () => {
         const raw = await composeWith([
             { filename: "../../evil\u0001name.txt", content: Buffer.from("x") },
@@ -150,6 +172,23 @@ describe("savedCopyPaths", () => {
         await writeSavedCopy(mailDir, "m1", raw);
         const paths = savedCopyPaths(mailDir, "m1", [null]);
         assert.match(paths.attachments[0] ?? "", /1-attachment$/);
+    });
+
+    const savedNameOf = (name: string): string => basename(savedCopyPaths(mailDir, "m1", [name]).attachments[0] ?? "");
+
+    it("leaves_a_name_of_255_bytes_with_its_prefix_unchanged_and_shortens_one_of_256", () => {
+        const fitting = `${"a".repeat(249)}.pdf`;
+        assert.equal(savedNameOf(fitting), `1-${fitting}`);
+        assert.equal(savedNameOf(`a${fitting}`), `1-${fitting}`);
+    });
+
+    it("cuts_a_long_name_between_characters", () => {
+        // Each of these is four bytes, so the 249 bytes left for the stem end inside the 63rd.
+        assert.equal(savedNameOf(`${"😀".repeat(70)}.pdf`), `1-${"😀".repeat(62)}.pdf`);
+    });
+
+    it("shortens_the_whole_name_when_the_extension_is_too_long_to_keep", () => {
+        assert.equal(savedNameOf(`a.${"b".repeat(300)}`), `1-a.${"b".repeat(251)}`);
     });
 });
 
