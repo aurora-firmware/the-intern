@@ -1793,8 +1793,9 @@ An SMTP failure before the message begins to go to the server, such as a refused
 temporary refusal (a `4xx` answer) at any point, puts the row back to `owed` and turns the account `failing`, so the row
 goes out once the account is ready again. A connection lost or timed out with no answer once the message has begun to
 go to the server, even if only part of it arrived, leaves the outcome unknown: the row turns `may_not_have_gone_out`
-with its history entry. A daemon stop or crash while the row is `sending`, which it is from before the connection opens,
-leaves it unknown too.
+with its history entry. A daemon crash while the row is `sending`, which it is from before the connection opens, leaves
+it unknown too, and so does a stop that cuts the send off; a send that ends within the daemon's stop bound is recorded
+with its outcome.
 
 A permanent refusal (a `5xx` answer to the sender, a recipient or the message) is never tried again (REQ-022). One
 transaction turns the row `refused` with the server's answer, writes the `refused` history entry ("refused by the

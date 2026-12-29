@@ -565,7 +565,8 @@ auto-reply that resumes a job can't start a loop.
 Each email goes out at most once. In two cases The Intern can't tell whether an email went. It then doesn't send it
 again, and the history says it may not have gone out:
 
-- The service stops or crashes while the email is being sent.
+- The service crashes while the email is being sent, or stops before the send has finished. A stop
+  [waits a short time](running_the_intern.md#limits-you-can-t-change) for an email being sent.
 - The connection to the mail server breaks or times out without an answer after the email has begun to go to the server,
   even if the server got only part of it.
 

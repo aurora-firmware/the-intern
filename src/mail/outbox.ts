@@ -400,8 +400,8 @@ export type OutboxDeps = {
     /** Whether the account is `ready`: an account in any other status sends nothing. */
     isReady(name: string): boolean;
     /**
-     * A send failed before the server took a message. A credential failure turns the account `needs_sign_in`, any
-     * other error `failing`; the account is `ready` again by its retry or its sign-in.
+     * A send ended `not_taken`, or the account's credential couldn't be had. A credential failure turns the account
+     * `needs_sign_in`, any other error `failing`; the account is `ready` again by its retry or its sign-in.
      */
     fail(name: string, error: Error): void;
     logger: Logger;
