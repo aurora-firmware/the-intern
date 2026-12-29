@@ -232,7 +232,8 @@ export async function changeSeat(host: HarnessHost, conversationId: string, chan
 /**
  * The names the conversation's place offers and its stored seat lacks. The front desk is offered its own tools. A job's
  * seat is offered what `writeSeat` adds for its place, and the reminder tools too when it holds a mail tool, which
- * stands for a role that names `mail` (S-011 REQ-004).
+ * stands for a role that names `mail` (S-011 REQ-004). The lead of a job that came by email is offered `set_category`,
+ * which every job seat holds since email triage (S-001 AC-003.9).
  */
 function lackedPlaceTools(meta: ConversationMeta): string[] {
     const { seat } = meta;
@@ -240,7 +241,11 @@ function lackedPlaceTools(meta: ConversationMeta): string[] {
     const offered =
         meta.origin.kind === "front_desk"
             ? [...FRONT_DESK_TOOL_NAMES]
-            : [...toolsFor(seat, meta), ...(holdsMailTool ? EMAIL_REMINDER_TOOL_NAMES : [])];
+            : [
+                  ...toolsFor(seat, meta),
+                  ...(holdsMailTool ? EMAIL_REMINDER_TOOL_NAMES : []),
+                  ...(leadsEmailJob(meta.origin) ? ["set_category"] : []),
+              ];
     return [...new Set(offered)].filter((name) => !seat.tools.includes(name));
 }
 
