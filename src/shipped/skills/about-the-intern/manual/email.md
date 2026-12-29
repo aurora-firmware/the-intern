@@ -452,11 +452,15 @@ is the first address of the email's `From` header.
 - **Blocked senders** (`blocked`). The Intern skips an email whose sender the list names: it saves nothing, starts no
   job and gives it to no lead, also when the email replies in the thread of a job. The email stays in the inbox
   untouched, where an agent with the mail tools can still find it. `bob mail show` and the Mail page show how many
-  emails an account skipped and when the last one was. A sender on both lists is blocked.
+  emails an account skipped and when the last one was. A sender on both lists is blocked. The one exception is a
+  [reminder email](#replies-to-a-reminder-email) The Intern sent itself: it is never skipped or counted, in an owned
+  inbox and in a monitored one.
 - **Trusted senders** (`trusted`), for an owned account. When the list has an entry, only a sender it names, or the
   notice address, can get the request mark, so only their mail becomes work and gets a reply. Mail from anyone else is
-  still triaged, as information at most, and their reply in the thread of an open job becomes a new triage job. An
-  empty or missing list lets any sender ask.
+  still triaged, as information at most, and their reply in the thread of an open job becomes a new triage job. A
+  reminder that a sender the list doesn't name asked for goes to the notice address, as
+  [Who a reminder goes to](reminders.md#who-a-reminder-goes-to) describes. An empty or missing list lets any sender
+  ask.
 
 Add an entry with `bob mail change <name> --block <entry>` or `--trust <entry>`, and remove one with
 `--unblock <entry>` or `--untrust <entry>`. Repeat each option for several entries. The Senders tab of an account's
