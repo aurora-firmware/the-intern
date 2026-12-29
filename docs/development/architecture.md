@@ -1877,8 +1877,8 @@ mail rig's `timings` starts the daemon with a shorter connection timeout, so AC-
 without a long wait. The fake server's `commandsAnswered` counts the IMAP commands it answered: AC-023.1 counts the
 `SELECT` of each check to show that none ran before the test clock moved by the interval. The
 write points `mail-saved`, `mail-routed`, `mail-skipped`, `mail-sending` and `mail-sent` mark the steps above, so the
-kill tests of AC-021.1, AC-022.1 and AC-022.2 stop the daemon between them. AC-020.1 searches the database file's bytes, the export,
-the logs, the recorded feed, command output and every request the fake model received for each secret.
+kill tests of AC-021.1, AC-022.1 and AC-022.2 stop the daemon between them. AC-020.1 searches the database file's bytes,
+the export, the logs, the recorded feed, command output and every request the fake model received for each secret.
 `npm run test:live:mail` runs `test/live/live_mail.ts`, a real low-cost model against the fake mail server, for
 AC-008.2 and AC-016.2.
 
@@ -3071,8 +3071,8 @@ This is how CR-013 is built, from S-009 and the specs as CR-013 amends them (app
 are the CR-013 amendments of ADR-002 decisions 1 and 2 (who reaches the email way in, and the sender lists), ADR-001
 decision 4's third exception (monitored intake and the skip record) and ADR-009 decision 6 (the account's instruction
 file in the triage lead's prompt). A requirement number with no spec named is S-009's as CR-013 amends it. Decisions
-11 to 18 are those of CR-013's Context. B-115's change to `src/mail/intake.ts`, a follow-up to a Done job with no lead
-turning `related`, is on this branch (a0b469dd) and changes nothing below.
+11 to 18 are those of CR-013's Context. A follow-up to a Done job with no lead turns `related` in
+`src/mail/intake.ts`, which changes nothing below.
 
 ```
  config.toml [[mail_account]]: triage switch, triage role, blocked, trusted, allow, [[...categories]]
@@ -3336,8 +3336,8 @@ error result and the run goes on.
   routing one branch of the route, and what it may not do is the lead-mark check and the prompt part's text.
 - **Deferred:** the Triage tab's "try it" check, front desk tools for roles, workspaces, skills and models, and
   editing the default set itself. No requirement of CR-013 needs them. Reminders about a monitored email are S-011's.
-  Its check that intake leaves a reminder email alone (S-009 REQ-030) must cover the monitored route of this section,
-  and it is built with S-011: no Reminders code exists on this branch.
+  `takeIn` checks for a reminder email (S-009 REQ-030, Reminders (S-011), Intake) before the blocked check, for an
+  owned account and for a monitored one, so the monitored route of this section leaves it alone too.
 
 ### Checks
 
