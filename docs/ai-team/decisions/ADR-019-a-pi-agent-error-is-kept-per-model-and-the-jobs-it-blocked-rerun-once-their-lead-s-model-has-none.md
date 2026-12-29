@@ -24,18 +24,21 @@ The daemon keeps one row per model that has an error. A job blocked for a model 
 lead's current model.
 
 1. **What counts.** Both ends above count, when the text shows that the `no_model` run named a model. One host function
-   tells them apart, and it is the only code that reads the text. So does a model that pi agent's settings or a role's
-   configuration names and the registry doesn't hold. No failure is classified by its provider's text.
+   tells them apart, and it is the only code that reads the text. A compaction whose own request fails counts too, but
+   it ends no turn. So does a model in use that the registry doesn't hold. A model is **in use** when it is pi agent's
+   default, a role names it, or the front desk or a conversation of an open job is seated on it. No failure is
+   classified by its provider's text.
 2. **The row.** `intern_model_errors` is a core table: the model, whether it is `failed` or `unknown`, the message with
    control sequences removed and credentials redacted, and since when. The affected jobs and conversations are not
-   stored. They are read when the status is read.
+   stored. They are read when the status is read, from the seats, so a job whose lead was moved counts for the model
+   its lead has now.
 3. **The block.** At a lead's turn end, after a live stop mark and a component's hold and before S-004 REQ-008's rule,
-   a run that ended with a model error blocks the job. The block, the job's `model_error` mark and the row are one
-   transaction.
+   a run that ended with a model error blocks the job. The block and the job's `model_error` mark, a flag that names no
+   model, are one transaction, which also adds the row if it is missing.
 4. **Clearing.** Only two things remove a row. A team member's check removes it when one small request on the model
-   succeeds, or when nothing uses the model any more. For an `unknown` row, a reading of the pi agent folder, a role
-   change or a seat change removes it once the registry holds the model or nothing uses it. A successful request in a
-   conversation removes nothing, and no timer checks.
+   succeeds, or when the model is no longer in use. An `unknown` row also goes at a reading of the pi agent folder or
+   a role change that finds the registry holds the model or the model is no longer in use. That reading repeats every
+   10 seconds and sends no request. A successful request in a conversation removes nothing, and no timer sends one.
 5. **The rerun.** After a row is removed, after a seat change, and at startup once the host has resumed, the daemon
    looks at each Blocked job with the mark and no hold. It resumes those whose lead's seat names no model with a row,
    as `jobs.resume` does, with a note from the daemon.
@@ -44,8 +47,9 @@ lead's current model.
    ledger.
 7. **An unknown configured model gives a seat no model.** The conversation then waits as ADR-014 describes. A role
    whose own model is unknown never falls back to pi agent's default.
-8. **The email.** The core offers a hook that runs in the transaction that adds a row. Email writes its outbox row
-   there, so each error owes one email at most.
+8. **The email, a separate part.** The core offers a hook that runs in the transaction that adds a row. Email writes
+   its outbox row there, so each error owes one email at most. Nothing in decisions 1 to 7 relies on the hook. If the
+   product owner drops the email, this decision and the CR-014 amendment of ADR-017 go, and nothing else changes.
 
 ## Consequences
 

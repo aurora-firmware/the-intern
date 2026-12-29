@@ -102,7 +102,8 @@ gives every seat with no model pi agent's default by an ordinary seat write when
      only when a default appears. Startup step 7 runs it as before.
    - The notice names the unknown model, with `notice: "unknown_model"`, when that is why the seat has no model.
    - A seat that already names a model keeps it. If the registry doesn't hold that model, its run still ends
-     `no_model`, and ADR-019 treats it as a model error: it sets no waiting fact, and it is a turn end.
+     `no_model`, and ADR-019 treats it as a model error: it sets no waiting fact, and it is a turn end. The run end
+     appends the `unknown_model` notice, whose text says the message was not answered.
 
 ## Consequences
 
