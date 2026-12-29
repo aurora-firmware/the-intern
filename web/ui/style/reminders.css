@@ -1,11 +1,6 @@
 /* The Reminders page and the Front desk's reminders card (S-011 REQ-013, REQ-014): reminders as cards that list their
    facts, and a card of the next ones. The state is always written, so colour is never the only cue (S-006 REQ-020). */
 
-/* The shared back link overlaps the heading under it; this page's sits clear of it. */
-.page-back.reminders-back {
-    margin: 0 0 0.5rem;
-}
-
 .reminders-intro {
     margin: 0 0 1rem;
 }

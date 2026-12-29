@@ -23,9 +23,11 @@ export type SmtpRefusal = { address: string; answer: string };
 /**
  * What became of one message:
  * - `sent`: the server took it, for `accepted`; `refused` lists the recipients it turned down with its answers.
- * - `not_taken`: it failed before the server took the message, so trying again later is safe.
+ * - `not_taken`: it failed before the message began to go to the server, or the server answered with a failure that is
+ *   no permanent refusal, so trying again later is safe.
  * - `refused`: a permanent `5xx` to the sender, to every recipient or to the message; never try again.
- * - `unknown`: the connection was lost after the data and before the final answer; the server may have the message.
+ * - `unknown`: the connection was lost or timed out with no answer once the message had begun to go to the server,
+ *   even if only part of it went; the server may have the message.
  */
 export type SmtpOutcome =
     | { kind: "sent"; accepted: string[]; refused: SmtpRefusal[] }
