@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { once } from "node:events";
 import { readFile } from "node:fs/promises";
 import net from "node:net";
 import { describe, it } from "node:test";
@@ -266,7 +265,7 @@ describe("fake mail server", () => {
             deferCleanup(() => {
                 secure.destroy();
             });
-            const handshake = { client: new RawClient(secure), isDone: false, done: once(secure, "secureConnect") };
+            const handshake = { client: new RawClient(secure), isDone: false };
             secure.once("secureConnect", () => {
                 handshake.isDone = true;
             });
@@ -299,8 +298,8 @@ describe("fake mail server", () => {
 
             assert.equal(client.unread, "");
             server.resume();
-            // Read before the greeting was sent, as a server that reads it late does.
-            await client.until(/^421 .*You talk too soon\r\n/m);
+            await client.until(/^220 .*\r\n/m);
+            await client.until(/^250 .*\r\n/m);
         });
 
         it("answers no TLS handshake on an SMTP connection made while paused until resume", async () => {
@@ -314,37 +313,62 @@ describe("fake mail server", () => {
 
             assert.equal(handshake.isDone, false);
             server.resume();
-            await handshake.done;
             await handshake.client.until(/^220 .*\r\n/m);
         });
 
-        it("neither greets nor reads an SMTP connection it accepted before the pause and has not greeted", async () => {
+        it("answers no TLS handshake on an SMTP connection it accepted before the pause until resume", async () => {
             const server = await start({ security: "tls" });
             const serverRuns = await watcher(await start());
-            // Implicit TLS: the server cannot greet before the handshake, which starts after the pause.
             const raw = await connectAndAwaitAccept(server);
             server.pause();
             const handshake = await startHandshake(raw.socket);
-            await handshake.done;
-            // At once, so that the server has to hold the socket from the moment it takes the connection up.
+            await laterGreeting();
+            await serverRuns();
+
+            assert.equal(handshake.isDone, false);
+            server.resume();
+            await handshake.client.until(/^220 .*\r\n/m);
+        });
+
+        it("answers nothing on an SMTP connection paused between STARTTLS and its handshake until resume", async () => {
+            const server = await start({ security: "starttls" });
+            const serverRuns = await watcher(await start());
+            const raw = await connectToSmtp(server);
+            await raw.until(/^220 .*\r\n/m);
+            raw.send("STARTTLS");
+            await raw.until(/^220 .*\r\n/m);
+            raw.socket.removeAllListeners("data");
+            server.pause();
+            const handshake = await startHandshake(raw.socket);
             handshake.client.send("EHLO tester.example.test");
             await laterGreeting();
             await serverRuns();
 
             assert.equal(handshake.client.unread, "");
             server.resume();
-            await handshake.client.until(/^\d{3} .*\r\n/m);
+            await handshake.client.until(/^250 .*\r\n/m);
+        });
+
+        it("drops an SMTP connection that its client resets while the server is paused", async () => {
+            const server = await start();
+            server.pause();
+            const client = await connectAndAwaitAccept(server);
+
+            client.socket.resetAndDestroy();
+            await laterGreeting();
+            server.resume();
+
+            await until("the server to drop the connection", () => server.openConnections() === 0);
         });
 
         it("stops while it holds an SMTP connection made while paused", async () => {
             const server = await start();
             server.pause();
             const client = await connectAndAwaitAccept(server);
-            const closed = once(client.socket, "close");
 
             await within(server.stop(), SETTLE_TIMEOUT_MS, "the server to stop");
 
-            await closed;
+            await until("the client to see its connection closed", () => client.socket.closed);
         });
     });
 
