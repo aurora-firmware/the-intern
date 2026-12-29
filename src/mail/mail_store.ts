@@ -5,7 +5,7 @@
 import { randomUUID } from "node:crypto";
 import type { CoreJobs } from "../core/api/component.ts";
 import type { JobAuthor, JobTransaction, MailHistoryEntry } from "../core/api/jobs.ts";
-import { type HeldMail, heldMailLine } from "./mail_model.ts";
+import { type HeldMail, heldMailLine, type MailKind } from "./mail_model.ts";
 
 // The SQL of a job store transaction, which every function but `markAccountRemoved` needs alone.
 type SqlExecutor = Pick<JobTransaction, "run" | "get" | "all">;
@@ -27,6 +27,8 @@ export const REMINDER_KIND = "reminder";
 
 export type NewMessage = {
     account: string;
+    /** The kind of the account it came through, kept after the account is removed (S-009 REQ-030). */
+    accountKind: MailKind;
     uidvalidity: number;
     uid: number;
     messageId: string | null;
@@ -78,6 +80,7 @@ export type OutboxChange = {
 type MessageColumns = {
     id: string;
     account: string;
+    account_kind: MailKind;
     uidvalidity: number;
     uid: number;
     message_id: string | null;
@@ -115,6 +118,7 @@ type OutboxColumns = {
 const toMessage = (row: MessageColumns): MailMessageRow => ({
     id: row.id,
     account: row.account,
+    accountKind: row.account_kind,
     uidvalidity: row.uidvalidity,
     uid: row.uid,
     messageId: row.message_id,
@@ -153,11 +157,12 @@ const toOutbox = (row: OutboxColumns): OutboxRow => ({
 async function saveMessage(tx: SqlExecutor, message: NewMessage): Promise<MailMessageRow> {
     await tx.run(
         `INSERT OR IGNORE INTO intern_mail_messages
-            (id, account, uidvalidity, uid, message_id, in_reply_to, refs, sender, subject, date, raw, size,
-             attachments, route, job)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            (id, account, account_kind, uidvalidity, uid, message_id, in_reply_to, refs, sender, subject, date, raw,
+             size, attachments, route, job)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         randomUUID(),
         message.account,
+        message.accountKind,
         message.uidvalidity,
         message.uid,
         message.messageId,

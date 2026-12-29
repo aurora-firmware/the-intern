@@ -71,7 +71,8 @@ describe("an earlier version's removed-account mail", () => {
             await tx.exec(
                 "DROP INDEX intern_jobs_by_mail_category; ALTER TABLE intern_jobs DROP COLUMN mail_category; " +
                     "ALTER TABLE intern_jobs DROP COLUMN hold; DROP TABLE intern_mail_removed_jobs; " +
-                    "DROP TABLE intern_mail_account_kind; DROP TABLE intern_mail_skips;",
+                    "DROP TABLE intern_mail_account_kind; DROP TABLE intern_mail_skips; " +
+                    "ALTER TABLE intern_mail_messages DROP COLUMN account_kind;",
             );
             await tx.run("UPDATE intern_schema SET version = ?", JOB_VERSION_BEFORE);
             await tx.run(

@@ -114,6 +114,12 @@ const MAIL_MIGRATIONS: readonly string[] = [
         last_at TEXT NOT NULL
     );
     `,
+    // The kind of the account each email came through, written once when it is saved, so that it outlives the
+    // account's removal (S-009 REQ-030). Every email saved before was an owned account's: no release before saved a
+    // monitored account's email.
+    `
+    ALTER TABLE intern_mail_messages ADD COLUMN account_kind TEXT NOT NULL DEFAULT 'owned';
+    `,
 ];
 
 export const MAIL_SCHEMA: ComponentSchema = { version: MAIL_MIGRATIONS.length, migrations: MAIL_MIGRATIONS };

@@ -106,6 +106,7 @@ async function save(session: Session, uid: number, uidvalidity: number, raw: Uin
     return writeMail(ctx.jobs, (tx) =>
         tx.saveMessage({
             account: account.name,
+            accountKind: account.kind,
             uidvalidity,
             uid,
             messageId: parsed.messageId,

@@ -53,8 +53,8 @@ export type EmailParts = {
 
 /** The email a reminder is set from, as Email reads it. */
 export type OriginalEmail = EmailParts & {
-    /** The account it came through; a monitored one has the address of its mailbox. */
-    account: { name: string; kind: "owned" } | { name: string; kind: "monitored"; address: string };
+    /** The account it came through; a monitored one has the address of its mailbox, absent when the account is gone. */
+    account: { name: string; kind: "owned" } | { name: string; kind: "monitored"; address?: string };
     /** It is an automatic email, such as an out-of-office reply. */
     isAutomatic: boolean;
     isReminderEmail: boolean;
@@ -223,10 +223,13 @@ const isAllowed = (settings: ReminderMailSettings, account: string, address: str
 
 /**
  * Who a reminder set from an email goes to (REQ-005): the one place that picks the kind, from the facts of the email.
- * An email in a monitored account never leads to its sender.
+ * An email in a monitored account never leads to its sender: it leads to the mailbox, or to the notice address from
+ * the notice account once that account is gone.
  */
 export const recipientOf = ({ account, sender }: OriginalEmail, isAsked: boolean): ReminderRecipient => {
-    if (account.kind === "monitored") return { kind: "mailbox", address: account.address };
+    if (account.kind === "monitored") {
+        return account.address === undefined ? { kind: "notice" } : { kind: "mailbox", address: account.address };
+    }
     if (!isAsked) return { kind: "notice", account: account.name };
     return { kind: "sender", ...(sender !== undefined && { address: sender }), account: account.name };
 };

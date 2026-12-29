@@ -152,6 +152,7 @@ async function start(): Promise<World> {
             const saved = await writeMail(ctx.jobStore, (tx) =>
                 tx.saveMessage({
                     account: accountName,
+                    accountKind: "owned",
                     uidvalidity: 1,
                     uid,
                     messageId,

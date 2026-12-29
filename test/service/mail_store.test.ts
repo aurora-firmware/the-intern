@@ -26,6 +26,7 @@ const newJob = (extra: Partial<NewJob> = {}): NewJob => ({
 
 const message = (extra: Partial<NewMessage> = {}): NewMessage => ({
     account: "work",
+    accountKind: "owned",
     uidvalidity: 7,
     uid: 11,
     messageId: "<one@example.org>",
