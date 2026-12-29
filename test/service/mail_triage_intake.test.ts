@@ -8,8 +8,10 @@ import assert from "node:assert/strict";
 import { stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, it } from "node:test";
+import type { InstanceDelta } from "../../src/feed/instance_feed.ts";
 import { readConversationMeta } from "../../src/host/seating.ts";
 import { parseMessage } from "../../src/mail/mime.ts";
+import { deferCleanup } from "../support/cleanup.ts";
 import {
     accountToml,
     INTERN as INTERN_ADDRESS,
@@ -27,6 +29,7 @@ import {
     type WorldJob,
     worldConfig,
 } from "../support/triage_world.ts";
+import { within } from "../support/wait.ts";
 
 const TEST_TIMEOUT_MS = scaled(90_000);
 const INTERN: WorldAccount = { name: "intern", address: "intern@example.com" };
@@ -138,6 +141,36 @@ describe("the blocked senders at intake (S-009 AC-027.1)", () => {
             inbox.slice(2).map((message) => message.flags),
             [[], [], [], []],
         );
+    });
+
+    it("starts an account created again under a removed one's name at no skips, in the status and the feed", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async () => {
+        const blocking = { ...INTERN, toml: 'blocked = ["@spam.example"]\n' };
+        const world = await startTriageWorld({ accounts: [blocking] });
+        world.deliver("intern", { from: SPAMMER, subject: "spam" });
+        await world.until("one skipped email", async () => {
+            const read = await world.invoke<{ account: Detail }>("mail.accounts.get", { name: "intern" });
+            return read.account.skipped.count === 1 ? true : undefined;
+        });
+        await world.invoke("mail.accounts.remove", { name: "intern" });
+        const feed = world.context().instanceFeed.subscribe();
+        deferCleanup(() => feed.close());
+
+        await world.invoke("mail.accounts.create", world.accountInput(INTERN));
+        await world.waitForStatus("intern", "ready");
+
+        const status = await world.invoke<{ mailAccounts: { name: string; skipped: unknown }[] }>("daemon.status");
+        assert.deepEqual(status.mailAccounts.find((entry) => entry.name === "intern")?.skipped, { count: 0 });
+        let ready: InstanceDelta | undefined;
+        while (ready === undefined) {
+            const next = await within(feed.next(), scaled(10_000), "the account's ready delta");
+            assert.ok("delta" in next, "the subscription stays open");
+            const { delta } = next;
+            if (delta.type === "mail_account_status" && delta.name === "intern" && delta.status === "ready")
+                ready = delta;
+        }
+        assert.deepEqual(ready.type === "mail_account_status" && ready.skipped, { count: 0 });
     });
 });
 

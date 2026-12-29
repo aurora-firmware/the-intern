@@ -45,6 +45,7 @@ export type MailComponentOptions = {
 export type MailControl = {
     /** Ends the account's check and starts it again from the file's current settings. */
     restartAccount(name: string): Promise<void>;
+    /** Stops a removed account and forgets its skip record, which the removal deletes from the database. */
     stopAccount(name: string): void;
 };
 
@@ -320,7 +321,10 @@ export async function createMailComponent(options: MailComponentOptions): Promis
             const account = context?.config.current(mailAccountSection).find((entry) => entry.name === name);
             if (account !== undefined) await startAccount(account);
         },
-        stopAccount: (name) => void stopAccount(name),
+        stopAccount(name) {
+            skips.delete(name);
+            void stopAccount(name);
+        },
     };
 
     const sections = [mailSection, mailAccountSection];
