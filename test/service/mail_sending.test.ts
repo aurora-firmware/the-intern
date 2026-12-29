@@ -11,6 +11,7 @@ import { describe, it } from "node:test";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { getApiProvider, registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
+import { CredentialFailure } from "../../src/accounts/sign_in.ts";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
 import { COMPONENT_SCHEMAS } from "../../src/cli/component_schemas.ts";
 import type { DaemonComponent, ServiceContext } from "../../src/daemon/daemon.ts";
@@ -76,8 +77,8 @@ type World = {
     outbox: Outbox;
     /** The accounts and the notice settings the senders read at each pass; a test changes them. */
     accounts: MailAccount[];
-    settings: { notice: MailNotice | undefined; isReady: boolean };
-    failures: { name: string; message: string }[];
+    settings: { notice: MailNotice | undefined; isReady: boolean; credentialFailure: Error | undefined };
+    failures: { name: string; error: Error }[];
     emailJob(): Promise<Job>;
     plainJob(): Promise<Job>;
     /** Blocks the job by its lead with the mail text, as the block action does: the policy's row, then the wake. */
@@ -136,17 +137,24 @@ async function start(): Promise<World> {
         account({ smtpPort: server.smtpPort }),
         account({ name: "notices", address: "intern@example.test", smtpPort: server.smtpPort }),
     ];
-    const settings = { notice: NOTICE as MailNotice | undefined, isReady: true };
-    const failures: { name: string; message: string }[] = [];
+    const settings = {
+        notice: NOTICE as MailNotice | undefined,
+        isReady: true,
+        credentialFailure: undefined as Error | undefined,
+    };
+    const failures: { name: string; error: Error }[] = [];
     const outbox = createOutbox({
         jobStore: ctx.jobStore,
         accounts: () => accounts,
         notice: () => settings.notice,
-        credential: async (owned) => ({ user: owned.login, password: PASSWORD }),
+        credential: async (owned) => {
+            if (settings.credentialFailure !== undefined) throw settings.credentialFailure;
+            return { user: owned.login, password: PASSWORD };
+        },
         isReady: () => settings.isReady,
-        fail: (name, message) => {
+        fail: (name, error) => {
             settings.isReady = false;
-            failures.push({ name, message });
+            failures.push({ name, error });
         },
         logger: quietLogger,
     });
@@ -397,6 +405,69 @@ describe("sending owed mail", () => {
         });
         assert.equal((await world.rowsIn("owed")).length, 0);
         assert.equal(received(world).length, 1);
+    });
+
+    it("keeps the row owed and reports needs_sign_in when the credential can't be used, then sends it once ready (S-009 AC-005.1, REQ-022)", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async () => {
+        const world = await start();
+        const owner = world.accounts[0] as MailAccount;
+        world.settings.credentialFailure = new CredentialFailure(
+            "needs_sign_in",
+            "Account mail/work has no stored password.",
+        );
+        world.outbox.startAccount(owner);
+        const job = await world.emailJob();
+
+        await world.block(job, "Which schema?");
+
+        await until("the account to be reported", () => world.failures.length === 1, { timeoutMs: WAIT_MS });
+        assert.equal(world.failures[0]?.error, world.settings.credentialFailure);
+        assert.equal((await world.rowsIn("sending")).length, 0);
+        assert.equal((await world.rowsIn("owed")).length, 1);
+        assert.equal(received(world).length, 0);
+        world.settings.credentialFailure = undefined;
+        world.settings.isReady = true;
+        world.outbox.startAccount(owner);
+        await untilReceived(world, 1);
+        await until("the row to be sent", async () => (await world.rowsIn("sent")).length === 1, {
+            timeoutMs: WAIT_MS,
+        });
+        assert.equal((await world.rowsIn("owed")).length, 0);
+    });
+
+    it("keeps a tool email owed and reports the credential failure when the credential can't be used (S-009 REQ-005, REQ-022)", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async () => {
+        const world = await start();
+        const owner = world.accounts[0] as MailAccount;
+        world.outbox.startAccount(owner);
+        const job = await world.plainJob();
+        world.settings.credentialFailure = new CredentialFailure(
+            "needs_sign_in",
+            "Account mail/work has no stored password.",
+        );
+
+        const result = await world.outbox.sendFromTool({
+            conversationId: "c-1",
+            callId: "call-1",
+            role: "lead",
+            job: job.id,
+            account: "work",
+            to: [SENDER],
+            subject: SUBJECT,
+            text: "Hello",
+            attachments: [],
+        });
+
+        assert.equal(result.kind, "waiting");
+        assert.equal(world.failures[0]?.error, world.settings.credentialFailure);
+        assert.equal((await world.rowsIn("sending")).length, 0);
+        assert.equal((await world.rowsIn("owed")).length, 1);
+        world.settings.credentialFailure = undefined;
+        world.settings.isReady = true;
+        world.outbox.startAccount(owner);
+        await untilReceived(world, 1);
     });
 
     it("records a partly refused send as sent for the accepted recipient, with the refusal and one notice", {

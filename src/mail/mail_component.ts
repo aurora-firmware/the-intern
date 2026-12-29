@@ -458,7 +458,7 @@ export async function createMailComponent(options: MailComponentOptions): Promis
                 notice: () => ctx.config.current(mailSection),
                 credential: (account) => accounts.credentialFor(authOf(account), scopesOf(account)),
                 isReady: (name) => accountStatus.get(MAIL_OWNER, name)?.status === "ready",
-                fail: (name, message) => accountStatus.report(MAIL_OWNER, name, { kind: "failing", message }),
+                fail: (name, error) => accountStatus.report(MAIL_OWNER, name, outcomeOfFailure(error)),
                 logger,
                 ...(options.afterWrite && { afterWrite: options.afterWrite }),
                 ...(options.maxStoredMailBytes !== undefined && { maxStoredMailBytes: options.maxStoredMailBytes }),

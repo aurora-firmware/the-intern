@@ -399,8 +399,11 @@ export type OutboxDeps = {
     credential(account: MailAccount): Promise<Credential>;
     /** Whether the account is `ready`: an account in any other status sends nothing. */
     isReady(name: string): boolean;
-    /** The server failed before taking a message: the account turns `failing` and is `ready` again by its retry. */
-    fail(name: string, message: string): void;
+    /**
+     * A send failed before the server took a message. A credential failure turns the account `needs_sign_in`, any
+     * other error `failing`; the account is `ready` again by its retry or its sign-in.
+     */
+    fail(name: string, error: Error): void;
     logger: Logger;
     afterWrite?: (point: OutboxPoint) => Promise<void>;
     /** Test only: replaces `MAX_STORED_MAIL_BYTES`. */
@@ -656,23 +659,38 @@ export function createOutbox(deps: OutboxDeps): Outbox {
     }
 
     // Sends the bytes of a row that is `sending`. A failure before the server took them puts the row back to `owed`.
-    async function deliver(row: OutboxRow, account: MailAccount, raw: Uint8Array): Promise<SmtpOutcome> {
+    async function deliver(
+        row: OutboxRow,
+        account: MailAccount,
+        raw: Uint8Array,
+        credential: Credential,
+    ): Promise<SmtpOutcome> {
         const outcome = await sendRaw({
             host: account.smtpHost as string,
             port: account.smtpPort as number,
             security: account.smtpSecurity,
-            credential: await deps.credential(account),
+            credential,
             envelope: { from: account.address, to: row.recipients },
             raw,
             ...(deps.connectionTimeoutMs !== undefined && { timeoutMs: deps.connectionTimeoutMs }),
         });
         if (outcome.kind === "not_taken") {
             await writeMail(jobStore, (tx) => tx.setOutboxState(row.id, "owed"));
-            deps.fail(account.name, outcome.message);
+            deps.fail(account.name, new Error(outcome.message));
         } else {
             await record(row, account, outcome);
         }
         return outcome;
+    }
+
+    // The account's credential, or undefined after the account was reported with the reason it has none.
+    async function credentialOrFail(account: MailAccount): Promise<Credential | undefined> {
+        try {
+            return await deps.credential(account);
+        } catch (error) {
+            deps.fail(account.name, error instanceof Error ? error : new Error("the sign-in failed"));
+            return undefined;
+        }
     }
 
     // Sends one row. Returns false when the pass must stop: the server failed before taking the message.
@@ -682,9 +700,12 @@ export function createOutbox(deps: OutboxDeps): Outbox {
             await holdBack(row, account, notAllowed);
             return true;
         }
+        // Read before the row is `sending`: a row left `sending` says that the email may have gone out.
+        const credential = await credentialOrFail(account);
+        if (credential === undefined) return false;
         const sending = await markSending(row, account);
         if (sending === undefined) return true;
-        const outcome = await deliver(row, account, sending.raw);
+        const outcome = await deliver(row, account, sending.raw, credential);
         return outcome.kind !== "not_taken";
     }
 
@@ -761,7 +782,7 @@ export function createOutbox(deps: OutboxDeps): Outbox {
             next.catch((error: unknown) => {
                 const message = error instanceof Error ? error.message : "the send failed";
                 logger.error("mail sender failed", { account: sender.name, cause: message });
-                deps.fail(sender.name, message);
+                deps.fail(sender.name, error instanceof Error ? error : new Error(message));
             }),
         );
     }
@@ -842,6 +863,11 @@ export function createOutbox(deps: OutboxDeps): Outbox {
             ...(mail.inReplyTo !== undefined && { inReplyTo: mail.inReplyTo }),
             ...(mail.references !== undefined && { references: mail.references }),
         });
+        const credential = await credentialOrFail(account);
+        if (credential === undefined) {
+            await writeMail(jobStore, (tx) => tx.insertOutbox(owed));
+            return { kind: "waiting" };
+        }
         const row = await writeMail(jobStore, async (tx) => {
             const inserted = await tx.insertOutbox(owed);
             const written = { messageId: composed.messageId, raw: composed.raw, copied: false };
@@ -850,7 +876,7 @@ export function createOutbox(deps: OutboxDeps): Outbox {
             return inserted;
         });
         await deps.afterWrite?.("mail-sending");
-        const outcome = await deliver(row, account, composed.raw);
+        const outcome = await deliver(row, account, composed.raw, credential);
         if (outcome.kind === "not_taken") return { kind: "waiting" };
         if (outcome.kind === "refused") return { kind: "refused", answer: outcome.answer };
         if (outcome.kind === "unknown") return { kind: "unknown" };
