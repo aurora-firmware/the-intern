@@ -62,10 +62,6 @@ export type MailRelay = MailPorts & {
     stop(): Promise<void>;
     /** Listens again, on the same two ports. */
     start(): Promise<void>;
-    /** Takes connections and passes nothing on in either direction, as a server that hangs. */
-    pause(): void;
-    /** Passes on what the pause held back, and what comes after it. */
-    resume(): void;
 };
 
 /**
@@ -77,7 +73,6 @@ export async function startMailRelay(
     options: { isAnswerHeld?: () => boolean } = {},
 ): Promise<MailRelay> {
     const sockets = new Set<Socket>();
-    let isPaused = false;
     const track = (socket: Socket, other: Socket): void => {
         socket.setNoDelay(true);
         sockets.add(socket);
@@ -96,8 +91,6 @@ export async function startMailRelay(
             upstream.on("data", (chunk) => {
                 if (!options.isAnswerHeld?.()) client.write(chunk);
             });
-            // After the listeners, which set a socket going.
-            if (isPaused) for (const socket of [client, upstream]) socket.pause();
         });
     const [imapPort, smtpPort] = [await freeLoopbackPort(), await freeLoopbackPort()];
     let servers: Server[] = [];
@@ -121,15 +114,7 @@ export async function startMailRelay(
     };
     deferCleanup(stop);
     await start();
-    const pause = (): void => {
-        isPaused = true;
-        for (const socket of sockets) socket.pause();
-    };
-    const resume = (): void => {
-        isPaused = false;
-        for (const socket of sockets) socket.resume();
-    };
-    return { imapPort, smtpPort, start, stop, pause, resume };
+    return { imapPort, smtpPort, start, stop };
 }
 
 export type AccountToml = {
