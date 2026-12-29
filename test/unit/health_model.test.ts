@@ -21,8 +21,13 @@ const account = (name: string, kind: "owned" | "monitored", status: MailStatus):
     login: name,
     auth: "password",
     checkIntervalSeconds: 60,
+    triageRole: "triage",
     allow: [],
+    blocked: [],
+    trusted: [],
     status,
+    categoryCount: 3,
+    skipped: { count: 0 },
 });
 
 describe("healthOf", () => {

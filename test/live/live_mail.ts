@@ -1,8 +1,9 @@
 /**
  * Live check of S-009 AC-008.2 and AC-016.2: the shipped `triage` role on one real model over the pi agent login of the
  * account running this script, against the fake mail server. A request, a newsletter and an out-of-office reply arrive
- * at an owned account: the request must be marked and handed off with a rewritten definition of done, the other two
- * completed with a justification, and only the request answered, after its job is completed. Then a request that asks
+ * at an owned account: each job must record one category of the default set, the request must be marked and handed
+ * off with a rewritten definition of done, the other two completed with a justification, and only the request
+ * answered, after its job is completed. Then a request that asks
  * for a question first is worked, blocked, answered and completed, and its agent writes with the send tool. A
  * completion's answer is the result reply: the answer as `jobs.get` stores it is the reply's text, and no mail text,
  * answer, attachment name or sent email may name a short number, an internal name or an attached file's path. They
@@ -16,6 +17,7 @@ import { basename, join } from "node:path";
 import { parseArgs } from "node:util";
 import type { HistoryEntry } from "../../src/jobs/job_store.ts";
 import { parseMessage } from "../../src/mail/mime.ts";
+import { defaultCategories } from "../../src/mail/triage_categories.ts";
 import type { JobView } from "../../src/service/job_operations.ts";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import { type FakeMailServer, startFakeMailServer } from "../support/fake_mail_server.ts";
@@ -30,6 +32,7 @@ const STOP_BOUND_MS = 30_000;
 const OWNED = "team@example.test";
 const PASSWORD = "pw";
 const SENDER = "ana@example.com";
+const DEFAULT_CATEGORY_NAMES = defaultCategories("owned").map((category) => category.name);
 const REQUEST = {
     subject: "Ready file",
     text:
@@ -139,6 +142,7 @@ async function historyOf(world: World, job: JobView): Promise<HistoryEntry[]> {
 
 function print(label: string, job: JobView): void {
     console.log(`  ${label}: job ${job.number}, status ${job.status}, request mark ${job.requestMark}`);
+    console.log(`    mail category: ${JSON.stringify(job.mailCategory)}`);
     console.log(`    definition of done: ${JSON.stringify(job.definitionOfDone)}`);
     console.log(`    resolution: ${job.resolution ? JSON.stringify(job.resolution) : "none"}`);
     if (job.blockedReason) console.log(`    blocked reason: ${JSON.stringify(job.blockedReason)}`);
@@ -178,6 +182,10 @@ async function checkTriage(world: World): Promise<void> {
         assert.equal(job.resolution?.kind, "completed");
         assert.ok(job.resolution.justification.trim(), `job ${job.number} has no justification`);
         await assertLeadWroteDefinition(world, job);
+        assert.ok(
+            job.mailCategory !== undefined && DEFAULT_CATEGORY_NAMES.includes(job.mailCategory),
+            `job ${job.number} records the category ${JSON.stringify(job.mailCategory)}, none of the default set`,
+        );
     }
     assert.equal(request.requestMark, "true", "the request is not marked");
     for (const job of [newsletter, outOfOffice])

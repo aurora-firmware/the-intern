@@ -269,6 +269,21 @@ describe("matchesSearch", () => {
         assert.equal(matchesSearch(paint, "reviewer", "review"), true);
     });
 
+    it("matches the mail category of a job that has one (S-006 AC-002.6)", () => {
+        const invoice = job("E-3", "done", { title: "Email from ann", mailCategory: "Invoices" });
+        assert.equal(matchesSearch(invoice, "triage", "invoic"), true);
+        assert.equal(matchesSearch(paint, "triage", "invoic"), false);
+        assert.equal(matchesSearch({ ...invoice, mailCategory: null }, "triage", "invoic"), false);
+    });
+
+    it("keeps the mail category a job changed delta carries, and drops one it cleared", () => {
+        const set = { type: "job_changed", number: "W-12", fields: { mailCategory: "Invoices" } } as const;
+        const held = applyJobDelta(boardColumns([paint]), set, AT);
+        assert.equal(held[0]?.jobs[0]?.mailCategory, "Invoices");
+        const cleared = applyJobDelta(held, { ...set, fields: { mailCategory: null } }, AT);
+        assert.equal(matchesSearch(cleared[0]?.jobs[0] as BoardJob, undefined, "invoic"), false);
+    });
+
     it("matches every job when the text is empty and none when nothing holds it", () => {
         assert.equal(matchesSearch(paint, undefined, "  "), true);
         assert.equal(matchesSearch(paint, undefined, "bob"), false);

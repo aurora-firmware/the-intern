@@ -29,3 +29,35 @@ export function pageUntil<Argument = unknown>(
         polling: options.pollMs ?? DEFAULT_PAGE_POLL_MS,
     });
 }
+
+/** Waits until the trimmed text of the first element `selector` matches is `text`. */
+export const untilText = (page: Page, selector: string, text: string, options: UntilOptions = {}) =>
+    pageUntil(
+        page,
+        ([target, wanted]: [string, string]) => document.querySelector(target)?.textContent?.trim() === wanted,
+        [selector, text],
+        options,
+    );
+
+/** Waits until the value of the first form field `selector` matches is `value`. */
+export const untilValue = (page: Page, selector: string, value: string, options: UntilOptions = {}) =>
+    pageUntil(
+        page,
+        ([target, wanted]: [string, string]) =>
+            document.querySelector<HTMLInputElement | HTMLTextAreaElement>(target)?.value === wanted,
+        [selector, value],
+        options,
+    );
+
+/** Waits until the element that has the focus matches `selector`. */
+export const untilFocused = (page: Page, selector: string, options: UntilOptions = {}) =>
+    pageUntil(page, (css: string) => document.activeElement?.matches(css) === true, selector, options);
+
+/** Waits until `selector` matches exactly `count` elements. */
+export const untilCount = (page: Page, selector: string, count: number, options: UntilOptions = {}) =>
+    pageUntil(
+        page,
+        ([target, wanted]: [string, number]) => document.querySelectorAll(target).length === wanted,
+        [selector, count],
+        options,
+    );

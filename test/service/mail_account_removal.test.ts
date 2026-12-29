@@ -17,6 +17,7 @@ import { emailJobFields, readMail, writeMail } from "../../src/mail/mail_store.t
 import { createToolConnections, MailToolRefusal } from "../../src/mail/tool_connection.ts";
 import { DEFAULT_LEAD_ROLE } from "../../src/roles/shipped_roles.ts";
 import { createJob, leadConversationOf } from "../../src/service/job_operations.ts";
+import { createFileStore } from "../../src/skills/file_store.ts";
 import { deferCleanup } from "../support/cleanup.ts";
 import {
     ANA,
@@ -85,12 +86,17 @@ async function start() {
                 accounts = change(accounts);
             },
         },
+        // The removal deletes the account's instruction file; these accounts have none.
+        files: createFileStore(),
+        dirs: { dataDir: env.dataDir },
     } as unknown as ServiceContext;
     const deps: MailOperationsDeps = {
         accounts: { removeAccount: async () => {} } as never,
         secrets: {} as never,
         accountStatus: {} as never,
         control: { restartAccount: async () => {}, stopAccount: (name) => void stopped.push(name) },
+        ensureCategoryFolders: async () => [],
+        listFolders: async () => [],
     };
     const remove = async (name: string) => {
         const operation = mailOperations(deps).find((candidate) => candidate.name === "mail.accounts.remove");

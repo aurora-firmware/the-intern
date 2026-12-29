@@ -67,6 +67,9 @@ async function completeWithReport(options: { bound: number; hasNotice: boolean }
             auth: "password",
             checkIntervalSeconds: 60,
             allow: [],
+            triageRole: "triage",
+            blocked: [],
+            trusted: [],
         },
     ];
     const notice = options.hasNotice ? NOTICE : undefined;
@@ -95,6 +98,7 @@ async function completeWithReport(options: { bound: number; hasNotice: boolean }
     const saved = await writeMail(jobStore, (tx) =>
         tx.saveMessage({
             account: "work",
+            accountKind: "owned",
             uidvalidity: 1,
             uid: 1,
             messageId,

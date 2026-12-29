@@ -65,8 +65,17 @@ from the account the table names, and no held-back notice is sent. The same happ
 named an address for, when the allowlist no longer allows it, and to any reminder whose address has since become that of
 an owned account.
 
+When the owned account the email came through has entries in its [trusted list](email.md#blocked-and-trusted-senders)
+and the list doesn't name the email's sender, a reminder the agent says that sender asked for goes to the notice
+address instead, from the account the table names. As for the allowlist, the list is read when the reminder is set and
+again at each due time. An account you removed has no list.
+
 Because the address is worked out at each due time, changing the notice address changes where the reminders go that
 were set before. A reminder whose owned account you removed is sent from the notice account.
+
+An email that came through a monitored account stays a monitored account's email after you remove that account. A
+reminder set from it then, whoever asked, goes to the notice address from the notice account, never to the email's
+sender.
 
 ## When a reminder is due
 
@@ -195,7 +204,9 @@ page stays current without a reload.
 ## Replies and automatic mail
 
 The Intern leaves its own reminder email alone when it arrives in an inbox it reads, for example through a forwarding
-rule. It starts no job and reaches no lead, and the email stays in the mailbox as it was.
+rule. It starts no job and reaches no lead, and the email stays in the mailbox as it was. This holds in a monitored
+inbox whose triage is on too, and when the account's blocked list names the address the reminder came from: the email
+is never skipped and doesn't count among the account's skipped emails.
 
 A person's reply to a reminder is ordinary mail: it follows the rules of [Triage](email.md#triage). A reply in the
 thread of a Done job becomes a new job related to it.

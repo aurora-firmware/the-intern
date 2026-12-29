@@ -423,6 +423,61 @@ describe("reminderMail.settings", () => {
     });
 });
 
+describe("reminderMail.readOriginal of a saved email whose account is removed (S-009 REQ-030, S-011 REQ-005)", () => {
+    const invokeIn = (world: World, op: string, input: unknown) => world.daemon.catalogue.invoke(op, input, webCaller);
+    /** Delivers an email to the inbox and settles with the job intake made of it. */
+    async function jobOf(world: World, server: FakeMailServer): Promise<string> {
+        server.deliver(ADDRESS, `From: x@other.org\r\nSubject: Order\r\nMessage-ID: <order@other.org>\r\n\r\nhi\r\n`);
+        const job = await until(
+            "the email's job",
+            async () => ((await invokeIn(world, "jobs.list", {})) as { jobs: { id: string }[] }).jobs[0],
+            { timeoutMs: WAIT_MS },
+        );
+        return job.id;
+    }
+    const accountOf = async (world: World, job: string) => {
+        const read = await world.mail.reminderMail.readOriginal({ job });
+        assert.equal(read.kind, "read");
+        return read.kind === "read" ? read.email.account : undefined;
+    };
+
+    scenario("is still a monitored account's, with no address, also once an owned one takes its name", async () => {
+        const server = await startServer();
+        const world = await startWorld({
+            toml: accountToml("support", server.imapPort, 'kind = "monitored"\ntriage = true'),
+        });
+        await world.untilStatus("support", "ready");
+        await world.untilWatching();
+        const job = await jobOf(world, server);
+        assert.deepEqual(await accountOf(world, job), { name: "support", kind: "monitored", address: ADDRESS });
+
+        await invokeIn(world, "mail.accounts.remove", { name: "support" });
+        assert.deepEqual(await accountOf(world, job), { name: "support", kind: "monitored" });
+
+        await invokeIn(world, "mail.accounts.create", {
+            name: "support",
+            kind: "owned",
+            address: ADDRESS,
+            imap_host: "127.0.0.1",
+            imap_port: server.imapPort,
+            imap_security: "none",
+            auth: "password_command",
+            password_command: ["printf", "%s", PASSWORD],
+        });
+        assert.deepEqual(await accountOf(world, job), { name: "support", kind: "monitored" });
+    });
+
+    scenario("is still an owned account's", async () => {
+        const { server, world } = await startReady();
+        await world.untilWatching();
+        const job = await jobOf(world, server);
+
+        await invokeIn(world, "mail.accounts.remove", { name: "work" });
+
+        assert.deepEqual(await accountOf(world, job), { name: "work", kind: "owned" });
+    });
+});
+
 describe("a reminder email in an inbox Email reads", () => {
     const emailOf = (id: string, subject: string, headers: string[] = []): string =>
         [

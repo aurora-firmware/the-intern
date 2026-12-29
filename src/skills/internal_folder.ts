@@ -40,6 +40,9 @@ export const instructionsFolderPath = (dataDir: string): string => join(dataDir,
 export const commonPromptPath = (dataDir: string): string => join(instructionsFolderPath(dataDir), "common.md");
 export const roleInstructionPath = (dataDir: string, role: string): string =>
     join(instructionsFolderPath(dataDir), "roles", `${role}.md`);
+/** A mail account's triage instructions (S-009 REQ-026); an account's name is a safe file name that never changes. */
+export const accountInstructionPath = (dataDir: string, account: string): string =>
+    join(instructionsFolderPath(dataDir), "accounts", `${account}.md`);
 export const jobLifecyclePath = (dataDir: string, name: "lead" | "part"): string =>
     join(instructionsFolderPath(dataDir), "job-lifecycle", `${name}.md`);
 export const skillsFolderPath = (dataDir: string): string => join(dataDir, "skills");
@@ -193,6 +196,7 @@ async function writeManifestFiles(dataDir: string, files: Record<string, string>
 
 async function runStartRule(dataDir: string, shippedRoot: string): Promise<void> {
     await makeFolder(join(dataDir, "instructions", "roles"));
+    await makeFolder(join(dataDir, "instructions", "accounts"));
     await makeFolder(skillsFolderPath(dataDir));
     const manifest = await readManifest(dataDir);
     const shipped = await listShippedFiles(shippedRoot);

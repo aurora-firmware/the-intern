@@ -20,7 +20,7 @@ import {
     scheduleFormPages,
     startRemindersWorld,
 } from "../support/opened_forms.ts";
-import { pageUntil } from "../support/page_wait.ts";
+import { pageUntil, untilFocused } from "../support/page_wait.ts";
 import { scaled } from "../support/time_scale.ts";
 import { until, within } from "../support/wait.ts";
 
@@ -187,7 +187,7 @@ async function startMailJob(): Promise<{ port: number; job: Job }> {
 const mailPagesToOpen = (job: Job): PageToOpen[] => [
     { name: "Mail", path: "/ui/#/mail", ready: "main .mail-account" },
     { name: "Job that came by email", path: `/ui/#/jobs/${job.number}`, ready: "main .job-email" },
-    ...mailFormPages(),
+    ...mailFormPages(MAIL_ACCOUNT.name),
 ];
 
 /** The contrast violations axe-core finds on the page as drawn now. */
@@ -362,19 +362,59 @@ describe("contrast and keyboard use in chrome", () => {
         await page.waitForSelector("main .mail-account", { timeout: WAIT_MS });
         const faults: string[] = [];
 
-        faults.push(...(await tabTo(page, "main .mail-account .mail-edit")));
+        // The list: the way to the add sequence, each account's row and the notice settings.
+        faults.push(...(await tabTo(page, "main .mail-add")));
+        faults.push(...(await tabTo(page, "main a.mail-account")));
+        faults.push(...(await tabTo(page, "main .mail-notice-change")));
         await page.keyboard.press("Enter");
-        // Edit hands the focus to the account's first field; Save and Cancel sit above it, in the card's heading.
+        faults.push(...(await tabTo(page, "main .mail-notice-save")));
+
+        // The account's page: its tabs, then the controls of the tab shown. A new document starts the walk at its top.
+        await page.goto(pageUrl(port, `/ui/#/mail/${MAIL_ACCOUNT.name}/triage`));
+        await page.reload();
+        await page.waitForSelector("main .mail-category", { timeout: WAIT_MS });
+        faults.push(...(await tabTo(page, "main #tab-triage")));
+        faults.push(...(await tabTo(page, "main .mail-triage-settings select")));
+        faults.push(...(await tabTo(page, "main .mail-instructions textarea")));
+        faults.push(...(await tabTo(page, "main .mail-category-edit")));
+        await page.keyboard.press("Enter");
+        faults.push(...(await tabTo(page, "main .mail-category-form input[name='folder']")));
+        faults.push(...(await tabTo(page, "main .mail-category-add")));
+        faults.push(...(await tabBackTo(page, "main #tab-triage")));
+        // An arrow key shows the next tab through the page's address, so the walk waits until the tab is shown.
+        await page.keyboard.press("ArrowRight");
+        await page.waitForSelector("main #tab-senders[aria-selected='true']", { timeout: WAIT_MS });
+        faults.push(...(await tabTo(page, "main .mail-entries[data-list='trusted'] .mail-entry-submit")));
+        faults.push(...(await tabBackTo(page, "main #tab-senders")));
+        await page.keyboard.press("End");
+        await page.waitForSelector("main #tab-connection[aria-selected='true']", { timeout: WAIT_MS });
+        faults.push(...(await tabTo(page, "main .mail-connection .mail-edit")));
+        await page.keyboard.press("Enter");
+        // Change hands the focus to the form's first field; Save follows the fields.
         await page.waitForFunction(() => document.activeElement?.closest(".mail-account-form") != null, null, {
             timeout: WAIT_MS,
         });
-        faults.push(...(await tabBackTo(page, "main .mail-account .mail-save")));
-        faults.push(...(await tabTo(page, "main .mail-account .mail-remove")));
-        faults.push(...(await tabTo(page, "main .mail-add")));
+        faults.push(...(await tabTo(page, "main .mail-connection .mail-save")));
+        faults.push(...(await tabTo(page, "main .mail-remove")));
+
+        // The add sequence, step by step.
+        await page.goto(pageUrl(port, "/ui/#/mail/new"));
+        await page.reload();
+        await page.waitForSelector("main .mail-kind-choice", { timeout: WAIT_MS });
+        // Each step hands the focus to its first control, in a late effect: the walk goes on from there.
+        const stepFocus = (first: string) => untilFocused(page, first, { timeoutMs: WAIT_MS });
+        faults.push(...(await tabTo(page, "main .mail-kind-choice")));
         await page.keyboard.press("Enter");
-        faults.push(...(await tabTo(page, "main .mail-create .mail-create-submit")));
-        faults.push(...(await tabTo(page, "main .mail-notice .mail-notice-save")));
-        faults.push(...(await tabBackTo(page, "main .mail-create .mail-create-submit")));
+        await stepFocus(".mail-create input[name='provider']");
+        faults.push(...(await tabTo(page, "main .mail-create input[name='imapHost']")));
+        faults.push(...(await tabTo(page, "main .mail-add-next")));
+        await page.keyboard.press("Enter");
+        await stepFocus(".mail-create select[name='auth']");
+        faults.push(...(await tabTo(page, "main .mail-add-next")));
+        await page.keyboard.press("Enter");
+        await stepFocus(".mail-create .mail-add-back");
+        faults.push(...(await tabTo(page, "main .mail-create-submit")));
+        faults.push(...(await tabTo(page, "main .mail-add-cancel")));
 
         t.assert.deepEqual(faults, []);
     });

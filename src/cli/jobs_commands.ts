@@ -101,6 +101,7 @@ const list = jobsCommand(
             related: "Only jobs Related to this job.",
             schedule: "Only the scheduled runs of this schedule entry.",
             mail: "Only the jobs that came through this mail account.",
+            category: "Only the jobs with this mail category.",
             limit: "The most jobs to list.",
             cursor: "Continue after the cursor an earlier listing printed.",
         }),
@@ -112,6 +113,7 @@ const list = jobsCommand(
             related: "relatedTo",
             schedule: "schedule",
             mail: "mailAccount",
+            category: "mailCategory",
             cursor: "cursor",
         });
         const limit = stringOption(input, "limit");

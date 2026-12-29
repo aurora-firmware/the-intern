@@ -124,6 +124,12 @@ reminder tools and the current date tool, and it is offered those whatever its r
 The `mark_request` job tool isn't one of the mail tools. The lead of a job that came by email is offered it whatever
 its role's tools say, and any other agent or job is refused. See [The request mark](jobs.md#the-request-mark).
 
+A conversation that was open before an upgrade is offered, at the next start of the daemon, the tools its place offers
+now and its seat lacks. After the upgrade to the version with email triage, the front desk gets the mail settings tools
+and the lead of a job that came by email gets the tool that records the email's category. Nobody resets or seats it
+again, and its history stays as it was. [Reminders](reminders.md#after-an-upgrade) says the same of the reminder
+tools.
+
 ### The `triage` role
 
 The shipped `triage` role leads the triage job of each email that reaches an owned mail account, unless you name

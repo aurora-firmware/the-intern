@@ -171,7 +171,7 @@ async function startMailJob(): Promise<{ port: number; job: Job }> {
 const mailPagesToOpen = (job: Job): PageToOpen[] => [
     { name: "Mail", path: "/ui/#/mail", ready: "main .mail-account" },
     { name: "Job that came by email", path: `/ui/#/jobs/${job.number}`, ready: "main .job-email" },
-    ...mailFormPages(),
+    ...mailFormPages(MAIL_ACCOUNT.name),
 ];
 
 /** The visible text of the page with every collapsed area open, leaving out code and verbatim text. */

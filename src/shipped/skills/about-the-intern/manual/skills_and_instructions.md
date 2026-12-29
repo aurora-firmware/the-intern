@@ -19,12 +19,13 @@ lead's first duty and the rest of a job's lifecycle are in `lead.md`, which you 
 ## The internal folder
 
 The Intern keeps the text it ships in one folder of its own, under the data directory (see
-[Where The Intern keeps its files](running_the_intern.md#where-the-intern-keeps-its-files)). It has five paths:
+[Where The Intern keeps its files](running_the_intern.md#where-the-intern-keeps-its-files)). It has six paths:
 
 | Path | Holds |
 | ---- | ----- |
 | `<data dir>/instructions/common.md` | The common prompt. |
 | `<data dir>/instructions/roles/<role>.md` | A role's instructions, for the shipped roles and for your own. |
+| `<data dir>/instructions/accounts/<account>.md` | A mail account's triage instructions, which you write. The lead of the account's triage jobs gets them after its role's instructions. See [Account instructions](email.md#account-instructions). |
 | `<data dir>/instructions/job-lifecycle/lead.md` | The lifecycle of a job as its lead lives it. It is part of every lead's system prompt. |
 | `<data dir>/instructions/job-lifecycle/part.md` | The part of an agent that a lead invokes. The agent gets it with its job prompt. |
 | `<data dir>/skills/<name>/SKILL.md` | A shipped skill, with its bundled files beside it. |

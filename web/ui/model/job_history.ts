@@ -16,6 +16,7 @@ export const FIELD_LABELS: Record<string, string> = {
     status: "Status",
     blockedReason: "Blocked reason",
     requestMark: "Request mark",
+    mailCategory: "Mail category",
     resolution: "Resolution",
     related: "Related",
     mail: "Mail",

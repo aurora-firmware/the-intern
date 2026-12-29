@@ -7,7 +7,7 @@ import { STEER_RECORD_KIND } from "../../src/host/steering.ts";
 
 const SEAT = { role: "bob", model: null, workspace: "/work" };
 
-function agentsWith(calls: unknown[]): Pick<AgentsComponent, "runtime"> {
+function agentsWith(calls: unknown[]): AgentsComponent {
     const runtime = {
         catalog: {
             get: (role: string) => (role === "bob" ? { name: role } : undefined),
@@ -27,7 +27,7 @@ function agentsWith(calls: unknown[]): Pick<AgentsComponent, "runtime"> {
             addReferenceSource: (source: { name: string }) => calls.push(["workspace source", source.name]),
         },
     };
-    return { runtime: () => runtime } as unknown as Pick<AgentsComponent, "runtime">;
+    return { runtime: () => runtime } as unknown as AgentsComponent;
 }
 
 describe("the component API the daemon builds", () => {

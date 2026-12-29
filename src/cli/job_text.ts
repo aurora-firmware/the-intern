@@ -77,6 +77,7 @@ function emailLines(job: JobRecord): string[] {
         `  Sender: ${flat(email.sender)}`,
         `  Subject: ${flat(email.subject)}`,
         `  Request mark: ${flat(job.requestMark ?? "false")}`,
+        `  Category: ${job.mailCategory === undefined ? NOTHING : flat(job.mailCategory)}`,
     ];
     if (email.message !== null) {
         lines.push(`  Saved message: ${flat(email.message.path)}`);

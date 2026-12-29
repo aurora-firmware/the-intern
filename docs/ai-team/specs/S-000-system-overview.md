@@ -1,7 +1,7 @@
 ---
 id: S-000
 title: System Overview
-version: '0.15'
+version: '0.16'
 status: approved  # draft | review | approved | superseded
 created: '2026-10-27'
 author: planner
@@ -24,8 +24,9 @@ anyone driving it step by step.
   stop or redirect it, and, from the command line or the web interface, configure it: its schedules, roles, skills,
   instructions and knowledge sources, and its sign-ins to model providers.
   Whoever installs it on the machine and gives it its accounts is a team member like any other. They need
-  it to finish what it is given, to ask only when it lacks something, and to show what it did. All team members are
-  equal; The Intern makes no difference between them.
+  it to finish what it is given, to ask only when it lacks something, and to show what it did. Who reaches the email
+  way in, and whose email can ask for work, follows from each mail account's sender lists; apart from that, all team
+  members are equal and The Intern makes no difference between them.
 
 ## Pain points
 
@@ -60,8 +61,11 @@ anyone driving it step by step.
    or in other folders the team points it to, as part of its jobs or on a schedule, and writes down what it learns
    about the team's systems in the wiki, where people can read and correct it. Removes: 4.
 6. **Email The Intern.** A team member sends a request or an answer to one of The Intern's own addresses. Every new
-   email there becomes a triage job, whose agent decides what the email is: a request becomes the job's work, and mail
-   that needs no answer is recorded or set aside. Answers reach the jobs waiting for them. When sending is set up, The
+   email there becomes a triage job, whose agent decides what the email is, following the account's own instructions
+   and categories: a request becomes the job's work, and mail that needs no answer is recorded or set aside. A new
+   email from a sender the account blocks starts nothing, and where the account lists trusted senders, only their
+   email can be a request. A team member can also have a mailbox of their own triaged: its new mail is sorted and
+   drafted for, and nothing is sent from it. Answers reach the jobs waiting for them. When sending is set up, The
    Intern replies in the sender's thread, writes to the people it needs, and tells the team's notice address about
    questions that have nobody to ask by email and about mail it held back. Removes: 6, 2.
 7. **Watch and steer.** In the web interface a team member sees every job with its definition, status, open questions
@@ -90,7 +94,8 @@ documentation or housekeeping, for parts of it, which can run in parallel and re
 roles the team needs.
 
 People reach The Intern through the command line, a web interface and email. None of these needs a login: whoever can
-reach a way in is a team member, and who that is follows from where The Intern can be reached. The web interface shows
+reach a way in is a team member, apart from the senders a mail account blocks, and who that is follows from where The
+Intern can be reached. The web interface shows
 every job, its questions and its evidence, follows agents live, and configures The Intern: schedules, roles,
 skills, instructions and knowledge sources, and its sign-ins to model providers. When a job is blocked, the question
 waits in the web interface and the command line, and is also sent by email when sending is set up.
@@ -151,9 +156,9 @@ person's access.
   the job over to an agent of another role, keeping exactly one lead at a time; how the lead calls on
   agents of specialist roles, steers them and collects their reports; the limits on how deep and wide that goes; and
   what shows which agent is working on what. It also owns the front desk: the one standing conversation that assists
-  team members, belongs to no job, turns their requests into jobs, sets up and runs schedules and sets, changes
-  and cancels reminders when they ask, tells them what is being worked on, and passes their answers and steering on,
-  without doing the work itself.
+  team members, belongs to no job, turns their requests into jobs, sets up and runs schedules, sets, changes and
+  cancels reminders, and sets mail settings when they ask, tells them what is being worked on, and passes their answers
+  and steering on, without doing the work itself.
 - **Boundary:** It does not keep the job record (Jobs), run the process or queue work (Intern service), or supply the
   content of instructions and skills or keep the skills each agent has enabled (Skills and instructions).
 - **Works with:** Intern service, Jobs, Schedules, Reminders, Skills and instructions, Team knowledge, Email, Command
@@ -196,10 +201,15 @@ person's access.
   Intern's own and a way in and out: every new email in its inbox becomes a triage job, whose agent decides what the
   email is; replies reach the jobs waiting for them; and, when sending is set up, The Intern sends questions and
   results to the people a job needs and writes about its own work to the team's notice address. A monitored account
-  is someone else's mailbox, a person's own or a shared one, where agents read, sort and draft.
-- **Boundary:** It may read, sort and draft in monitored mailboxes, but it never sends from them and no email in them
-  becomes a job. It does not decide what a job is or when one is blocked (Jobs). Every part is optional and set up
-  separately: The Intern works without a mail account, and an owned account can receive without sending being set up.
+  is someone else's mailbox, a person's own or a shared one, where agents read, sort and draft; when the team switches
+  its triage on, each of its new emails becomes a triage job that sorts it, drafts where asked and summarises it. Each
+  account has its own triage instructions and categories, and its sender lists: blocked senders, whose new email
+  starts nothing, and trusted senders, who, once any are listed, are the only ones besides the notice address whose
+  email can ask for work.
+- **Boundary:** It may read, sort and draft in monitored mailboxes, but it never sends from them, and no email in them
+  becomes a job unless the team switched the account's triage on. It does not decide what a job is or when one is
+  blocked (Jobs). Every part is optional and set up separately: The Intern works without a mail account, and an owned
+  account can receive without sending being set up.
 - **Works with:** Intern service, Jobs, Agents and roles, Reminders, Skills and instructions, Command line, Web
   interface.
 
@@ -210,7 +220,8 @@ person's access.
   demand; starts each run fresh, tells its agent it is a scheduled run and lets the agent read the schedule's earlier
   runs; and skips a run while the previous one is still working.
 - **Boundary:** It does not do the work of a job (Agents and roles) or keep the job record (Jobs). No event starts a
-  job: agents create jobs as they work, and Email is an input that an agent triages.
+  job: agents create jobs as they work, and Email is an input that an agent triages. A monitored account's triage job
+  is the team's standing request, made by switching its triage on, as a schedule's runs are.
 - **Works with:** Intern service, Jobs, Agents and roles, Skills and instructions, Command line, Web interface.
 
 #### Reminders
@@ -351,7 +362,8 @@ person's access.
 ## Project exclusions
 
 - **Logins and per-person permissions.** Whoever can reach a way in is a team member and all are equal; access is
-  controlled by where The Intern can be reached.
+  controlled by where The Intern can be reached. A mail account's sender lists are filters on that account's mail,
+  not logins.
 - **Approval rules for each action.** What The Intern can do is bounded by what the account it runs as can reach, not
   by per-action rules.
 - **Hosting the wiki.** The team runs its wiki separately; The Intern only reads and writes it.
@@ -388,3 +400,4 @@ person's access.
 | 2026-12-13 | v0.13. The front desk notices of the scheduled runs it started (CR-012). Command line and Web interface, Responsibility: chatting with the front desk shows the answers and questions of the jobs it created and the scheduled runs it started. No identifier added, changed or retired. | Cross-spec amendment carried by CR-012, approved by the product owner on 2026-12-13: "A scheduled run the front desk starts with its run tool (S-007 REQ-013) gets the front desk notices that a job the front desk created with `create_job` gets today (S-006 REQ-008, S-005 REQ-009) … A run a team member starts with `bob schedules run` or the Schedules page, and a run the schedule fires itself, get no notice." | CR-012's tasks |
 | 2026-12-13 | v0.14. Signing in to model providers through The Intern (CR-010). Intern service, Responsibility: it reaches the models, signs the instance in to model providers when a team member asks, keeping those sign-ins in its own directories, or uses a model sign-in the team keeps outside The Intern. Command line and Web interface, Responsibility: managing the instance's sign-ins to model providers. Users (team members) and Solution overview: configuring The Intern includes its sign-ins to model providers. No identifier added, changed or retired. | Cross-spec amendment carried by CR-010, approved by the product owner on 2026-12-13: "we should sign in through the intern. We give the option to use an existing pi installation credentials, but the-intern shall not explain how to login there." and "the-intern does not modify the existing pi folder. It shall keep its own pi folder if it needs to. … The authentication of pi is kept internally but giving the option for the user to use an existing pi folder external to the-intern." S-000 amendment approved with CR-010 (CR-010, Resolved 7). | CR-010's tasks |
 | 2026-12-18 | v0.15. Reminders (S-011). New component Reminders: it keeps reminders set from an email or in the front desk and sends each by email on its date, with no agent. New use case 9, and a paragraph in Solution overview. Command line and Web interface, Responsibility: showing and cancelling reminders. Agents and roles, Responsibility: the front desk sets, changes and cancels reminders. Works with of Intern service, Jobs, Agents and roles, Command line, Web interface and Email names Reminders. No identifier added, changed or retired. | Cross-spec amendment carried by S-011 Reminders, approved with it at Gate 1 on 2026-12-18 by the main session as the product owner's delegate. The product owner asked for reminders on 2026-12-18 and agreed the summary the same day. | S-011's tasks |
+| 2026-12-18 | v0.16. Per-account email triage instructions and a configurable triage (CR-013). Users: who reaches the email way in, and whose email can ask for work, follows from each mail account's sender lists; apart from that, all team members are equal. Use case 6: the triage follows the account's instructions and categories, a blocked sender's new email starts nothing, only a trusted sender's email can be a request where the account lists any, and a team member can have a mailbox of their own triaged. Solution overview, third paragraph: whoever can reach a way in is a team member, apart from the senders a mail account blocks. Agents and roles, Responsibility: the front desk also sets mail settings when team members ask. Email, Responsibility and Boundary: a monitored account's new mail becomes triage jobs when the team switches its triage on; each account's instructions, categories and sender lists. Schedules, Boundary: "No event starts a job" stays; a monitored account's triage job is the team's standing request. Project exclusions, "Logins and per-person permissions": the sender lists are filters on one account's mail, not logins. Unchanged, checked: Purpose ("takes jobs from anyone who can reach it" holds, as a blocked sender doesn't reach it). No identifier added, changed or retired. | Cross-spec amendment carried by CR-013, approved by the product owner on 2026-12-18: "Triage of a monitored account is opt-in per account." … "The daemon enforces both sender lists: blocked mail starts no job, and only trusted senders get the request mark." | None: the product owner decided on 2026-12-18 that CR-013 is built from the amended specs, with no task files; `docs/system_overview.html` is updated with this amendment |

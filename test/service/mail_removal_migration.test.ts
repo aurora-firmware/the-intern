@@ -69,7 +69,10 @@ describe("an earlier version's removed-account mail", () => {
         const earlier = await openHostDatabase(path);
         await earlier.transaction(async (tx) => {
             await tx.exec(
-                "ALTER TABLE intern_jobs DROP COLUMN hold; DROP TABLE intern_mail_removed_jobs; DROP TABLE intern_mail_account_kind;",
+                "DROP INDEX intern_jobs_by_mail_category; ALTER TABLE intern_jobs DROP COLUMN mail_category; " +
+                    "ALTER TABLE intern_jobs DROP COLUMN hold; DROP TABLE intern_mail_removed_jobs; " +
+                    "DROP TABLE intern_mail_account_kind; DROP TABLE intern_mail_skips; " +
+                    "ALTER TABLE intern_mail_messages DROP COLUMN account_kind;",
             );
             await tx.run("UPDATE intern_schema SET version = ?", JOB_VERSION_BEFORE);
             await tx.run(
@@ -120,8 +123,7 @@ describe("an earlier version's removed-account mail", () => {
 
         const after = await openHostDatabase(path);
         deferCleanup(() => after.close());
-        assert.equal(await readJobSchemaVersion(after), 11);
-        assert.equal(JOB_SCHEMA_VERSION, 11);
+        assert.equal(await readJobSchemaVersion(after), JOB_SCHEMA_VERSION);
         assert.equal((await readComponentSchemaVersions(after)).get("mail"), MAIL_SCHEMA.version);
         const rows = await after.all<{ state: string }>("SELECT state FROM intern_mail_outbox");
         assert.deepEqual(

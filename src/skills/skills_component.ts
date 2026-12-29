@@ -11,6 +11,7 @@ import type { DaemonComponent, ServiceContext } from "../daemon/daemon.ts";
 import type { Logger } from "../daemon/logger.ts";
 import { offerPlaceTools } from "../host/seating.ts";
 import { upgradeEnabledSkills } from "../host/skill_set.ts";
+import type { LeadPromptPart } from "../prompt/role_prompt.ts";
 import { rolesSection, workspacesSection } from "../roles/roles_section.ts";
 import { fileOperations } from "../service/file_operations.ts";
 import { instructionOperations } from "../service/instruction_operations.ts";
@@ -63,7 +64,9 @@ export type SkillsComponent = {
     /** The runtime directory; throws before startup step 3 has run. */
     runtimeDir(): string;
     /** Called by the agents component, which holds this one: the operations reach the roles and workspaces lazily. */
-    connectAgents(runtime: () => AgentsRuntime): void;
+    connectAgents(runtime: () => AgentsRuntime, leadPromptParts?: () => readonly LeadPromptPart[]): void;
+    /** The parts the components added to a lead's prompt; none before the agents component has connected. */
+    leadPromptParts(): readonly LeadPromptPart[];
     /** The agents runtime; throws before the agents component has connected, and before startup step 5. */
     agentsRuntime(): AgentsRuntime;
 };
@@ -75,6 +78,7 @@ export function createSkillsComponent(options: SkillsComponentOptions): SkillsCo
     let recordedDataDir: string | undefined;
     let recordedRuntimeDir: string | undefined;
     let connectedRuntime: (() => AgentsRuntime) | undefined;
+    let connectedLeadParts: () => readonly LeadPromptPart[] = () => [];
     let searchPaths: () => readonly string[] = () => [];
 
     const dataDir = (): string => {
@@ -138,8 +142,10 @@ export function createSkillsComponent(options: SkillsComponentOptions): SkillsCo
         shippedRoot,
         dataDir,
         runtimeDir,
-        connectAgents(runtime) {
+        leadPromptParts: () => connectedLeadParts(),
+        connectAgents(runtime, leadPromptParts) {
             connectedRuntime = runtime;
+            if (leadPromptParts !== undefined) connectedLeadParts = leadPromptParts;
         },
         agentsRuntime,
     };

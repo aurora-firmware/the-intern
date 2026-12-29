@@ -1,7 +1,7 @@
 ---
 id: S-006
 title: Web interface
-version: '0.22'
+version: '0.23'
 status: approved  # draft | review | approved | superseded
 created: '2026-11-06'
 author: planner
@@ -358,13 +358,12 @@ The Reminders page (S-011 REQ-014) has an address of its own and no sidebar link
 The Board SHALL be the home page and SHALL show every job in the columns To do, In progress, Blocked and Done, in that
 order, each job with its short number and title. Each job on the Board SHALL also show its lead's role, when it last
 changed, and the start of its description, so a team member can tell jobs apart without opening them (product owner,
-2026-11-27, CR-003). Its origin needs nothing more: the short number's letter already names the way in (S-004
-REQ-002). A Blocked job SHALL stand out from the others by more than its column,
-and SHALL show its Blocked reason or the start of it. The Done column SHALL show jobs newest first, as `jobs.list`
-returns them, and load more on request. The Board SHALL let a team member narrow the jobs it shows to those whose
-short number, title or lead's role contains the text they type, and show every job again when the text is cleared
-(product owner, 2026-12-11, CR-007). A job SHALL move between columns without a reload when the service reports the
-change.
+2026-11-27, CR-003). Its origin needs nothing more: the short number's letter already names the way in (S-004 REQ-002).
+A Blocked job SHALL stand out from the others by more than its column, and SHALL show its Blocked reason or the start of
+it. The Done column SHALL show jobs newest first, as `jobs.list` returns them, and load more on request. The Board SHALL
+let a team member narrow the jobs it shows to those whose short number, title, lead's role or mail category (S-009
+REQ-028) contains the text they type, and show every job again when the text is cleared (product owner, 2026-12-11,
+CR-007; 2026-12-18, CR-013). A job SHALL move between columns without a reload when the service reports the change.
 
 #### AC-002.1 — A job blocks
 
@@ -409,13 +408,23 @@ change.
 
 **Verification:** test — a browser test reading the jobs shown, not where they sit.
 
+#### AC-002.6 — Finding a job by its mail category
+
+- **Given:** the Board open with a triage job whose lead recorded the mail category "Invoices", which no other job's
+  title, short number or lead's role contains, and other jobs with no mail category
+- **When:** a team member types `Invoic`, then clears the text
+- **Then:** the Board shows only the triage job; after clearing, it shows every job again
+
+**Verification:** test — a browser test reading the jobs shown, not where they sit.
+
 ### REQ-003 — The job page
 
 The Job page SHALL show a job's short number, title, description, definition of done, status, Blocked reason while
 Blocked, origin (way in and network address where the origin has them, and the front desk for a job it created),
 resolution and justification once Done, worklog and history, and SHALL keep them current without a reload. For a job
 that came by email, the Job page SHALL also show the mail account, the sender, the subject, the saved message, the name
-and size of each attachment with no download, the job thread and the request mark (S-009 REQ-018).
+and size of each attachment with no download, the job thread, the request mark and the mail category (S-009 REQ-018,
+REQ-028).
 
 When a Done job has an answer (S-004 REQ-025), the Job page SHALL let a team member read the job's answer, and reach its
 attached files, before the justification, the worklog and the history (product owner, 2026-12-01, CR-004). As CR-003
@@ -1596,4 +1605,5 @@ Both were for the Architect, and Feature Architecture resolved them. Neither cha
 | 2026-12-15 | spec-truth reconciliation — PASS | S-006 v0.20 checked after B-103 (ADR-007 decision 6: a feed with no snapshot within 10 s counts as a lost connection, within REQ-014, AC-014.2 and REQ-024), B-107 (Schedules entry shows its name as main text; S-006 fixes no layout), and B-100 and B-105 (test only); no drift | none |
 | 2026-12-17 | v0.21. Clearing the front desk's conversation. REQ-008 changed: the Front desk page lets a team member clear the conversation, with one confirmation, through `conversations.reset`, and shows only the entries and notices since the last reset; new AC-008.7. Interfaces, Service calls consumed, the Front desk row adds `conversations.reset`. Workflow (Front desk notices) follows. No identifier retired. The newest-first chat in a scrolling window under the message box, built with it, is layout, which the requirements leave open. | Product owner, 2026-12-17: "add a button to clear the conversation that would also clear the conversation I see in the page". The Architect's consistency review was not run. | None: built directly, at the product owner's request |
 | 2026-12-18 | v0.22. Reminders (S-011). REQ-008 changed: the Front desk page's side bar shows the reminders card with "See all". REQ-001 changed: the Reminders page has the address `/ui/#/reminders` and no sidebar link. Interfaces (Addresses, Service calls consumed) follow. Verified by S-011 AC-013.1 and AC-014.1. No identifier added or retired. | Cross-spec amendment carried by S-011 Reminders, approved with it at Gate 1 on 2026-12-18 by the main session as the product owner's delegate. The product owner asked for reminders on 2026-12-18 and agreed the summary the same day. | S-011's tasks |
+| 2026-12-18 | v0.23. Per-account email triage instructions and a configurable triage (CR-013). Added: AC-002.6 (the Board's search finds a job by its mail category). Changed: REQ-002 (the Board's search also matches a job's mail category); REQ-003 (the Job page of a job that came by email shows its mail category; S-009 AC-018.1 verifies it). Unchanged, checked: REQ-008 doesn't list what the front desk can do; the Mail page's addresses and calls are S-009's (Users, "Later specs"). No identifier retired. | CR-013, approved by the product owner on 2026-12-18: "`jobs.get`, `bob jobs show` and the Job page show it. `jobs.list`, `bob jobs list --category` and the front desk's list jobs tool filter by it, and the Board's search matches it." | None: the product owner decided on 2026-12-18 that CR-013 is built from the amended specs, with no task files |
 | 2026-12-19 | spec-truth reconciliation — PASS | Reminders work (T-715) agrees with REQ-001, REQ-008 and Interfaces. | none |

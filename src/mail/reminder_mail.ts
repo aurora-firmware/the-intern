@@ -36,6 +36,8 @@ export type ReminderMailAccount = {
     kind: MailKind;
     /** Whether it is an owned account with an SMTP host, whatever its status. */
     canSend: boolean;
+    /** An owned account's trusted senders, when it has any (S-009 REQ-027). */
+    trusted?: string[];
     status?: AccountStatusView["status"];
     lastError?: string;
 };
@@ -55,8 +57,8 @@ export type OriginalEmailRef = { job: string; savedPath?: string } | MailboxMess
 
 /** What an email says of itself, as the daemon reads it; a part it lacks is absent. */
 export type OriginalEmail = {
-    /** The account it came through; a monitored one has the address of its mailbox. */
-    account: { name: string; kind: "owned" } | { name: string; kind: "monitored"; address: string };
+    /** The account it came through; a monitored one has the address of its mailbox, absent when the account is gone. */
+    account: { name: string; kind: "owned" } | { name: string; kind: "monitored"; address?: string };
     messageId?: string;
     references: string[];
     sender?: string;
@@ -116,15 +118,29 @@ const isAutomatic = (autoSubmitted: string | null): boolean =>
 // A saved copy is in a folder named by the email's id, so the id says which email a path means after an import too.
 const isInCopyOf = (row: MailMessageRow, savedPath: string): boolean => savedPath.split("/").includes(row.id);
 
+// A mailbox message is read over a connection, so its account exists and its kind is the configured one.
+const configuredAccountOf = ({ name, kind, address }: MailAccount): OriginalEmail["account"] =>
+    kind === "monitored" ? { name, kind, address } : { name, kind };
+
 export function createReminderMail(deps: ReminderMailDeps): ReminderMail {
     const accountNamed = (name: string) => deps.context().accounts.find((account) => account.name === name);
 
-    /** The facts of an email; only an owned inbox saves emails, so one of an unknown account came through such. */
-    async function originalOf(
-        accountName: string,
-        account: MailAccount | undefined,
-        parsed: ParsedMessage,
-    ): Promise<OriginalEmailRead> {
+    /**
+     * The account a saved email came through, by the kind its row keeps. A monitored one has the address of the
+     * monitored account the file holds under its name, and none when the file holds none or an owned one: it is gone.
+     */
+    function savedAccountOf(row: MailMessageRow): OriginalEmail["account"] {
+        if (row.accountKind === "owned") return { name: row.account, kind: "owned" };
+        const configured = accountNamed(row.account);
+        return {
+            name: row.account,
+            kind: "monitored",
+            ...(configured?.kind === "monitored" && { address: configured.address }),
+        };
+    }
+
+    /** The facts of an email that came through the account. */
+    async function originalOf(account: OriginalEmail["account"], parsed: ParsedMessage): Promise<OriginalEmailRead> {
         const { messageId, references, from, subject, date } = parsed;
         const answered = [...(parsed.inReplyTo === null ? [] : [parsed.inReplyTo]), ...references];
         const [isReminderEmail, answersReminderEmail] = await readMail(deps.context().jobStore, async (tx) => {
@@ -135,10 +151,7 @@ export function createReminderMail(deps: ReminderMailDeps): ReminderMail {
         return {
             kind: "read",
             email: {
-                account:
-                    account?.kind === "monitored"
-                        ? { name: accountName, kind: "monitored", address: account.address }
-                        : { name: accountName, kind: "owned" },
+                account,
                 ...(messageId && { messageId }),
                 references,
                 ...(from && { sender: from }),
@@ -167,8 +180,7 @@ export function createReminderMail(deps: ReminderMailDeps): ReminderMail {
                     : `this job received no email saved at ${savedPath}.`,
             );
         }
-        const parsed = await parseOrUnreadable(row.raw ?? "");
-        return originalOf(row.account, accountNamed(row.account), parsed);
+        return originalOf(savedAccountOf(row), await parseOrUnreadable(row.raw ?? ""));
     }
 
     async function readInMailbox(message: MailboxMessage): Promise<OriginalEmailRead> {
@@ -177,7 +189,7 @@ export function createReminderMail(deps: ReminderMailDeps): ReminderMail {
                 account: used,
                 parsed: await readParsed(imap, refOf(message)),
             }));
-            return await originalOf(account.name, account, parsed);
+            return await originalOf(configuredAccountOf(account), parsed);
         } catch (error) {
             if (error instanceof MailToolRefusal || error instanceof ImapFailure) return refused(error.message);
             throw error;
@@ -278,6 +290,7 @@ export function createReminderMail(deps: ReminderMailDeps): ReminderMail {
                         address: account.address,
                         kind: account.kind,
                         canSend: account.kind === "owned" && account.smtpHost !== undefined,
+                        ...(account.kind === "owned" && account.trusted.length > 0 && { trusted: account.trusted }),
                         ...(view !== undefined && { status: view.status }),
                         ...(view?.lastError !== undefined && { lastError: view.lastError.message }),
                     };

@@ -75,6 +75,9 @@ const accountOf = (rig: Rig, name: string): MailAccount => ({
     auth: "password",
     checkIntervalSeconds: 60,
     allow: [],
+    triageRole: "triage",
+    blocked: [],
+    trusted: [],
 });
 
 /** Writes `config.toml` with the named owned accounts, none for an empty list. */
@@ -158,6 +161,7 @@ async function emailJob(ctx: ServiceContext, account: string): Promise<Job> {
     const saved = await writeMail(ctx.jobStore, (tx) =>
         tx.saveMessage({
             account,
+            accountKind: "owned",
             uidvalidity: 1,
             uid,
             messageId,

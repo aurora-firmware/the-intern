@@ -92,7 +92,13 @@ describe("mail account status on the instance feed", () => {
         hub.report("mail", "work", { kind: "needs_sign_in", message: "token expired" });
         const first = await nextDelta(subscription);
         const second = await nextDelta(subscription);
-        assert.deepEqual(first, { seq: 1, type: "mail_account_status", name: "work", status: "connecting" });
+        assert.deepEqual(first, {
+            seq: 1,
+            type: "mail_account_status",
+            name: "work",
+            status: "connecting",
+            skipped: { count: 0 },
+        });
         assert.deepEqual(second, {
             seq: 2,
             type: "mail_account_status",
@@ -100,6 +106,7 @@ describe("mail account status on the instance feed", () => {
             status: "needs_sign_in",
             lastError: { message: "token expired", at: NOW.toISOString() },
             lastCheck: NOW.toISOString(),
+            skipped: { count: 0 },
         });
         subscription.close();
     });
@@ -128,13 +135,20 @@ describe("mail account status on the instance feed", () => {
         hub.report("mail", "work", { kind: "ready" });
         const deltas = [await nextDelta(subscription), await nextDelta(subscription), await nextDelta(subscription)];
         assert.deepEqual(deltas, [
-            { seq: 1, type: "mail_account_status", name: "work", status: "connecting" },
+            {
+                seq: 1,
+                type: "mail_account_status",
+                name: "work",
+                status: "connecting",
+                skipped: { count: 0 },
+            },
             {
                 seq: 2,
                 type: "mail_account_status",
                 name: "home",
                 status: "ready",
                 lastCheck: NOW.toISOString(),
+                skipped: { count: 0 },
             },
             {
                 seq: 3,
@@ -142,6 +156,7 @@ describe("mail account status on the instance feed", () => {
                 name: "work",
                 status: "ready",
                 lastCheck: NOW.toISOString(),
+                skipped: { count: 0 },
             },
         ]);
         subscription.close();
@@ -174,8 +189,9 @@ describe("daemon.status mailAccounts", () => {
                 status: "needs_sign_in",
                 lastError: { message: "token expired", at: NOW.toISOString() },
                 lastCheck: NOW.toISOString(),
+                skipped: { count: 0 },
             },
-            { name: "home", status: "connecting" },
+            { name: "home", status: "connecting", skipped: { count: 0 } },
         ]);
     });
 

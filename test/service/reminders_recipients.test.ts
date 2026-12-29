@@ -215,6 +215,56 @@ describe("who the email of a reminder set from an email goes to (REQ-005)", () =
     );
 });
 
+describe("a reminder a sender the trusted list doesn't name asked for (AC-005.4)", () => {
+    scenario("goes to the notice address, and one a trusted sender asked for goes to that sender", async () => {
+        const rig = await startReminderRig({
+            clockStart: at(8, 50),
+            configToml: (own) => `${NOTICE_TOML}${internToml(own).trimEnd()}\ntrusted = ["@example.com"]\n\n`,
+        });
+        await rig.untilStatus("intern", "ready");
+        await rig.untilWatching("intern");
+        const untrusted = await rig.emailJob({ ...invoice("<a@x>"), from: "x@other.org" });
+        const trusted = await rig.emailJob(invoice("<b@x>"));
+        await rig.askLead(untrusted, setFromEmail({ text: "Untrusted." }));
+        await rig.askLead(trusted, setFromEmail({ text: "Trusted." }));
+
+        await rig.moveClock(at(9));
+
+        const sent = await sentBy(rig.server);
+        assert.deepEqual(sent.map(({ to }) => to).sort(), [[ANA], [NOTICE]]);
+        assert.equal((await rig.reminder(1)).last?.to, NOTICE);
+        assert.equal((await rig.reminder(2)).last?.to, ANA);
+        assert.equal((await rig.reminder(1)).recipient.kind, "sender", "the kind stays when it goes elsewhere");
+    });
+});
+
+describe("a reminder set from an email of a removed monitored account (AC-005.5)", () => {
+    scenario("goes to the notice address from the notice account, never to the sender", async () => {
+        const support = await startServerOf(BOSS);
+        const rig = await startReminderRig({
+            clockStart: at(8, 50),
+            configToml: (own) =>
+                `${NOTICE_TOML}${internToml(own)}` +
+                `${accountToml({ name: "support", address: BOSS, server: support, kind: "monitored" })}triage = true\n\n`,
+        });
+        for (const name of ["intern", "support"]) {
+            await rig.untilStatus(name, "ready");
+            await rig.untilWatching(name);
+        }
+        const job = await rig.emailJob({ ...invoice(), from: "x@other.org" }, { server: support, address: BOSS });
+
+        await rig.invoke("mail.accounts.remove", { name: "support" });
+        const [set] = await rig.askLead(job, setFromEmail());
+        await rig.moveClock(at(9));
+
+        assert.equal(answerOf(set).address, NOTICE);
+        assert.deepEqual(await sentBy(rig.server), [
+            { to: [NOTICE], from: INTERN, subject: "Reminder: Pay the invoice." },
+        ]);
+        assert.deepEqual(support.received(), []);
+    });
+});
+
 describe("the front desk and a reminder set from an email (AC-010.1)", () => {
     const changeCall = (args: Record<string, unknown>): ScriptedCall => ({
         name: "change_reminder",

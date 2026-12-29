@@ -1,7 +1,8 @@
 /**
  * Tabs (S-006 REQ-020): a tab list whose tabs show one panel each. The arrow keys, Home and End move between tabs and
  * show the tab they reach; only the shown tab is in the Tab order. Every panel stays drawn, hidden while its tab isn't
- * shown, so what it follows live keeps up and its text is there when the team member comes back to it.
+ * shown, so what it follows live keeps up and its text is there when the team member comes back to it. A page whose
+ * tabs have addresses passes `shown` and `onShow`, and shows the tab its address names.
  */
 import { type ComponentChildren, h } from "preact";
 import { useRef, useState } from "preact/hooks";
@@ -15,8 +16,24 @@ const NEXT_KEYS: Readonly<Record<string, (index: number, count: number) => numbe
     End: (_index, count) => count - 1,
 };
 
-export const Tabs = ({ label, tabs, className }: { label: string; tabs: readonly Tab[]; className?: string }) => {
-    const [shown, setShown] = useState(tabs[0]?.id ?? "");
+export const Tabs = ({
+    label,
+    tabs,
+    className,
+    shown: shownByPage,
+    onShow,
+}: {
+    label: string;
+    tabs: readonly Tab[];
+    className?: string;
+    /** The tab to show, when the page decides it; the tab list keeps its own choice otherwise. */
+    shown?: string;
+    /** Called with the tab a team member picks, when the page decides which tab shows. */
+    onShow?: (id: string) => void;
+}) => {
+    const [shownHere, setShownHere] = useState(tabs[0]?.id ?? "");
+    const shown = shownByPage ?? shownHere;
+    const setShown = onShow ?? setShownHere;
     const list = useRef<HTMLDivElement>(null);
     const onKeyDown = (event: KeyboardEvent) => {
         const move = NEXT_KEYS[event.key];

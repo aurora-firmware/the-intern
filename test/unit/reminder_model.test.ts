@@ -364,6 +364,76 @@ describe("who a reminder set from an email goes to, and from which account (AC-0
     });
 });
 
+describe("a reminder a sender the trusted list doesn't name asked for (AC-005.4)", () => {
+    const TO_SENDER: ReminderRecipient = { kind: "sender", address: ANA, account: "sales" };
+    const fromSales = { account: "sales", from: SALES.address };
+    const salesTrusting = (trusted: string[]) => settingsWith({ accounts: [INTERN, { ...SALES, trusted }] });
+
+    it("goes to the notice address, still from the email's account, when the list doesn't name the sender", () => {
+        assert.deepEqual(destinationOf(TO_SENDER, salesTrusting(["@other.org", "bo@example.com"])), {
+            ...fromSales,
+            to: "ops@example.com",
+        });
+    });
+
+    it("goes to the sender the list names, by address or by domain, in any letter case", () => {
+        for (const trusted of [["Ana@Example.com"], ["@EXAMPLE.com"]]) {
+            assert.deepEqual(destinationOf(TO_SENDER, salesTrusting(trusted)), { ...fromSales, to: ANA });
+        }
+    });
+
+    it("goes to the sender while the list is empty, or once the account is removed", () => {
+        assert.equal(destinationOf(TO_SENDER, salesTrusting([]))?.to, ANA);
+        assert.equal(destinationOf(TO_SENDER, settingsWith({ accounts: [INTERN] }))?.to, ANA);
+    });
+
+    it("reads only the list of the account the email came through", () => {
+        const settings = settingsWith({ accounts: [{ ...INTERN, trusted: ["@other.org"] }, SALES] });
+        assert.equal(destinationOf(TO_SENDER, settings)?.to, ANA);
+    });
+
+    it("keeps the sender's kind when it is set", () => {
+        const draft = draftEmailReminder(
+            { text: "Pay it.", date: "2026-11-13", isAsked: true },
+            original(),
+            salesTrusting(["@other.org"]),
+            NOW,
+        );
+        assert.deepEqual(draft.recipient, TO_SENDER);
+    });
+});
+
+describe("a reminder set from an email of a removed monitored account (AC-005.5)", () => {
+    const gone = original({ account: { name: "support", kind: "monitored" } });
+    const notices = { ...SALES, name: "notices", address: "notices@example.com" };
+    const settings = settingsWith({ accounts: [INTERN, notices], notice: { from: "notices", to: "ops@example.com" } });
+    const draft = (isAsked: boolean, using: ReminderMailSettings) =>
+        draftEmailReminder({ text: "Pay it.", date: "2026-11-13", isAsked }, gone, using, NOW);
+
+    it("goes to the notice address with no account, as asked and as decided", () => {
+        assert.deepEqual(recipientOf(gone, true), { kind: "notice" });
+        assert.deepEqual(recipientOf(gone, false), { kind: "notice" });
+    });
+
+    it("is sent to the notice address from the notice account", () => {
+        for (const isAsked of [true, false]) {
+            assert.deepEqual(destinationOf(draft(isAsked, settings).recipient, settings), {
+                account: "notices",
+                from: "notices@example.com",
+                to: "ops@example.com",
+            });
+        }
+    });
+
+    it("is refused without the notice settings", () => {
+        const { notice: _notice, ...noNotice } = settings;
+        assert.match(
+            refusalOf(() => draft(true, noNotice)),
+            /notice_from.*notice_to/,
+        );
+    });
+});
+
 describe("what setting a reminder from an email refuses (REQ-006)", () => {
     const settings = settingsWith({ accounts: [INTERN, SALES, BOSS] });
     const draft = (email: OriginalEmail, isAsked: boolean, using = settings, text = "Pay it.") =>

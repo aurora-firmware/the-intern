@@ -53,8 +53,8 @@ export type EmailParts = {
 
 /** The email a reminder is set from, as Email reads it. */
 export type OriginalEmail = EmailParts & {
-    /** The account it came through; a monitored one has the address of its mailbox. */
-    account: { name: string; kind: "owned" } | { name: string; kind: "monitored"; address: string };
+    /** The account it came through; a monitored one has the address of its mailbox, absent when the account is gone. */
+    account: { name: string; kind: "owned" } | { name: string; kind: "monitored"; address?: string };
     /** It is an automatic email, such as an out-of-office reply. */
     isAutomatic: boolean;
     isReminderEmail: boolean;
@@ -85,7 +85,14 @@ export type ReminderDraft = {
 
 /** What the rules read of the mail settings, as Email gives them. */
 export type ReminderMailSettings = {
-    accounts: readonly { name: string; address: string; kind: "owned" | "monitored"; canSend: boolean }[];
+    accounts: readonly {
+        name: string;
+        address: string;
+        kind: "owned" | "monitored";
+        canSend: boolean;
+        /** An owned account's trusted senders (S-009 REQ-027): addresses and `@domain` entries; absent when none. */
+        trusted?: readonly string[];
+    }[];
     notice?: { from: string; to: string };
     allows(account: string, address: string): boolean;
 };
@@ -193,23 +200,44 @@ const sameAddress = (a: string, b: string): boolean => a.toLowerCase() === b.toL
 const isOwnedAddress = (settings: ReminderMailSettings, address: string): boolean =>
     settings.accounts.some((account) => account.kind === "owned" && sameAddress(account.address, address));
 
+// A trusted list entry names one address, or every address at a domain when it starts with `@` (S-009 REQ-027).
+const isNamedIn = (entries: readonly string[], address: string): boolean => {
+    const domain = address.slice(address.lastIndexOf("@"));
+    return entries.some((entry) => sameAddress(entry, entry.startsWith("@") ? domain : address));
+};
+
+/**
+ * Whether the sender a `sender` reminder names may have it: anyone while the trusted list of the owned account the email
+ * came through is empty or gone, else a sender the list names (REQ-005).
+ */
+const isTrusted = (settings: ReminderMailSettings, recipient: ReminderRecipient, address: string): boolean => {
+    if (recipient.kind !== "sender") return true;
+    const account = settings.accounts.find(({ name, kind }) => name === recipient.account && kind === "owned");
+    const trusted = account?.trusted ?? [];
+    return trusted.length === 0 || isNamedIn(trusted, address);
+};
+
 // The allowlist always allows the notice address (S-009 REQ-012).
 const isAllowed = (settings: ReminderMailSettings, account: string, address: string): boolean =>
     (settings.notice !== undefined && sameAddress(address, settings.notice.to)) || settings.allows(account, address);
 
 /**
  * Who a reminder set from an email goes to (REQ-005): the one place that picks the kind, from the facts of the email.
- * An email in a monitored account never leads to its sender.
+ * An email in a monitored account never leads to its sender: it leads to the mailbox, or to the notice address from
+ * the notice account once that account is gone.
  */
 export const recipientOf = ({ account, sender }: OriginalEmail, isAsked: boolean): ReminderRecipient => {
-    if (account.kind === "monitored") return { kind: "mailbox", address: account.address };
+    if (account.kind === "monitored") {
+        return account.address === undefined ? { kind: "notice" } : { kind: "mailbox", address: account.address };
+    }
     if (!isAsked) return { kind: "notice", account: account.name };
     return { kind: "sender", ...(sender !== undefined && { address: sender }), account: account.name };
 };
 
 /**
  * Where an email for the recipient goes now, or undefined while no email can be sent for it. An address that is
- * missing, or that the settings don't let through, falls back to the notice address; the account stays (REQ-005).
+ * missing, that the settings don't let through, or a sender the trusted list doesn't name, falls back to the notice
+ * address; the account stays (REQ-005).
  */
 export const destinationOf = (
     recipient: ReminderRecipient,
@@ -222,7 +250,10 @@ export const destinationOf = (
         sending.find(({ name }) => name === recipient.account) ?? sending.find(({ name }) => name === notice?.from);
     if (account === undefined) return undefined;
     const isUsable =
-        address !== undefined && isAllowed(settings, account.name, address) && !isOwnedAddress(settings, address);
+        address !== undefined &&
+        isAllowed(settings, account.name, address) &&
+        !isOwnedAddress(settings, address) &&
+        isTrusted(settings, recipient, address);
     const to = isUsable ? address : notice?.to;
     return to === undefined ? undefined : { to, account: account.name, from: account.address };
 };

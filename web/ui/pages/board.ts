@@ -478,7 +478,7 @@ export const BoardPage = ({ feed }: { feed: FeedConnection | null | undefined })
                 "Find a job",
                 h("input", {
                     type: "search",
-                    placeholder: "Number, title or lead",
+                    placeholder: "Number, title, lead or category",
                     value: typed,
                     onInput: (event: Event) => setTyped((event.target as HTMLInputElement).value),
                 }),
