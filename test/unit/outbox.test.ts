@@ -79,7 +79,7 @@ async function completeWithReport(options: { bound: number; hasNotice: boolean }
         notice: () => notice,
         credential: async (owned) => ({ user: owned.login, password: PASSWORD }),
         isReady: () => true,
-        fail: (name, message) => assert.fail(`the account ${name} failed: ${message}`),
+        fail: (name, error) => assert.fail(`the account ${name} failed: ${error.message}`),
         logger: quietLogger,
         maxStoredMailBytes: options.bound,
     });
