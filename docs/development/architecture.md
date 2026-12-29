@@ -3371,11 +3371,11 @@ This is how CR-014 is built. It binds once CR-014 is approved, and changes nothi
 holds the durable part, with the CR-014 amendments of ADR-001, ADR-004, ADR-014 and ADR-017.
 
 ```
- a run ends model_error, or no_model naming a model      a named model isn't in the registry
+ a run ends model_error, or no_model naming a model      a model in use isn't in the registry
                     │                                        (start, reading, role change)
                     ▼                                                     ▼
              intern_model_errors (one row per model) ──► daemon.status ──► Status page, sidebar, bob status
-                    │  in the same transaction: Email's outbox row
+                    │  (in the same transaction, if the email is kept: Email's outbox row)
  lead's turn end ───┴──► job Blocked with model_error
                                    ▲ │
  check button, reading, seat change ─┘ └──► no row for the lead's model ──► daemon resumes the job
@@ -3402,7 +3402,7 @@ task.
 | Module | What it does |
 |---|---|
 | `src/host/model_failure.ts` | Reads a finished generation and returns the model and message when it failed with a model error. It takes over `failedRequests` of `host_observation.ts` and the text comparison of `model_wait.ts`, so one module knows pi-durable's shapes |
-| `src/jobs/job_store.ts` | The next core migration: the table `intern_model_errors (model PRIMARY KEY, kind, message, since)` and the column `intern_jobs.model_error`, the model that blocked the job. A resume and a cancel clear the column |
+| `src/jobs/job_store.ts` | The next core migration: the table `intern_model_errors (model PRIMARY KEY, kind, message, since)` and the flag `intern_jobs.model_error`, set by a block for a model error. A resume and a cancel clear it |
 | `src/models/model_errors.ts` | The one owner of the rows: record, reconcile the unknown models, check, list, and the rerun. Its writes and reruns share one serial queue |
 | `src/service/model_error_operations.ts` | The control operation `models.check` |
 
@@ -3410,11 +3410,16 @@ task.
 
 - The commit listener that logs a failed request today also records its row. A second failure on the model updates the
   message and keeps `since`. It covers the front desk and invoked agents, which have no job to block.
+- It also records a compaction that fails on its own request, a team member's or a background one. Its model is the
+  seat's. It ends no turn, so it blocks nothing. A run that fails at its compaction ends `model_error` as any other.
+- A run that named an unknown model gets the `unknown_model` notice in its transcript (ADR-014 decision 9).
 - The turn-end rule skips a run end only when the generation had no model at all. A run that named an unknown model is
   a turn end, and report delivery handles it as any failed run.
 - The rule keeps its order: the lead still waits for something, the stop mark, a component's hold, then the model
   error, then the definition of done and the reminder. So a lead that still awaits an invoked agent isn't blocked until
   it has nothing left to wait for, and S-004 REQ-005's guard holds. The startup check applies the same order.
+- The listener usually writes the row before the job blocks, so the block's transaction adds it only when a crash came
+  between the two.
 - `blockJob` takes the model and the message. The Blocked reason names both and says that the job reruns by itself.
 - An invoked agent whose run fails with a model error reports that error to its invoker in place of an empty answer.
 
@@ -3425,18 +3430,19 @@ task.
 - `checkConfigured` no longer fails on an unknown model. It still fails on a thinking level that a known model doesn't
   support, and it checks no level against an unknown model.
 - A role change checks the model only when the change names it, so a role with an unknown model stays editable.
-- Reconciling runs at startup step 7, after a reading that changed something, and after a role change. It adds a row
-  for each unknown model that the default or a role names, and removes each `unknown` row that no longer applies. The
-  take-up of ADR-014 decision 9 follows it.
+- One function lists the models in use, as ADR-019 decision 1 defines it. Reconciling and the check both read it.
+- Reconciling adds a row for each model in use that the registry doesn't hold, so an idle conversation seated on one
+  shows before anyone writes to it. It removes each `unknown` row that no longer applies. It runs at startup step 7,
+  after a reading that changed something, after a role change, and at every reading while an `unknown` row exists. The
+  last covers a seat change and a job that ends. The take-up of ADR-014 decision 9 follows it.
 - A schedule fire whose seat has no model for this reason is skipped as "no model".
 
 ### The check
 
 `models.check` takes no input. It reads the pi agent folder, reconciles, then checks every remaining row in parallel:
 
-1. A model nothing uses loses its row. A model is used when it is the default, a role names it, or the seat of the
-   front desk or of an open job's conversation names it.
-2. An unknown model that is used keeps its row.
+1. A model that is not in use loses its row.
+2. An unknown model that is in use keeps its row.
 3. Any other model gets one request, `completeSimple` with one short user message and the harness's stream settings. An
    answer that ends any way but `error` or `aborted` removes the row. Anything else updates the message.
 
@@ -3450,18 +3456,27 @@ lead's seat names no model with a row. It runs after rows are removed, after a s
 after a mail hold is released, and at step 7 after the host has resumed. The jobs then take worker threads in arrival
 order as any other work. Jobs blocked before the upgrade have no mark and stay Blocked.
 
-### Status, pages, command line and email
+### Status, pages and command line
 
 - `daemon.status` gains `modelErrors`, empty when there is none: each with the model, the kind, the message, since when,
-  the jobs whose `model_error` names it, the open conversations seated on it, and what to do. The conversations are
-  listed only while a row exists, so a healthy instance pays nothing.
+  the jobs with the `model_error` flag whose lead is seated on it, the affected conversations, and what to do. Those
+  are the front desk and the conversations of open jobs that are seated on it, or that wait because it is the unknown
+  model their role resolves to. They are listed only while a row exists, so a healthy instance pays nothing.
 - No feed delta is added. The shared worker already calls `daemon.status` every 10 seconds (ADR-007 decision 6) and
   passes the errors to every tab for the sidebar's light, as it does for the no-model banner. The Status page reads the
   status as it does today, and once more when a check returns.
 - `web/ui/model/health.ts` adds one blocking condition per error. `bob status` prints each.
-- Email registers `modelErrors.onStarted` and owes one row to the notice address, kind `notice`, key
-  `model-error:<model>:<since>`, with no job. The text holds the model, the provider's message, since when, how many
-  jobs are blocked and what to do. It holds no short number or conversation id (S-009 REQ-016).
+
+### The email, a separate part
+
+Email registers `modelErrors.onStarted` and owes one row to the notice address, kind `notice`, key
+`model-error:<model>:<since>`, with no job. The text holds the model, the provider's message, since when and what to do.
+It holds no short number or conversation id (S-009 REQ-016). It gives no number of blocked jobs: the error is recorded
+before the job it blocks, so the number would nearly always be 0. With no job there is no history to write to, so a
+refused or uncertain sending is only logged.
+
+Nothing else in this section uses the hook. If CR-014 is approved without the email, these go and the rest stays as it
+is: this part, its row in Checks, the email line of the diagram, ADR-019 decision 8 and ADR-017's CR-014 amendment.
 
 ### Seams and deferred decisions
 
@@ -3479,8 +3494,11 @@ order as any other work. Jobs blocked before the upgrade have no mark and stay B
 | Which run ends count as a model error, both texts of `no_model` included | Unit test of `model_failure.ts` on stored outcomes, and one service test that runs pi-durable for each | Nothing new |
 | A lead's failed request blocks at once with the error, with no reminder, also with no definition of done; a stop and a mail hold keep their reasons | Service tests on the fake model | Nothing new |
 | A seat whose model left the registry blocks its job with the error | Service test that restarts the daemon with a changed `models.json` | Nothing new |
+| A failed compaction shows an error and blocks nothing | Service test on the fake model | Nothing new |
+| An idle conversation seated on an unknown model shows the error at startup; the error goes within one reading once its job ends | Service test with a changed `models.json` | The reading period, an existing start value |
+| Affected jobs and conversations follow the seats, waiting ones included | Service test on the fake model | Nothing new |
 | An invoked agent's failed request reaches its invoker as an error report | Service test on the fake model | Nothing new |
-| The error survives a restart, with its first time; the block, mark and row commit together | Service test that kills the daemon at the `job-blocked` write point | The existing write point |
+| The error survives a restart, with its first time; the block and mark commit together, and the row is there | Service test that kills the daemon at the `job-blocked` write point | The existing write point |
 | The check clears, keeps and drops errors; two calls share one run; a silent model ends at the bound | Service tests on a fake model whose answer the test switches or holds | `modelCheckTimeoutMs` |
 | Only jobs with the mark rerun; a held job and a job blocked with a question stay; a reseated lead's job reruns | Service tests on the fake model | Nothing new |
 | Startup with an unknown default and an unknown role model; the waiting work runs once each is fixed; no fallback | Service tests with a changed pi agent folder and a role change | The reading period, an existing start value |
