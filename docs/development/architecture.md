@@ -1789,10 +1789,12 @@ the account turns `ready`:
 
 A row with no job writes no thread row and no history entry, here and in the paragraphs below.
 
-An SMTP failure before the server accepted the message, such as a refused connection, login or a `4xx` answer, puts
-the row back to `owed` and turns the account `failing`, so the row goes out once the account is ready again. A
-connection lost after the message's data was sent, before the final answer, leaves it unknown: the row turns
-`may_not_have_gone_out` with its history entry.
+An SMTP failure before the message begins to go to the server, such as a refused connection or login, and a
+temporary refusal (a `4xx` answer) at any point, puts the row back to `owed` and turns the account `failing`, so the row
+goes out once the account is ready again. A connection lost or timed out with no answer once the message has begun to
+go to the server, even if only part of it arrived, leaves the outcome unknown: the row turns `may_not_have_gone_out`
+with its history entry. A daemon stop or crash while the row is `sending`, which it is from before the connection opens,
+leaves it unknown too.
 
 A permanent refusal (a `5xx` answer to the sender, a recipient or the message) is never tried again (REQ-022). One
 transaction turns the row `refused` with the server's answer, writes the `refused` history entry ("refused by the
@@ -1810,9 +1812,10 @@ writes a `held_back` row with its history entry and its notice, as in step 1, an
 naming the recipients (AC-012.1). Otherwise the tool writes its row as `sending`, key
 `tool:<conversationId>:<toolCallId>`, with the composed bytes and its thread row in one transaction, and sends. A row
 with that key already there returns its outcome, so the same tool call id acts once (REQ-011). A failure before the
-server accepted the message puts the row to `owed`, so it goes out once the account is ready again (REQ-022), and the
-agent's result says it waits for the server; a permanent refusal is handled as above, and the agent's result names
-the server's answer.
+message begins to go to the server, or a temporary refusal at any point, puts the row to `owed`, so it goes out once the
+account is ready again (REQ-022), and the agent's result says it waits for the server. A permanent refusal is handled as
+above, and the agent's result names the server's answer. An unknown outcome is recorded as above, and the agent's result
+says that the email may not have gone out.
 
 After the send, the tool's message gets one copy in the account's Sent folder: by IMAP APPEND, unless the account's
 IMAP host is `imap.gmail.com` or `outlook.office365.com`, whose servers file SMTP submissions themselves, or the folder

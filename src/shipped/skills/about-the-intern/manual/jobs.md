@@ -242,7 +242,9 @@ Each job has two records. You read both with `jobs.get`, or page them with `jobs
   - `received`: an email that reached the job.
   - `sent`: an email sent from the job, by The Intern or by an agent.
   - `held_back`: an email the allowlist held back. The entry names the recipients that weren't allowed.
-  - `may_not_have_gone_out`: an email whose sending began when the service stopped. It is not sent again.
+  - `may_not_have_gone_out`: an email that was being sent when the service stopped or crashed, or whose connection to
+    the mail server broke or timed out without an answer after the email had begun to go to the server, even if the
+    server got only part of it. It is not sent again.
   - `refused`: an email the mail server permanently refused, with the server's message. A result reply too large for
     The Intern to store is refused by The Intern instead, never sent, and its entry says "refused by The Intern: too
     large to store".
