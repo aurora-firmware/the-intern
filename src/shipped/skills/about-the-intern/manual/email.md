@@ -77,9 +77,10 @@ allow = ["ana@example.com", "@example.com"]
 | `categories`             | No     | The account's triage categories, as `[[mail_account.categories]]` tables in their order. Without the key the account uses the default set of its kind. See [Categories](#categories). |
 
 The file uses `check_interval_seconds` and `triage_role`. The command takes `--check-interval` and `--triage-role`, and
-the Mail page labels them **Check interval (seconds)**, on the Connection tab, and **Triage role**, on the Triage tab. Any other key is refused. A refusal names the account, the
-key and the reason. The service reads hand edits of `config.toml` only at startup. If an account breaks a rule, the
-service doesn't start. See [The configuration file](running_the_intern.md#the-configuration-file).
+the Mail page labels them **Check interval (seconds)**, on the Connection tab, and **Triage role**, on the Triage tab.
+Any other key is refused. A refusal names the account, the key and the reason. The service reads hand edits of
+`config.toml` only at startup. If an account breaks a rule, the service doesn't start. See
+[The configuration file](running_the_intern.md#the-configuration-file).
 
 ### Change, test and remove an account
 

@@ -79,8 +79,8 @@ lead's role. The switch above the rows chooses which jobs show: **Today**, the d
 **All**, select **Load more** to add older ones.
 
 To find a job, type in **Find a job** at the top right. The Board then shows only the jobs whose short number, title,
-lead's role or mail category holds what you typed, in every column, the Done jobs it has loaded included, whatever the Done switch says.
-Clear the box to see every job again.
+lead's role or mail category holds what you typed, in every column, the Done jobs it has loaded included, whatever the
+Done switch says. Clear the box to see every job again.
 
 Beside the columns, the overview shows what is going on:
 
@@ -108,8 +108,8 @@ The main column shows, from the top:
   The worklog and the history show one row for each entry: its time, who wrote it and the text.
 
 The side column shows **Details**: the status, the lead's role, where the job came from, and for a job that came by
-email the mail account, the request mark and the mail category. Under it come **Finish the job** while the job isn't Done, **Related
-jobs**, the lead conversation's **Skills** and its **Lead conversation settings**, folded.
+email the mail account, the request mark and the mail category. Under it come **Finish the job** while the job isn't
+Done, **Related jobs**, the lead conversation's **Skills** and its **Lead conversation settings**, folded.
 
 A Done job's answer comes first, before the justification, the worklog and the history. A job you created on these pages
 shows the way in and the network address, and one created from the command line shows the way in. A job the front desk
