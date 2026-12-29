@@ -431,3 +431,28 @@ describe("the Usage report in chrome", () => {
         t.assert.equal(await page.locator(ROWS).count(), 3, "the older read, from before the run, did not replace it");
     });
 });
+
+describe("the back link above a page's heading in chrome", () => {
+    for (const route of ["usage", "reminders"]) {
+        it(`ends above the heading on #/${route}`, { timeout: TEST_TIMEOUT_MS }, async (t) => {
+            const { port } = await startWorld(false);
+            const page = await openReport(t);
+            if (page === undefined) return;
+
+            await page.goto(pageUrl(port, `/ui/#/${route}`));
+            const link = page.locator("main .page-back a");
+            const heading = page.locator("main h2.page-heading");
+            await link.waitFor({ timeout: WAIT_MS });
+            await heading.waitFor({ timeout: WAIT_MS });
+
+            const linkBox = await link.boundingBox();
+            const headingBox = await heading.boundingBox();
+            assert.ok(linkBox !== null && headingBox !== null, "both are laid out");
+            const linkBottom = linkBox.y + linkBox.height;
+            assert.ok(
+                headingBox.y >= linkBottom,
+                `the heading starts at ${headingBox.y}, the link ends at ${linkBottom}`,
+            );
+        });
+    }
+});

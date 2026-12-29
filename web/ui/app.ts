@@ -43,9 +43,9 @@ const PAGE_HEADINGS: Record<PageName, string> = {
 };
 
 /** The pages reached from another page, with the link back to it. */
-const BACK_LINKS: Partial<Record<PageName, { href: string; label: string; className?: string }>> = {
+const BACK_LINKS: Partial<Record<PageName, { href: string; label: string }>> = {
     usage: { href: "#/status", label: "Status" },
-    reminders: { href: "#/desk", label: "Front desk", className: "reminders-back" },
+    reminders: { href: "#/desk", label: "Front desk" },
 };
 
 const showRoute = (route: Route) => {
@@ -62,7 +62,7 @@ const showRoute = (route: Route) => {
             ? null
             : h(
                   "p",
-                  { class: `page-back ${backLink.className ?? ""}`.trim() },
+                  { class: "page-back" },
                   h("a", { href: backLink.href }, h("span", { "aria-hidden": "true" }, "← "), backLink.label),
               ),
         // The Board and the Job page draw their own heading row: the Board's holds the search, the Job page's the job.
