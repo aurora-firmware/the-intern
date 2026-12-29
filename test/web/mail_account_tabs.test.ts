@@ -9,7 +9,7 @@ import { describe, it } from "node:test";
 import type { Page } from "playwright-core";
 import { pastTimeText } from "../support/local_time_text.ts";
 import { MAIL_CLOCK_START, openMailPage, startMailPageWorld } from "../support/mail_page_world.ts";
-import { pageUntil } from "../support/page_wait.ts";
+import { pageUntil, untilFocused, untilText, untilValue } from "../support/page_wait.ts";
 import { scaled } from "../support/time_scale.ts";
 import { until } from "../support/wait.ts";
 
@@ -46,29 +46,10 @@ type Detail = {
     };
 };
 
-const waitForText = (page: Page, selector: string, expected: string) =>
-    page.waitForFunction(
-        ([target, wanted]) => document.querySelector(target)?.textContent?.trim() === wanted,
-        [selector, expected] as [string, string],
-        { timeout: WAIT_MS, polling: POLL_MS },
-    );
-
-const waitForValue = (page: Page, selector: string, expected: string) =>
-    page.waitForFunction(
-        ([target, wanted]) => document.querySelector<HTMLTextAreaElement>(target)?.value === wanted,
-        [selector, expected] as [string, string],
-        { timeout: WAIT_MS, polling: POLL_MS },
-    );
-
 const textOf = async (page: Page, selector: string) => ((await page.locator(selector).textContent()) ?? "").trim();
 const hashOf = (page: Page) => new URL(page.url()).hash;
 const isFocused = (page: Page, selector: string) =>
     page.evaluate((css) => document.activeElement?.matches(css) === true, selector);
-const waitForFocus = (page: Page, selector: string) =>
-    page.waitForFunction((css) => document.activeElement?.matches(css) === true, selector, {
-        timeout: WAIT_MS,
-        polling: POLL_MS,
-    });
 
 /** Marks the document, so a later check can tell that the page was not reloaded. */
 const markDocument = (page: Page) => page.evaluate(() => Object.assign(globalThis, { notReloaded: true }));
@@ -112,7 +93,7 @@ describe("the tabs of a mail account's page in chrome", () => {
         await page.check(`${SETTINGS} input[name="triage"]`);
         await page.selectOption(`${SETTINGS} select[name="triageRole"]`, "sorter");
         await page.click(`${SETTINGS} .mail-triage-save`);
-        await waitForText(
+        await untilText(
             page,
             SAVED,
             `Saved the triage of ${SUPPORT.name}: triage on, triage role sorter. Mail already in the inbox starts no job.`,
@@ -122,7 +103,7 @@ describe("the tabs of a mail account's page in chrome", () => {
         await world.waitForStatus(SUPPORT.name, "ready");
 
         // The instructions, typed while a hand edit changes the file.
-        await waitForValue(page, `${INSTRUCTIONS} textarea`, "The first text.");
+        await untilValue(page, `${INSTRUCTIONS} textarea`, "The first text.");
         await page.fill(`${INSTRUCTIONS} textarea`, "Typed in the browser.");
         await writeFile(
             join(world.env.dataDir, "instructions", "accounts", `${SUPPORT.name}.md`),
@@ -133,11 +114,11 @@ describe("the tabs of a mail account's page in chrome", () => {
         t.assert.equal(await page.inputValue(`${INSTRUCTIONS} textarea`), "Typed in the browser.");
         t.assert.equal((await read()).instructions, "Written by hand.\n");
         await page.click(`${INSTRUCTIONS} .mail-instructions-use-disk`);
-        await waitForValue(page, `${INSTRUCTIONS} textarea`, "Written by hand.\n");
+        await untilValue(page, `${INSTRUCTIONS} textarea`, "Written by hand.\n");
         t.assert.equal(await page.locator(`${INSTRUCTIONS} .refusal`).count(), 0);
         await page.fill(`${INSTRUCTIONS} textarea`, "Typed after reading the disk.");
         await page.click(`${INSTRUCTIONS} .mail-instructions-save`);
-        await waitForText(page, SAVED, `Saved the instructions of ${SUPPORT.name}.`);
+        await untilText(page, SAVED, `Saved the instructions of ${SUPPORT.name}.`);
         t.assert.equal((await read()).instructions, "Typed after reading the disk.");
         await world.waitForStatus(SUPPORT.name, "ready");
 
@@ -145,7 +126,7 @@ describe("the tabs of a mail account's page in chrome", () => {
         await page.focus(`${INSTRUCTIONS} textarea`);
         await pressUntilFocused(page, "Tab", `${CATEGORIES} .mail-category-add`);
         await page.keyboard.press("Enter");
-        await waitForFocus(page, `${EDITED} input[name="name"]`);
+        await untilFocused(page, `${EDITED} input[name="name"]`);
         await page.keyboard.type("Receipts");
         await pressUntilFocused(page, "Tab", `${EDITED} input[name="description"]`);
         await page.keyboard.type("Receipts and invoices.");
@@ -162,7 +143,7 @@ describe("the tabs of a mail account's page in chrome", () => {
         // Another one in a folder the mailbox lacks, moved one place up.
         await pressUntilFocused(page, "Tab", `${CATEGORIES} .mail-category-add`);
         await page.keyboard.press("Enter");
-        await waitForFocus(page, `${EDITED} input[name="name"]`);
+        await untilFocused(page, `${EDITED} input[name="name"]`);
         await page.keyboard.type("Receipts of 2027");
         await pressUntilFocused(page, "Tab", `${EDITED} input[name="description"]`);
         await page.keyboard.type("Receipts dated 2027.");
@@ -174,7 +155,7 @@ describe("the tabs of a mail account's page in chrome", () => {
         );
         await pressUntilFocused(page, "Shift+Tab", `${category("Receipts of 2027")} .mail-category-up`);
         await page.keyboard.press("Enter");
-        await waitForFocus(page, `${category("Receipts of 2027")} .mail-category-up`);
+        await untilFocused(page, `${category("Receipts of 2027")} .mail-category-up`);
         t.assert.deepEqual(await page.locator(`${CATEGORIES} .mail-category-name`).allTextContents(), [
             ...DEFAULT_NAMES,
             "Receipts of 2027",
@@ -187,7 +168,7 @@ describe("the tabs of a mail account's page in chrome", () => {
         await pressUntilFocused(page, "Tab", `${CATEGORIES} .mail-categories-save`);
         await page.keyboard.press("Enter");
 
-        await waitForText(
+        await untilText(
             page,
             SAVED,
             `Saved the categories of ${SUPPORT.name}: 5 categories. Created the folder Receipts/2027.`,
@@ -257,7 +238,7 @@ describe("the tabs of a mail account's page in chrome", () => {
             window.location.hash = hash;
         }, `#/mail/${SUPPORT.name}/triage`);
 
-        await waitForText(
+        await untilText(
             page,
             "main .mail-folders-failure",
             "The mailbox's folders couldn't be read: Not ready any more.",
@@ -297,7 +278,7 @@ describe("the tabs of a mail account's page in chrome", () => {
             /no effect on a monitored account/,
         );
         await page.click(`${list("trusted")} button[aria-label="Remove ana@example.com"]`);
-        await waitForText(page, SAVED, "Removed ana@example.com from the trusted senders.");
+        await untilText(page, SAVED, "Removed ana@example.com from the trusted senders.");
         t.assert.deepEqual((await read()).trusted, []);
     });
 
@@ -319,18 +300,18 @@ describe("the tabs of a mail account's page in chrome", () => {
         t.assert.match(await textOf(page, `${list("trusted")} .mail-entries-sentence`), /Only these senders can ask/);
 
         await addEntry(page, "blocked", "@spam.example");
-        await waitForText(page, SAVED, "Added @spam.example to the blocked senders.");
+        await untilText(page, SAVED, "Added @spam.example to the blocked senders.");
         await page.waitForSelector(`${list("blocked")} .mail-entry`, { timeout: WAIT_MS });
         t.assert.deepEqual(await entriesOf(page, "blocked"), ["@spam.example"]);
         t.assert.equal(await page.inputValue(`${list("blocked")} input[name="blocked"]`), "");
 
         await addEntry(page, "trusted", "ana@example.com");
-        await waitForText(page, SAVED, "Added ana@example.com to the trusted senders.");
+        await untilText(page, SAVED, "Added ana@example.com to the trusted senders.");
         await page.waitForSelector(`${list("trusted")} .mail-entry`, { timeout: WAIT_MS });
         t.assert.deepEqual(await entriesOf(page, "trusted"), ["ana@example.com"]);
         t.assert.deepEqual((await read()).trusted, ["ana@example.com"]);
         await page.click(`${list("trusted")} button[aria-label="Remove ana@example.com"]`);
-        await waitForText(page, SAVED, "Removed ana@example.com from the trusted senders.");
+        await untilText(page, SAVED, "Removed ana@example.com from the trusted senders.");
         await page.waitForSelector(`${list("trusted")} .mail-entry`, { state: "detached", timeout: WAIT_MS });
         t.assert.deepEqual((await read()).trusted, []);
 
@@ -351,7 +332,7 @@ describe("the tabs of a mail account's page in chrome", () => {
         t.assert.equal(await page.getAttribute("main .mail-can-send", "data-can-send"), "true");
         const watches = world.intakeWatches(INTERN.name);
         await addEntry(page, "allow", "@example.com");
-        await waitForText(page, SAVED, "Added @example.com to the allowlist.");
+        await untilText(page, SAVED, "Added @example.com to the allowlist.");
         await page.waitForSelector(`${list("allow")} .mail-entry`, { timeout: WAIT_MS });
         t.assert.deepEqual(await entriesOf(page, "allow"), ["@example.com"]);
         t.assert.deepEqual((await read()).allow, ["@example.com"]);
@@ -361,7 +342,7 @@ describe("the tabs of a mail account's page in chrome", () => {
         await world.waitForIntake(INTERN.name, watches);
         world.deliver(INTERN.name, "x@spam.example");
 
-        await waitForText(page, `${list("blocked")} .mail-skipped-count`, "1 email skipped");
+        await untilText(page, `${list("blocked")} .mail-skipped-count`, "1 email skipped");
         t.assert.equal(
             await textOf(page, `${list("blocked")} .mail-skipped-at`),
             pastTimeText(MAIL_CLOCK_START, HOST_TIME_ZONE),

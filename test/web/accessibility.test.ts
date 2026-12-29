@@ -20,7 +20,7 @@ import {
     scheduleFormPages,
     startRemindersWorld,
 } from "../support/opened_forms.ts";
-import { pageUntil } from "../support/page_wait.ts";
+import { pageUntil, untilFocused } from "../support/page_wait.ts";
 import { scaled } from "../support/time_scale.ts";
 import { until, within } from "../support/wait.ts";
 
@@ -402,8 +402,7 @@ describe("contrast and keyboard use in chrome", () => {
         await page.reload();
         await page.waitForSelector("main .mail-kind-choice", { timeout: WAIT_MS });
         // Each step hands the focus to its first control, in a late effect: the walk goes on from there.
-        const stepFocus = (first: string) =>
-            page.waitForFunction((css) => document.activeElement?.matches(css) === true, first, { timeout: WAIT_MS });
+        const stepFocus = (first: string) => untilFocused(page, first, { timeoutMs: WAIT_MS });
         faults.push(...(await tabTo(page, "main .mail-kind-choice")));
         await page.keyboard.press("Enter");
         await stepFocus(".mail-create input[name='provider']");

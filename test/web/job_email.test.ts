@@ -30,6 +30,7 @@ import { type FakeMailServer, startFakeMailServer } from "../support/fake_mail_s
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { runTestDaemon } from "../support/in_process_daemon.ts";
 import { pastTimeText } from "../support/local_time_text.ts";
+import { untilCount, untilText } from "../support/page_wait.ts";
 import { createTestClock } from "../support/schedule_rig.ts";
 import { scaled } from "../support/time_scale.ts";
 import { until } from "../support/wait.ts";
@@ -239,12 +240,7 @@ describe("the Job page's email section in chrome", () => {
 
         world.markRequest();
 
-        await page.waitForFunction(
-            (wanted) =>
-                document.querySelector('main .job-details [data-field="category"] .job-value')?.textContent === wanted,
-            CATEGORY,
-            { timeout: WAIT_MS },
-        );
+        await untilText(page, 'main .job-details [data-field="category"] .job-value', CATEGORY, { timeoutMs: WAIT_MS });
         await page.reload();
         await page.waitForSelector("main .job-email");
         t.assert.equal(await emailField(page, "category").locator(".job-value").textContent(), CATEGORY);
@@ -268,11 +264,7 @@ describe("the Job page's email section in chrome", () => {
             ).sort();
         const every = [sorted, plain, typed].map((job) => `#/jobs/${job.number}`).sort();
         const waitForCards = (wanted: number) =>
-            page.waitForFunction(
-                (count) => document.querySelectorAll("main .board-column .board-card").length === count,
-                wanted,
-                { timeout: WAIT_MS },
-            );
+            untilCount(page, "main .board-column .board-card", wanted, { timeoutMs: WAIT_MS });
         await page.goto(pageUrl(world.port, "/ui/#/board"));
         await waitForCards(every.length);
         const find = page.getByRole("searchbox", { name: "Find a job" });
