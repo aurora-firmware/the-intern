@@ -1,6 +1,7 @@
 /**
  * Takes out of a text whatever reads like a model credential, for a message from outside The Intern that goes to the
- * log (S-002 REQ-018). Model names and request ids stay. Imports nothing.
+ * log (S-002 REQ-018). Model names, UUIDs and request ids with a `req_`, `resp_`, `msg_` or `chatcmpl-` prefix stay.
+ * Imports nothing.
  */
 
 const REDACTED = "[redacted]";
@@ -14,8 +15,9 @@ const KEY_PATTERNS: readonly RegExp[] = [
     /\bAIza[\w-]{10,}/g,
     // JSON web tokens.
     /\beyJ[\w-]+\.[\w.-]+/g,
-    // A long unbroken run of letters and digits. Model names and ids break theirs with "-" or "_".
-    /(?<![A-Za-z0-9+=*])(?=[A-Za-z0-9+=*]*[A-Za-z])(?=[A-Za-z0-9+=*]*\d)[A-Za-z0-9+=*]{24,}/g,
+    // A long unbroken run of letters and digits, unless a provider's request id prefix leads it. Model names and UUIDs
+    // break theirs with "-".
+    /(?<![A-Za-z0-9+=*]|(?:req|resp|msg|chatcmpl)[-_])(?=[A-Za-z0-9+=*]*[A-Za-z])(?=[A-Za-z0-9+=*]*\d)[A-Za-z0-9+=*]{24,}/g,
 ];
 
 export function redactKeys(text: string): string {
