@@ -1,10 +1,14 @@
 import { mkdir, mkdtemp, rename, rm, stat, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { extname, join } from "node:path";
 import { type ParsedMessage, parseOrUnreadable } from "./mime.ts";
 
 const FOLDER_MODE = 0o700;
 const FILE_MODE = 0o600;
 const UNNAMED_ATTACHMENT = "attachment";
+// The file systems' limit for one name, in bytes of UTF-8.
+const MAX_FILE_NAME_BYTES = 255;
+// A longer "extension" is a part of the name that happens to follow a dot, not a file type worth keeping.
+const MAX_EXTENSION_BYTES = 32;
 
 export type SavedCopyPaths = { directory: string; message: string; text: string; attachments: string[] };
 
@@ -19,7 +23,31 @@ const safeName = (name: string | null): string => {
     return cleaned === "" ? UNNAMED_ATTACHMENT : cleaned;
 };
 
-const attachmentFileName = (index: number, name: string | null): string => `${index + 1}-${safeName(name)}`;
+// The longest start of the text that fits in the bytes, cut between characters.
+const startWithin = (text: string, maxBytes: number): string => {
+    let kept = "";
+    let used = 0;
+    for (const character of text) {
+        used += Buffer.byteLength(character);
+        if (used > maxBytes) break;
+        kept += character;
+    }
+    return kept;
+};
+
+const shortenedName = (name: string, maxBytes: number): string => {
+    if (Buffer.byteLength(name) <= maxBytes) return name;
+    const found = extname(name);
+    const extension = Buffer.byteLength(found) <= MAX_EXTENSION_BYTES ? found : "";
+    const stem = name.slice(0, name.length - extension.length);
+    return `${startWithin(stem, maxBytes - Buffer.byteLength(extension))}${extension}`;
+};
+
+// The sender chooses the name, so the whole file name is held to what the file system takes.
+const attachmentFileName = (index: number, name: string | null): string => {
+    const prefix = `${index + 1}-`;
+    return `${prefix}${shortenedName(safeName(name), MAX_FILE_NAME_BYTES - prefix.length)}`;
+};
 
 // The number keeps two attachments of one name apart; it counts from 1.
 export const savedCopyPaths = (

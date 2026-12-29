@@ -3,7 +3,7 @@
  * input to the open job of its thread, on the mail rig and, for the status deltas, in a daemon of this process.
  */
 import assert from "node:assert/strict";
-import { readFile, writeFile } from "node:fs/promises";
+import { readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { createAccounts } from "../../src/accounts/accounts.ts";
@@ -313,5 +313,74 @@ describe("intake", () => {
         const jobs = await untilJobs(rig, 2);
         const subjects = jobs.map((job) => /Subject: (.*)/.exec(job.request.text)?.[1]);
         assert.deepEqual(subjects, ["a", "c"]);
+    });
+
+    // 264 bytes of UTF-8: longer than a file name may be.
+    const LONG_NAME = `${"а".repeat(130)}.pdf`;
+
+    const mailWithLongName = (subject: string, inReplyTo?: string) =>
+        composeMessage({
+            from: SENDER,
+            to: [ADDRESS],
+            subject,
+            text: "see",
+            attachments: [{ filename: LONG_NAME, contentType: "application/pdf", content: Buffer.from("figures") }],
+            ...(inReplyTo !== undefined && { inReplyTo }),
+        });
+
+    type EmailJob = Job & { email: { message: { attachments: { name: string; path: string }[] } } };
+    const attachmentsOf = async (rig: MailRig, job?: Job) =>
+        ((await jobOf(rig, job)) as EmailJob).email.message.attachments;
+
+    scenario("takes in an email with a 264-byte attachment name and the one after it (REQ-007, REQ-021)", async () => {
+        const rig = await startWatching();
+        rig.deliver(ADDRESS, (await mailWithLongName("long")).raw);
+        rig.deliver(ADDRESS, rawMail("after it", "please help"));
+        const [long, ordinary] = await untilJobs(rig, 2);
+        assert.match(ordinary?.request.text ?? "", /Subject: after it/);
+        const [attachment] = await attachmentsOf(rig, long);
+        assert.equal(attachment?.name, LONG_NAME);
+        assert.equal(await readFile(attachment?.path ?? "", "utf8"), "figures");
+        assert.ok(long?.request.text.includes(`- ${attachment?.path}`));
+    });
+
+    scenario("writes the copy of a reply with a long attachment name again at the next start (REQ-007)", async () => {
+        const rig = await startWatching();
+        rig.deliver(ADDRESS, rawMail("question", "please file this"));
+        const [job] = await untilJobs(rig, 1);
+        await untilBlocked(rig, job);
+        rig.deliver(ADDRESS, (await mailWithLongName("Re: question", "<question@example.test>")).raw);
+        // Intake takes one email after another, so this one's job shows the reply is done.
+        rig.deliver(ADDRESS, rawMail("after the reply", "body"));
+        await untilJobs(rig, 2);
+        // The job's own email has no attachment, so the reply's is read from the copy folder.
+        const mailDir = join(rig.env.stateDir, "mail");
+        const longCopies = async () =>
+            (await readdir(mailDir, { recursive: true })).filter((path) => path.endsWith(".pdf"));
+        const [copy = ""] = await longCopies();
+        await rm(join(mailDir, copy.split("/")[0] ?? ""), { recursive: true });
+        await rig.restart();
+        assert.deepEqual(await longCopies(), [copy]);
+        assert.equal(await readFile(join(mailDir, copy), "utf8"), "figures");
+    });
+
+    scenario("logs a copy it cannot write and takes the email in once it can (REQ-007, REQ-021)", async () => {
+        const rig = await startWatching();
+        const mailDir = join(rig.env.stateDir, "mail");
+        // A file where the folder of the copies belongs makes the write fail.
+        await rm(mailDir, { recursive: true, force: true });
+        await writeFile(mailDir, "");
+        rig.deliver(ADDRESS, (await mailWithLongName("blocked")).raw);
+        await rig.waitForStatus("work", "failing");
+        // The whole line: an error's message can hold the attachment's name, so none of it is logged.
+        assert.match(
+            rig.process().stderr(),
+            /^\S+ ERROR mail saved copy not written account=work uid=\d+ code=EEXIST$/m,
+        );
+        assert.deepEqual(await jobsOf(rig), []);
+        await rm(mailDir);
+        await rig.setClock(new Date("2026-03-02T12:00:00.000Z"));
+        const [job] = await untilJobs(rig, 1);
+        assert.match(job?.request.text ?? "", /Subject: blocked/);
     });
 });
