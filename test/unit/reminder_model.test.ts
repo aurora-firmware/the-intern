@@ -403,6 +403,37 @@ describe("a reminder a sender the trusted list doesn't name asked for (AC-005.4)
     });
 });
 
+describe("a reminder set from an email of a removed monitored account (AC-005.5)", () => {
+    const gone = original({ account: { name: "support", kind: "monitored" } });
+    const notices = { ...SALES, name: "notices", address: "notices@example.com" };
+    const settings = settingsWith({ accounts: [INTERN, notices], notice: { from: "notices", to: "ops@example.com" } });
+    const draft = (isAsked: boolean, using: ReminderMailSettings) =>
+        draftEmailReminder({ text: "Pay it.", date: "2026-11-13", isAsked }, gone, using, NOW);
+
+    it("goes to the notice address with no account, as asked and as decided", () => {
+        assert.deepEqual(recipientOf(gone, true), { kind: "notice" });
+        assert.deepEqual(recipientOf(gone, false), { kind: "notice" });
+    });
+
+    it("is sent to the notice address from the notice account", () => {
+        for (const isAsked of [true, false]) {
+            assert.deepEqual(destinationOf(draft(isAsked, settings).recipient, settings), {
+                account: "notices",
+                from: "notices@example.com",
+                to: "ops@example.com",
+            });
+        }
+    });
+
+    it("is refused without the notice settings", () => {
+        const { notice: _notice, ...noNotice } = settings;
+        assert.match(
+            refusalOf(() => draft(true, noNotice)),
+            /notice_from.*notice_to/,
+        );
+    });
+});
+
 describe("what setting a reminder from an email refuses (REQ-006)", () => {
     const settings = settingsWith({ accounts: [INTERN, SALES, BOSS] });
     const draft = (email: OriginalEmail, isAsked: boolean, using = settings, text = "Pay it.") =>

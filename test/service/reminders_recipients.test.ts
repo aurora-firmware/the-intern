@@ -238,6 +238,33 @@ describe("a reminder a sender the trusted list doesn't name asked for (AC-005.4)
     });
 });
 
+describe("a reminder set from an email of a removed monitored account (AC-005.5)", () => {
+    scenario("goes to the notice address from the notice account, never to the sender", async () => {
+        const support = await startServerOf(BOSS);
+        const rig = await startReminderRig({
+            clockStart: at(8, 50),
+            configToml: (own) =>
+                `${NOTICE_TOML}${internToml(own)}` +
+                `${accountToml({ name: "support", address: BOSS, server: support, kind: "monitored" })}triage = true\n\n`,
+        });
+        for (const name of ["intern", "support"]) {
+            await rig.untilStatus(name, "ready");
+            await rig.untilWatching(name);
+        }
+        const job = await rig.emailJob({ ...invoice(), from: "x@other.org" }, { server: support, address: BOSS });
+
+        await rig.invoke("mail.accounts.remove", { name: "support" });
+        const [set] = await rig.askLead(job, setFromEmail());
+        await rig.moveClock(at(9));
+
+        assert.equal(answerOf(set).address, NOTICE);
+        assert.deepEqual(await sentBy(rig.server), [
+            { to: [NOTICE], from: INTERN, subject: "Reminder: Pay the invoice." },
+        ]);
+        assert.deepEqual(support.received(), []);
+    });
+});
+
 describe("the front desk and a reminder set from an email (AC-010.1)", () => {
     const changeCall = (args: Record<string, unknown>): ScriptedCall => ({
         name: "change_reminder",
