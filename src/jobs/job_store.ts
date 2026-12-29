@@ -50,6 +50,11 @@ export type ActionInput = ModelActionInput & {
     heldCompleteGuard?: () => Promise<{ activeInvocation?: string; blockedAfterEntry?: string }>;
     /** The daemon's held block: the job's hold, with the line as the Blocked reason (S-009 REQ-003). */
     hold?: { line: string; then: "resume" };
+    /**
+     * A block for a pi agent error: the job gets the mark, and this write, which adds the error's row when it is
+     * missing, commits with it (ADR-019 decision 3). Every other action leaves the job without the mark.
+     */
+    modelErrorWrite?: (tx: JobTransaction) => Promise<void>;
 };
 
 /** What the `hold` column stores: the line a held job waits behind and what happens once it is told (CR-011). */
@@ -65,7 +70,7 @@ export type JobHold = {
 /** The text the lead wrote for the person who asked, and the files it kept with it (S-004 REQ-025). */
 export type JobAnswer = { text: string; files: { path: string; size: number }[] };
 
-export const JOB_SCHEMA_VERSION = 12;
+export const JOB_SCHEMA_VERSION = 13;
 
 /**
  * The jobs the front desk started: its request origin names the front desk, or its scheduled run's `onDemand` does. The
@@ -240,6 +245,9 @@ export type MailHistoryEntry = {
     daemonReason?: string;
 };
 
+/** A job that isn't Done, and whether it is Blocked for a pi agent error. */
+export type OpenJob = { id: string; number: string; isBlockedForModelError: boolean };
+
 export type EntryPage = { limit?: number; cursor?: string };
 
 export type JobChange =
@@ -265,6 +273,8 @@ export type JobStore = {
     getJob(ref: string): Promise<Job>;
     jobByKey(key: string): Promise<Job | undefined>;
     listJobs(filter: JobListFilter): Promise<{ jobs: Job[]; cursor?: string }>;
+    /** Every job that isn't Done, oldest first. */
+    listOpenJobs(): Promise<OpenJob[]>;
     /** The number of jobs in each status, 0 for a status no job has (S-004 REQ-024). */
     countJobs(): Promise<Record<JobStatus, number>>;
     /** The changes across jobs, newest first, equal times newest written first (S-004 REQ-024). */
@@ -496,6 +506,17 @@ export const JOB_MIGRATIONS: readonly string[] = [
     `
     ALTER TABLE intern_jobs ADD COLUMN mail_category TEXT;
     CREATE INDEX intern_jobs_by_mail_category ON intern_jobs (mail_category, created_at);
+    `,
+    // The pi agent errors, one for each model, and the mark of a job Blocked for one (ADR-019). A job Blocked before
+    // this version gets no mark.
+    `
+    CREATE TABLE intern_model_errors (
+        model TEXT PRIMARY KEY,
+        kind TEXT NOT NULL,
+        message TEXT NOT NULL,
+        since TEXT NOT NULL
+    );
+    ALTER TABLE intern_jobs ADD COLUMN model_error INTEGER NOT NULL DEFAULT 0;
     `,
 ];
 
@@ -825,6 +846,17 @@ async function listChangesIn(
         return { changes, cursor: Buffer.from(JSON.stringify(cursor)).toString("base64url") };
     }
     return { changes };
+}
+
+async function listOpenJobsIn(executor: HostSqlExecutor): Promise<OpenJob[]> {
+    const rows = await executor.all<{ id: string; letter: Letter; n: number; model_error: number }>(
+        "SELECT id, letter, n, model_error FROM intern_jobs WHERE status != 'done' ORDER BY created_at, id",
+    );
+    return rows.map((row) => ({
+        id: row.id,
+        number: formatNumber(row.letter, row.n),
+        isBlockedForModelError: row.model_error === 1,
+    }));
 }
 
 async function countJobsIn(executor: HostSqlExecutor): Promise<Record<JobStatus, number>> {
@@ -1300,7 +1332,13 @@ async function applyActionIn(
     // A held complete is the daemon's block in place of Done, with the completion kept in the hold.
     const to = heldComplete === undefined ? check.to : "blocked";
     const statusAuthor = heldComplete === undefined ? author : DAEMON;
-    await tx.run("UPDATE intern_jobs SET status = ?, updated_at = ? WHERE id = ?", to, at, row.id);
+    await tx.run(
+        "UPDATE intern_jobs SET status = ?, updated_at = ?, model_error = ? WHERE id = ?",
+        to,
+        at,
+        input.modelErrorWrite === undefined ? 0 : 1,
+        row.id,
+    );
     await addHistory(tx, row.id, { at, author: statusAuthor, field: "status", old: row.status, new: to });
     const hook =
         heldComplete === undefined
@@ -1336,6 +1374,7 @@ async function applyActionIn(
     }
     const hookChanges: JobChange[] = [];
     await writeHookWork(tx, row, works, hookChanges);
+    await input.modelErrorWrite?.(jobTransactionOf(tx, hookChanges));
     const kind = heldComplete === undefined ? ACTION_RESOLUTIONS[action] : undefined;
     const changeKind = changeKindOf(row.status, to, kind);
     if (changeKind !== undefined) await writeChange(tx, row.id, at, changeKind);
@@ -1521,6 +1560,7 @@ export function createJobStore(db: HostDatabase, options: JobStoreOptions = {}):
             return toJob(db, await findRow(db, ref));
         },
         listJobs: (filter) => listJobsIn(db, filter),
+        listOpenJobs: () => listOpenJobsIn(db),
         countJobs: () => countJobsIn(db),
         listChanges: (page) => listChangesIn(db, page),
         async leadStartOf(ref) {
