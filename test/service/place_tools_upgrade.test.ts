@@ -1,5 +1,5 @@
 /**
- * `offerPlaceTools` (S-001 REQ-003, AC-003.8; S-011 REQ-003, REQ-004; ADR-001 decision 4): at every start each open
+ * `offerPlaceTools` (S-001 REQ-003, AC-003.8, AC-003.9; S-011 REQ-003, REQ-004; ADR-001 decision 4): at every start each open
  * conversation gets the tool names its place offers and its stored seat lacks, in the seat and in the agent's tool
  * selection, in one commit, and nothing else of it changes.
  */
@@ -87,6 +87,18 @@ type Booted = Awaited<ReturnType<typeof boot>>;
 
 const FRONT_DESK_NEW = ["set_reminder", "change_reminder", "cancel_reminder", "list_reminders", "read_clock"];
 const EMAIL_LEAD_NEW = [...EMAIL_REMINDER_TOOL_NAMES];
+// The tools of email triage (CR-013): the mail settings tools of the front desk, and set_category of an email job's lead.
+const FRONT_DESK_MAIL_SETTINGS = [
+    "list_mail_accounts",
+    "read_mail_account",
+    "create_mail_account",
+    "change_mail_account",
+    "test_mail_account",
+    "remove_mail_account",
+    "read_mail_notices",
+    "set_mail_notices",
+];
+const EMAIL_LEAD_CATEGORY = ["set_category"];
 const ACTOR = { kind: "team_member", wayIn: "cli" } as const;
 const WAYS = {
     frontDesk: { jobId: null, isLead: false, origin: { kind: "front_desk" }, depth: 0 },
@@ -166,6 +178,13 @@ before(async () => {
         invokedNoMail: await seat(first, { ways: WAYS.invoked, lacks: EMAIL_LEAD_NEW }),
         closedEmailLead: await seat(first, { ways: WAYS.emailLead, lacks: EMAIL_LEAD_NEW }),
         closedFrontDesk: await seat(first, { ways: WAYS.frontDesk, frontDesk: true, lacks: FRONT_DESK_NEW }),
+        frontDeskNoMailSettings: await seat(first, {
+            ways: WAYS.frontDesk,
+            frontDesk: true,
+            lacks: FRONT_DESK_MAIL_SETTINGS,
+        }),
+        emailLeadNoCategory: await seat(first, { ways: WAYS.emailLead, lacks: EMAIL_LEAD_CATEGORY }),
+        cliLeadNoCategory: await seat(first, { ways: WAYS.cliLead, lacks: EMAIL_LEAD_CATEGORY }),
     };
     await close(first.host, ids.closedEmailLead);
     await close(first.host, ids.closedFrontDesk);
@@ -232,6 +251,36 @@ describe("a daemon start over seats written before this version (AC-003.8)", () 
             assert.deepEqual(await stateOf(world.after.host, world.ids[name] as string), world.before[name]);
         });
     }
+});
+
+describe("a daemon start over seats written before email triage's tools (AC-003.9)", () => {
+    for (const [name, names] of [
+        ["frontDeskNoMailSettings", FRONT_DESK_MAIL_SETTINGS],
+        ["emailLeadNoCategory", EMAIL_LEAD_CATEGORY],
+    ] as const) {
+        it(`offers the ${name} seat ${names.join(", ")}, in its seat and its agent`, async () => {
+            const id = world.ids[name] as string;
+            for (const tools of [(await toolsAfter(name))?.seat.tools, await agentToolsOf(world.after.host, id)]) {
+                assert.ok(
+                    names.every((tool) => tools?.includes(tool)),
+                    String(tools),
+                );
+            }
+        });
+
+        it(`leaves everything of the ${name} seat but its tools, and its other tools, as they were`, async () => {
+            const id = world.ids[name] as string;
+            const before = world.before[name] as State;
+            assert.deepEqual(withoutTools(await stateOf(world.after.host, id)), withoutTools(before));
+            const older = (before.meta as { seat: { tools: string[] } }).seat.tools;
+            assert.deepEqual((await toolsAfter(name))?.seat.tools.slice(0, older.length), older);
+        });
+    }
+
+    it("leaves a command-line job's lead without set_category", async () => {
+        const id = world.ids.cliLeadNoCategory as string;
+        assert.deepEqual(await stateOf(world.after.host, id), world.before.cliLeadNoCategory);
+    });
 });
 
 describe("offerPlaceTools (AC-003.8)", () => {
