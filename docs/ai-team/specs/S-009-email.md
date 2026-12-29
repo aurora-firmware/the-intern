@@ -1,7 +1,7 @@
 ---
 id: S-009
 title: Email
-version: '0.14'
+version: '0.15'
 status: approved  # draft | review | approved | superseded
 created: '2026-11-17'
 author: planner
@@ -49,7 +49,7 @@ the shared vocabulary of `docs/system_overview.html`. It adds these terms:
 | Mail text | The text a lead writes for the person a blocked question is mailed to, apart from the Blocked reason it writes for the team (REQ-014). The result reply's text is the job's answer (S-004 REQ-025; REQ-015). Only mail texts, answers and the texts of reminders (REQ-030) are mailed. |
 | Job thread | The emails linked to a job: the one that started it, the replies it received and every email The Intern sent from it (REQ-009). |
 | Allowlist | The recipient addresses and domains an owned account may send to. Empty means anyone (REQ-012). |
-| Notice address | The one address The Intern writes to about its own work: held-back mail, refused mail and blocked questions that have no email sender to ask. It also gets the reminders S-011 REQ-005 sends to it (REQ-013, REQ-030). |
+| Notice address | The one address The Intern writes to about its own work: held-back mail, refused mail, pi agent errors and blocked questions that have no email sender to ask. It also gets the reminders S-011 REQ-005 sends to it (REQ-013, REQ-030). |
 | Mail tools | The agent tools of REQ-011, offered to a role whose tool set names `mail`. The mark request and set category tools are job tools, not mail tools (REQ-008, REQ-028). |
 | Account status | `connecting`, `ready`, `needs_sign_in` or `failing`, with the last error and its time (REQ-005). |
 | Check interval | How often the daemon looks for new mail in an account with intake when the server can't tell it at once; 60 seconds by default (REQ-023). |
@@ -368,6 +368,7 @@ REQ-022). They are no mail tools: the front desk still can't read, move, draft o
 | Result reply | the job's sender, in the job thread | a job with the request mark is completed with an answer | the job's answer, with the kept copy of each file it attaches, each under its file name only | REQ-015 |
 | Held-back notice | the notice address | the allowlist holds back an email | what was held back and for whom, in the daemon's own words | REQ-012 |
 | Refused-mail notice | the notice address | the mail server permanently refuses an email that didn't go to the notice address, or the daemon refuses a result reply too large to store | what was refused, for whom, and the server's message or the daemon's reason, in the daemon's own words | REQ-015, REQ-022 |
+| Pi agent error notice | the notice address | a pi agent error starts (S-002 REQ-024) | the model, the message, since when and what to do, in the daemon's own words apart from the message | REQ-013, REQ-016 |
 | Reminder | the email's sender, the notice address, the monitored mailbox's own address, or the address a team member named (S-011 REQ-005) | a reminder's due time | the reminder's text, its due time and what it names of the original email (S-011 REQ-008) | REQ-030 |
 
 Each is plain text from the account that the job came through, or from the notice account. A Blocked reason or
@@ -1212,6 +1213,9 @@ setting the notice address is. The notice address SHALL receive:
 - the blocked question of any job that has no allowed email sender to ask (REQ-014), in a thread of its own for that
   job, which joins the job thread (REQ-009)
 - each reminder S-011 REQ-005 sends to it (REQ-030)
+- one pi agent error notice each time a pi agent error starts (S-002 REQ-024), with the model, the message, since when
+  and what to do. A later failure while the error lasts sends none. Sending it needs no model (product owner,
+  2026-12-30, CR-014)
 
 When no notice address is set, the notices and the blocked questions are not mailed, and a due reminder for the notice
 address waits (S-011 REQ-009); held-back emails and blocked questions are still in the job's
@@ -1237,6 +1241,18 @@ history, on the Job page and in `bob`.
   is set while `support`'s triage is off, and each start stops with an error naming the key
 
 **Verification:** test — a service test of the account operations.
+
+#### AC-013.3 — A pi agent error notice
+
+- **Given:** a notice address `ops@example.com` sent from `intern`, and a daemon whose model requests end in a model
+  error; in a second case, no notice address
+- **When:** two leads have a request fail on the same model; the error then clears, and a third request fails on that
+  model
+- **Then:** `ops@example.com` gets one email for the first two failures and one more for the third, each with the model,
+  the message, since when and what to do; in the second case no email is sent, and `daemon.status` reports the error all
+  the same
+
+**Verification:** test — a service test on the fake model and the fake mail server.
 
 ### REQ-014 — The blocked question by email
 
@@ -1337,12 +1353,12 @@ lowered for the test.
 
 ### REQ-016 — No internals in mail
 
-What the daemon itself puts in an email (the headers, the `Message-ID`, the held-back and refused-mail notices) SHALL
-contain no short number, job, conversation or request ID, role name, tool name or path of saved mail, and the daemon
-SHALL add no header beyond the standard ones and, on a reminder email, `Auto-Submitted` (REQ-030; S-011 REQ-008). A file
-the result reply attaches SHALL carry its file name only, never its original path. The daemon SHALL never mail a Blocked
-reason or completion justification, which are written for the team; only a lead's mail text, a job's answer and a
-reminder's text are mailed (REQ-014, REQ-015, REQ-030).
+What the daemon itself puts in an email (the headers, the `Message-ID`, the held-back, refused-mail and pi agent error
+notices) SHALL contain no short number, job, conversation or request ID, role name, tool name or path of saved mail, and
+the daemon SHALL add no header beyond the standard ones and, on a reminder email, `Auto-Submitted` (REQ-030; S-011
+REQ-008). A file the result reply attaches SHALL carry its file name only, never its original path. The daemon SHALL
+never mail a Blocked reason or completion justification, which are written for the team; only a lead's mail text, a
+job's answer and a reminder's text are mailed (REQ-014, REQ-015, REQ-030).
 
 The shipped common prompt SHALL tell agents that mail they send or draft shows none of these, and the job-lifecycle
 instructions' `lead.md` and the shipped triage instructions (REQ-019; S-008 REQ-001) SHALL tell them that mail texts and
@@ -1353,7 +1369,7 @@ holds for the answer of every job, whatever its origin, mailed or not (S-004 REQ
 
 - **Given:** every email the service tests of this spec cause The Intern to send, with leads whose reasons and
   justifications hold short numbers and paths, and a command-line job titled "Fix the C-7 regression" whose question
-  goes to the notice address
+  goes to the notice address; the pi agent error notices are among them
 - **When:** a check scans subjects, bodies and headers
 - **Then:** no email holds a reason, a justification or a job title, and nothing the daemon added holds a short
   number, an ID, a role or tool name, a saved-mail path, or an attached file's path
@@ -1884,6 +1900,9 @@ SHALL NOT try it again, SHALL record "refused by the server" with the server's m
 send one notice about it to the notice address (REQ-013), unless the refused email was itself addressed to the notice
 address. A server that only fails for now, or can't be reached, is retried as REQ-005 states.
 
+A pi agent error notice belongs to no job (CR-014). When the server refuses it, or a crash leaves it unknown whether it
+went out, the daemon SHALL log that instead of writing it to a job's history, and SHALL NOT send it again.
+
 #### AC-022.1 — A crash while sending
 
 - **Given:** a request job being completed, its result reply in flight
@@ -1908,6 +1927,16 @@ address. A server that only fails for now, or can't be reached, is retried as RE
   both; the notice address receives one notice for the first and none for the second
 
 **Verification:** test — a service test against the fake mail server.
+
+#### AC-022.4 — A pi agent error notice that isn't delivered
+
+- **Given:** a pi agent error notice that the fake server refuses permanently, and in a second case one in flight when
+  the daemon is killed and restarted
+- **When:** the server refuses it, or the daemon starts again
+- **Then:** it is tried once, the daemon's log says that it was refused, or that it may not have gone out, no job's
+  history gains an entry, and no other email is sent about it
+
+**Verification:** test — a service test against the fake mail server, killing the daemon in the second case.
 
 ### REQ-023 — Timeliness
 
@@ -2094,6 +2123,7 @@ provider and stays in the transcript. The command reference SHALL match `bob mai
 | 6 | A triage job whose lead has no model waits for a model, as does a reply to an open job whose lead has none (CR-002) | Phase 5, S-001 phase 8 |
 | 7 | The result reply sends the job's answer with its attached files, and the answer replaces the result reply's mail text (CR-004) | Phase 6, S-004 phase 9 |
 | 8 | Per-account triage (CR-013): the account instructions in the triage lead's prompt, the sender lists with the skip count, a monitored account's triage switch, the categories with the set category tool and their folders, the new `bob mail` flags, the front desk's mail settings tools, and the Mail page as a list of accounts with an add sequence and four tabs | Phase 7; the CR-013 amendments of S-001, S-004, S-005, S-006 and S-008 |
+| 9 | The pi agent error notice to the notice address (CR-014) | Phase 8, S-002 phase 9 |
 
 ## Open Questions
 
@@ -2129,3 +2159,4 @@ and the request id of an email follow-up in ADR-004 decisions 3 and 5.
 | 2026-12-19 | spec-truth reconciliation — PASS | Reminders work (T-707, T-709, T-711, T-712) agrees with REQ-030 and the requirements it amended. | none |
 | 2026-12-29 | v0.14. Where reminders and triage meet. REQ-030 changed: intake recognises a reminder email before it reads the sender lists, in an owned and a monitored account, and doesn't count it as a skip; it is also an exception to REQ-010 and REQ-027; whether a saved email came through a monitored account is kept after the account's removal. REQ-027 changed: the block's one exception, and a reminder an untrusted sender asked for goes to the notice address. New AC-030.3. Cross-spec: S-011 v0.4, S-001 v0.28. | Rulings of the product owner's delegate of 2026-12-19, for when CR-013 and S-011 meet; the trusted-list ruling confirmed by the product owner on 2026-12-29. | T-719 |
 | 2026-12-29 | spec-truth reconciliation — PASS | CR-013 (reviewed and fixed in T-719), T-719 and B-119 agree with REQ-030 and AC-030.3 (a reminder email is recognised before the sender lists on both routes; `intern_mail_messages.account_kind` keeps a saved email's monitored kind after its account's removal), REQ-027 (the block's one exception; an account created again under a removed one's name starts at no skips), REQ-003 and AC-003.11 (a monitored account's jobs are never held, also after a restart or a removal by hand), REQ-018 (the Senders tab shows a monitored account's trusted list; no way back to the default categories) and REQ-005 and REQ-022 (B-119: an unusable credential leaves the email owed and the account `needs_sign_in`); REQ-021's block between a crash and the restart accepted as built by the delegate's ruling; open: B-123; AC-008.2's live check (`npm run test:live:mail`, openai-codex/gpt-6.1-terra) passed on 7c8af30a; no drift | none |
+| 2026-12-30 | v0.15. A pi agent error is mailed to the notice address (CR-014). Added: AC-013.3 (one notice each time an error starts, none without a notice address), AC-022.4 (a notice that isn't delivered is logged), the "Pi agent error notice" row of the mail table, and Implementation Order phase 9. Changed: Definitions (Notice address), REQ-013, REQ-016 and AC-016.1 (the scan covers the notice), REQ-022 (the notice belongs to no job). REQ-014 is unchanged: a block by the daemon is never mailed to a requester. Retired: none. | CR-014, approved by the product owner on 2026-12-30, who confirmed that the email is kept: "when an error starts, the daemon sends one email to the notice address (S-009), and none when no notice address is set. It gives the model, the message, since when and what to do, with no short number or conversation ID (S-009 REQ-016). Sending it needs no model." | tasks of CR-014 |
