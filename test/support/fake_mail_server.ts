@@ -39,8 +39,9 @@ export type FakeMailServer = {
     setUidValidity(address: string, value: number): void;
     received(): ReceivedMail[];
     /**
-     * Holds both servers until `resume`: they read nothing, and a new SMTP connection is not greeted. A new IMAP
-     * connection still is.
+     * Holds both servers until `resume`. An SMTP connection made meanwhile is not taken up: nothing on it is read or
+     * answered, the TLS handshake included. A connection the server already has is read no further, and an SMTP one
+     * is not greeted either, though a TLS handshake under way goes on. A new IMAP connection is still greeted.
      */
     pause(): void;
     resume(): void;
@@ -91,6 +92,7 @@ export async function startFakeMailServer(options: FakeMailOptions = {}): Promis
     const held = new Set<net.Socket>();
     const accepted = new Set<net.Socket>();
     const heldGreetings: (() => void)[] = [];
+    const notTakenUp = new Set<net.Socket>();
     let isPaused = false;
     let owner: string | undefined;
 
@@ -129,7 +131,7 @@ export async function startFakeMailServer(options: FakeMailOptions = {}): Promis
         disabledCommands: security === "starttls" ? [] : ["STARTTLS"],
         allowInsecureAuth: true,
         authMethods: ["PLAIN", "LOGIN", "XOAUTH2"],
-        onConnect: (session, done) => later(() => greetUnlessPaused(session.id, done)),
+        onConnect: (_session, done) => later(() => greetUnlessPaused(done)),
         onAuth: (auth, _session, done) =>
             later(() => {
                 const account = auth.username === undefined ? undefined : accounts.get(auth.username);
@@ -178,23 +180,15 @@ export async function startFakeMailServer(options: FakeMailOptions = {}): Promis
     }
 
     function dropConnection(sessionId: string): void {
-        smtpSocket(sessionId)?.destroy();
-    }
-
-    function smtpSocket(sessionId: string): net.Socket | undefined {
-        return [...smtp.connections].find((connection) => connection.session.id === sessionId)?._socket;
-    }
-
-    // `smtp-server` sets a socket going after the `connection` listeners and greets on a timer, so pausing the socket
-    // there holds neither. The socket is paused again here, and the greeting waits for `resume`.
-    function greetUnlessPaused(sessionId: string, greet: () => void): void {
-        if (!isPaused) {
-            greet();
-            return;
+        for (const connection of smtp.connections) {
+            if (connection.session.id === sessionId) connection._socket.destroy();
         }
-        const socket = smtpSocket(sessionId);
-        if (socket !== undefined) holdIfPaused(socket);
-        heldGreetings.push(greet);
+    }
+
+    // `smtp-server` greets on a timer, which pausing a socket does not stop, so the greeting waits for `resume`.
+    function greetUnlessPaused(greet: () => void): void {
+        if (isPaused) heldGreetings.push(greet);
+        else greet();
     }
 
     function sockets(): net.Socket[] {
@@ -213,11 +207,24 @@ export async function startFakeMailServer(options: FakeMailOptions = {}): Promis
         accepted.add(socket);
         socket.once("close", () => accepted.delete(socket));
     }
-    for (const server of [imap.server, smtp.server]) {
-        server.on("connection", track);
-        server.on("connection", holdIfPaused);
-        server.on("secureConnection", holdIfPaused);
-    }
+    // `smtp-server` reads a socket from the moment its `connection` listener takes it, so a connection made while
+    // paused reaches that listener at `resume`.
+    const [takeUp] = smtp.server.listeners("connection") as [(socket: net.Socket) => void];
+    smtp.server.removeListener("connection", takeUp);
+    smtp.server.on("connection", (socket: net.Socket) => {
+        if (isPaused) notTakenUp.add(socket);
+        else takeUp(socket);
+    });
+    // `connect` sets the socket going, which undoes an earlier pause. For a connection accepted before `pause` it can
+    // run after it, when a TLS handshake ends.
+    const connect = smtp.connect.bind(smtp);
+    smtp.connect = (socket, socketOptions) => {
+        connect(socket, socketOptions);
+        holdIfPaused(socket);
+    };
+    imap.server.on("connection", holdIfPaused);
+    imap.server.on("secureConnection", holdIfPaused);
+    for (const server of [imap.server, smtp.server]) server.on("connection", track);
 
     function requireOwner(address: string): void {
         if (owner === undefined || owner !== address.toLowerCase()) {
@@ -229,6 +236,7 @@ export async function startFakeMailServer(options: FakeMailOptions = {}): Promis
     const stop = (): Promise<void> => {
         stopping ??= (async () => {
             for (const connection of smtp.connections) connection._socket.destroy();
+            for (const socket of notTakenUp) socket.destroy();
             await Promise.all([imap.stop(), new Promise<void>((resolve) => smtp.close(resolve))]);
         })();
         return stopping;
@@ -274,6 +282,8 @@ export async function startFakeMailServer(options: FakeMailOptions = {}): Promis
             for (const socket of [...held, ...sockets()]) socket.resume();
             held.clear();
             for (const greet of heldGreetings.splice(0)) greet();
+            for (const socket of notTakenUp) takeUp(socket);
+            notTakenUp.clear();
         },
         openConnections: () => accepted.size,
         commandsAnswered: (name) => answered.get(name.toUpperCase()) ?? 0,

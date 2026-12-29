@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import { readFile } from "node:fs/promises";
 import net from "node:net";
 import { describe, it } from "node:test";
@@ -7,7 +8,7 @@ import nodemailer, { type Transporter } from "nodemailer";
 import { deferCleanup } from "../support/cleanup.ts";
 import { type FakeMailServer, startFakeMailServer, TEST_CA_FILE } from "../support/fake_mail_server.ts";
 import { scaled } from "../support/time_scale.ts";
-import { startTimer } from "../support/wait.ts";
+import { startTimer, until, within } from "../support/wait.ts";
 
 const SETTLE_TIMEOUT_MS = scaled(10_000);
 /** A server command answers within a few event loop turns, so the watcher runs well past them. */
@@ -237,25 +238,113 @@ describe("fake mail server", () => {
             await client.until(/^a1 OK .*\r\n/m);
         });
 
-        it("sends nothing on an SMTP connection made while paused until resume, not even the greeting", async () => {
-            const server = await start();
+        /** The SMTP server greets on a timer: once a connection made now is greeted, an earlier greeting was due. */
+        async function laterGreeting(): Promise<void> {
             const other = await start();
-            const serverRuns = await watcher(server);
-            server.pause();
-            const client = await RawClient.connect(server.smtpPort);
-            deferCleanup(() => client.close());
-            // The SMTP server greets on a timer, so a later connection's greeting comes after this one's was due.
             const later = await RawClient.connect(other.smtpPort);
             deferCleanup(() => later.close());
             await later.until(/^220 .*\r\n/m);
-            // Sent without the greeting: a server that read it now would answer that the client talks too soon.
-            client.send("EHLO tester.example.test");
+        }
+
+        async function connectToSmtp(server: FakeMailServer): Promise<RawClient> {
+            const client = await RawClient.connect(server.smtpPort);
+            deferCleanup(() => client.close());
+            return client;
+        }
+
+        /** Resolves once the server holds more connections than it did, which a client's `connect` does not show. */
+        async function connectAndAwaitAccept(server: FakeMailServer): Promise<RawClient> {
+            const before = server.openConnections();
+            const client = await connectToSmtp(server);
+            await until("the server to accept the connection", () => server.openConnections() > before);
+            return client;
+        }
+
+        /** Starts the TLS handshake over a connection; `isDone` turns true once the server has answered it. */
+        async function startHandshake(socket: net.Socket) {
+            const secure = tls.connect({ socket, servername: "localhost", ca: await readFile(TEST_CA_FILE) });
+            deferCleanup(() => {
+                secure.destroy();
+            });
+            const handshake = { client: new RawClient(secure), isDone: false, done: once(secure, "secureConnect") };
+            secure.once("secureConnect", () => {
+                handshake.isDone = true;
+            });
+            return handshake;
+        }
+
+        it("sends nothing on an SMTP connection made while paused until resume, not even the greeting", async () => {
+            const server = await start();
+            const serverRuns = await watcher(server);
+            server.pause();
+            const client = await connectToSmtp(server);
+            await laterGreeting();
             await serverRuns();
 
             assert.equal(client.unread, "");
             server.resume();
             await client.until(/^220 .*\r\n/m);
+            client.send("EHLO tester.example.test");
             await client.until(/^250 .*\r\n/m);
+        });
+
+        it("does not read what an SMTP client sends at once on a connection made while paused", async () => {
+            const server = await start();
+            const serverRuns = await watcher(server);
+            server.pause();
+            const client = await connectToSmtp(server);
+            client.send("EHLO tester.example.test");
+            await laterGreeting();
+            await serverRuns();
+
+            assert.equal(client.unread, "");
+            server.resume();
+            // Read before the greeting was sent, as a server that reads it late does.
+            await client.until(/^421 .*You talk too soon\r\n/m);
+        });
+
+        it("answers no TLS handshake on an SMTP connection made while paused until resume", async () => {
+            const server = await start({ security: "tls" });
+            const serverRuns = await watcher(await start());
+            server.pause();
+            const raw = await connectToSmtp(server);
+            const handshake = await startHandshake(raw.socket);
+            await laterGreeting();
+            await serverRuns();
+
+            assert.equal(handshake.isDone, false);
+            server.resume();
+            await handshake.done;
+            await handshake.client.until(/^220 .*\r\n/m);
+        });
+
+        it("neither greets nor reads an SMTP connection it accepted before the pause and has not greeted", async () => {
+            const server = await start({ security: "tls" });
+            const serverRuns = await watcher(await start());
+            // Implicit TLS: the server cannot greet before the handshake, which starts after the pause.
+            const raw = await connectAndAwaitAccept(server);
+            server.pause();
+            const handshake = await startHandshake(raw.socket);
+            await handshake.done;
+            // At once, so that the server has to hold the socket from the moment it takes the connection up.
+            handshake.client.send("EHLO tester.example.test");
+            await laterGreeting();
+            await serverRuns();
+
+            assert.equal(handshake.client.unread, "");
+            server.resume();
+            await handshake.client.until(/^\d{3} .*\r\n/m);
+        });
+
+        it("stops while it holds an SMTP connection made while paused", async () => {
+            const server = await start();
+            server.pause();
+            const client = await connectAndAwaitAccept(server);
+            const closed = once(client.socket, "close");
+
+            await within(server.stop(), SETTLE_TIMEOUT_MS, "the server to stop");
+
+            await closed;
         });
     });
 
