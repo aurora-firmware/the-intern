@@ -429,7 +429,7 @@ describe("the Mail page actions in chrome", () => {
         t.assert.equal(await page.inputValue(edit("password")), "");
     });
 
-    it("empties the secret of a refused add, and shows the refusal next to the box it names, at that box's step (B-098)", {
+    it("empties the secret of a refused add, and shows the refusal next to the box it names, at that box's step (S-006 REQ-013)", {
         timeout: TEST_TIMEOUT_MS,
     }, async (t) => {
         const { rig, daemon, port } = await startServer([GOOD]);
@@ -482,7 +482,7 @@ describe("the Mail page actions in chrome", () => {
         await page.waitForSelector("main .mail-no-owned", { state: "detached", timeout: WAIT_MS });
     });
 
-    it("refuses a check interval that is not a number next to its box and keeps the setting and the typed text (B-098)", {
+    it("refuses a check interval that is not a number next to its box and keeps the setting and the typed text (S-006 REQ-013)", {
         timeout: TEST_TIMEOUT_MS,
     }, async (t) => {
         const { daemon, port } = await startServer([GOOD]);
