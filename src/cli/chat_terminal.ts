@@ -17,7 +17,13 @@ import {
     placeNotices,
     rebuildNotices,
 } from "../client/desk_notices.ts";
-import { assistantText, createChatScreen, partialAnswer, responseTimestamps } from "./chat_screen.ts";
+import {
+    assistantText,
+    createChatScreen,
+    partialAnswer,
+    requestFailures,
+    responseTimestamps,
+} from "./chat_screen.ts";
 import type { CommandIo } from "./command_line.ts";
 import { EXIT_CODES } from "./command_line.ts";
 import { type AttributedEntryLike, createEntryTracker, followFeed, outageNoticeFor } from "./feed_follower.ts";
@@ -208,10 +214,15 @@ export async function runTerminalChat(
         // With --json the feed's own JSON is the output; the entries are read only to know which lines are answered.
         if (json) return;
         const shown = missed.filter((entry) => entry.kind === "pi.assistant" || entry.kind === "intern.notice");
-        if (shown.every((entry) => entry.kind === "pi.assistant" && assistantText(entry) === "")) return;
+        const saysNothing = (entry: AttributedEntryLike) =>
+            entry.kind === "pi.assistant" && assistantText(entry) === "" && requestFailures(entry).length === 0;
+        if (shown.every(saysNothing)) return;
         for (const entry of shown) {
             if (entry.kind === "intern.notice") screen.notice(() => writeLine(io, conversationEntryLine(entry) ?? ""));
-            else screen.showAnswer(assistantText(entry), responseTimestamps(entry));
+            else {
+                screen.showAnswer(assistantText(entry), responseTimestamps(entry));
+                for (const failure of requestFailures(entry)) warn(failure);
+            }
         }
     }
 
