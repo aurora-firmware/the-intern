@@ -511,8 +511,7 @@ and the browser's back button returns to the tab before. After a save the page s
   to do**, **Mail that belongs here**, **Role to hand off to** for a category that hands off, and **Move the email to
   this folder**. **Add a category** adds one at the end. None of this is saved until you select **Save categories**,
   which sends the whole list once. The line that follows names each folder The Intern created, and each one the mail
-  server refused. **Use the default categories**, shown for an account with categories of its own, returns the account
-  to the default set of its kind.
+  server refused.
 
 The folder box suggests the mailbox's folders as you type, once the account is `ready`. Pick one with the arrow keys
 and Enter or with the mouse; Escape closes the list. Under the box the page says whether the folder exists in the

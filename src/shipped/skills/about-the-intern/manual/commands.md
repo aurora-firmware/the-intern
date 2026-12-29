@@ -630,8 +630,7 @@ The example uses `jq`, which is not part of The Intern. An empty list, `[]`, lea
 The command checks only that the text is one JSON list, and exits 2 when it isn't or when the file can't be read. The
 service checks each category by the rules of [Categories](email.md#categories): a refusal names the category and the
 key, exits 1 and changes nothing. `--categories -` can't be combined with `--secret-stdin`, since both read standard
-input. No option returns an account to the default set of its kind: select **Use the default categories** on the
-account's Triage tab of the [Mail page](web_interface.md#mail), or remove the `categories` tables from the account's
+input. No option returns an account to the default set of its kind: remove the `categories` tables from the account's
 section of `config.toml` and restart the service.
 
 ### `bob mail signin <name>`

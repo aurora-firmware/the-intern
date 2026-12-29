@@ -594,8 +594,7 @@ in four steps, and sets the notice address. Select an account to open its page, 
 | Sending    | An owned account only: see whether the account can send, and edit the allowlist. |
 | Connection | Change the servers, the login, the sign-in and the check interval; test the connection, sign in, and remove the account. |
 
-The page does what the `bob mail` commands do. It can also return an account to the default categories, which no
-`bob mail` option does. [Mail](web_interface.md#mail) describes the page.
+The page does what the `bob mail` commands do. [Mail](web_interface.md#mail) describes the page.
 
 ## Ask the front desk
 

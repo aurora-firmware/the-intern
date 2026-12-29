@@ -428,21 +428,16 @@ const Categories = ({ detail, roles, folders, change, report }: TriageProps) => 
         setDrafts((now) => [...now, added]);
         edit(added.id)(true);
     };
-    const send = (categories: MailCategory[] | null, saved: (account: MailAccountDetail) => string) =>
-        call(async () => {
-            const written = await change({ categories });
-            held.current = JSON.stringify(written.account.categories);
-            setDrafts(written.account.categories.map(draftOf));
-            setEditing(undefined);
-            report(`${saved(written.account)}${foldersText(written.folders ?? [])}`);
-        });
     const save = () =>
-        send(
-            categoriesInput(drafts),
-            (account) =>
-                `Saved the categories of ${account.name}: ${account.categories.length === 1 ? "1 category" : `${account.categories.length} categories`}.`,
-        );
-    const useDefaults = () => send(null, (account) => `${account.name} uses the default categories again.`);
+        call(async () => {
+            const written = await change({ categories: categoriesInput(drafts) });
+            const { name, categories } = written.account;
+            held.current = JSON.stringify(categories);
+            setDrafts(categories.map(draftOf));
+            setEditing(undefined);
+            const count = categories.length === 1 ? "1 category" : `${categories.length} categories`;
+            report(`Saved the categories of ${name}: ${count}.${foldersText(written.folders ?? [])}`);
+        });
     const refused = refusedDraft(failure, drafts);
     return h(
         "section",
@@ -498,14 +493,6 @@ const Categories = ({ detail, roles, folders, change, report }: TriageProps) => 
             { class: "actions" },
             actionButton("Add a category", "button-secondary mail-category-add", isDisabled, add),
             actionButton("Save categories", "mail-categories-save", isDisabled || !isChanged, save),
-            detail.categoriesDefault
-                ? null
-                : actionButton(
-                      "Use the default categories",
-                      "button-secondary mail-categories-default",
-                      isDisabled,
-                      useDefaults,
-                  ),
         ),
     );
 };
