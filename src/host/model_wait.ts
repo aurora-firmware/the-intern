@@ -5,7 +5,6 @@
  */
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
-    type CommitChange,
     type ConversationId,
     type Cursor,
     defineEntry,
@@ -16,6 +15,7 @@ import {
 import { toConversationId } from "./conversation_id.ts";
 import { type HarnessHost, internalHarness } from "./harness_host.ts";
 import { inOpenConversation, isConversationClosed } from "./job_section.ts";
+import { noModelEndOf } from "./model_failure.ts";
 import { type ConversationMeta, conversationMetaDoc, readConversationMeta } from "./seating.ts";
 
 const context = BACKGROUND_CONTEXT;
@@ -27,12 +27,7 @@ const noticeEntry = defineEntry<NoticeRecord>(NOTICE_KIND);
 
 const NOTICE_TEXT =
     "There is no default model: pi agent's settings name none. This conversation waits and runs once a model is available.";
-// The text pi-durable 1.4.0 gives a run whose agent has no model (`failNoModel` in `harness/generation.js`); a model it
-// names but the registry lacks reads "Model ... is not available". Both fail with `detail.reason: "no_model"`, so the
-// text is the only way to tell them apart. Each pi-durable upgrade rechecks it.
 const ASSISTANT_KIND = "pi.assistant";
-const NO_MODEL_CONFIGURED_MESSAGE = "No model is configured";
-const GENERATION_KIND = GenerationTask.definition.name;
 
 const ENTRY_SCAN_PAGE_SIZE = 50;
 
@@ -100,57 +95,27 @@ export async function waitWithCompaction(
     }, context);
 }
 
-type CommittedTask = Extract<CommitChange, { type: "task" }>["value"];
-
-function failureOf(task: CommittedTask): { reason?: string; message?: string } {
-    const { state } = task;
-    if (state.status !== "terminal" || state.outcome.status !== "failed") return {};
-    const { error } = state.outcome;
-    return { reason: (error?.detail as { reason?: string } | undefined)?.reason, message: error?.message };
-}
-
-// The newest generation of the conversation.
-async function newestGeneration(host: HarnessHost, conversationId: string) {
-    const page = await internalHarness(host).commit(
-        (tx) =>
-            tx.scanTasks(
-                {
-                    conversationId: toConversationId(conversationId),
-                    kind: GENERATION_KIND,
-                    status: "terminal",
-                    order: "descending",
-                },
-                1,
-            ),
-        context,
-    );
-    return page.items[0];
-}
-
 /**
- * Whether the conversation's newest terminal generation failed with `no_model`: its run end is no turn end, because the
- * agent never ran (ADR-014 decision 2). A conversation with no generation, or one that ended another way, is `false`.
+ * Whether the conversation's newest finished run ended because its agent had no model at all: its run end is no turn
+ * end, because the agent never ran (ADR-014 decision 2). A run whose agent named an unknown model is a turn end.
  */
 export async function endedWithNoModel(host: HarnessHost, conversationId: string): Promise<boolean> {
-    const run = await newestGeneration(host, conversationId);
-    return run !== undefined && failureOf(run).reason === "no_model";
+    return (await noModelEndOf(host, conversationId))?.model === null;
 }
 
 /**
  * Handles the end of a run in the run-end queue (ADR-014 decision 2). Returns `true` when the conversation's run ended
- * with `no_model`, which delivers no report. A seat that has a model now continues at once, and a seat that names a
- * model the registry doesn't resolve stays failed. A seat with no model sets the waiting fact and the notice in one
+ * with `no_model`, which delivers no report. A seat that has a model now continues at once, and a run whose agent named
+ * a model the registry doesn't resolve stays failed. A seat with no model sets the waiting fact and the notice in one
  * commit, unless the fact is set.
  */
 export async function handleNoModelEnd(host: HarnessHost, conversationId: string): Promise<boolean> {
-    const run = await newestGeneration(host, conversationId);
-    if (run === undefined) return false;
-    const { reason, message } = failureOf(run);
-    if (reason !== "no_model") return false;
+    const end = await noModelEndOf(host, conversationId);
+    if (end === undefined) return false;
     const meta = await readConversationMeta(host, conversationId);
     if (meta === undefined) return true;
     if (meta.seat.model !== null) {
-        if (message === NO_MODEL_CONFIGURED_MESSAGE) await startRunWithoutInput(host, conversationId);
+        if (end.model === null) await startRunWithoutInput(host, conversationId);
         return true;
     }
     await internalHarness(host).commit((tx) => markWaiting(tx, conversationId), context);
