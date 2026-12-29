@@ -153,10 +153,12 @@ function extensionSelectionFor(origin: Origin): { add: Extension[]; remove: Exte
 const EMAIL_WAY_IN = "email";
 
 /**
- * Whether a conversation with this origin leads a job that came by email: the one place that names such an origin. An
- * agent that another one invoked has the origin `invocation`, in such a job too.
+ * Whether a conversation with this origin leads a job that came by email: a request that came by email, or a monitored
+ * account's triage job (S-009 REQ-007). The one place that names such an origin. An agent that another one invoked has
+ * the origin `invocation`, in such a job too.
  */
-const leadsEmailJob = (origin: Origin): boolean => origin.kind === "request" && origin.wayIn === EMAIL_WAY_IN;
+const leadsEmailJob = (origin: Origin): boolean =>
+    origin.kind === "mail_triage" || (origin.kind === "request" && origin.wayIn === EMAIL_WAY_IN);
 
 /** The seat's tools and those its place in the job adds, whatever its role's tool set names (S-004 REQ-013). */
 const toolsFor = (seat: Seat, { origin }: ConversationMeta): string[] =>
