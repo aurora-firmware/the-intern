@@ -34,6 +34,7 @@ import { createSchedulesComponent } from "../../src/schedules/schedules_componen
 import { createJob, type JobView } from "../../src/service/job_operations.ts";
 import { type Caller, defineOperation, ServiceError, type ServiceErrorCode } from "../../src/service/operations.ts";
 import {
+    CONTROL_ERROR_MESSAGE,
     MODEL_ERROR_MESSAGE,
     NETWORK_STATE_OPERATION,
     RESUME_MARKER,
@@ -282,6 +283,7 @@ function replyFor(script: Script, transcript: FakeTranscript): FakeReply {
     if (script === "desk-create-job") return deskCreateJobReply(transcript);
     if (script === "desk-set-reminder") return deskSetReminderReply(transcript);
     if (script === "model-error") return { modelError: MODEL_ERROR_MESSAGE };
+    if (script === "model-error-controls") return { modelError: CONTROL_ERROR_MESSAGE };
     if (script !== "bash-sleep") return echo;
     if (hasToolResult(transcript)) return "slept";
     const seconds = /^\d+(\.\d+)?$/.test(lastText) ? lastText : DEFAULT_SLEEP_SECONDS;

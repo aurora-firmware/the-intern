@@ -5,7 +5,13 @@
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { type DaemonProcess, type FakeScript, MODEL_ERROR_MESSAGE, startDaemon } from "../support/daemon_process.ts";
+import {
+    CONTROL_ERROR_MESSAGE,
+    type DaemonProcess,
+    type FakeScript,
+    MODEL_ERROR_MESSAGE,
+    startDaemon,
+} from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
 import { waitForJobStatus } from "../support/job_status.ts";
 import { jobOf } from "../support/jobs_crash_support.ts";
@@ -61,6 +67,16 @@ describe("a model request that fails", () => {
         assert.equal(lines.length, 1, daemon.stderr());
         assertLine(lines[0] ?? "", desk);
         assert.ok(!lines[0]?.includes(" job="), lines[0]);
+    });
+
+    it("is logged without the control characters of the provider's message", { timeout: TEST_TIMEOUT_MS }, async () => {
+        const daemon = await boot(await createHermeticEnv(), "model-error-controls");
+
+        await submit(daemon, await deskOf(daemon));
+
+        const [line] = await failureLines(daemon, 1);
+        assert.ok(CONTROL_ERROR_MESSAGE.includes("\u009b"));
+        assert.ok(line?.endsWith(' error="badred 2J on second line"'), JSON.stringify(line));
     });
 
     it("is logged with the job for each failed run of its lead, and the job blocks as before", {

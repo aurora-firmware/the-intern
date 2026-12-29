@@ -36,6 +36,7 @@ export const SHORT_READ_PERIOD_MS = 200;
  * prompts `job A` and `job B`; the invoked agents' answers are slow. `invoke-parked-slow-lead`: as `invoke-parked`, but
  * the invoked agents answer at once and the lead's answer to each report is slow, so a kill lands while a report is being delivered.
  * `model-error`: every model request fails with `MODEL_ERROR_MESSAGE`.
+ * `model-error-controls`: every model request fails with `CONTROL_ERROR_MESSAGE`.
  * `gated`: every answer waits until the test calls `releaseRuns()`, so a run lasts exactly as long as the test wants.
  * `streaming-gated`: every answer streams its first piece of text and then waits until the test calls `releaseRuns()`,
  * so a partial answer is committed while the turn is still running.
@@ -75,10 +76,14 @@ export type FakeScript =
     | "desk-create-job"
     | "desk-set-reminder"
     | "mail-request-complete"
-    | "model-error";
+    | "model-error"
+    | "model-error-controls";
 
 /** The provider message every model request of the `model-error` script fails with. */
 export const MODEL_ERROR_MESSAGE = "The 'faux-1' model is not supported when using this account.";
+
+/** A provider message that carries a colour sequence, a C1 control, a reordering character and a line break. */
+export const CONTROL_ERROR_MESSAGE = "bad\u001b[31mred\u001b[0m \u009b2J \u202eon\nsecond line";
 
 /** Recorded among the child's model requests at the point the host resumes, so a test can tell which came before. */
 export const RESUME_MARKER = "<host resumed>";

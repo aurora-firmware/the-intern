@@ -12,6 +12,7 @@ import {
     type JsonObject,
     type TaskId,
 } from "@earendil-works/pi-durable";
+import { flat } from "../cli/terminal_text.ts";
 import type { Logger } from "../daemon/logger.ts";
 import { redactKeys } from "../daemon/redact_keys.ts";
 import { HostNotFoundError } from "./conversation_control.ts";
@@ -334,8 +335,8 @@ export function logModelFailures(
             // The failure is logged all the same: the host or the job store may be closing.
         }
         fields.model = model ?? seatModel ?? "unknown";
-        // The logger quotes a value with spaces, so a line break or a control character in it is written escaped.
-        fields.error = redactKeys(error);
+        // The provider's text loses its control sequences and line breaks first: the logger does not escape them all.
+        fields.error = redactKeys(flat(error));
         logger.error("model request failed", fields);
     };
     const unsubscribe = internalHarness(host).subscribeCommits((publication) => {
