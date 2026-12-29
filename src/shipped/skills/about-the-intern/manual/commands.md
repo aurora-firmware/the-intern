@@ -112,6 +112,12 @@ switch `--verbose`, which writes debug lines to standard error.
 Print the daemon's status: its phase, versions, start time, instance directories and worker threads in use and
 waiting. With `--json` it prints the answer of `daemon.status`.
 
+For each [pi agent error](running_the_intern.md#when-a-model-request-fails) it also prints the model, the message, since
+when, the affected jobs, the affected conversations and what to do. The affected jobs are the ones Blocked for a pi
+agent error whose lead is on the model now. The affected conversations are the front desk and the conversations of open
+jobs that are on it now. The `--json` answer holds the errors as `modelErrors`, an empty list when there is none. The
+exit status is 0 with or without an error.
+
 While pi's settings name no default model, the text ends with the daemon's notice. With The Intern's own pi agent
 folder it names [`bob models signin`](#bob-models-signin-provider); with an external folder it says the folder is
 managed with pi. The line is gone once a model is named, with no restart. The `--json` answer holds the

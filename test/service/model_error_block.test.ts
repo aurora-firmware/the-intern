@@ -138,6 +138,7 @@ describe("a lead's turn that ends on a pi agent error", () => {
         const marker = await createJob(daemon, stepsInput(FAILURE));
         await untilJobIs(daemon, marker, "blocked");
         assert.equal((await jobOf(daemon, job.id)).status, "in_progress");
+        assert.doesNotMatch(daemon.stderr(), /turn-end check failed/, "the rule waits, and tries no block");
 
         await daemon.invoke("conversations.abort", { conversationId: lead });
         await untilJobIs(daemon, job, "blocked");

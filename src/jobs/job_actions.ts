@@ -57,10 +57,10 @@ export async function blockJob(
     reason: string,
     author: JobAuthor,
     questionText?: string,
-    cause: { hold?: { line: string; then: "resume" }; modelError?: ModelFailure } = {},
+    hold?: { line: string; then: "resume" },
+    modelError?: ModelFailure,
 ): Promise<Job> {
     const { ctx, options } = deps;
-    const { hold, modelError } = cause;
     const job = await ctx.jobStore.getJob(jobId);
     const activeInvocation = await activeInvocationOf(ctx, job.id);
     const leadId = await leadConversationOf(ctx.host, job.id);

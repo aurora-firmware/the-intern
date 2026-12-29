@@ -277,8 +277,8 @@ export function logCompactionFailures(host: HarnessHost, logger: Logger): { stop
 /**
  * Records each pi agent error as it happens and logs the ones that end a run (S-002 REQ-018, REQ-024): a request that
  * failed for good, a compaction's own request included, and a run on a model the service's pi doesn't know. The log
- * line names the conversation, its job when it has one, the model and the message; a failed compaction has a line of its
- * own. A retried attempt is neither. Failures are handled one at a time in commit order, so the latest message stays.
+ * line names the conversation, its job when it has one, the model and the message; a failed compaction has its own
+ * line. A retried attempt is neither. Failures are handled one at a time in commit order, so the latest message stays.
  * Only commits after the call are heard, so a caller subscribes before the host resumes. `stop` hears no more and
  * settles once every failure heard is handled.
  */

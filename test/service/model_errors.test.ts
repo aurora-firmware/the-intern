@@ -114,15 +114,16 @@ describe("a pi agent error in the status", () => {
         assert.ok(Date.parse(since) >= before && Date.parse(since) <= Date.now(), since);
     });
 
-    it("comes from an invoked agent too, and the job stays In progress", { timeout: TEST_TIMEOUT_MS }, async () => {
+    it("comes from an invoked agent too, and counts no job as blocked for it", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async () => {
         const daemon = await boot(await createHermeticEnv({ helperRole: true }));
 
-        const job = await createJob(daemon, stepsInput(invoking(failing(FIRST)), HELD_INPUT));
+        await createJob(daemon, stepsInput(invoking(failing(FIRST)), "I wait for the agent."));
 
         const error = await untilError(daemon, FIRST);
         assert.deepEqual(error.jobs, []);
         assert.ok(error.conversations.some(({ role }) => role === HELPER_ROLE));
-        assert.notEqual((await jobOf(daemon, job.id)).status, "done");
     });
 
     for (const end of ["stop", "kill -9"] as const) {
@@ -216,6 +217,8 @@ describe("a pi agent error in the status", () => {
 
         const error = await untilError(daemon, `Summarization failed: ${SUMMARY_ERROR_MESSAGE}`);
         assert.deepEqual([error.model, error.kind, error.jobs], [FAKE_MODEL, "failed", []]);
+        // The rule judges one stop at a time, so once a later job is Blocked a stop of this lead was judged too.
+        await untilBlocked(daemon, await createJob(daemon, failing(FIRST)));
         assert.equal((await jobOf(daemon, job.id)).status, "in_progress");
     });
 

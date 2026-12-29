@@ -93,9 +93,7 @@ async function heldResume() {
         timeoutMs: WAIT_MS,
     });
     await until("the lead's run to end", () => started.isIdle(job.leadConversation), { timeoutMs: WAIT_MS });
-    await blockJob(started.jobDeps, job.id, LINE, { kind: "daemon" }, undefined, {
-        hold: { line: LINE, then: "resume" },
-    });
+    await blockJob(started.jobDeps, job.id, LINE, { kind: "daemon" }, undefined, { line: LINE, then: "resume" });
     await parkedBlocked(started, job);
     return { started, job, asked };
 }

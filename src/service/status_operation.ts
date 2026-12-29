@@ -1,7 +1,7 @@
 /**
  * The `daemon.status` operation (S-002 Status, REQ-003, REQ-011, REQ-020, REQ-024): the daemon's phase, versions,
- * instance directories, worker-thread capacity and pi agent errors, and the fields the components add, such as Email's `mailAccounts`. It is
- * allowed in every phase so it can report `starting` until ready.
+ * instance directories, worker-thread capacity and pi agent errors, and the fields the components add, such as Email's
+ * `mailAccounts`. It is allowed in every phase so it can report `starting` until ready.
  */
 import type { AdmissionSnapshot } from "../admission/admission.ts";
 import type { InstanceDirs } from "../daemon/state_layout.ts";

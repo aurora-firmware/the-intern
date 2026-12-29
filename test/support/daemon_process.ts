@@ -58,8 +58,8 @@ export const SHORT_READ_PERIOD_MS = 200;
  * `desk-set-reminder`: an input `set reminder <JSON arguments>` makes the answering agent call `set_reminder` with
  * them, and `set email reminder <JSON arguments>`, to a job's agent, `set_email_reminder`.
  * `steps`: an input made by `stepsInput` is answered by its steps, one for each model request, so a test decides in the
- * input what the agent does and which provider message a request fails with. The input `HELD_INPUT`, which a step may give an
- * invoked agent, waits until the test calls `releaseRuns()`, and a compaction summary request fails with
+ * input what the agent does and which provider message a request fails with. The input `HELD_INPUT`, which a step may
+ * give an invoked agent, waits until the test calls `releaseRuns()`, and a compaction summary request fails with
  * `SUMMARY_ERROR_MESSAGE`.
  * All of the others answer anything else with an echo.
  */
