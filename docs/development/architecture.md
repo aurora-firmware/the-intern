@@ -1739,7 +1739,8 @@ versions):
 
 - `intern_mail_intake (account, uidvalidity, next_uid, identity)`.
 - `intern_mail_messages (id, account, uidvalidity, uid, message_id, in_reply_to, refs, sender, subject, date, raw,
-  size, attachments, route, job, outcome)`, unique on `(account, uidvalidity, uid)`.
+  size, attachments, route, job, outcome)`, unique on `(account, uidvalidity, uid)` (`account_kind` added by Email's
+  migration 6, see Reminders (S-011)).
 - `intern_mail_thread (message_id, job, direction)`, indexed on `message_id`.
 - `intern_mail_outbox (id, key, job, account, kind, recipients, subject, mail_text, in_reply_to, refs, message_id, raw,
   state, server_answer, copied)`, unique on `key` and indexed on `message_id`. `job` is null for mail that belongs to
@@ -1958,7 +1959,7 @@ call reads the component's context, as the mail tools do.
 
 | Function | Does |
 |---|---|
-| `settings()` | The accounts (name, address, kind, whether each can send, its status and last error), the notice settings, and `allows(account, address)`, which is the allowlist rule of `mail_model.ts` |
+| `settings()` | The accounts (name, address, kind, whether each can send, an owned account's trusted list, its status and last error), the notice settings, and `allows(account, address)`, which is the allowlist rule of `mail_model.ts` |
 | `readOriginal(which)` | Reads one email and returns its account and the account's kind, `Message-ID`, `References`, sender, subject, date, and three facts: it is automatic, it is a reminder email, it answers one |
 | `outcomeOf(key)` | The outcome of a send with that key, or nothing |
 | `send(mail)` | Sends once and returns `sent`, `refused` with the server's answer, `unknown`, or `waiting` with a reason |
@@ -1973,15 +1974,26 @@ call reads the component's context, as the mail tools do.
   ready again. The row holds no raw bytes and no Sent folder copy is made, as for the daemon's other mail.
 - **Refused for good.** The refusal and the notice to the notice address are one transaction, unless the email went to
   the notice address. The notice is an ordinary `owed` row with no job, which the account's sender sends.
-- **The account's kind when the account is gone.** Only an owned inbox saves emails, so a saved email whose account the
-  file no longer holds counts as from an owned account.
+- **The account's kind when the account is gone.** Intake writes the kind of the account an email came through on
+  its saved row, `intern_mail_messages.account_kind` (`owned` or `monitored`), in the transaction that saves it; the
+  kind of an account can't change while it exists (S-009 REQ-001), so it is never written again. Email's stored kind
+  by account name, `intern_mail_account_kind`, can't serve: a removal forgets it, and the name may come back with
+  the other kind. `readOriginal` of a saved email takes the kind from the row. A monitored one has the address of
+  the account the file holds under its name when that account is monitored, and no address when the file holds none
+  or an owned one: the account is gone. `recipientOf` makes a monitored email with no address a `notice` reminder
+  with no account, whoever asked, so it goes to the notice address from the notice account and never to the sender
+  (S-009 REQ-030, S-011 REQ-005). A mailbox message is read over a connection, so its account exists and its kind is
+  the configured one.
 - **The header.** `composeMessage` takes `autoSubmitted`, which adds `Auto-Submitted: auto-generated`;
   `MAIL_HEADERS` gains the name, and `parseMessage` returns the header's value.
 
 **Email's tables.** A migration rebuilds `intern_mail_outbox`, because SQLite can't drop `NOT NULL` from a column: it
 creates the new table with `job` nullable, copies every row with its `rowid`, which is the sending order, drops the old
 table and renames the new one, then indexes `message_id`. A row with no job writes no history entry and no thread row,
-also in `markAccountRemoved` and at step 7. No core table changes, so `JOB_SCHEMA_VERSION` stays.
+also in `markAccountRemoved` and at step 7. No core table changes, so `JOB_SCHEMA_VERSION` stays. Email's migration 6
+adds `account_kind TEXT NOT NULL DEFAULT 'owned'` to `intern_mail_messages`, after CR-013's migration 5
+(`intern_mail_skips`). The default is right for every older row: no release before it saved a monitored account's
+email.
 
 **Intake.** Right after it parses an email, `takeIn` checks whether the `Message-ID` is that of an outbox row of the
 kind `reminder`. If so, one transaction advances the highest UID, as for a message that is gone: nothing is saved,
