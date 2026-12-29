@@ -5,7 +5,8 @@
  * fake mail server for each account.
  */
 import assert from "node:assert/strict";
-import { stat } from "node:fs/promises";
+import { stat, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { describe, it } from "node:test";
 import { readConversationMeta } from "../../src/host/seating.ts";
 import { parseMessage } from "../../src/mail/mime.ts";
@@ -24,6 +25,7 @@ import {
     type TriageWorld,
     type WorldAccount,
     type WorldJob,
+    worldConfig,
 } from "../support/triage_world.ts";
 
 const TEST_TIMEOUT_MS = scaled(90_000);
@@ -337,7 +339,65 @@ describe("removing a monitored account (S-009 AC-003.11)", () => {
         const removed = await world.context().jobStore.read((tx) => tx.all("SELECT job FROM intern_mail_removed_jobs"));
         assert.deepEqual(removed, []);
     });
+
+    it("holds none of its open jobs after a restart, removed by the operation", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async () => {
+        const options = { accounts: [INTERN, SUPPORT_ON], notice: NOTICE, reply: commandReply };
+        const world = await startTriageWorld(options);
+        const job = await openTriageJob(world);
+        await world.invoke("mail.accounts.remove", { name: "support" });
+        await world.stopDaemon();
+
+        const again = await startTriageWorld(
+            { ...options, accounts: [INTERN, { ...SUPPORT_ON, configured: false }] },
+            world,
+        );
+
+        await expectQuestionToNotice(again, job);
+    });
+
+    it("holds none of its open jobs at the second restart after it is removed from the file by hand", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async () => {
+        const options = { accounts: [INTERN, SUPPORT_ON], notice: NOTICE, reply: commandReply };
+        const world = await startTriageWorld(options);
+        const job = await openTriageJob(world);
+        await world.stopDaemon();
+        const handEdit = { ...options, accounts: [INTERN, { ...SUPPORT_ON, configured: false }] };
+        await writeFile(join(world.env.configDir, "config.toml"), worldConfig(handEdit, world.servers));
+        const first = await startTriageWorld(handEdit, world);
+        await first.stopDaemon();
+
+        const second = await startTriageWorld(handEdit, world);
+
+        await expectQuestionToNotice(second, job);
+    });
 });
+
+/** Starts one In progress triage job of `support` from BO. */
+async function openTriageJob(world: TriageWorld): Promise<WorldJob> {
+    world.deliver("support", { from: BO, subject: "waits" });
+    const [job] = await world.waitForJobs(1, (candidate) => candidate.status === "in_progress");
+    assert.ok(job);
+    return job;
+}
+
+/** The lead of a removed monitored account's job blocks with a question, which goes to the notice address unheld. */
+async function expectQuestionToNotice(world: TriageWorld, job: WorldJob): Promise<void> {
+    await world.submit(job.leadConversation as string, block("Is this customer known?"));
+
+    const blocked = await world.job(job.id);
+    assert.equal(blocked.status, "blocked");
+    assert.equal("hold" in blocked, false);
+    const removed = await world.context().jobStore.read((tx) => tx.all("SELECT job FROM intern_mail_removed_jobs"));
+    assert.deepEqual(removed, []);
+    const sent = await receivedBy(world, "intern", 1);
+    assert.deepEqual(
+        sent.map((mail) => mail.envelope),
+        [{ from: INTERN.address, to: [OPS] }],
+    );
+}
 
 describe("a reminder email in an inbox that blocks its sender (S-009 AC-030.3)", () => {
     const NOTICES = "notices@intern.example";

@@ -404,11 +404,14 @@ const heldMailOf = (row: OutboxRow): HeldMail => ({
  * mail through it, holds the `owed` rows of a job that came by the account and turns the others `account_removed`, each
  * row with its history entry by the daemon. A Blocked job is held with them. Returns the short numbers of the Done
  * jobs whose reply it held. A row with no job is never held: it turns `account_removed`, with no history entry.
+ * A job whose email came through a monitored account is never recorded: it owes no mail through the account, and its
+ * questions go to the notice address. Its saved email's kind tells, since a removal forgets the account's own kind.
  */
 async function markAccountRemoved(tx: JobTransaction, account: string, address: string): Promise<string[]> {
     await tx.run(
         `INSERT OR IGNORE INTO intern_mail_removed_jobs (job, account, address)
-         SELECT id, ?, ? FROM intern_jobs WHERE mail_account = ? AND status <> 'done'`,
+         SELECT j.id, ?, ? FROM intern_jobs j WHERE j.mail_account = ? AND j.status <> 'done'
+         AND NOT EXISTS (SELECT 1 FROM intern_mail_messages m WHERE m.id = j.mail_message AND m.account_kind = 'monitored')`,
         account,
         address,
         account,

@@ -3173,6 +3173,9 @@ turning `related`, is on this branch (a0b469dd) and changes nothing below.
 - **Sending.** Nothing changes: a monitored account has no SMTP host, so the mail policy already sends a blocked
   question of such a job to the notice address (REQ-014), and a job without the request mark owes no result reply.
   The hold of CR-011 never applies to a monitored account's job, since it owes no mail through its own account.
+  `markAccountRemoved` records no job whose saved email's `account_kind` is `monitored` (Reminders (S-011), "The
+  account's kind when the account is gone"), so this holds at a removal and at step 7 after any restart, also for an
+  account removed by hand: the stored kind by account name, which a removal forgets, isn't read for it.
 
 ### What the triage lead is told
 

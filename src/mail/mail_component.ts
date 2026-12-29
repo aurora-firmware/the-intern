@@ -92,15 +92,8 @@ async function checkAccountKinds(ctx: CoreApi, configured: readonly MailAccount[
     });
 }
 
-/**
- * Settles the outbox rows, the intake records and the skip records the last run left (step 7). `kinds` holds the kind
- * each account had at its last start: a removed monitored account holds no mail, since it never sent any.
- */
-async function settleMailRows(
-    ctx: CoreApi,
-    configured: readonly MailAccount[],
-    kinds: ReadonlyMap<string, string>,
-): Promise<void> {
+/** Settles the outbox rows, the intake records and the skip records the last run left (step 7). */
+async function settleMailRows(ctx: CoreApi, configured: readonly MailAccount[]): Promise<void> {
     const configuredNames = configured.map((account) => account.name);
     const heldResultReplies: { job: string; account: string }[] = [];
     await writeMail(ctx.jobs, async (tx) => {
@@ -118,7 +111,7 @@ async function settleMailRows(
             if (row.account !== null) named.add(row.account);
         }
         for (const name of named) {
-            if (configuredNames.includes(name) || kinds.get(name) === "monitored") continue;
+            if (configuredNames.includes(name)) continue;
             const address = addressOfIdentity((await tx.readIntake(name))?.identity, name);
             for (const job of await tx.markAccountRemoved(name, address))
                 heldResultReplies.push({ job, account: name });
@@ -444,9 +437,8 @@ export async function createMailComponent(options: MailComponentOptions): Promis
             }
         },
         async repair(ctx) {
-            const kinds = await readMail(ctx.jobs, (tx) => tx.accountKinds());
             await checkAccountKinds(ctx, ctx.config.current(mailAccountSection));
-            await settleMailRows(ctx, ctx.config.current(mailAccountSection), kinds);
+            await settleMailRows(ctx, ctx.config.current(mailAccountSection));
             await restoreSavedCopies(ctx);
         },
         async start(ctx) {
