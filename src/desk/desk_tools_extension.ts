@@ -15,8 +15,8 @@ import {
 import type { HarnessHost } from "../host/harness_host.ts";
 import { readConversationMeta } from "../host/seating.ts";
 import { STEER_RECORD_KIND } from "../host/steering.ts";
-import { EDITABLE_FIELDS, type JobAuthor, type JobStatus, type Letter } from "../jobs/job_model.ts";
-import { JobNotFoundError, JobRefusedError, type JobStore } from "../jobs/job_store.ts";
+import { EDITABLE_FIELDS, type JobAuthor, type Letter } from "../jobs/job_model.ts";
+import { type JobListFilter, JobNotFoundError, JobRefusedError, type JobStore } from "../jobs/job_store.ts";
 import type { CreateJobRequest, JobView } from "../service/job_operations.ts";
 import { readJob, refuseFrontDesk } from "../service/job_record_operations.ts";
 import { type Caller, type Catalogue, ServiceError } from "../service/operations.ts";
@@ -100,6 +100,10 @@ const listJobsParameters = Type.Object({
             },
         ),
     ),
+    mailAccount: Type.Optional(Type.String({ description: "The name of the mail account the jobs came through." })),
+    mailCategory: Type.Optional(
+        Type.String({ description: "The mail category the jobs' leads recorded, matched exactly." }),
+    ),
     limit: Type.Optional(Type.Integer({ description: "The most jobs to return." })),
     cursor: Type.Optional(Type.String({ description: "The cursor of an earlier list, for the next jobs." })),
 });
@@ -107,13 +111,16 @@ const listJobsParameters = Type.Object({
 const listJobsTool = (options: DeskToolsOptions) =>
     defineTool({
         name: "list_jobs",
-        description: "List jobs, newest first, filtered by status and by origin letter when given.",
+        description:
+            "List jobs, newest first, filtered by status, origin letter, mail account and mail category when given.",
         parameters: listJobsParameters,
         execute: (args: Static<typeof listJobsParameters>) =>
             refusable("list_jobs", async () => {
-                const filter: { status?: JobStatus; letter?: Letter; limit?: number; cursor?: string } = {};
+                const filter: JobListFilter = {};
                 if (args.status !== undefined) filter.status = args.status;
                 if (args.letter !== undefined) filter.letter = args.letter as Letter;
+                if (args.mailAccount !== undefined) filter.mailAccount = args.mailAccount;
+                if (args.mailCategory !== undefined) filter.mailCategory = args.mailCategory;
                 if (args.limit !== undefined) filter.limit = args.limit;
                 if (args.cursor !== undefined) filter.cursor = args.cursor;
                 return jsonResult(await options.jobStore().listJobs(filter));
