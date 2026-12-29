@@ -400,8 +400,8 @@ export type OutboxDeps = {
     /** Whether the account is `ready`: an account in any other status sends nothing. */
     isReady(name: string): boolean;
     /**
-     * A send failed before the server took a message. A credential failure turns the account `needs_sign_in`, any
-     * other error `failing`; the account is `ready` again by its retry or its sign-in.
+     * A send ended `not_taken`, or the account's credential couldn't be had. A credential failure turns the account
+     * `needs_sign_in`, any other error `failing`; the account is `ready` again by its retry or its sign-in.
      */
     fail(name: string, error: Error): void;
     logger: Logger;
@@ -658,7 +658,7 @@ export function createOutbox(deps: OutboxDeps): Outbox {
         }
     }
 
-    // Sends the bytes of a row that is `sending`. A failure before the server took them puts the row back to `owed`.
+    // Sends the bytes of a row that is `sending`. An outcome of `not_taken` puts the row back to `owed`.
     async function deliver(
         row: OutboxRow,
         account: MailAccount,
@@ -693,7 +693,7 @@ export function createOutbox(deps: OutboxDeps): Outbox {
         }
     }
 
-    // Sends one row. Returns false when the pass must stop: the server failed before taking the message.
+    // Sends one row. Returns false when the pass must stop: the row is still `owed` and the account can't send it now.
     async function send(row: OutboxRow, account: MailAccount): Promise<boolean> {
         const notAllowed = notAllowedRecipients(account, row.recipients, deps.notice()?.to);
         if (notAllowed.length > 0) {
