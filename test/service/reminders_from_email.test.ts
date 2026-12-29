@@ -443,7 +443,7 @@ describe("who is offered the tool that sets a reminder from an email (AC-004.2)"
 
             assert.equal(answerOf(result).number, 1);
             const { recipient } = await rig.reminder(1);
-            assert.deepEqual(recipient, { kind: "sender", address: BOSS });
+            assert.deepEqual(recipient, { kind: "mailbox", address: BOSS });
         });
     });
 

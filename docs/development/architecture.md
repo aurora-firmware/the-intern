@@ -2043,10 +2043,11 @@ routed or changed on the server (S-009 REQ-030).
 | `read_clock` | wherever one of the two set tools is offered | `safe` |
 
 - **Offering.** The front desk's names join `FRONT_DESK_TOOL_NAMES`. `set_email_reminder` and `read_clock` join what
-  `resolveSeat` expands `mail` to in a job. For the lead of an email job, `writeSeat` in `src/host/seating.ts` adds
-  the two names, because only there are the conversation's origin and lead flag known; every seat change goes through
-  it. So an agent that may not set a reminder isn't offered the tool, which S-004 REQ-013 asks for, where
-  `mark_request` is offered to all and refused.
+  `resolveSeat` expands `mail` to in a job. For the lead of an email job, a request that came by email or a monitored
+  account's triage job (origin `mail_triage`), `writeSeat` in `src/host/seating.ts` adds the two names, because only
+  there are the conversation's origin and lead flag known; every seat change goes through it. So an agent that may not
+  set a reminder isn't offered the tool, which S-004 REQ-013 asks for, where `mark_request` is offered to all and
+  refused.
 - **Seats written before this version.** A stored seat lists its tools by name, and the front desk is seated once, so
   an upgrade alone would never offer it a new tool. `offerPlaceTools` in `src/host/seating.ts` runs at step 7 beside
   `upgradeEnabledSkills`, at every start: each conversation that isn't closed gets the names its place offers and its
