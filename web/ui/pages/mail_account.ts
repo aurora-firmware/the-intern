@@ -30,7 +30,7 @@ import {
     useCall,
     useForm,
 } from "../components/mail_fields.ts";
-import { RefusalMessage } from "../components/refusal.ts";
+import { RefusalMessage, refusalText } from "../components/refusal.ts";
 import { type Tab, Tabs } from "../components/tabs.ts";
 import { pageClient } from "../feed_connection.ts";
 import {
@@ -327,11 +327,24 @@ export type AccountPageProps = {
     onRemoved: (result: ComponentChildren) => void;
 };
 
+// A failed read of the mailbox's folders: the folder box can't suggest them, so the page says why. A service that
+// can't be reached is the connection banner's to show.
+const FoldersFailure = ({ error }: { error: unknown }) => {
+    const text = refusalText(error);
+    if (text === undefined) return null;
+    return h(
+        "div",
+        { class: "error refusal mail-folders-failure", role: "alert" },
+        `The mailbox's folders couldn't be read: ${text}`,
+    );
+};
+
 export const AccountPage = ({ account, tab, roles, notice, changes, reload, onRemoved }: AccountPageProps) => {
     const { name, status } = account;
     const [detail, setDetail] = useState<MailAccountDetail | undefined>(undefined);
     const [failure, setFailure] = useState<{ error: unknown } | undefined>(undefined);
     const [folders, setFolders] = useState<{ name: string; folders: string[] } | undefined>(undefined);
+    const [foldersFailure, setFoldersFailure] = useState<{ error: unknown } | undefined>(undefined);
     const [saved, setSaved] = useState<{ tab: MailTab; text: ComponentChildren } | undefined>(undefined);
     // Reads overlap and finish in any order: only the one that started last may show what it read.
     const latestRead = useRef(0);
@@ -361,8 +374,12 @@ export const AccountPage = ({ account, tab, roles, notice, changes, reload, onRe
         pageClient()
             .invoke("mail.accounts.folders", { name })
             .then(
-                (read) => isCurrent && setFolders({ name, folders: (read as { folders: string[] }).folders }),
-                () => undefined,
+                (read) => {
+                    if (!isCurrent) return;
+                    setFolders({ name, folders: (read as { folders: string[] }).folders });
+                    setFoldersFailure(undefined);
+                },
+                (error) => isCurrent && setFoldersFailure({ error }),
             );
         return () => {
             isCurrent = false;
@@ -410,6 +427,7 @@ export const AccountPage = ({ account, tab, roles, notice, changes, reload, onRe
             h(StatusBadge, { account }),
         ),
         failure !== undefined ? h(RefusalMessage, { error: failure.error }) : null,
+        foldersFailure !== undefined ? h(FoldersFailure, { error: foldersFailure.error }) : null,
         saved !== undefined && saved.tab === shown ? h("p", { class: "mail-saved", role: "status" }, saved.text) : null,
         h(Tabs, {
             label: "Account settings",

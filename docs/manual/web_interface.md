@@ -515,8 +515,8 @@ and the browser's back button returns to the tab before. After a save the page s
 
 The folder box suggests the mailbox's folders as you type, once the account is `ready`. Pick one with the arrow keys
 and Enter or with the mouse; Escape closes the list. Under the box the page says whether the folder exists in the
-mailbox or "is a new folder, created when you save". Leave the box empty to keep the email in the inbox. See
-[Category folders](email.md#category-folders).
+mailbox or "is a new folder, created when you save". Leave the box empty to keep the email in the inbox. If the page
+can't read the mailbox's folders, it says why above the tabs. See [Category folders](email.md#category-folders).
 
 **Senders** holds **Blocked senders**, with the number of emails the account skipped and the time of the last one,
 and **Trusted senders**, which have no effect on a monitored account. Type an address or an `@domain` in the box and

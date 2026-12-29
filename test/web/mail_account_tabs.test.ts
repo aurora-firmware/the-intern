@@ -242,6 +242,29 @@ describe("the tabs of a mail account's page in chrome", () => {
         t.assert.equal(account.categoriesDefault, true);
     });
 
+    it("says the mailbox's folders couldn't be read when the read is refused for a ready account", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const world = await startMailPageWorld({ accounts: [SUPPORT] });
+        await world.waitForStatus(SUPPORT.name, "ready");
+        const page = await openMailPage(t, world, "/ui/#/mail");
+        if (page === undefined) return;
+        await page.route("**/operations/mail.accounts.folders", (route) =>
+            route.fulfill({ status: 400, json: { error: { code: "invalid_input", message: "Not ready any more." } } }),
+        );
+
+        await page.evaluate((hash) => {
+            window.location.hash = hash;
+        }, `#/mail/${SUPPORT.name}/triage`);
+
+        await waitForText(
+            page,
+            "main .mail-folders-failure",
+            "The mailbox's folders couldn't be read: Not ready any more.",
+        );
+        t.assert.equal(await page.getAttribute("main .mail-folders-failure", "role"), "alert");
+    });
+
     it("shows a monitored account no Sending tab, and its first tab at the address of one", {
         timeout: TEST_TIMEOUT_MS,
     }, async (t) => {
