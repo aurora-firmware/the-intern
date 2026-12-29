@@ -363,4 +363,24 @@ describe("intake", () => {
         assert.deepEqual(await longCopies(), [copy]);
         assert.equal(await readFile(join(mailDir, copy), "utf8"), "figures");
     });
+
+    scenario("logs a copy it cannot write and takes the email in once it can (REQ-007, REQ-021)", async () => {
+        const rig = await startWatching();
+        const mailDir = join(rig.env.stateDir, "mail");
+        // A file where the folder of the copies belongs makes the write fail.
+        await rm(mailDir, { recursive: true, force: true });
+        await writeFile(mailDir, "");
+        rig.deliver(ADDRESS, (await mailWithLongName("blocked")).raw);
+        await rig.waitForStatus("work", "failing");
+        // The whole line: an error's message can hold the attachment's name, so none of it is logged.
+        assert.match(
+            rig.process().stderr(),
+            /^\S+ ERROR mail saved copy not written account=work uid=\d+ code=EEXIST$/m,
+        );
+        assert.deepEqual(await jobsOf(rig), []);
+        await rm(mailDir);
+        await rig.setClock(new Date("2026-03-02T12:00:00.000Z"));
+        const [job] = await untilJobs(rig, 1);
+        assert.match(job?.request.text ?? "", /Subject: blocked/);
+    });
 });

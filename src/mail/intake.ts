@@ -239,7 +239,14 @@ async function takeIn(session: Session, uid: number, uidvalidity: number): Promi
     }
     const saved = await save(session, uid, uidvalidity, raw, parsed);
     await deps.afterWrite?.("mail-saved");
-    await writeSavedCopy(ctx.dirs.mailDir, saved.id, raw, parsed);
+    try {
+        await writeSavedCopy(ctx.dirs.mailDir, saved.id, raw, parsed);
+    } catch (error) {
+        // Without the message: it holds the path, so the attachment's name, which the sender chose.
+        const code = (error as NodeJS.ErrnoException).code ?? "unknown";
+        deps.logger.error("mail saved copy not written", { account: account.name, uid, code });
+        throw error;
+    }
     const routed = await route(session, saved, parsed);
     await deps.afterWrite?.("mail-routed");
     const author =
