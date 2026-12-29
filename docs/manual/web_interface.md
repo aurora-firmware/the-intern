@@ -193,7 +193,9 @@ The **Activity** tab of the Job page shows the live activity of the job's lead c
 its agents invoke, as it happens: messages, tool calls and tool results, each labelled with the agent it belongs to. The
 entries already stored come first. Each conversation reads as a chat: what the agent is told is on the right, what it
 answers is on the left, drawn as Markdown, and seat changes, skill changes, compactions and resets are short lines
-between them. Each entry shows its time in the browser's local time.
+between them. Each entry shows its time in the browser's local time. A model request that failed shows "The model
+request failed:" and the provider's message; see
+[When a model request fails](running_the_intern.md#when-a-model-request-fails).
 
 Each tool call is one line in the answer that made it: the tool's name, a preview of its arguments, such as the command
 or the path, whether it succeeded or failed, and the time the result came. Select the line to see its full arguments

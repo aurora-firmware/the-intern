@@ -176,7 +176,8 @@ size of each attached file. Nothing a notice shows reaches the front desk's hist
     unanswered as dropped.
 - **Without a terminal**, such as `echo "what's blocked?" | bob chat`, or with its output redirected, such as
   `bob chat > answers.txt`, it shows no prompt, history or colour. It sends each line of standard input in turn, waits
-  for the answer, prints it and exits 0 at the end of input. If the daemon goes away after the start, it prints a
+  for the answer, prints it and exits 0 at the end of input. For a model request that failed it prints `model request
+  failed: <provider's message>` on standard error; on a terminal the same line appears in the chat. If the daemon goes away after the start, it prints a
   notice on standard error, waits for the daemon and goes on. It writes the notices on standard error, in the lines a
   terminal shows, so standard output keeps only the front desk's answers. It prints none for a job that was Done
   before the command started, or for one you created yourself, and it rebuilds none at start. While pi's settings
@@ -283,7 +284,8 @@ or the service refuses it with `invalid_input`. It prints `<number> resumed`; wi
 
 Print the job's current status, then its status changes, edits and worklog entries, and the activity of each of its
 conversations. A line of a conversation starts with the conversation's ID in brackets. It prints each notice entry in
-a conversation as `notice: <text>`, such as the no-model notice while the conversation waits for a model. It exits 0
+a conversation as `notice: <text>`, such as the no-model notice while the conversation waits for a model, and a model
+request that failed as `model request failed: <provider's message>`. It exits 0
 when the job is Done, after printing its resolution and its answer, or when you press Ctrl-C. A job that is already
 Done prints its resolution and its answer and exits 0. The answer is printed as in `bob jobs show`; a job with no
 answer, such as a cancelled job, prints none. If the daemon restarts, it prints a notice on standard error and goes on,
@@ -311,7 +313,8 @@ conversations of this job.
 ### `bob conversations show <id>`
 
 Show the conversation, its transcript with seat records and who sent each input, and the conversations it invoked,
-each under its invoker, to any depth. With `--json` it prints the keyed object (see [JSON output](#json-output)).
+each under its invoker, to any depth. A model request that failed reads `model request failed: <provider's message>`
+in the transcript. With `--json` it prints the keyed object (see [JSON output](#json-output)).
 
 ### `bob conversations send <id> <text>`
 
