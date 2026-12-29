@@ -20,8 +20,29 @@ export type MailAccount = {
     clientId?: string;
     tenant?: string;
     checkIntervalSeconds: number;
-    triageRole?: string;
+    /** The role of the lead of the account's triage jobs. */
+    triageRole: string;
     allow: string[];
+    /** A monitored account's triage switch; an owned account has none, because its intake is always on. */
+    triage?: boolean;
+    blocked: string[];
+    trusted: string[];
+    /** The account's own categories in their order; undefined while it uses the default set of its kind. */
+    categories?: MailCategory[];
+};
+
+export type OwnedCategoryAction = "discard" | "record" | "hand_off" | "ask_sender";
+export type MonitoredCategoryAction = "discard" | "record" | "draft";
+export type MailCategoryAction = OwnedCategoryAction | MonitoredCategoryAction;
+
+export type MailCategory = {
+    name: string;
+    description: string;
+    action: MailCategoryAction;
+    /** The role a `hand_off` category hands to; none leaves the choice to the lead. */
+    role?: string;
+    /** The folder the category's email is moved to. */
+    folder?: string;
 };
 
 export type MailNotice = { to: string; from: string };
@@ -49,6 +70,12 @@ const MIN_INTERVAL_SECONDS = 10;
 const MAX_INTERVAL_SECONDS = 3600;
 const DEFAULT_INTERVAL_SECONDS = 60;
 const DEFAULT_TRIAGE_ROLE = "triage";
+const CATEGORY_KEYS: readonly string[] = ["name", "description", "action", "role", "folder"];
+const CATEGORY_ACTIONS: Record<MailKind, readonly string[]> = {
+    owned: ["discard", "record", "hand_off", "ask_sender"],
+    monitored: ["discard", "record", "draft"],
+};
+const HAND_OFF_ACTION = "hand_off";
 
 type Raw = Record<string, unknown>;
 
@@ -109,17 +136,82 @@ const interval = (raw: Raw, label: string): number => {
     return value;
 };
 
-const allowList = (raw: Raw, label: string): string[] => {
-    const value = raw.allow ?? [];
+// The allowlist, the blocked senders and the trusted senders are written the same way (REQ-012, REQ-027).
+const entryList = (raw: Raw, key: "allow" | "blocked" | "trusted", label: string): string[] => {
+    const value = raw[key] ?? [];
     if (!Array.isArray(value)) {
-        return refuse(label, "allow", "must be a list of addresses and @domain entries");
+        return refuse(label, key, "must be a list of addresses and @domain entries");
     }
     for (const entry of value) {
         if (typeof entry !== "string" || !(ADDRESS_PATTERN.test(entry) || DOMAIN_ENTRY_PATTERN.test(entry))) {
-            refuse(label, "allow", `entry ${JSON.stringify(entry)} is not an address or an @domain`);
+            refuse(label, key, `entry ${JSON.stringify(entry)} is not an address or an @domain`);
         }
     }
     return value as string[];
+};
+
+const triageSwitch = (raw: Raw, kind: MailKind, label: string): boolean | undefined => {
+    const value = raw.triage;
+    if (kind === "owned") {
+        if (value !== undefined) refuse(label, "triage", "is for monitored accounts only");
+        return undefined;
+    }
+    if (value !== undefined && typeof value !== "boolean") return refuse(label, "triage", "must be true or false");
+    return value ?? false;
+};
+
+const isTable = (value: unknown): value is Raw => typeof value === "object" && value !== null && !Array.isArray(value);
+
+// A category is named in its refusal by its name, or by its position while it has no usable name.
+const categoryRefusal = (label: string, category: string, key: string, reason: string): never =>
+    refuse(label, "categories", `category ${category}: ${key} ${reason}`);
+
+const categoryText = (raw: Raw, key: string, label: string, category: string): string => {
+    const value = raw[key];
+    if (typeof value !== "string" || value.trim() === "") {
+        return categoryRefusal(label, category, key, "is required and must be a non-empty string");
+    }
+    return value;
+};
+
+const parseCategory = (raw: unknown, position: number, kind: MailKind, label: string): MailCategory => {
+    const fallback = String(position);
+    if (!isTable(raw)) return refuse(label, "categories", `category ${fallback}: must be a table`);
+    const named = typeof raw.name === "string" && raw.name.trim() !== "" ? JSON.stringify(raw.name) : fallback;
+    const unknown = Object.keys(raw).find((key) => !CATEGORY_KEYS.includes(key));
+    if (unknown !== undefined) categoryRefusal(label, named, unknown, "is not a category setting");
+    const name = categoryText(raw, "name", label, named);
+    const description = categoryText(raw, "description", label, named);
+    const allowed = CATEGORY_ACTIONS[kind];
+    const { action } = raw;
+    if (typeof action !== "string" || !allowed.includes(action)) {
+        categoryRefusal(label, named, "action", `must be one of ${allowed.join(", ")} for ${kind} accounts`);
+    }
+    const category: MailCategory = { name, description, action: action as MailCategoryAction };
+    if (raw.role !== undefined) {
+        if (action !== HAND_OFF_ACTION) {
+            categoryRefusal(label, named, "role", `is allowed with the action ${HAND_OFF_ACTION} only`);
+        }
+        category.role = categoryText(raw, "role", label, named);
+    }
+    if (raw.folder !== undefined) category.folder = categoryText(raw, "folder", label, named);
+    return category;
+};
+
+const categoryList = (raw: Raw, kind: MailKind, label: string): MailCategory[] | undefined => {
+    const value = raw.categories;
+    if (value === undefined) return undefined;
+    if (!Array.isArray(value)) return refuse(label, "categories", "must be a list of categories");
+    const seen = new Set<string>();
+    return value.map((entry, index) => {
+        const category = parseCategory(entry, index + 1, kind, label);
+        const lowered = category.name.toLowerCase();
+        if (seen.has(lowered)) {
+            categoryRefusal(label, JSON.stringify(category.name), "name", "is used by another category");
+        }
+        seen.add(lowered);
+        return category;
+    });
 };
 
 const ownedOnly = (raw: Raw, key: string, label: string): void => {
@@ -182,8 +274,15 @@ export const validateMailAccount = (raw: Raw, label: string): MailAccount => {
         login: optionalString(raw, "login", label) ?? address,
         auth,
         checkIntervalSeconds: interval(raw, label),
+        triageRole: optionalString(raw, "triage_role", label) ?? DEFAULT_TRIAGE_ROLE,
         allow: [],
+        blocked: entryList(raw, "blocked", label),
+        trusted: entryList(raw, "trusted", label),
     };
+    const triage = triageSwitch(raw, kind, label);
+    if (triage !== undefined) account.triage = triage;
+    const categories = categoryList(raw, kind, label);
+    if (categories !== undefined) account.categories = categories;
     const command = passwordCommand(raw, auth, label);
     if (command) {
         account.passwordCommand = command;
@@ -198,7 +297,6 @@ export const validateMailAccount = (raw: Raw, label: string): MailAccount => {
     }
     if (kind === "monitored") {
         ownedOnly(raw, "smtp_host", label);
-        ownedOnly(raw, "triage_role", label);
         ownedOnly(raw, "allow", label);
         return account;
     }
@@ -208,24 +306,49 @@ export const validateMailAccount = (raw: Raw, label: string): MailAccount => {
         account.smtpHost = smtpHost;
         account.smtpPort = smtpPort;
     }
-    account.triageRole = optionalString(raw, "triage_role", label) ?? DEFAULT_TRIAGE_ROLE;
-    account.allow = allowList(raw, label);
+    account.allow = entryList(raw, "allow", label);
     return account;
 };
 
 const sameAddress = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
 
-export const isAllowed = (allow: string[], address: string): boolean => {
-    if (allow.length === 0) {
-        return true;
-    }
+/**
+ * Whether a list names the address (REQ-012, REQ-027): a full address without regard to letter case, or `@domain` for
+ * every address at that domain and not its subdomains. An empty list names nobody.
+ */
+export const senderMatches = (entries: readonly string[], address: string): boolean => {
     const lowered = address.toLowerCase();
     const domain = lowered.slice(lowered.lastIndexOf("@"));
-    return allow.some((entry) => {
+    return entries.some((entry) => {
         const wanted = entry.toLowerCase();
         return wanted.startsWith("@") ? wanted === domain : wanted === lowered;
     });
 };
+
+export const isAllowed = (allow: string[], address: string): boolean =>
+    allow.length === 0 || senderMatches(allow, address);
+
+/** Whether intake skips the email: its sender is on the account's blocked list. An email with no sender never is. */
+export const isBlockedSender = (account: Pick<MailAccount, "blocked">, sender: string | null): boolean =>
+    sender !== null && senderMatches(account.blocked, sender);
+
+/**
+ * Whether the sender may ask The Intern for work through the account (REQ-027): anyone while the trusted list is
+ * empty, else a sender the list names, or the notice address.
+ */
+export const isTrustedSender = (
+    account: Pick<MailAccount, "trusted">,
+    sender: string | null,
+    noticeTo: string | undefined,
+): boolean => {
+    if (account.trusted.length === 0) return true;
+    if (sender === null) return false;
+    return (noticeTo !== undefined && sameAddress(sender, noticeTo)) || senderMatches(account.trusted, sender);
+};
+
+/** Whether the daemon takes in the account's new mail: an owned account, or a monitored one whose triage is on. */
+export const hasIntake = (account: Pick<MailAccount, "kind" | "triage">): boolean =>
+    account.kind === "owned" || account.triage === true;
 
 export const notAllowedRecipients = (
     account: MailAccount,
@@ -237,9 +360,36 @@ export const notAllowedRecipients = (
             !(noticeTo !== undefined && sameAddress(recipient, noticeTo)) && !isAllowed(account.allow, recipient),
     );
 
-export const checkNotice = (notice: MailNotice, accounts: MailAccount[]): void => {
+/**
+ * Refuses the account for the notice address it is paired with (REQ-013), naming the account's own key: a monitored
+ * account at that address can't have its triage on, and no blocked entry may match it.
+ */
+export const checkAccountWithNotice = (account: MailAccount, noticeTo: string): void => {
+    if (account.kind === "monitored" && account.triage === true && sameAddress(account.address, noticeTo)) {
+        refuse(account.name, "triage", `${noticeTo} is the notice address, so mail to it can't start triage jobs`);
+    }
+    const entry = account.blocked.find((candidate) => senderMatches([candidate], noticeTo));
+    if (entry !== undefined) {
+        refuse(account.name, "blocked", `entry ${JSON.stringify(entry)} matches the notice address ${noticeTo}`);
+    }
+};
+
+export const checkNotice = (notice: MailNotice, accounts: readonly MailAccount[]): void => {
     if (accounts.some((account) => account.kind === "owned" && sameAddress(account.address, notice.to))) {
         throw new MailRuleError("notice_to", `${notice.to} is the address of an owned account`);
+    }
+    const triaged = accounts.find(
+        (account) => account.kind === "monitored" && account.triage === true && sameAddress(account.address, notice.to),
+    );
+    if (triaged !== undefined) {
+        throw new MailRuleError(
+            "notice_to",
+            `${notice.to} is the address of the monitored account ${triaged.name}, whose triage is on`,
+        );
+    }
+    const blocking = accounts.find((account) => senderMatches(account.blocked, notice.to));
+    if (blocking !== undefined) {
+        throw new MailRuleError("notice_to", `the blocked senders of the account ${blocking.name} match ${notice.to}`);
     }
     const sender = accounts.find((account) => account.name === notice.from);
     if (sender?.kind !== "owned" || sender.smtpHost === undefined) {
@@ -311,6 +461,7 @@ export const MAIL_HEADERS: readonly string[] = [
     "Content-Transfer-Encoding",
     "Content-Disposition",
     "Content-ID",
+    "Auto-Submitted",
 ];
 
 export type MailNoticeText = { subject: string; text: string };

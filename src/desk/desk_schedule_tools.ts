@@ -48,7 +48,7 @@ const runsParameters = Type.Object({
 });
 
 // A refused call is an error result for the agent and its run goes on; anything else is a real failure.
-async function refusable(tool: string, action: () => Promise<unknown>): Promise<ToolExecutionResult> {
+export async function refusable(tool: string, action: () => Promise<unknown>): Promise<ToolExecutionResult> {
     try {
         return jsonResult(await action());
     } catch (error) {
@@ -57,14 +57,14 @@ async function refusable(tool: string, action: () => Promise<unknown>): Promise<
     }
 }
 
-const agentCaller = (api: ToolExecutionApi): Caller => ({
+export const agentCaller = (api: ToolExecutionApi): Caller => ({
     actor: { kind: "agent", conversationId: String(api.conversationId) },
 });
 
 type Acting = (caller: Caller, key: string) => Promise<unknown>;
 
 // The tools that act answer for the team member the front desk is answering, and the key names the call.
-async function acting(
+export async function acting(
     options: DeskToolsOptions,
     tool: string,
     api: ToolExecutionApi,

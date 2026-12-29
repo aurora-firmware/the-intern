@@ -17,6 +17,7 @@ import {
     readJobSchemaVersion,
 } from "../../src/jobs/job_store.ts";
 import { MAIL_SCHEMA } from "../../src/mail/mail_schema.ts";
+import { REMINDERS_SCHEMA } from "../../src/reminders/reminders_schema.ts";
 import { SCHEDULES_SCHEMA } from "../../src/schedules/schedules_schema.ts";
 import { BASELINE_JOB_SCHEMA_VERSION, buildBaselineJobStore } from "../support/baseline_job_schema.ts";
 import { startDaemon } from "../support/daemon_process.ts";
@@ -82,10 +83,15 @@ async function snapshot(db: HostDatabase, skipsTable: string): Promise<Snapshot>
     return tables;
 }
 
-/** What the upgrade adds to a job row the baseline file holds: the null `hold` column of job schema version 11. */
+/**
+ * What the upgrade adds to a row the baseline file holds: to a job, the null `hold` column of job schema version 11 and
+ * the null `mail_category` column of version 12; to a saved email, the `account_kind` of Email's migration 6, which is
+ * `owned` for every email saved before it.
+ */
 const withNewColumns = (before: Snapshot): Snapshot => ({
     ...before,
-    intern_jobs: (before.intern_jobs ?? []).map((row) => ({ ...row, hold: null })),
+    intern_jobs: (before.intern_jobs ?? []).map((row) => ({ ...row, hold: null, mail_category: null })),
+    intern_mail_messages: (before.intern_mail_messages ?? []).map((row) => ({ ...row, account_kind: "owned" })),
 });
 
 async function seedBaselineFile(env: HermeticEnv): Promise<Snapshot> {
@@ -144,6 +150,7 @@ describe("the upgrade from a database of the baseline release", () => {
             assert.deepEqual(Object.fromEntries(await readComponentSchemaVersions(db)), {
                 mail: MAIL_SCHEMA.version,
                 schedules: SCHEDULES_SCHEMA.version,
+                reminders: REMINDERS_SCHEMA.version,
             });
             const oldSkips = await db.get("SELECT name FROM sqlite_master WHERE name = 'intern_schedule_skips'");
             assert.equal(oldSkips, undefined);

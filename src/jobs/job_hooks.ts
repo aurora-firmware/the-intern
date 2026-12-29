@@ -59,6 +59,15 @@ export type JobStatusChangeWork = {
  */
 export type JobStatusHook = (change: JobStatusChange) => Promise<JobStatusChangeWork | undefined>;
 
+/** A mark a lead asks to write on its job: the request mark, or the mail category by name, null to clear it. */
+export type LeadMarkChange = { mark: "request"; marked: boolean } | { mark: "category"; category: string | null };
+
+/**
+ * Asked by the lead's mark request and set category tools before their write (S-004 REQ-013): returns the reason the
+ * mark is refused, or undefined to allow it. It writes nothing, so it pairs no write with the job change.
+ */
+export type LeadMarkHook = (job: Job, change: LeadMarkChange) => Promise<string | undefined>;
+
 /** Returns the fields to add to the job `jobs.get` returns, or undefined to add none. */
 export type JobReadHook = (job: Job) => Promise<Readonly<Record<string, unknown>> | undefined>;
 

@@ -10,8 +10,11 @@ import {
     deskFormPages,
     jobFormPages,
     mailFormPages,
+    reminderFormPages,
+    reminderPages,
     roleFormPages,
     scheduleFormPages,
+    startRemindersWorld,
 } from "../support/opened_forms.ts";
 import { scaled } from "../support/time_scale.ts";
 import { until, within } from "../support/wait.ts";
@@ -143,7 +146,7 @@ async function startMailJob(): Promise<{ port: number; job: Job }> {
 const mailPagesToOpen = (job: Job): PageToOpen[] => [
     { name: "Mail", path: "/ui/#/mail", ready: "main .mail-account" },
     { name: "Job that came by email", path: `/ui/#/jobs/${job.number}`, ready: "main .job-email" },
-    ...mailFormPages(),
+    ...mailFormPages(MAIL_ACCOUNT.name),
 ];
 
 async function openAndSettle(page: Page, port: number, target: PageToOpen): Promise<void> {
@@ -230,6 +233,14 @@ describe("the pages' independence of anything but the service in chrome", () => 
         const { port, job } = await startMailJob();
         const proxy = await startWebProxy();
         await assertSelfContained(t, { port, proxy, targets: mailPagesToOpen(job) });
+    });
+
+    it("sends every request with a Referer to the service's address, on the Reminders page, its question, the card", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const port = await startRemindersWorld();
+        const proxy = await startWebProxy();
+        await assertSelfContained(t, { port, proxy, targets: [...reminderPages(), ...reminderFormPages()] });
     });
 
     it("shows the same jobs and the section open again after the stored data is cleared and the page reloaded", {

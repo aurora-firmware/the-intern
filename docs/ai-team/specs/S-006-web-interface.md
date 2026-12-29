@@ -1,7 +1,7 @@
 ---
 id: S-006
 title: Web interface
-version: '0.21'
+version: '0.23'
 status: approved  # draft | review | approved | superseded
 created: '2026-11-06'
 author: planner
@@ -168,6 +168,7 @@ What this specification explicitly does NOT cover:
 | `/ui/#/roles/<role name>`, such as `/ui/#/roles/developer` | A role's own page, within the Roles page (REQ-009) |
 | `/ui/#/usage` | Usage report, reached from the Status page (REQ-001, REQ-027) |
 | `/ui/#/models` | Models page (REQ-001, REQ-028) |
+| `/ui/#/reminders` | Reminders page, reached from the Front desk page (REQ-001; S-011 REQ-014) |
 
 Every page is served from `/ui/`, and the part after `#` names it, so S-003 REQ-008 isn't amended. REQ-001 fixes what
 these addresses must do.
@@ -185,7 +186,8 @@ and this table names.
 | Every page | `daemon.status`, to check the connection and the version (ADR-007 decisions 6 and 9), and whether a default model is available, for the no-model banner (REQ-023); the instance feed (`GET /feed?scope=instance`), for the count of Blocked jobs and whether an agent is running (REQ-024); `conversations.get`, to learn a new conversation's job, lead flag and seat for the instance view the pages share (ADR-007 decision 11) | — |
 | Board | `jobs.list`, instance feed (`GET /feed?scope=instance`) | — |
 | Job page | `jobs.get`, `jobs.history.list`, `jobs.worklog.list`, `conversations.get`, `conversations.entries`, `conversations.invocations`, `models.list`, `roles.list`, `workspaces.list`, `mail.accounts.list` for a job held for a removed account (S-009 REQ-003), instance feed, the job's conversations on the shared stream (`GET /feed?scope=conversations`, S-003 REQ-006; ADR-007); for the Skills panel, `skills.list`, `instructions.list` and `files.read` (S-008 REQ-013) | `jobs.update`, `jobs.complete`, `jobs.cancel`, `jobs.resume`, `jobs.relate`, `jobs.unrelate`, `conversations.submit`, `conversations.abort`, `conversations.compact`, `conversations.reset`, `conversations.seat`; for the Skills panel, `skills.enable`, `skills.disable` and `files.write` (S-008 REQ-013); Download of a file of the job's answer through the answer file route (S-003 REQ-017) |
-| Front desk | `desk.get`, `conversations.entries`, `submissions.get`, conversation feed, which reaches the page on the shared stream (`GET /feed?scope=conversations`, S-003 REQ-006; ADR-007); for the front desk notices, the instance feed (S-004 REQ-015), `jobs.list` with `frontDesk` `true` and `jobs.get` (S-004 REQ-014, REQ-025); for the next schedule fires, `schedules.list` (S-007 REQ-009) | `conversations.submit`, `conversations.abort`, `conversations.reset`, `jobs.create`; Download of a file of a job's answer through the answer file route (S-003 REQ-017) |
+| Front desk | `desk.get`, `conversations.entries`, `submissions.get`, conversation feed, which reaches the page on the shared stream (`GET /feed?scope=conversations`, S-003 REQ-006; ADR-007); for the front desk notices, the instance feed (S-004 REQ-015), `jobs.list` with `frontDesk` `true` and `jobs.get` (S-004 REQ-014, REQ-025); for the next schedule fires, `schedules.list` (S-007 REQ-009); for the reminders card, `reminders.list` (S-011 REQ-013) | `conversations.submit`, `conversations.abort`, `conversations.reset`, `jobs.create`; Download of a file of a job's answer through the answer file route (S-003 REQ-017) |
+| Reminders | `reminders.list`, `reminders.get`, instance feed (S-011 REQ-014) | `reminders.cancel` |
 | Roles | `roles.list`, `models.list`, `workspaces.list`, instance feed; for the Skills panel and the Skills and instructions section, `skills.list`, `skills.paths.list`, `instructions.list` and `files.read` (S-008 REQ-013) | `roles.create`, `roles.change`, `roles.remove`, `roles.restore`; for the Skills panel and the Skills and instructions section, `skills.enable`, `skills.disable`, `skills.paths.add`, `skills.paths.remove`, `skills.restore`, `instructions.restore` and `files.write` (S-008 REQ-013) |
 | Workspaces | `workspaces.list`, instance feed | `workspaces.register`, `workspaces.unregister` |
 | Status | `daemon.status`, `usage.get`, `models.list`, `mail.accounts.list` (S-009 REQ-005), instance feed | Export download |
@@ -325,6 +327,8 @@ sidebar with links to all of them but the Job page, which the Board and other pa
 page and each job SHALL have an address that opens it directly in any browser that reaches the service, and the
 browser's back, forward and reload SHALL work across pages.
 
+The Reminders page (S-011 REQ-014) has an address of its own and no sidebar link: the Front desk page links to it.
+
 #### AC-001.1 — Moving around
 
 - **Given:** a daemon with a job
@@ -354,13 +358,12 @@ browser's back, forward and reload SHALL work across pages.
 The Board SHALL be the home page and SHALL show every job in the columns To do, In progress, Blocked and Done, in that
 order, each job with its short number and title. Each job on the Board SHALL also show its lead's role, when it last
 changed, and the start of its description, so a team member can tell jobs apart without opening them (product owner,
-2026-11-27, CR-003). Its origin needs nothing more: the short number's letter already names the way in (S-004
-REQ-002). A Blocked job SHALL stand out from the others by more than its column,
-and SHALL show its Blocked reason or the start of it. The Done column SHALL show jobs newest first, as `jobs.list`
-returns them, and load more on request. The Board SHALL let a team member narrow the jobs it shows to those whose
-short number, title or lead's role contains the text they type, and show every job again when the text is cleared
-(product owner, 2026-12-11, CR-007). A job SHALL move between columns without a reload when the service reports the
-change.
+2026-11-27, CR-003). Its origin needs nothing more: the short number's letter already names the way in (S-004 REQ-002).
+A Blocked job SHALL stand out from the others by more than its column, and SHALL show its Blocked reason or the start of
+it. The Done column SHALL show jobs newest first, as `jobs.list` returns them, and load more on request. The Board SHALL
+let a team member narrow the jobs it shows to those whose short number, title, lead's role or mail category (S-009
+REQ-028) contains the text they type, and show every job again when the text is cleared (product owner, 2026-12-11,
+CR-007; 2026-12-18, CR-013). A job SHALL move between columns without a reload when the service reports the change.
 
 #### AC-002.1 — A job blocks
 
@@ -405,13 +408,23 @@ change.
 
 **Verification:** test — a browser test reading the jobs shown, not where they sit.
 
+#### AC-002.6 — Finding a job by its mail category
+
+- **Given:** the Board open with a triage job whose lead recorded the mail category "Invoices", which no other job's
+  title, short number or lead's role contains, and other jobs with no mail category
+- **When:** a team member types `Invoic`, then clears the text
+- **Then:** the Board shows only the triage job; after clearing, it shows every job again
+
+**Verification:** test — a browser test reading the jobs shown, not where they sit.
+
 ### REQ-003 — The job page
 
 The Job page SHALL show a job's short number, title, description, definition of done, status, Blocked reason while
 Blocked, origin (way in and network address where the origin has them, and the front desk for a job it created),
 resolution and justification once Done, worklog and history, and SHALL keep them current without a reload. For a job
 that came by email, the Job page SHALL also show the mail account, the sender, the subject, the saved message, the name
-and size of each attachment with no download, the job thread and the request mark (S-009 REQ-018).
+and size of each attachment with no download, the job thread, the request mark and the mail category (S-009 REQ-018,
+REQ-028).
 
 When a Done job has an answer (S-004 REQ-025), the Job page SHALL let a team member read the job's answer, and reach its
 attached files, before the justification, the worklog and the history (product owner, 2026-12-01, CR-004). As CR-003
@@ -681,6 +694,9 @@ and still holds. The page SHALL also let a team member create a job directly, wi
 (S-004 REQ-003). Beside the conversation the page SHALL also show the next schedule fires as the overview gives them
 (REQ-025): soonest first, each with its schedule entry and its due time, linking to the Schedules page, with more on
 request, kept current without a reload (product owner, 2026-12-11, CR-007).
+
+Beside the conversation the page SHALL also show the reminders card, as S-011 REQ-013 states: the next few
+reminders, soonest first, and "See all", which opens the Reminders page.
 
 The page SHALL show a front desk notice for each job the front desk created with its create job tool, whose origin
 names the front desk (S-004 REQ-003, REQ-021), and for each scheduled run the front desk started with its run tool
@@ -1588,3 +1604,7 @@ Both were for the Architect, and Feature Architecture resolved them. Neither cha
 | 2026-12-13 | v0.20. The Models page (CR-010). Added: REQ-028 "The Models page" with AC-028.1 to AC-028.3; the `/ui/#/models` address and the Models row of Service calls consumed. Changed: REQ-001 and Definitions, "Page" (the Models page, with a sidebar link); REQ-011 and AC-011.2 (the no-default-model condition gives the status's text and links to the Models page); REQ-023 and AC-023.1 (the banner links to the Models page); Workflow's no-default-model lines; journey 9 ("Reach the service before signing in"), delivered by REQ-011, REQ-023, REQ-028; Implementation Order phase 10. No identifier retired. | CR-010, approved by the product owner on 2026-12-13: "we should sign in through the intern. We give the option to use an existing pi installation credentials, but the-intern shall not explain how to login there." and "the-intern does not modify the existing pi folder. It shall keep its own pi folder if it needs to. … The authentication of pi is kept internally but giving the option for the user to use an existing pi folder external to the-intern." The web warning notice: Resolved 6 of CR-010. | CR-010's tasks |
 | 2026-12-15 | spec-truth reconciliation — PASS | S-006 v0.20 checked after B-103 (ADR-007 decision 6: a feed with no snapshot within 10 s counts as a lost connection, within REQ-014, AC-014.2 and REQ-024), B-107 (Schedules entry shows its name as main text; S-006 fixes no layout), and B-100 and B-105 (test only); no drift | none |
 | 2026-12-17 | v0.21. Clearing the front desk's conversation. REQ-008 changed: the Front desk page lets a team member clear the conversation, with one confirmation, through `conversations.reset`, and shows only the entries and notices since the last reset; new AC-008.7. Interfaces, Service calls consumed, the Front desk row adds `conversations.reset`. Workflow (Front desk notices) follows. No identifier retired. The newest-first chat in a scrolling window under the message box, built with it, is layout, which the requirements leave open. | Product owner, 2026-12-17: "add a button to clear the conversation that would also clear the conversation I see in the page". The Architect's consistency review was not run. | None: built directly, at the product owner's request |
+| 2026-12-18 | v0.22. Reminders (S-011). REQ-008 changed: the Front desk page's side bar shows the reminders card with "See all". REQ-001 changed: the Reminders page has the address `/ui/#/reminders` and no sidebar link. Interfaces (Addresses, Service calls consumed) follow. Verified by S-011 AC-013.1 and AC-014.1. No identifier added or retired. | Cross-spec amendment carried by S-011 Reminders, approved with it at Gate 1 on 2026-12-18 by the main session as the product owner's delegate. The product owner asked for reminders on 2026-12-18 and agreed the summary the same day. | S-011's tasks |
+| 2026-12-18 | v0.23. Per-account email triage instructions and a configurable triage (CR-013). Added: AC-002.6 (the Board's search finds a job by its mail category). Changed: REQ-002 (the Board's search also matches a job's mail category); REQ-003 (the Job page of a job that came by email shows its mail category; S-009 AC-018.1 verifies it). Unchanged, checked: REQ-008 doesn't list what the front desk can do; the Mail page's addresses and calls are S-009's (Users, "Later specs"). No identifier retired. | CR-013, approved by the product owner on 2026-12-18: "`jobs.get`, `bob jobs show` and the Job page show it. `jobs.list`, `bob jobs list --category` and the front desk's list jobs tool filter by it, and the Board's search matches it." | None: the product owner decided on 2026-12-18 that CR-013 is built from the amended specs, with no task files |
+| 2026-12-19 | spec-truth reconciliation — PASS | Reminders work (T-715) agrees with REQ-001, REQ-008 and Interfaces. | none |
+| 2026-12-29 | spec-truth reconciliation — PASS | CR-013 (reviewed and fixed in T-719) agrees with REQ-002 and AC-002.6 (the Board's search matches the mail category) and REQ-003 (the Job page shows it); T-719's Mail page fixes (W1, W2, W4) fall under S-009 REQ-018, which owns that page's addresses and calls; no drift | none |

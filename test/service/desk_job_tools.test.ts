@@ -173,7 +173,19 @@ async function start() {
     const ctx = captured as ServiceContext;
     const read = (job: string) => invoke("jobs.get", { job }) as Promise<JobResult>;
     const started = (job: string) => waitForJobStatus(async () => (await read(job)).status, "in_progress");
-    return { invoke, run, deskId, ctx, read, started };
+    // A job that came through the mail account `account`, written as Email's intake writes one, with no lead run.
+    const mailJob = async (account: string, savedId: string) => {
+        const origin = { kind: "request", wayIn: "email" } as const;
+        const { job } = await ctx.jobStore.insertJob({
+            letter: "E",
+            requestText: "mail",
+            origin,
+            email: { account, savedId },
+            leadStart: {},
+        });
+        return job;
+    };
+    return { invoke, run, deskId, ctx, read, started, mailJob };
 }
 
 const jsonOf = (result: Seen | undefined) => JSON.parse(result?.text ?? "null");
@@ -202,7 +214,7 @@ describe("the front-desk job tools", { timeout: TEST_TIMEOUT_MS }, () => {
         assert.equal((await readConversationMeta(fixture.ctx.host, stored.leadConversation))?.seat.role, "bob");
     });
 
-    it("lists the jobs jobs.list returns for the same filter, in the same order", async () => {
+    it("lists the jobs jobs.list returns for the same filter, in the same order (AC-021.2)", async () => {
         const fixture = await start();
         const blockedEmail = (await fixture.invoke("jobs.create", { text: "mail one" }, email)) as JobResult;
         await fixture.invoke("jobs.create", { text: "mail two" }, email);
@@ -214,18 +226,32 @@ describe("the front-desk job tools", { timeout: TEST_TIMEOUT_MS }, () => {
             { blockedReason: "needs an answer" },
             { kind: "daemon" },
         );
+        const support = await fixture.mailJob("support", "saved-1");
+        await fixture.mailJob("support", "saved-2");
+        const other = await fixture.mailJob("intern", "saved-3");
+        await fixture.ctx.jobStore.setMailCategory(support.id, "Invoices", { kind: "daemon" });
+        await fixture.ctx.jobStore.setMailCategory(other.id, "Invoices", { kind: "daemon" });
+        const filters = [
+            { status: "blocked", letter: "E" },
+            { mailAccount: "support" },
+            { mailCategory: "Invoices" },
+            { mailAccount: "support", mailCategory: "Invoices" },
+            {},
+        ];
 
-        const filtered = await fixture.run("local socket", [
-            { name: "list_jobs", arguments: { status: "blocked", letter: "E" } },
-            { name: "list_jobs", arguments: {} },
-        ]);
+        const listed = await fixture.run(
+            "local socket",
+            filters.map((filter) => ({ name: "list_jobs", arguments: filter })),
+        );
 
-        const expectedFiltered = await fixture.invoke("jobs.list", { status: "blocked", letter: "E" });
-        const expectedAll = await fixture.invoke("jobs.list", {});
-        assert.deepEqual(jsonOf(filtered[0]), JSON.parse(JSON.stringify(expectedFiltered)));
-        assert.equal(jsonOf(filtered[0]).jobs.length, 1);
-        assert.deepEqual(jsonOf(filtered[1]), JSON.parse(JSON.stringify(expectedAll)));
-        assert.equal(jsonOf(filtered[1]).jobs.length, 3);
+        const expected = [];
+        for (const filter of filters)
+            expected.push(JSON.parse(JSON.stringify(await fixture.invoke("jobs.list", filter))));
+        assert.deepEqual(listed.map(jsonOf), expected);
+        assert.deepEqual(
+            expected.map((result) => result.jobs.length),
+            [1, 2, 2, 1, 6],
+        );
     });
 
     it("updates, adds a worklog entry and relates a job by number, authored by the front desk", async () => {

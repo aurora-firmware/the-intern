@@ -39,6 +39,8 @@ export type JobOriginOnDemand = { wayIn: string; observed?: ObservedDetails; fro
 export type JobOrigin =
     | { kind: "request"; wayIn: string; observed?: ObservedDetails; frontDesk?: string }
     | { kind: "schedule"; entry: string; fireTime: string; onDemand?: JobOriginOnDemand }
+    /** The triage of a monitored mail account, started by the team's standing request; it names no team member. */
+    | { kind: "mail_triage"; account: string; sender?: string }
     | { kind: "follow_up"; jobId: string; conversationId: string };
 
 const REQUEST_LETTERS: Readonly<Record<string, Letter>> = { "command line": "C", "web interface": "W", email: "E" };
@@ -51,6 +53,8 @@ export const letterFor = (origin: JobOrigin): Letter | undefined => {
             return Object.hasOwn(REQUEST_LETTERS, origin.wayIn) ? REQUEST_LETTERS[origin.wayIn] : undefined;
         case "schedule":
             return "S";
+        case "mail_triage":
+            return "E";
         case "follow_up":
             return "A";
     }
@@ -200,5 +204,6 @@ export const JOB_TOOL_NAMES = [
     "block_job",
     "complete_job",
     "mark_request",
+    "set_category",
     "read_schedule_runs",
 ] as const;

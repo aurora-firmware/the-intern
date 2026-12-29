@@ -8,13 +8,14 @@ import { basename } from "node:path";
 import type { Credential } from "../core/api/accounts.ts";
 import type { CoreJobs } from "../core/api/component.ts";
 import { type Logger, STOP_BOUND_MS } from "../core/api/daemon.ts";
-import { type Job, type JobAuthor, JobChangeRefusedError } from "../core/api/jobs.ts";
+import { type Job, type JobAuthor, JobChangeRefusedError, type LeadMarkChange } from "../core/api/jobs.ts";
 import { openImap } from "./imap_client.ts";
 import {
     type HeldMail,
     heldBackNotice,
     heldMailLine,
     isAllowed,
+    isTrustedSender,
     type MailAccount,
     type MailNotice,
     type MailNoticeText,
@@ -35,6 +36,7 @@ import {
 import { type ComposeAttachment, composeMessage, parseMessage } from "./mime.ts";
 import { savedCopyPaths } from "./saved_copy.ts";
 import { type SmtpOutcome, sendRaw } from "./smtp_client.ts";
+import { categoriesInForce } from "./triage_categories.ts";
 
 /** The job record reads and writes the policy and the senders make; a `JobStore` has them too. */
 export type MailJobs = Pick<CoreJobs, "getJob" | "listHistory" | "readAnswerFile" | "transaction" | "read">;
@@ -338,7 +340,48 @@ export function createMailPolicy(deps: MailPolicyDeps): MailPolicy {
         };
     }
 
-    return { forBlock, forComplete, forTurnEnd, forResume, emailDetails, committed: () => deps.committed?.() };
+    // The lead's marks (S-009 REQ-008, REQ-027, REQ-028). Clearing is never refused.
+    async function checkLeadMark(job: Job, change: LeadMarkChange): Promise<string | undefined> {
+        if (job.mailAccount === undefined) return undefined;
+        const account = accountNamed(job.mailAccount);
+        if (change.mark === "request") {
+            if (!change.marked) return undefined;
+            if (account?.kind === "monitored" || job.request.origin.kind === "mail_triage") {
+                return (
+                    `the email arrived in the monitored account "${job.mailAccount}", and a monitored account's ` +
+                    "email is never a request to The Intern."
+                );
+            }
+            if (account === undefined) return undefined;
+            const sender = (await firstSender(job)) ?? null;
+            if (isTrustedSender(account, sender, deps.notice()?.to)) return undefined;
+            return (
+                `the sender ${sender ?? "(none)"} is not one of the trusted senders of the mail account ` +
+                `"${account.name}", so this email can't be a request. Record it as information.`
+            );
+        }
+        if (change.category === null) return undefined;
+        if (account === undefined) return `the mail account "${job.mailAccount}" is no longer configured.`;
+        const names = categoriesInForce(account).map((category) => category.name);
+        if (names.includes(change.category)) return undefined;
+        if (names.length === 0) {
+            return `the mail account "${account.name}" has no categories, so no category can be recorded.`;
+        }
+        return (
+            `"${change.category}" is not a category of the mail account "${account.name}". Its categories are: ` +
+            `${names.map((name) => `"${name}"`).join(", ")}.`
+        );
+    }
+
+    return {
+        checkLeadMark,
+        forBlock,
+        forComplete,
+        forTurnEnd,
+        forResume,
+        emailDetails,
+        committed: () => deps.committed?.(),
+    };
 }
 
 export type OutboxPoint = "mail-sending" | "mail-sent";
@@ -356,8 +399,11 @@ export type OutboxDeps = {
     credential(account: MailAccount): Promise<Credential>;
     /** Whether the account is `ready`: an account in any other status sends nothing. */
     isReady(name: string): boolean;
-    /** The server failed before taking a message: the account turns `failing` and is `ready` again by its retry. */
-    fail(name: string, message: string): void;
+    /**
+     * A send failed before the server took a message. A credential failure turns the account `needs_sign_in`, any
+     * other error `failing`; the account is `ready` again by its retry or its sign-in.
+     */
+    fail(name: string, error: Error): void;
     logger: Logger;
     afterWrite?: (point: OutboxPoint) => Promise<void>;
     /** Test only: replaces `MAX_STORED_MAIL_BYTES`. */
@@ -398,6 +444,8 @@ export type Outbox = {
     refusalFor(account: string): string | undefined;
     /** Sends a tool's email once, then copies it to the account's Sent folder. */
     sendFromTool(mail: ToolMail): Promise<ToolSendResult>;
+    /** Writes what became of a row's send in one transaction, with the history entry and the refused-mail notice it owes. */
+    record(row: OutboxRow, account: MailAccount, outcome: SmtpOutcome): Promise<void>;
     /** Wakes every started sender, after a commit that adds an owed row. */
     wake(): void;
     /** Starts the account's sender, which at once takes the account's owed rows. The account is `ready`. */
@@ -493,7 +541,7 @@ export function createOutbox(deps: OutboxDeps): Outbox {
 
     // The result reply carries the kept copy of each file of its job's answer, under its name only (S-009 REQ-015).
     async function answerAttachments(row: OutboxRow): Promise<ComposeAttachment[]> {
-        if (!row.key.startsWith("result:")) return [];
+        if (row.job === null || !row.key.startsWith("result:")) return [];
         const { answer } = await jobStore.getJob(row.job);
         const attachments: ComposeAttachment[] = [];
         for (let position = 1; position <= (answer?.files.length ?? 0); position++) {
@@ -542,6 +590,7 @@ export function createOutbox(deps: OutboxDeps): Outbox {
         }
         await writeMail(jobStore, async (tx) => {
             await tx.setOutboxState(row.id, "sending", { messageId: composed.messageId, raw: composed.raw });
+            if (row.job === null) return;
             await tx.addThread({ messageId: composed.messageId, job: row.job, direction: "out" });
         });
         await deps.afterWrite?.("mail-sending");
@@ -610,23 +659,38 @@ export function createOutbox(deps: OutboxDeps): Outbox {
     }
 
     // Sends the bytes of a row that is `sending`. A failure before the server took them puts the row back to `owed`.
-    async function deliver(row: OutboxRow, account: MailAccount, raw: Uint8Array): Promise<SmtpOutcome> {
+    async function deliver(
+        row: OutboxRow,
+        account: MailAccount,
+        raw: Uint8Array,
+        credential: Credential,
+    ): Promise<SmtpOutcome> {
         const outcome = await sendRaw({
             host: account.smtpHost as string,
             port: account.smtpPort as number,
             security: account.smtpSecurity,
-            credential: await deps.credential(account),
+            credential,
             envelope: { from: account.address, to: row.recipients },
             raw,
             ...(deps.connectionTimeoutMs !== undefined && { timeoutMs: deps.connectionTimeoutMs }),
         });
         if (outcome.kind === "not_taken") {
             await writeMail(jobStore, (tx) => tx.setOutboxState(row.id, "owed"));
-            deps.fail(account.name, outcome.message);
+            deps.fail(account.name, new Error(outcome.message));
         } else {
             await record(row, account, outcome);
         }
         return outcome;
+    }
+
+    // The account's credential, or undefined after the account was reported with the reason it has none.
+    async function credentialOrFail(account: MailAccount): Promise<Credential | undefined> {
+        try {
+            return await deps.credential(account);
+        } catch (error) {
+            deps.fail(account.name, error instanceof Error ? error : new Error("the sign-in failed"));
+            return undefined;
+        }
     }
 
     // Sends one row. Returns false when the pass must stop: the server failed before taking the message.
@@ -636,9 +700,12 @@ export function createOutbox(deps: OutboxDeps): Outbox {
             await holdBack(row, account, notAllowed);
             return true;
         }
+        // Read before the row is `sending`: a row left `sending` says that the email may have gone out.
+        const credential = await credentialOrFail(account);
+        if (credential === undefined) return false;
         const sending = await markSending(row, account);
         if (sending === undefined) return true;
-        const outcome = await deliver(row, account, sending.raw);
+        const outcome = await deliver(row, account, sending.raw, credential);
         return outcome.kind !== "not_taken";
     }
 
@@ -715,7 +782,7 @@ export function createOutbox(deps: OutboxDeps): Outbox {
             next.catch((error: unknown) => {
                 const message = error instanceof Error ? error.message : "the send failed";
                 logger.error("mail sender failed", { account: sender.name, cause: message });
-                deps.fail(sender.name, message);
+                deps.fail(sender.name, error instanceof Error ? error : new Error(message));
             }),
         );
     }
@@ -796,6 +863,11 @@ export function createOutbox(deps: OutboxDeps): Outbox {
             ...(mail.inReplyTo !== undefined && { inReplyTo: mail.inReplyTo }),
             ...(mail.references !== undefined && { references: mail.references }),
         });
+        const credential = await credentialOrFail(account);
+        if (credential === undefined) {
+            await writeMail(jobStore, (tx) => tx.insertOutbox(owed));
+            return { kind: "waiting" };
+        }
         const row = await writeMail(jobStore, async (tx) => {
             const inserted = await tx.insertOutbox(owed);
             const written = { messageId: composed.messageId, raw: composed.raw, copied: false };
@@ -804,7 +876,7 @@ export function createOutbox(deps: OutboxDeps): Outbox {
             return inserted;
         });
         await deps.afterWrite?.("mail-sending");
-        const outcome = await deliver(row, account, composed.raw);
+        const outcome = await deliver(row, account, composed.raw, credential);
         if (outcome.kind === "not_taken") return { kind: "waiting" };
         if (outcome.kind === "refused") return { kind: "refused", answer: outcome.answer };
         if (outcome.kind === "unknown") return { kind: "unknown" };
@@ -815,6 +887,7 @@ export function createOutbox(deps: OutboxDeps): Outbox {
     return {
         refusalFor,
         sendFromTool,
+        record,
         wake,
         startAccount(account) {
             const sender = senders.get(account.name) ?? { name: account.name, isStopped: false, isQueued: false };

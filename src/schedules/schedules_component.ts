@@ -9,11 +9,11 @@ import { ConfigError } from "../core/api/config.ts";
 import type { Logger } from "../core/api/daemon.ts";
 import { DEFAULT_LEAD_ROLE, ScheduledRunBusyError } from "../core/api/jobs.ts";
 import { ServiceError } from "../core/api/operations.ts";
+import { localTimeText } from "../core/api/time.ts";
 import { recordSkip } from "./schedule_history.ts";
 import { fireKey } from "./schedule_model.ts";
 import { scheduleOperations, startScheduledRun } from "./schedule_operations.ts";
 import { scheduleSection } from "./schedule_section.ts";
-import { localTimeText } from "./schedule_time.ts";
 import { createScheduler, type Scheduler } from "./scheduler.ts";
 import { SCHEDULES_SCHEMA } from "./schedules_schema.ts";
 

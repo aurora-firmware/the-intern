@@ -10,6 +10,7 @@ import {
     type JobAuthor,
     JobChangeRefusedError,
     type JobStatusChangeWork,
+    type LeadMarkChange,
     type MailHistoryEntry,
 } from "../core/api/jobs.ts";
 import { mailTxOf } from "./mail_store.ts";
@@ -57,6 +58,8 @@ export type JobEmail = {
 export type MailAsk = { job: Job; author: JobAuthor; mailText: string | undefined };
 
 export type MailPolicy = {
+    /** The reason the lead's request mark or category is refused, or undefined to allow it (S-009 REQ-027, REQ-028). */
+    checkLeadMark?(job: Job, change: LeadMarkChange): Promise<string | undefined>;
     forBlock(ask: MailAsk): Promise<MailDecision>;
     forComplete(ask: MailAsk): Promise<MailDecision>;
     emailDetails(job: Job): Promise<JobEmail | undefined>;
@@ -148,7 +151,7 @@ function releaseWork(job: Job, mailAccount: string, policy: MailPolicy): JobStat
  * holds mail of a removed account. Returns the function that removes them.
  */
 export function registerMailPolicy(
-    jobs: Pick<CoreJobs, "onStatusChange" | "onRead"> & Partial<Pick<CoreJobs, "onTurnEnd">>,
+    jobs: Pick<CoreJobs, "onStatusChange" | "onRead"> & Partial<Pick<CoreJobs, "onTurnEnd" | "onLeadMark">>,
     policy: MailPolicy,
 ): () => void {
     const removeStatusHook = jobs.onStatusChange(async ({ action, job, author, text, mailAccount }) => {
@@ -167,9 +170,11 @@ export function registerMailPolicy(
         const line = await policy.forTurnEnd?.(job);
         return line === undefined ? undefined : { line };
     });
+    const removeLeadMarkHook = jobs.onLeadMark?.(async (job, change) => policy.checkLeadMark?.(job, change));
     return () => {
         removeStatusHook();
         removeReadHook();
         removeTurnEndHook?.();
+        removeLeadMarkHook?.();
     };
 }

@@ -1,7 +1,7 @@
 ---
 id: S-004
 title: Jobs
-version: '0.26'
+version: '0.28'
 status: approved  # draft | review | approved | superseded
 created: '2026-11-02'
 author: planner
@@ -45,6 +45,7 @@ source, origin, front desk, way in, caller, service operation, observation feed)
 | Related | An undirected link between two jobs (REQ-009). |
 | Follow-up job | A job an agent creates while it works on another job; its origin letter is `A`. |
 | Request mark | A flag on a job that came by email, set by its lead when the email asks The Intern for something; it decides whether a result reply goes out (S-009 REQ-008, REQ-015). |
+| Mail category | The category of its account's triage that a triage lead records on a job that came by email, by name, through the set category tool; or none (S-009 REQ-028). |
 | Mail text | The text a lead writes for the person a blocked question is mailed to, apart from the Blocked reason it writes for the team (S-009 REQ-014). The result reply mails the job's answer instead (S-009 REQ-015). |
 | Repair rule | One of the four startup checks that bring a job and its lead conversation back in step after a crash (REQ-018). |
 
@@ -56,7 +57,7 @@ source, origin, front desk, way in, caller, service operation, observation feed)
 | Front desk agent | Creates jobs for team members, lists and reads jobs, edits them, adds to their worklog and relates them, naming each job (REQ-021). |
 | Lead agent | Writes the definition of done, keeps the description and the worklog, blocks the job when it lacks something and completes it with an answer for the person who asked. |
 | Specialist agent | Reads the job it works on, adds to its worklog and creates new jobs it finds. |
-| Job sources and Email (downstream systems) | Schedules create jobs in-process with their own origin details; Email (S-009), a way in, passes a team member's request with the account, the message ID and the sender it observes, and sends the mail a job owes. |
+| Job sources and Email (downstream systems) | Schedules create jobs in-process with their own origin details; Email (S-009), a way in, passes a team member's request with the account, the message ID and the sender it observes, starts a monitored account's triage job in-process with the account and the sender, and sends the mail a job owes. |
 | Later specs (downstream systems) | The Command line and Web interface specs present jobs; all call this spec's operations and follow its feed events. |
 | Developer | Tests the job lifecycle on the fake model, including crashes in the middle of a job change. |
 
@@ -106,9 +107,9 @@ What this specification explicitly does NOT cover:
   Converting pi-durable's stored format is not part of this spec.
 - **How jobs are presented.** The `bob` commands, the web board and the import command's name belong to the Command
   line and Web interface specs.
-- **Reading mail, sending notices about blocked jobs, and when schedules fire.** S-009 (Email) and S-007 own them.
-  This spec records the origin details they pass, a job's email details, request mark and mail history, the mail text
-  a lead gives with a block and the answer a job completes with, and publishes job events on the feed.
+- **Reading mail, sending notices about blocked jobs, and when schedules fire.** S-009 (Email) and S-007 own them. This
+  spec records the origin details they pass, a job's email details, request mark, mail category and mail history, the
+  mail text a lead gives with a block and the answer a job completes with, and publishes job events on the feed.
 - **How agents work, hand off and invoke one another.** S-001 owns it.
 - **The front desk itself.** S-001 owns the front desk. It has no job record, so it is never on the board, has no
   definition of done, and the reminder rule, the actions and the repair rules don't apply to it (REQ-022).
@@ -157,6 +158,7 @@ What this specification explicitly does NOT cover:
 | `answer` | the complete action | no | `{ "text": <text>, "files": [ { "path": <the file's original absolute path>, "size": <bytes> } ] }`, present only when the job was completed with an answer; `files` is empty when none is attached (REQ-025); absent while a held completion waits (S-009 REQ-003) |
 | `related` | relate and unrelate | through those operations | The short numbers of the Related jobs |
 | `requestMark` | the lead agent, through the mark request tool | through that tool only | Present only for a job that came by email: whether its email asks The Intern for something (S-009 REQ-008) |
+| `mailCategory` | the lead agent, through the set category tool | through that tool only; no operation sets it | Present only for a job that came by email: the name of the category its lead recorded, as text, or none; a category renamed or removed later leaves it as it is (S-009 REQ-028) |
 | `email` | the job store, from Email | no | Present only for a job that came by email: the account, the sender, the subject, the saved message and attachments, and the job thread (S-009 REQ-007, REQ-009) |
 
 Worklog and history entries are returned by `jobs.get` and paged by `jobs.worklog.list` and `jobs.history.list`.
@@ -196,8 +198,8 @@ job accepts its job ID or its short number in any letter case (REQ-002).
 | Operation | Kind | Input | Result | Requirement |
 |---|---|---|---|---|
 | `jobs.create` | control | `text` (required), `title`, `statedBy`, `idempotencyKey` (S-002 REQ-013), the role, model, thinking level and registered workspace a team member or schedule entry may name (S-001 REQ-012), and `origin`: job sources only (a schedule's entry and fire time, and for a run on demand what REQ-003 lists); refused from any other caller (S-002 AC-012.5) | the new job | REQ-003, REQ-007 |
-| `jobs.get` | read | job | the job with its worklog and history, newest last, its answer when it has one, its `hold` when it has one, and, for a job that came by email, its email details and request mark | REQ-014, REQ-025 |
-| `jobs.list` | read | optional `status`, `letter`, `relatedTo`, `schedule` (a schedule entry's name, S-007 REQ-009), `mailAccount` (a mail account's name, S-009), `frontDesk` (`true` only: the jobs the front desk created with its create job tool, REQ-021, and the scheduled runs it started, S-007 REQ-013), `limit`, `cursor` | jobs without worklog and history, with their `hold` when they have one, newest first, and a cursor | REQ-014 |
+| `jobs.get` | read | job | the job with its worklog and history, newest last, its answer when it has one, its `hold` when it has one, and, for a job that came by email, its email details, request mark and mail category | REQ-014, REQ-025 |
+| `jobs.list` | read | optional `status`, `letter`, `relatedTo`, `schedule` (a schedule entry's name, S-007 REQ-009), `mailAccount` (a mail account's name, S-009), `mailCategory` (a category's name, matched exactly, S-009 REQ-028), `frontDesk` (`true` only: the jobs the front desk created with its create job tool, REQ-021, and the scheduled runs it started, S-007 REQ-013), `limit`, `cursor` | jobs without worklog and history, with their `hold` and `mailCategory` when they have one, newest first, and a cursor | REQ-014 |
 | `jobs.update` | control | job and any of `title`, `description`, `definitionOfDone` | the job | REQ-004 |
 | `jobs.worklog.add` | control | job, `text` | the entry | REQ-010 |
 | `jobs.worklog.list`, `jobs.history.list` | read | job, `limit`, `cursor` | entries, oldest first, and a cursor | REQ-010, REQ-011 |
@@ -240,9 +242,12 @@ states.
 | add to worklog | every agent of the job | adds an entry (REQ-010) |
 | create job | every agent of the job | creates a follow-up job, keyed by its tool call id; an optional `related` flag, when true, relates it to this job (REQ-003, REQ-007, REQ-009) |
 | relate jobs | every agent of the job | relates or unrelates this job and another (REQ-009) |
+| set reminder | the lead agent of a job that came by email, whatever its role's tool set, and every agent whose role's tool set names `mail` | sets a reminder from an email; it changes no job (REQ-013; S-011 REQ-004) |
+| current date | the agents offered set reminder | returns the machine's local date, weekday and time; changes nothing (REQ-013; S-011 REQ-016) |
 | block job | the lead agent | blocks with a Blocked reason, and a `mailText`, the question as the person asked by email reads it, required whenever the question will be mailed (REQ-005, REQ-006; S-009 REQ-014) |
 | complete job | the lead agent | completes with a justification and an answer, required for every job, which may name files to attach, and ends the lead's run; must be the only tool call of its model turn (REQ-005, REQ-007, REQ-025; S-009 REQ-015) |
-| mark request | the lead agent of a job that came by email, whatever its role's tool set | sets or clears the request mark (REQ-013; S-009 REQ-008) |
+| mark request | the lead agent of a job that came by email, whatever its role's tool set | sets or clears the request mark; setting it is refused for a monitored account's job and for a sender the account's non-empty trusted list doesn't name, the notice address excepted (REQ-013; S-009 REQ-008) |
+| set category | the lead agent of a job that came by email, whatever its role's tool set | sets or clears the mail category; a name that isn't one of the account's categories in force is refused, with a reason that lists them (REQ-013; S-009 REQ-028) |
 
 In the front desk, which belongs to no job, the seat carries other job tools instead, each naming the job it acts
 on (REQ-021; S-001 REQ-022):
@@ -251,9 +256,9 @@ on (REQ-021; S-001 REQ-022):
 |---|---|
 | read job, update job, add to worklog, relate jobs | as in a job's conversation, on the job the call names |
 | create job | creates a job whose origin is the way in of the team member's input being answered, `C` or `W`, with the front desk in its origin details, keyed by its tool call id |
-| list jobs | lists jobs as `jobs.list` does, filtered by status and origin letter |
+| list jobs | lists jobs as `jobs.list` does, filtered by status, origin letter, mail account and mail category |
 
-Block job, complete job and mark request are never offered there.
+Block job, complete job, mark request and set category are never offered there.
 
 A refused tool call returns an error result to the agent and its run goes on. Tool names and parameter layouts are
 not contract; the tasks fix them.
@@ -266,7 +271,7 @@ with its short number, title and status, and these deltas (REQ-015):
 | Delta | Carries |
 |---|---|
 | job created | the job without worklog and history |
-| job changed | the short number and the changed fields: the editable fields, the request mark, and the Blocked reason when a hold or its release changes it on a job that stays Blocked (CR-011) |
+| job changed | the short number and the changed fields: the editable fields, the request mark, the mail category, and the Blocked reason when a hold or its release changes it on a job that stays Blocked (CR-011) |
 | worklog entry added | the short number and the entry |
 | related changed | both short numbers |
 | status changed | the short number, old and new status, and the Blocked reason when it blocks. A change to Done publishes "job done" instead |
@@ -384,6 +389,7 @@ reused or skipped. The origin letter follows the job's origin (REQ-003):
 | request through the local socket (way in `command line`) | `C` |
 | request through the network listener (way in `web interface`) | `W` |
 | request by email (way in `email`) | `E` |
+| triage of a monitored mail account, started by the team's standing request (S-009 REQ-007) | `E` |
 | schedule fire or run on demand (S-007 REQ-008) | `S` |
 | follow-up job | `A` |
 
@@ -427,9 +433,10 @@ everything known about it. The origin MUST be built from the caller (S-002 AC-01
 - a team member's request records its way in and the details that way in observes: none beyond the way in on the
   local socket, the remote address and port on the network listener, and the account, the message ID and the sender
   for Email, which Email observes and passes with the caller (S-009 REQ-007)
-- an in-process job source states its own details: a schedule its entry and fire time, and for a
-  run on demand that fact, the way in and what that way in observes, and the front desk when it started the run
-  (S-007 REQ-008, REQ-013)
+- an in-process job source states its own details: a schedule its entry and fire time, and for a run on demand that
+  fact, the way in and what that way in observes, and the front desk when it started the run (S-007 REQ-008, REQ-013);
+  a monitored account's triage the account and the sender, and no team member (S-009 REQ-007, verified by S-009
+  AC-007.3)
 - a follow-up job records the job and the conversation it was created from
 - a job the front desk creates records a request with the way in of the team member's input the front desk answers,
   and origin details that name the front desk (REQ-021)
@@ -886,9 +893,11 @@ and Related links, as one change with it, with the old value, the new value, the
 REQ-018 writes one `repair` entry (Interfaces); the changes it makes to the status, the Blocked reason or the resolution
 are recorded as any change is. The daemon SHALL also write one `mail` entry (Interfaces) for each email a job receives,
 each email sent from it, each email the allowlist holds back, each email that may not have gone out, each result reply
-not sent for lack of an answer, each email the mail server permanently refused, and each owed email not sent because
-its account was removed (S-009 REQ-003, REQ-009, REQ-012, REQ-015, REQ-022). The history is append-only and separate
-from the worklog. Creating a job writes no history entry; its creation time and Request are on the job.
+not sent for lack of an answer, each email the mail server permanently refused, and each owed email not sent because its
+account was removed (S-009 REQ-003, REQ-009, REQ-012, REQ-015, REQ-022). Each change of a job's mail category writes one
+entry for the field `mailCategory`, with its old and new value and the lead as author (S-009 REQ-028, verified by S-009
+AC-028.3). The history is append-only and separate from the worklog. Creating a job writes no history entry; its
+creation time and Request are on the job.
 
 #### AC-011.1 — Every change, nothing else
 
@@ -925,10 +934,19 @@ complete tools SHALL be refused for any agent but the lead agent.
 
 The mark request tool SHALL be offered to the lead agent of a job that came by email, whatever its role's tool set, and
 refused with an error result for any other agent and in any other job (S-009 REQ-008). It sets or clears the request
-mark until the job is Done. The block tool SHALL refuse a call without a mail text whenever the question will be
+mark until the job is Done. Setting the mark SHALL also be refused with an error result for the job of a monitored
+account's email, and for a job whose sender the account's non-empty trusted list doesn't name, unless the sender is the
+notice address; clearing it is never refused (S-009 REQ-008, REQ-027). The set category tool SHALL be offered and
+refused as the mark request tool is; it sets or clears the job's mail category until the job is Done, refuses with an
+error result a name that isn't one of the account's categories in force, with a reason that lists them, and never
+refuses a clearing (S-009 REQ-028). The block tool SHALL refuse a call without a mail text whenever the question will be
 mailed (S-009 REQ-014), and the complete tool SHALL refuse a call without an answer, for every job whatever its origin
 (REQ-025; product owner, 2026-12-01, CR-004); each refusal returns an error result and leaves the job's status
 unchanged.
+
+The set reminder tool SHALL be offered to the agents Interfaces names and to no other. It sets a reminder, which is no
+job and no follow-up job, and changes nothing of the job it is called in (S-011 REQ-004). The current date tool, which
+only reads the machine's local date, weekday and time, SHALL be offered to the same agents (S-011 REQ-016).
 
 #### AC-013.1 — A tool set can't remove them
 
@@ -965,15 +983,26 @@ unchanged.
 
 **Verification:** test — a service test on the fake model.
 
+#### AC-013.5 — Set category only for the lead of an email job
+
+- **Given:** a job `E-6` that came by email through an account with the default set of categories, whose lead's role
+  names no `mail`, and a command-line job `C-7`
+- **When:** `E-6`'s lead calls set category with "For information", then an agent invoked in `E-6` calls it, then
+  `C-7`'s lead calls it
+- **Then:** `E-6` has the mail category "For information" and `jobs.get` shows it; the calls from the invoked agent and
+  in `C-7` return an error result with a reason, and neither job changes
+
+**Verification:** test — a service test on the fake model.
+
 ### REQ-014 — Reading and listing jobs
 
 `jobs.get` SHALL return one job with its worklog and history, its answer when it has one (REQ-025), and, for a job that
-came by email, its email details and request mark (S-009 REQ-007 to REQ-009). `jobs.list` SHALL return jobs newest
-first, filtered by status, origin letter, Related job, schedule entry and mail account when given, in pages of at most
-`limit` (default 50, at most 500) with a cursor for the next page. An unknown status or letter is refused
-`invalid_input`. With `frontDesk` `true`, `jobs.list` SHALL keep only the jobs the front desk created with its create
-job tool (REQ-021) and the scheduled runs it started (S-007 REQ-013) (product owner, 2026-12-01, CR-004; 2026-12-13,
-CR-012).
+came by email, its email details, request mark and mail category (S-009 REQ-007 to REQ-009, REQ-028). `jobs.list` SHALL
+return jobs newest first, filtered by status, origin letter, Related job, schedule entry, mail account and mail
+category, an exact match of the name, when given, each filter combined with the others, in pages of at most `limit`
+(default 50, at most 500) with a cursor for the next page. An unknown status or letter is refused `invalid_input`. With
+`frontDesk` `true`, `jobs.list` SHALL keep only the jobs the front desk created with its create job tool (REQ-021) and
+the scheduled runs it started (S-007 REQ-013) (product owner, 2026-12-01, CR-004; 2026-12-13, CR-012).
 
 #### AC-014.1 — Filtering and paging
 
@@ -993,6 +1022,17 @@ CR-012).
 
 **Verification:** test — a service test.
 
+#### AC-014.3 — Filtering by mail category
+
+- **Given:** jobs `E-1` and `E-2` of the mail account `intern` and `E-3` of the mail account `support`, each with the
+  mail category "Request", `E-4` of `intern` with "For information", and `C-5` with none
+- **When:** `jobs.list` asks for the mail category "Request", then for "Request" and the mail account `intern`, then
+  for "request"
+- **Then:** the first returns `E-3`, `E-2` and `E-1`, newest first, each with its `mailCategory`; the second returns
+  `E-2` and `E-1`; the third returns no job
+
+**Verification:** test — a service test.
+
 ### REQ-015 — Job events on the feed
 
 The instance scope of the observation feed SHALL carry the jobs that aren't Done in its snapshot and the job deltas of
@@ -1001,7 +1041,8 @@ resolution and, when it has one, its answer with each attached file's original p
 needn't read the job for it. A relate or unrelate that changes a link SHALL
 publish one "related changed" delta with both short numbers, and one that changes nothing publishes none. A hold for a
 removed account, or its release, that changes the Blocked reason of a job that stays Blocked SHALL publish one "job
-changed" delta with that reason (CR-011).
+changed" delta with that reason (CR-011). Each change of a job's mail category SHALL publish one "job changed" delta
+that carries it (S-009 REQ-028, verified by S-009 AC-028.3).
 
 #### AC-015.1 — A subscriber sees the lifecycle
 
@@ -1082,7 +1123,9 @@ In the front desk (S-001 REQ-021), the daemon SHALL offer these job tools, each 
 or short number: `read_job`, `list_jobs`, `create_job`, `update_job`, `add_worklog` and `relate_jobs`, which names
 both jobs. The block and complete tools stay with the lead agent and aren't offered there (REQ-013; S-001 REQ-022).
 
-- `list_jobs` returns jobs as `jobs.list` does (REQ-014), filtered by status and origin letter when given.
+- `list_jobs` returns jobs as `jobs.list` does (REQ-014), filtered by status, origin letter, mail account and mail
+  category when given, so the front desk learns what is in a mailbox from the categories and answers of its jobs
+  (S-009 REQ-010, REQ-028).
 - `create_job` creates a job as `jobs.create` does (REQ-007), keyed by its tool call id. The job's origin is a
   request whose way in is the way in of the team member's input the front desk is answering, the latest team member
   input it took before the call, so its letter is `C` or `W` (REQ-002). Its origin details name the front desk. It is
@@ -1110,7 +1153,8 @@ desk creates with `create_job` has the letter `C` or `W`; a run of a schedule en
 #### AC-021.2 — Listing jobs from the front desk
 
 - **Given:** jobs in each status with several origin letters
-- **When:** the front desk's fake model calls `list_jobs` for status Blocked and letter `E`, and for no filter
+- **When:** the front desk's fake model calls `list_jobs` for status Blocked and letter `E`, for a mail account and a
+  mail category, and for no filter
 - **Then:** each result holds the jobs `jobs.list` returns for the same filter, in the same order
 
 **Verification:** test — a service test on the fake model.
@@ -1567,3 +1611,8 @@ None. CR-004's Feature Architecture (ADR-016) resolved both of its questions:
 | 2026-12-13 | v0.24. A removed mail account holds the mail its jobs owe (CR-011). Interfaces, the job fields Contract: new field `hold`, `{ line, then }`, set by the daemon when it holds mail for a removed account (S-009 REQ-003), not editable, present only while the job is Blocked by a hold; `blockedReason` is set by the block action or a hold; `answer` is absent while a held completion waits. The history entry Contract, `account_removed`: a held email is sent from the account a team member names, and only mail of a job that didn't come by the account's mail, or was Done, is never sent. The author Contract: the daemon's automatic changes gain a hold for a removed account; a held question's block is the lead's. Job operations: `jobs.resume` gains an optional `mailAccount`; `jobs.get` and `jobs.list` return `hold`. REQ-005 changed: the block row's Who gains the daemon for held mail; the resume row's Who excludes a held job from input and requires `mailAccount` from a team member's `jobs.resume` on one; the complete row's side effect gains the held completion, with the block's guard. REQ-006 changed: a held job resumes only through `jobs.resume` with `mailAccount`, other input is refused, the order of `jobs.resume`'s checks, and a `then` `block` job stays Blocked with its earlier reason. REQ-008 changed: a lead's turn end with mail held blocks the job with the hold, with no reminder, and so does the startup check. REQ-018 changed: rule 3 doesn't resume a held job; a held lead's unfinished run is aborted at startup; a third mail bullet, held mail at startup, the one mail step that changes a job's fields. REQ-025 changed: `jobs.answer.read` refuses a job that isn't Done `not_found`. Workflow follows. No identifier added or retired; S-009 AC-003.3 to AC-003.10 verify these changes. | CR-011, approved by the product owner on 2026-12-13: "removing a mail address makes the pending jobs that depended on it blocked. we dont delete them. If you add the account again, the job stays blocked asking for the user [team member] to confirm." … "A held completion is a block, so it has the block's guard" … "The job stays Blocked until a team member tells it which account to use." … "`jobs.resume` gains an optional `mailAccount`, the name of an owned account." | CR-011's tasks |
 | 2026-12-13 | v0.25. One owner for the job lifecycle (CR-008). REQ-008 changed, first paragraph: the system prompt of every lead holds the text of the job-lifecycle instructions' `lead.md` (S-008 REQ-001), read from the internal folder before each model request (S-008 REQ-007), whatever the skills of the lead's role; the lead's first input no longer carries the duty. The rest of REQ-008 is unchanged. New AC-008.9: a lead's model requests hold `lead.md`'s text in the system prompt, the first and one after a compaction alike, and the first input doesn't hold it; a team member's edit reaches the lead's next model request; with the file deleted, the section is left out with a diagnostic and the lead runs. REQ-006 unchanged: a resumed job's lead finds the resume guidance in `lead.md`, in its system prompt. Assumptions and Dependencies, "CR-004's other specs": the job-lifecycle instructions' `lead.md`, in place of S-008's common prompt, keeps internals out of answers. No identifier retired. | CR-008, approved by the product owner on 2026-12-13: "the lead's lifecycle of a job has one owner: the shipped job-lifecycle instructions. Every other text keeps only its own responsibility." … "`lead.md` is the text of the lead's `intern-lead-duty` system prompt section, in place of the hard-coded `LEAD_DUTY` … It is no longer delivered in the lead's first input." | CR-008's tasks |
 | 2026-12-13 | v0.26. The delta of a hold (CR-011). Interfaces, Exposed: feed events: the "job changed" row carries "the short number and the changed fields: the editable fields, the request mark, and the Blocked reason when a hold or its release changes it on a job that stays Blocked", in place of "the short number and the changed editable fields". REQ-015 changed: a hold, or its release, that changes the Blocked reason of a job that stays Blocked publishes one "job changed" delta with that reason. No identifier added or retired. | CR-011 Gate 2 escalation, decided by the product owner on 2026-12-13: option A, "S-004's 'job changed' row carries the changed fields: the editable fields, the request mark, and the Blocked reason when a hold or its release changes it on a job that stays Blocked." | T-632, T-637, T-651 |
+| 2026-12-18 | v0.27. Reminders (S-011). REQ-013 changed: two new job tools, set reminder and the read-only current date, offered to the lead of a job that came by email and to every agent whose role names `mail`. The job tools table follows. Verified by S-011 AC-004.2 and AC-016.2. No identifier added or retired. | Cross-spec amendment carried by S-011 Reminders, approved with it at Gate 1 on 2026-12-18 by the main session as the product owner's delegate. The product owner asked for reminders on 2026-12-18 and agreed the summary the same day. | S-011's tasks |
+| 2026-12-18 | v0.28. Per-account email triage instructions and a configurable triage (CR-013). Added: AC-013.5 (set category only for the lead of an email job: a lead whose role names no `mail` sets it, a command-line job's lead and an invoked agent are refused) and AC-014.3 (filtering by mail category). Changed: REQ-002 (the letter table gains a monitored account's triage, letter `E`; AC-002.1 unchanged); REQ-003 (an in-process job source states its details, and a monitored account's triage states the account and the sender; verified by S-009 AC-007.3); REQ-011 (each change of the mail category writes a history entry; AC-011.1 unchanged, S-009 AC-028.3 verifies it); REQ-013 (the set category tool, offered and refused as the mark request tool is; the mark request tool also refused for a monitored account's job and an untrusted sender, S-009 REQ-008); REQ-014 (`jobs.get` returns the mail category; `jobs.list` filters by it, combined with the other filters); REQ-015 (the "job changed" delta carries the mail category; S-009 AC-028.3 verifies it); REQ-021 (`list_jobs` filters by mail account and mail category as well as status and origin letter), AC-021.2. Definitions (new term Mail category), Users and Journeys (Email starts a monitored account's triage job), Exclusions (the mail category among what this spec records) and Interfaces (the job field `mailCategory`, set by the lead through the set category tool only and present only for a job that came by email; `jobs.get` and `jobs.list`; the job tools table, with set category and the mark request row's refusals; the front desk's list jobs; the "job changed" delta) follow. No identifier retired. | CR-013, approved by the product owner on 2026-12-18: "The lead records the category with a set category job tool. It is offered to the lead of a job that came by email, whatever its role's tool set, and refused to any other agent or job, as the mark request tool is." … "No operation lets a team member set the category." … "The job keeps the category's name as text … Each change of it gets a history entry, and the "job changed" delta carries it. `jobs.get`, `bob jobs show` and the Job page show it. `jobs.list`, `bob jobs list --category` and the front desk's list jobs tool filter by it" | None: the product owner decided on 2026-12-18 that CR-013 is built from the amended specs, with no task files |
+| 2026-12-19 | spec-truth reconciliation — PASS | Reminders work (T-710, T-711) agrees with REQ-013, REQ-016 and REQ-017. | none |
+| 2026-12-29 | spec-truth reconciliation — FAIL | CR-013 and T-719 agree with REQ-002 (letter `E`), REQ-003, REQ-011, REQ-014 (AC-014.3), REQ-015, REQ-021 (AC-021.2, fixed in T-719) and the mark request and set category rows of REQ-013 (AC-013.5); the set reminder and current date rows fall short: the lead of a monitored account's triage job whose role names no `mail` is offered neither; follow-up task under CR-013 | none |
+| 2026-12-29 | spec-truth reconciliation — PASS | Re-run limited to the set reminder and current date rows of REQ-013: T-720 makes the lead of a monitored account's triage job (origin mail_triage) whose role names no mail be offered both tools, for new seats and stored ones, while an agent it invokes and a command-line lead whose role names no mail are offered neither; the FAIL of 2026-12-29 is closed | none |

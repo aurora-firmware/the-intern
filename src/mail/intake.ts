@@ -1,7 +1,9 @@
 /**
- * Intake (S-009 REQ-006, REQ-007, REQ-009, REQ-021, REQ-023; ADR-001 decision 4): each `ready` owned account holds one
- * IMAP connection with INBOX selected. A check runs when the server announces new mail and at every check interval,
- * and takes each email after the account's starting point into a job, or into the open job of its thread.
+ * Intake (S-009 REQ-006, REQ-007, REQ-009, REQ-010, REQ-021, REQ-023, REQ-027; ADR-001 decision 4): each `ready` owned
+ * account, and each `ready` monitored account whose triage is on, holds one IMAP connection with INBOX selected. A
+ * check runs when the server announces new mail and at every check interval. It skips each email of a blocked sender,
+ * and takes each other email after the account's starting point into a job, or, in an owned inbox, into the open job
+ * of its thread.
  */
 
 import type { AccountClock, Credential } from "../core/api/accounts.ts";
@@ -10,12 +12,21 @@ import type { Logger } from "../core/api/daemon.ts";
 import { ConversationClosedError, JobDoneError, JobHeldError } from "../core/api/jobs.ts";
 import type { Caller } from "../core/api/operations.ts";
 import { type ImapConnection, openImap } from "./imap_client.ts";
-import { type MailAccount, type MailRoute, requestText, routeFor, threadParentOf } from "./mail_model.ts";
-import { emailJobFields, type MailMessageRow, readMail, writeMail } from "./mail_store.ts";
+import {
+    isBlockedSender,
+    isTrustedSender,
+    type MailAccount,
+    type MailRoute,
+    requestText,
+    routeFor,
+    threadParentOf,
+} from "./mail_model.ts";
+import { mailAccountSection, mailSection } from "./mail_section.ts";
+import { emailJobFields, type MailMessageRow, type MailSkips, readMail, writeMail } from "./mail_store.ts";
 import { type ParsedMessage, parseOrUnreadable } from "./mime.ts";
 import { savedCopyPaths, writeSavedCopy } from "./saved_copy.ts";
 
-export type IntakePoint = "mail-saved" | "mail-routed";
+export type IntakePoint = "mail-saved" | "mail-routed" | "mail-skipped";
 
 export type IntakeDeps = {
     context(): CoreApi;
@@ -26,6 +37,8 @@ export type IntakeDeps = {
     fail(name: string, message: string): void;
     /** Sets the account's last error and leaves it `ready`. */
     noteError(name: string, message: string): void;
+    /** An email of the account was skipped for a blocked sender, and the skip is committed (REQ-027). */
+    skipped(name: string, skips: MailSkips): void;
     afterWrite?: (point: IntakePoint) => Promise<void>;
 };
 
@@ -39,6 +52,8 @@ export type Intake = {
 type Session = { account: MailAccount; deps: IntakeDeps; imap: ImapConnection; ctx: CoreApi };
 
 const ORIGIN_WAY_IN = "email";
+// The job source a monitored account's triage job states (S-002 REQ-012).
+const TRIAGE_SOURCE = "mail";
 const SERVER_LOST_TRACK =
     "the server could no longer tell old mail from new, so the mail in the inbox at that moment was left alone";
 
@@ -57,12 +72,41 @@ async function routeOf(ctx: CoreApi, parsed: ParsedMessage): Promise<{ route: Ma
     return { route: routeFor((await ctx.jobs.getJob(job)).status), job };
 }
 
+// The account as the configuration holds it now: the sender lists are read at each email (REQ-027).
+const currentOf = ({ ctx, account }: Session): MailAccount =>
+    ctx.config.current(mailAccountSection).find((entry) => entry.name === account.name) ?? account;
+
+/**
+ * The route the account gives the email. A monitored account's email never reaches a lead (REQ-010): it is a new job,
+ * related to the job of its thread when that job came by the same account. In an owned inbox, a reply to an open job
+ * from a sender the trusted list doesn't name is a new job related to it (REQ-027).
+ */
+async function accountRouteOf(
+    session: Session,
+    parsed: ParsedMessage,
+): Promise<{ route: MailRoute; job: string | null }> {
+    const { ctx } = session;
+    const account = currentOf(session);
+    const found = await routeOf(ctx, parsed);
+    if (found.job === null) return found;
+    if (account.kind === "monitored") {
+        const isOwnThread = (await ctx.jobs.getJob(found.job)).mailAccount === account.name;
+        return isOwnThread ? { route: "related", job: found.job } : { route: "new", job: null };
+    }
+    const noticeTo = ctx.config.current(mailSection)?.to;
+    if (found.route === "input" && !isTrustedSender(account, parsed.from, noticeTo)) {
+        return { route: "related", job: found.job };
+    }
+    return found;
+}
+
 async function save(session: Session, uid: number, uidvalidity: number, raw: Uint8Array, parsed: ParsedMessage) {
     const { ctx, account } = session;
-    const { route, job } = await routeOf(ctx, parsed);
+    const { route, job } = await accountRouteOf(session, parsed);
     return writeMail(ctx.jobs, (tx) =>
         tx.saveMessage({
             account: account.name,
+            accountKind: account.kind,
             uidvalidity,
             uid,
             messageId: parsed.messageId,
@@ -95,6 +139,15 @@ function requestTextOf(session: Session, saved: MailMessageRow, parsed: ParsedMe
         attachmentPaths: paths.attachments,
     });
 }
+
+// A monitored account's triage is a job source: no team member asked for the job (S-004 REQ-003).
+const triageCaller: Caller = { actor: { kind: "job_source", source: TRIAGE_SOURCE } };
+
+const triageOriginOf = (account: MailAccount, parsed: ParsedMessage) => ({
+    kind: "mail_triage" as const,
+    account: account.name,
+    ...(parsed.from !== null && { sender: parsed.from }),
+});
 
 const callerOf = (account: MailAccount, parsed: ParsedMessage): Caller => ({
     actor: {
@@ -134,7 +187,8 @@ async function route(session: Session, saved: MailMessageRow, parsed: ParsedMess
                 {
                     text,
                     idempotencyKey: requestId,
-                    ...(account.triageRole !== undefined && { role: account.triageRole }),
+                    role: currentOf(session).triageRole,
+                    ...(account.kind === "monitored" && { origin: triageOriginOf(account, parsed) }),
                     ...emailJobFields({
                         account: account.name,
                         savedId: saved.id,
@@ -142,7 +196,7 @@ async function route(session: Session, saved: MailMessageRow, parsed: ParsedMess
                     }),
                     ...(current === "related" && saved.job !== null && { relatedTo: saved.job }),
                 },
-                callerOf(account, parsed),
+                account.kind === "monitored" ? triageCaller : callerOf(account, parsed),
             );
             return { route: current, job: created.id };
         } catch (error) {
@@ -165,12 +219,33 @@ async function takeIn(session: Session, uid: number, uidvalidity: number): Promi
         return writeMail(ctx.jobs, (tx) => tx.writeIntake(account.name, next));
     }
     const parsed = await parseOrUnreadable(raw);
+    const { messageId } = parsed;
+    if (messageId !== null && (await readMail(ctx.jobs, (tx) => tx.isReminderEmail(messageId)))) {
+        // The Intern's own reminder, come back by a mail rule, stays as it is (S-009 REQ-030).
+        const next = { uidvalidity, nextUid: uid + 1, identity: identityOf(account) };
+        return writeMail(ctx.jobs, (tx) => tx.writeIntake(account.name, next));
+    }
+    if (isBlockedSender(currentOf(session), parsed.from)) {
+        // One transaction counts the skip and moves past the email, so a crash counts it once or not yet (REQ-021).
+        const at = deps.clock.now().toISOString();
+        const skips = await writeMail(ctx.jobs, async (tx) => {
+            const counted = await tx.addSkip(account.name, at);
+            await tx.writeIntake(account.name, { uidvalidity, nextUid: uid + 1, identity: identityOf(account) });
+            return counted;
+        });
+        deps.skipped(account.name, skips);
+        await deps.afterWrite?.("mail-skipped");
+        return;
+    }
     const saved = await save(session, uid, uidvalidity, raw, parsed);
     await deps.afterWrite?.("mail-saved");
     await writeSavedCopy(ctx.dirs.mailDir, saved.id, raw, parsed);
     const routed = await route(session, saved, parsed);
     await deps.afterWrite?.("mail-routed");
-    const author = { kind: "team_member", wayIn: ORIGIN_WAY_IN } as const;
+    const author =
+        account.kind === "monitored"
+            ? ({ kind: "daemon" } as const)
+            : ({ kind: "team_member", wayIn: ORIGIN_WAY_IN } as const);
     await writeMail(ctx.jobs, async (tx) => {
         await tx.recordIntakeOutcome(saved.id, {
             outcome: routed.route === "input" ? "input_delivered" : "job_created",

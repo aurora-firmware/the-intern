@@ -1,7 +1,7 @@
 ---
 id: S-005
 title: Command line
-version: '0.19'
+version: '0.21'
 status: approved  # draft | review | approved | superseded
 created: '2026-11-03'
 author: planner
@@ -119,8 +119,8 @@ resolved by the service, S-004 REQ-002):
 | Command | Operations called | Requirement |
 |---|---|---|
 | `bob jobs create <text>` | `jobs.create`, with the title, role, model, thinking level, workspace and stated name the team member gives (S-004 REQ-007) | REQ-004 |
-| `bob jobs list` | `jobs.list`, filtered by status, origin letter, Related job, with `--schedule`, schedule entry (S-007 REQ-011) and, with `--mail`, mail account (S-009 REQ-017), with a limit and a cursor (S-004 REQ-014) | REQ-004 |
-| `bob jobs show <job>` | `jobs.get`, then `jobs.worklog.list` and `jobs.history.list` (S-004 REQ-010, REQ-011, REQ-014); `jobs.get` carries the job's answer (S-004 REQ-025), and the email details and request mark of a job that came by email (S-009 Interfaces) | REQ-004 |
+| `bob jobs list` | `jobs.list`, filtered by status, origin letter, Related job, with `--schedule`, schedule entry (S-007 REQ-011), with `--mail`, mail account (S-009 REQ-017) and, with `--category`, mail category (S-009 REQ-017, REQ-028), with a limit and a cursor (S-004 REQ-014) | REQ-004 |
+| `bob jobs show <job>` | `jobs.get`, then `jobs.worklog.list` and `jobs.history.list` (S-004 REQ-010, REQ-011, REQ-014); `jobs.get` carries the job's answer (S-004 REQ-025), and the email details, request mark and mail category of a job that came by email (S-009 Interfaces) | REQ-004 |
 | `bob jobs update <job>` | `jobs.update`: title, description, definition of done (S-004 REQ-004) | REQ-004 |
 | `bob jobs relate <job> <job>`, `bob jobs unrelate <job> <job>` | `jobs.relate`, `jobs.unrelate` (S-004 REQ-009) | REQ-004 |
 | `bob jobs complete <job> <justification>`, `bob jobs cancel <job> <justification>` | `jobs.complete`, `jobs.cancel` (S-004 REQ-005, REQ-007); `bob jobs complete --answer <text>` passes `jobs.complete`'s `answer`, the job's answer (S-004 REQ-025; S-009 REQ-015) | REQ-004 |
@@ -148,6 +148,7 @@ resolved by the service, S-004 REQ-002):
 | `bob models default <provider/id> --thinking <level> [--json]` | `models.default.set` (S-002 REQ-023) | REQ-018 |
 | `bob skills list`, `enable`, `disable`, `paths`, `add-path`, `remove-path`, `restore`; `bob instructions list`, `restore` | the `skills.*` and `instructions.*` operations, as S-008 Interfaces lists them | S-008 REQ-012 |
 | `bob mail list`, `show`, `create`, `change`, `signin`, `test`, `remove`; `bob mail notices`, `notices set`, `notices clear` | the `mail.accounts.*` and `mail.notices.*` operations, as S-009 Interfaces lists them | S-009 REQ-017 |
+| `bob reminders list`, `show`, `cancel` | `reminders.list`, `reminders.get`, `reminders.cancel`, as S-011 Interfaces lists them | S-011 REQ-012 |
 | `bob export <file>` | `jobs.export`, with the file made absolute against the current directory (S-004 REQ-016) | REQ-013 |
 | `bob import <file>` | none: S-004's import step, in-process (S-004 REQ-017) | REQ-013 |
 | `bob serve` | none: runs the daemon (S-002 Interfaces, the `bob serve` command) | REQ-014 |
@@ -367,13 +368,13 @@ Interfaces with the arguments and options given and print the result. `bob jobs 
 number and status. `bob jobs list` SHALL print one line per job with its short number, status, title and, when Blocked,
 its Blocked reason. `bob jobs show` SHALL print the job's title, status, Blocked reason or resolution, description,
 definition of done, Related jobs, latest worklog entries and history, and, for a job that came by email, its account,
-sender, subject, saved message with its attachments, job thread and request mark (S-009 REQ-007 to REQ-009). For a job
-with a job's answer (S-004 REQ-025), `bob jobs show` SHALL print the job's answer and each attached file's original path
-and size; a Done job without one prints none. `bob jobs complete` SHALL take an optional `--answer`, passed as
-`jobs.complete`'s `answer`, text with no files (S-004 REQ-025; S-009 REQ-015). It replaces `--mail-text`, which is gone
-with no alias: the product makes no compatibility promise before 1.0, and the release notes say so (product owner,
-2026-12-01, CR-004). A job created with `bob` has the origin letter `C`, because the local socket records way in
-`command line` (S-003 REQ-007; S-004 REQ-002).
+sender, subject, saved message with its attachments, job thread, request mark and mail category (S-009 REQ-007 to
+REQ-009, REQ-028). For a job with a job's answer (S-004 REQ-025), `bob jobs show` SHALL print the job's answer and each
+attached file's original path and size; a Done job without one prints none. `bob jobs complete` SHALL take an optional
+`--answer`, passed as `jobs.complete`'s `answer`, text with no files (S-004 REQ-025; S-009 REQ-015). It replaces
+`--mail-text`, which is gone with no alias: the product makes no compatibility promise before 1.0, and the release notes
+say so (product owner, 2026-12-01, CR-004). A job created with `bob` has the origin letter `C`, because the local socket
+records way in `command line` (S-003 REQ-007; S-004 REQ-002).
 
 #### AC-004.1 — Create, list and show
 
@@ -989,7 +990,8 @@ sense.
 - **Installation and service setup** (S-010) puts `bob` on the `PATH`; from a checkout the manual shows
   `node src/cli/bob.ts`.
 - **Later specs.** Team knowledge adds its group under the reserved name and follows the conventions of Interfaces.
-  S-007 adds `schedules`, S-008 adds `skills` and `instructions`, and S-009 adds `mail`, following those conventions.
+  S-007 adds `schedules`, S-008 adds `skills` and `instructions`, S-009 adds `mail`, and S-011 adds `reminders`,
+  following those conventions.
   S-010 adds the installation commands, which follow REQ-001 and own their output and exit codes.
 
 ## Success Criteria
@@ -1059,3 +1061,7 @@ whose seat's model is `null` (Interfaces, the `bob chat` row).
 | 2026-12-13 | v0.17. The front desk notices of the scheduled runs it started (CR-012). REQ-009 changed: `bob chat` shows a front desk notice for each job the front desk created with its create job tool and for each scheduled run the front desk started with its run tool (S-007 REQ-013); a job a team member created directly, and a scheduled run a team member started or the schedule fired, get none. AC-009.5 and AC-009.6 changed: they gain the run case, a Done notice for a run the front desk started, live and rebuilt at start, and none for a run started with `bob schedules run`. REQ-010 changed: without a terminal, `bob chat` writes to standard error the notice of each job the front desk created, and of each scheduled run it started, that is Done or Blocked while it runs. AC-010.5 unchanged. Definitions (Front desk notice), journey 1, Workflow (the chat line) and Success Criterion 6 follow. No identifier added or retired. | CR-012, approved by the product owner on 2026-12-13: "A scheduled run the front desk starts with its run tool (S-007 REQ-013) gets the front desk notices that a job the front desk created with `create_job` gets today (S-006 REQ-008, S-005 REQ-009) … A run a team member starts with `bob schedules run` or the Schedules page, and a run the schedule fires itself, get no notice." | CR-012's tasks |
 | 2026-12-13 | v0.18. Answering a job held for a removed mail account (CR-011). REQ-005 changed: `bob jobs answer <job> [<text>] --mail-account <name>` calls `jobs.resume` with the account and the text, if any, in place of `conversations.submit`, and prints that the job was resumed; without `--mail-account`, `<text>` stays required, a missing one a usage error (exit 2), and a held job's refusal is printed with exit 1. Interfaces, the `bob jobs answer` row follows. Added: AC-005.3. No identifier retired. | CR-011, approved by the product owner on 2026-12-13: "the command line: `bob jobs answer <job> [<text>] --mail-account <name>` calls `jobs.resume` with the account and the text, if any, in place of `conversations.submit`" | CR-011's tasks |
 | 2026-12-13 | v0.19. Model provider sign-in commands (CR-010). Added: REQ-018 "Model provider sign-in commands" with AC-018.1 to AC-018.4; the `bob models providers`, `signin`, `signout` and `default` rows of the commands table; their options join the contract names; the exit-code convention names the cases where `bob models signin` exits `1`. Changed: REQ-008 and AC-008.2 (`bob status` prints the status's text, naming The Intern's sign-in, or the external pi agent folder with a link to pi's documentation); journey 5; Success Criteria 1; Implementation Order phase 8. No identifier retired. | CR-010, approved by the product owner on 2026-12-13: "we should sign in through the intern. We give the option to use an existing pi installation credentials, but the-intern shall not explain how to login there." and "the-intern does not modify the existing pi folder. It shall keep its own pi folder if it needs to. … The authentication of pi is kept internally but giving the option for the user to use an existing pi folder external to the-intern." | CR-010's tasks |
+| 2026-12-18 | v0.20. Reminders (S-011). Interfaces, the commands table: new row for `bob reminders list`, `show` and `cancel`, which S-011 REQ-012 owns. Assumptions and Dependencies (Later specs) names the group. No REQ or AC identifier added, changed or retired. | Cross-spec amendment carried by S-011 Reminders, approved with it at Gate 1 on 2026-12-18 by the main session as the product owner's delegate. The product owner asked for reminders on 2026-12-18 and agreed the summary the same day. | S-011's tasks |
+| 2026-12-18 | v0.21. Per-account email triage instructions and a configurable triage (CR-013). Changed: REQ-004 (`bob jobs show` prints the mail category of a job that came by email; AC-004.1 unchanged, S-009 AC-017.1 verifies the command line). Interfaces: the `bob jobs list` row gains `--category`, and the `bob jobs show` row names the mail category. Unchanged, checked: the `bob mail` row refers to S-009 Interfaces, which lists the new flags. No identifier added or retired. | CR-013, approved by the product owner on 2026-12-18: "`jobs.get`, `bob jobs show` and the Job page show it. `jobs.list`, `bob jobs list --category` and the front desk's list jobs tool filter by it" | None: the product owner decided on 2026-12-18 that CR-013 is built from the amended specs, with no task files |
+| 2026-12-19 | spec-truth reconciliation — PASS | Reminders work (T-714) agrees with Interfaces and the command conventions. | none |
+| 2026-12-29 | spec-truth reconciliation — PASS | CR-013 (reviewed in T-719) agrees with REQ-004 and Interfaces: `bob jobs show` prints the mail category of a job that came by email, and `bob jobs list --category` filters `jobs.list` by it; no drift | none |

@@ -75,6 +75,51 @@ const MAIL_MIGRATIONS: readonly string[] = [
         kind TEXT NOT NULL
     );
     `,
+    // A reminder's email belongs to no job (S-009 REQ-030), and SQLite can't drop NOT NULL from `job`, so the outbox is
+    // rebuilt. The `rowid` is the sending order. Intake looks a reminder's email up by its `message_id`.
+    `
+    CREATE TABLE intern_mail_outbox_rebuilt (
+        id TEXT PRIMARY KEY,
+        key TEXT NOT NULL,
+        job TEXT,
+        account TEXT,
+        kind TEXT NOT NULL,
+        recipients TEXT NOT NULL,
+        subject TEXT,
+        mail_text TEXT,
+        in_reply_to TEXT,
+        refs TEXT,
+        message_id TEXT,
+        raw BLOB,
+        state TEXT NOT NULL,
+        server_answer TEXT,
+        copied INTEGER,
+        UNIQUE (key)
+    );
+    INSERT INTO intern_mail_outbox_rebuilt (rowid, id, key, job, account, kind, recipients, subject, mail_text,
+        in_reply_to, refs, message_id, raw, state, server_answer, copied)
+    SELECT rowid, id, key, job, account, kind, recipients, subject, mail_text,
+        in_reply_to, refs, message_id, raw, state, server_answer, copied
+    FROM intern_mail_outbox;
+    DROP TABLE intern_mail_outbox;
+    ALTER TABLE intern_mail_outbox_rebuilt RENAME TO intern_mail_outbox;
+    CREATE INDEX intern_mail_outbox_by_message ON intern_mail_outbox (message_id);
+    `,
+    // The emails each account skipped because its blocked list names their sender, and the time of the last one
+    // (S-009 REQ-027). A skip adds to the count in the transaction that moves the account's next UID past the email.
+    `
+    CREATE TABLE intern_mail_skips (
+        account TEXT PRIMARY KEY,
+        count INTEGER NOT NULL,
+        last_at TEXT NOT NULL
+    );
+    `,
+    // The kind of the account each email came through, written once when it is saved, so that it outlives the
+    // account's removal (S-009 REQ-030). Every email saved before was an owned account's: no release before saved a
+    // monitored account's email.
+    `
+    ALTER TABLE intern_mail_messages ADD COLUMN account_kind TEXT NOT NULL DEFAULT 'owned';
+    `,
 ];
 
 export const MAIL_SCHEMA: ComponentSchema = { version: MAIL_MIGRATIONS.length, migrations: MAIL_MIGRATIONS };

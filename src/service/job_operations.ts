@@ -21,7 +21,7 @@ import { type Caller, defineOperation, ServiceError } from "./operations.ts";
 import { seatActorFor } from "./seat_operations.ts";
 
 type LeadOrigin = Exclude<Origin, { kind: "invocation" | "front_desk" }>;
-type SourceOrigin = Extract<JobOrigin, { kind: "schedule" }>;
+type SourceOrigin = Extract<JobOrigin, { kind: "schedule" | "mail_triage" }>;
 type Overrides = { model?: string; thinkingLevel?: string; workspace?: string };
 type StartLeadResult = { conversationId: string; created: boolean };
 
@@ -31,6 +31,7 @@ const OVERRIDE_FIELDS = ["model", "thinkingLevel", "workspace"] as const;
 const ORIGIN_FIELDS: Record<LeadOrigin["kind"], readonly string[]> = {
     request: [],
     schedule: ["entry", "fireTime"],
+    mail_triage: ["account"],
     follow_up: [],
 };
 
@@ -61,6 +62,7 @@ function parseOrigin(raw: unknown): SourceOrigin {
     const origin: Record<string, unknown> = { kind };
     for (const field of fields) origin[field] = requireString(record, field);
     if (kind === "schedule" && record.onDemand !== undefined) origin.onDemand = parseOnDemand(record.onDemand);
+    if (kind === "mail_triage" && record.sender !== undefined) origin.sender = requireString(record, "sender");
     return origin as SourceOrigin;
 }
 
@@ -201,11 +203,11 @@ function parseCreateJob(raw: unknown): CreateJobRequest {
 }
 
 function sourceOrigin(raw: unknown, source: string): SourceOrigin {
-    const mustName = `Job source ${source} must name a schedule origin`;
+    const mustName = `Job source ${source} must name a schedule origin or a mail triage origin`;
     if (typeof raw !== "object" || raw === null || Array.isArray(raw))
         throw new ServiceError("invalid_input", mustName);
     const kind = (raw as { kind?: unknown }).kind;
-    if (kind !== "schedule") throw new ServiceError("invalid_input", mustName);
+    if (kind !== "schedule" && kind !== "mail_triage") throw new ServiceError("invalid_input", mustName);
     try {
         return parseOrigin(raw);
     } catch (error) {
@@ -275,6 +277,10 @@ export async function leadConversationOf(host: HarnessHost, jobId: string): Prom
 function leadOrigin(origin: JobOrigin): Origin {
     if (origin.kind === "request") return { kind: "request", wayIn: origin.wayIn };
     if (origin.kind === "follow_up") return { kind: "follow_up", conversationId: origin.conversationId };
+    if (origin.kind === "mail_triage") {
+        const { account, sender } = origin;
+        return { kind: "mail_triage", account, ...(sender !== undefined && { sender }) };
+    }
     return { kind: "schedule", entry: origin.entry, fireTime: origin.fireTime };
 }
 
@@ -317,7 +323,7 @@ function checkBeforeWrite(
         );
     }
     // A job source's key carries a prefix its caller already checked against MAX_KEY_LENGTH.
-    const isJobSource = origin.kind === "schedule";
+    const isJobSource = origin.kind === "schedule" || origin.kind === "mail_triage";
     if (!isJobSource && request.idempotencyKey !== undefined && request.idempotencyKey.length > MAX_KEY_LENGTH) {
         throw new ServiceError("invalid_input", `idempotencyKey must have 1 to ${MAX_KEY_LENGTH} characters`);
     }

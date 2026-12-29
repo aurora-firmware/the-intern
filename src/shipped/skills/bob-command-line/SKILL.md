@@ -52,6 +52,7 @@ conversation unless the job calls for it. Changing your seat resets your enabled
   `signout` removes the provider's credential. `default` sets the default model and its thinking level. A secret is
   read from the terminal or from standard input, never from a flag.
 - `bob schedules`: `list`, `show`, `create`, `change`, `remove` and `run`.
+- `bob reminders`: `list`, `show` and `cancel`.
 - `bob mail`: `list`, `show`, `create`, `change`, `signin`, `test`, `remove` and `notices`. A password or client secret
   is read from the terminal or from standard input, never from a flag or the environment, and `show` never shows one.
 - `bob status` shows the daemon's state, and `bob usage` shows usage per conversation and in total.

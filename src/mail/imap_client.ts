@@ -58,6 +58,8 @@ export type FlagChanges = { seen?: boolean; flagged?: boolean; answered?: boolea
 
 export type ImapConnection = {
     listFolders(): Promise<FolderInfo[]>;
+    /** Creates the folder, named with the server's hierarchy delimiter as it is; the server's refusal is a failure. */
+    createFolder(path: string): Promise<void>;
     /** The folder for Drafts, Sent or Trash, found by SPECIAL-USE and then by its usual name; undefined when none. */
     specialFolder(kind: SpecialFolderKind): Promise<string | undefined>;
     /** Opens the folder read-only and returns at most `limit` matches, the highest UIDs (the newest) first. */
@@ -223,6 +225,10 @@ export async function openImap(options: ImapOptions): Promise<ImapConnection> {
 
     return {
         listFolders: () => guarded(listFolders),
+        createFolder: (path) =>
+            guarded(async () => {
+                await client.mailboxCreate(path);
+            }),
         specialFolder: (kind) => guarded(async () => pickSpecialFolder(await listFolders(), kind)),
         search: (folder, query, limit) =>
             guarded(async () => {

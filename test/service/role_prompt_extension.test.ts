@@ -107,7 +107,7 @@ async function createFixture() {
                 searchPaths: () => [],
                 defaultsOf: () => new Set(),
                 diagnostics: countingDiagnostics,
-            }),
+            }).extension,
         ],
         defaultCwd: process.cwd(),
         logger,

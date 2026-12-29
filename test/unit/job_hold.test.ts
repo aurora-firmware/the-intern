@@ -47,7 +47,7 @@ async function open() {
 }
 
 describe("the job hold", () => {
-    it("brings a version 10 file to version 11 and returns its jobs with no hold, ac_1", async () => {
+    it("brings a version 10 file to the current version and returns its jobs with no hold, ac_1", async () => {
         const db = await openDb();
         for (const migration of JOB_MIGRATIONS.slice(0, 10)) await db.exec(migration);
         await db.run("INSERT INTO intern_schema (id, version) VALUES (1, 10)");
@@ -61,8 +61,7 @@ describe("the job hold", () => {
 
         await migrateJobStore(db, COMPONENT_SCHEMAS);
 
-        assert.equal(JOB_SCHEMA_VERSION, 11);
-        assert.equal(await readJobSchemaVersion(db), 11);
+        assert.equal(await readJobSchemaVersion(db), JOB_SCHEMA_VERSION);
         const store = createJobStore(db);
         const job = await store.getJob("C-1");
         assert.equal(job.blockedReason, "why");

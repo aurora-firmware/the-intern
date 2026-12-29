@@ -24,6 +24,8 @@ const NOTICE = "main .status-no-model";
 const VERDICT = "main .status-verdict";
 const NO_DEFAULT = "{}";
 const LOOPBACK_DEFAULT = JSON.stringify({ defaultProvider: "loopback", defaultModel: MODEL_ID });
+/** The page with no sidebar link, reached from the Front desk's reminders card (S-011 REQ-014). */
+const REMINDERS_HASH = "#/reminders";
 const PAGES = ["#/", "#/desk", "#/roles", "#/workspaces", "#/schedules", "#/mail", "#/status", "#/usage"];
 
 type Rig = { env: HermeticEnv; daemon: DaemonProcess; port: number };
@@ -94,7 +96,7 @@ describe("the no-model banner in chrome", () => {
         if (browser === undefined) return;
         const page = await browser.newPage();
         await openPage(page, rig.port, "#/");
-        for (const hash of [...PAGES, `#/jobs/${job.number}`]) {
+        for (const hash of [...PAGES, REMINDERS_HASH, `#/jobs/${job.number}`]) {
             await page.evaluate((target) => {
                 location.hash = target;
             }, hash);

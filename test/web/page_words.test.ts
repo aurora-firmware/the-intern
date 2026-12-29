@@ -10,8 +10,11 @@ import {
     deskFormPages,
     jobFormPages,
     mailFormPages,
+    reminderFormPages,
+    reminderPages,
     roleFormPages,
     scheduleFormPages,
+    startRemindersWorld,
 } from "../support/opened_forms.ts";
 import { scaled } from "../support/time_scale.ts";
 import { until, within } from "../support/wait.ts";
@@ -168,7 +171,7 @@ async function startMailJob(): Promise<{ port: number; job: Job }> {
 const mailPagesToOpen = (job: Job): PageToOpen[] => [
     { name: "Mail", path: "/ui/#/mail", ready: "main .mail-account" },
     { name: "Job that came by email", path: `/ui/#/jobs/${job.number}`, ready: "main .job-email" },
-    ...mailFormPages(),
+    ...mailFormPages(MAIL_ACCOUNT.name),
 ];
 
 /** The visible text of the page with every collapsed area open, leaving out code and verbatim text. */
@@ -225,6 +228,17 @@ async function wordsFound(page: Page, port: number, targets: PageToOpen[]): Prom
 }
 
 describe("the page text in chrome", () => {
+    it("holds no word the vocabulary rules out on the Reminders page, its question and the card (S-006 REQ-022)", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const port = await startRemindersWorld();
+        const browser = await launchBrowser(t, "chrome");
+        if (browser === undefined) return;
+        const page = await browser.newPage();
+
+        t.assert.deepEqual(await wordsFound(page, port, [...reminderPages(), ...reminderFormPages()]), []);
+    });
+
     it("holds no word the vocabulary rules out on any page", { timeout: TEST_TIMEOUT_MS }, async (t) => {
         const { port, job } = await startBlockedJob();
         const browser = await launchBrowser(t, "chrome");

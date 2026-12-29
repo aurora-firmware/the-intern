@@ -124,7 +124,8 @@ an error exit, and unfinished work resumes from its checkpoints.
   whose count is `JOB_SCHEMA_VERSION`, kept in `intern_schema`. A component that owns tables declares `schema: {
   version, migrations }` on its `ComponentDefinition`, and its version is its row in `intern_component_schema
   (component, version)`. Email's `intern_mail_*` tables are Email's (`src/mail/mail_schema.ts`), and the skipped
-  fires are Schedules' `intern_schedules_skips` (`src/schedules/schedules_schema.ts`). Core migration 9 creates
+  fires are Schedules' `intern_schedules_skips` (`src/schedules/schedules_schema.ts`). Reminders are Reminders'
+  `intern_reminders_entries` (`src/reminders/reminders_schema.ts`). Core migration 9 creates
   `intern_component_schema`, so a release from before the decision, which reads only `intern_schema`, refuses every
   file written after it.
   - **History stays replayable.** Core migrations 3 and 6 created `intern_schedule_skips` and the mail tables until
@@ -149,7 +150,8 @@ an error exit, and unfinished work resumes from its checkpoints.
   - **The import step** (`src/host/database_import.ts`) refuses a newer core or component version in the same way,
     reading `intern_component_schema` with `readComponentSchemaVersions`. It runs without the daemon, so `bob import`
     passes it `COMPONENT_SCHEMAS` from `src/cli/component_schemas.ts`, the release's components with tables;
-    `test/unit/component_schemas.test.ts` keeps that list equal to the mail and schedules components' definitions.
+    `test/unit/component_schemas.test.ts` keeps that list equal to the mail, schedules and reminders components'
+    definitions.
   - **S-010's upgrade, switch-back and rollback** read no version themselves: they classify the new version's startup
     report (`unreadableDatabase`, ADR-013 decision 6) and restore a database with the previous version's import step,
     so each carries the checks of the version that runs it, and `src/install/` is unchanged.
@@ -245,20 +247,20 @@ an error exit, and unfinished work resumes from its checkpoints.
   usage errors and the notice for a reserved group, and otherwise runs the command and returns its exit code. The table
   lists `CommandSpec` entries (group, verb, positionals, options, `isData`, `callsService`, `run`), and the parser adds
   `--help` to each, `--json` to a data command and `--runtime-dir` to a command that calls the service. The groups are
-  `jobs`, `conversations`, `roles`, `workspaces`, `models`, `schedules`, `skills` and `instructions`
-  (`jobs_commands.ts`, `conversations_commands.ts`, `roles_commands.ts`, `schedules_commands.ts`, `skills_commands.ts`,
-  `instructions_commands.ts`), and the top-level commands are `serve`,
+  `jobs`, `conversations`, `roles`, `workspaces`, `models`, `schedules`, `reminders`, `skills` and
+  `instructions` (`jobs_commands.ts`, `conversations_commands.ts`, `roles_commands.ts`, `schedules_commands.ts`,
+  `reminders_commands.ts`, `skills_commands.ts`, `instructions_commands.ts`), and the top-level commands are `serve`,
   `status`, `usage`, `export`, `import`, `follow` and
   `chat` (`instance_commands.ts`, `follow_commands.ts`, `chat_command.ts`, `chat_terminal.ts`). Text output is built in
-  `job_text.ts`, `conversation_text.ts` and `feed_text.ts`. Data an agent or a team member wrote goes through
-  `terminal_text.ts` first (`flat`, `block` and `continued`), which removes control sequences and line breaks that would
-  forge a line, and `writeLine` and `writeError` strip any that remain. `output.ts` writes data to standard output,
-  errors to standard error and `--json` answers as one line. `chat_screen.ts` writes the front desk's answers on a
-  terminal as they stream: a line of the answer that has ended goes above the prompt once, in one piece with no line
-  feed inside it, so the terminal wraps it and a copy of it is one line. The line still arriving is a single
-  transient row between them and the prompt, its last part that fits the width (`lastRow` in `text_rows.ts`), written
-  again as it grows; it holds no line feed and never reaches the scrollback, so a very long line appears whole only
-  when it ends. The line editor owns the prompt and the typed line, and the screen only asks it to draw them again
+  `job_text.ts`, `conversation_text.ts`, `reminder_text.ts` and `feed_text.ts`. Data an agent or a team member wrote
+  goes through `terminal_text.ts` first (`flat`, `block` and `continued`), which removes control sequences and line
+  breaks that would forge a line, and `writeLine` and `writeError` strip any that remain. `output.ts` writes data to
+  standard output, errors to standard error and `--json` answers as one line. `chat_screen.ts` writes the front desk's
+  answers on a terminal as they stream: a line of the answer that has ended goes above the prompt once, in one piece
+  with no line feed inside it, so the terminal wraps it and a copy of it is one line. The line still arriving is a
+  single transient row between them and the prompt, its last part that fits the width (`lastRow` in `text_rows.ts`),
+  written again as it grows; it holds no line feed and never reaches the scrollback, so a very long line appears whole
+  only when it ends. The line editor owns the prompt and the typed line, and the screen only asks it to draw them again
   (`prompt(true)`), so its history and cursor stay as they were. A data command ends with exit 0
   when the reader of its output closes it (`bob.ts`). Every command except `serve` and `import` is a thin client:
   `withClient` (`connection.ts`) resolves the socket from `--runtime-dir`, `BOB_RUNTIME_DIR` or the default runtime
@@ -313,7 +315,7 @@ A requirement number with no spec named in this section is S-001's.
 | Role prompt | Builds what the model sees before each model request: the common prompt, the role's instruction file, the lead's duty, the workspace's instructions (`AGENTS.md`/`CLAUDE.md`) and the listing of the agent's enabled skills | Reads every part again for each request and stays byte-stable while none of them changes (AC-005.4; S-008 REQ-007, REQ-015; ADR-009 decision 6). Built under Skills and instructions below |
 | Agent coordination | Agent-callable handoff, agent invocation and steer capabilities; parking and continuing invoking conversations; the report-back clean-up step; the depth cap and the worker threads | Every role is offered the same coordination capabilities in a job's conversations, and none in the front desk (REQ-022). Consumes seating, conversation reset, compaction and fork, conversation creation, the inbox of the target conversation, and each conversation's own `intern.conversation` document (below) |
 | Entry routing | Starts a job's lead conversation for each job source with the role it names (`bob` when it names none) and records its origin; at startup, makes sure the front desk exists and records its conversation id (REQ-021); serves team members' requests to reset conversations | Holds no channel knowledge beyond choosing the role and recording the origin. Called by the Jobs component when a job is created, and by startup for the front desk |
-| Front-desk tools | The tools offered only in the front desk: the job tools that name a job, the state reads, the steering of a job's conversations and the schedule tools (REQ-022) | Calls the job operations (S-004), the `schedules.*` operations (S-007) and the same paths as `conversations.submit` and `conversations.abort`, recording the jobs and the input it passes on as from the front desk (REQ-023) |
+| Front-desk tools | The tools offered only in the front desk: the job tools that name a job, the state reads, the steering of a job's conversations, the schedule tools and the reminder tools with the current date (REQ-022) | Calls the job operations (S-004), the `schedules.*` operations (S-007) and the same paths as `conversations.submit` and `conversations.abort`, recording the jobs and the input it passes on as from the front desk (REQ-023) |
 | Monitoring | Lists conversations with their job, lead flag, front-desk mark, seats, origins, status, invocation links and live transcripts | Read-only. Abort, reset and steer go through other components |
 
 **The conversation's own document.** Each conversation's `intern.conversation` document holds the conversation's parked
@@ -379,7 +381,7 @@ small.
   length of time. `DaemonOptions.startStopBound` replaces the stop bound's timer, so a test reads the order of the
   bound passing and the exit (AC-005.3).
 - **Durability belongs to the runtime.** Recovery, exactly-once admission of input, queued input and checkpoints come
-  from pi-durable. The daemon adds no retry loops, intake tables or recovery code of its own, except three bounded
+  from pi-durable. The daemon adds no retry loops, intake tables or recovery code of its own, except four bounded
   exceptions (ADR-001 decision 4). The first: the facts the-intern owns about a conversation (held messages, awaiting
   links, parked state, the abort mark, the stop mark, the closed mark, the enabled set, the waiting fact and creation
   keys) live in its own documents, and the only recovery is redelivering the input those facts show as undelivered,
@@ -389,21 +391,22 @@ small.
   abort commit. The second: job writes are committed before their pi-durable change, and four startup repair rules are
   the only job recovery (S-004 REQ-018). The third: Email's intake record, job threads and outbox, with intake made
   safe to repeat, owed mail written in the job write that owes it, and a send cut short by a crash never sent again
-  (see Email).
+  (see Email). The fourth: the reminders, whose due emails go out through that outbox, once per due time (see
+  Reminders (S-011)).
 - **Report delivery.** Report delivery hears the commits that set an abort mark through `watchConversationMeta` in
   `src/host/host_observation.ts` and handles them in its one serial queue, like the end of a run; the abort itself never
   calls delivery.
 
 ### The component API
 
-A component outside the core, Email or Schedules today, reaches the core only through `src/core/api/` (ADR-017
-decision 1). `component.ts` holds `ComponentDefinition`, its hooks at their S-002 REQ-002 steps, and `CoreApi`, the
-one object every component's hooks and operations get:
+A component outside the core, Email, Schedules or Reminders today, reaches the core only through `src/core/api/`
+(ADR-017 decision 1). `component.ts` holds `ComponentDefinition`, its hooks at their S-002 REQ-002 steps, and
+`CoreApi`, the one object every component's hooks and operations get:
 
 | Group | Methods |
 |---|---|
 | `jobs` | `create` (as `jobs.create`), `leadConversation`, the job record reads `getJob`, `jobByKey`, `listJobs`, `listHistory`, `readAnswerFile`, the idempotent `resultOnce`, a component's own `transaction` and `read`, and the hooks `onStatusChange` and `onRead` (see Job hooks) |
-| `conversations` | `steer` (as `conversations.steer`), `read` (the job, whether it is the lead, the seat's role) |
+| `conversations` | `steer` (as `conversations.steer`), `read` (the job, whether it is the lead, the seat's role and tool names), `latestWayIn` (the way in of the latest team member input) |
 | `roles` | `exists`, `seatFor`, `addReferenceSource` |
 | `workspaces` | `isRegistered`, `defaultsOf` (a role's default workspaces), `addReferenceSource` |
 | `accounts` | The accounts layer (ADR-010) |
@@ -437,7 +440,8 @@ The rest of `src/core/api/` re-exports what components build with: `tool.ts` (th
 section type, `defineConfigSection` and the configuration errors), `operations.ts` (`defineOperation`, the caller,
 `ServiceError` and the input checks), `jobs.ts` (job, seat and steer types, the job hook types, `MailHistoryEntry`,
 the core's refusals and `DEFAULT_LEAD_ROLE`), `daemon.ts` (the logger type, the directories, the durations and their
-defaults) and `accounts.ts` (the accounts layer's types and `CredentialFailure`).
+defaults), `accounts.ts` (the accounts layer's types and `CredentialFailure`) and `time.ts` (the cron reading, the
+next due time and the local time text).
 
 #### Job hooks
 
@@ -854,8 +858,8 @@ sidebar link) reads:
 
 **Times on the Mail, Schedules and Job pages** (REQ-005 widened). Each time passes through `timeText`
 (`web/ui/model/time_text.ts`), as the Board and the activity do, with the page's `now`: the Mail page's last check
-(`web/ui/pages/mail_cards.ts`), the Schedules page's next due time and each run's and skipped fire's time
-(`web/ui/components/schedule_entries.ts`), and each email's date in a Job page's email section
+(`web/ui/pages/mail_account.ts`, the Connection tab), the Schedules page's next due time and each run's and skipped
+fire's time (`web/ui/components/schedule_entries.ts`), and each email's date in a Job page's email section
 (`web/ui/components/job_email.ts`). The service's answers keep their ISO 8601 strings; only the text the page shows
 changes. A skipped fire is keyed by its `dueTime` as it is today, not by the text shown. An email's date is what
 postal-mime read from its `Date` header: an ISO 8601 string when the header parses, which the page shows through
@@ -971,7 +975,7 @@ else here can change inside its module, so this feature adds no ADR.
 | Part | Where | Holds |
 |---|---|---|
 | Pure model | `src/schedules/schedule_model.ts` | The entry's type, the rules of REQ-001 that need no other component, the fire's key |
-| Pure time | `src/schedules/schedule_time.ts` | Reading a cron expression, the next due time, the local time text |
+| Pure time | `src/time/due_times.ts`, through `src/core/api/time.ts` | Reading a cron expression, the next due time, the local time text |
 | Configuration | `src/schedules/schedule_section.ts` | The `schedule` section |
 | Scheduler | `src/schedules/scheduler.ts` | The tick and the clock. It imports no pi package |
 | Component | `src/schedules/schedules_component.ts` | The daemon hooks, the holds on roles and workspaces, the test clock |
@@ -1600,7 +1604,7 @@ here can change inside its module.
 | Status | `src/mail/mail_status.ts` | The `mailAccounts` field of `daemon.status` and the `mail_account_status` delta, which the component publishes through the component API |
 | Accounts layer terms | `src/mail/mail_auth.ts` | The owner `mail`, an account's `auth` settings and the IMAP and SMTP scopes the component and its operations ask the accounts layer with |
 | Commands | `src/cli/mail_commands.ts` (list, show, test, remove, notices), `src/cli/mail_setup_commands.ts` (create, change, signin), `src/cli/mail_command_kit.ts` (what they share), `src/cli/mail_text.ts`, `src/cli/secret_prompt.ts` | S-005's conventions, on the client library |
-| Pages | `web/ui/pages/mail.ts`, `web/ui/pages/mail_cards.ts` (the account cards, the add form and the notice settings), `web/ui/pages/mail_form.ts` (the form fields and buttons), `web/ui/model/mail.ts`, `web/ui/components/job_email.ts` | The Mail page, its pure model, the Job page's email section |
+| Pages | `web/ui/pages/mail.ts` (the list of accounts and the notice settings), `web/ui/pages/mail_add.ts`, `web/ui/pages/mail_account.ts`, `web/ui/pages/mail_triage.ts`, `web/ui/pages/mail_entries.ts` (the add sequence and the account's page, as the section "Email triage settings (CR-013)" lists them), `web/ui/components/mail_fields.ts` (the form fields and buttons), `web/ui/components/folder_box.ts`, `web/ui/model/mail.ts`, `web/ui/components/job_email.ts` | The Mail page, its pure model, the Job page's email section |
 | Shipped text | `src/shipped/instructions/roles/triage.md` | The `triage` role's instructions (REQ-019) |
 
 `serve.ts` places the mail component after the desk component and before the schedules component and the listeners, so
@@ -1631,8 +1635,9 @@ account status when it is created, before any hook runs.
   `mail_account.<name>.kind`; an account with no stored kind has its kind recorded, and the stored kind of an account
   the file no longer holds is forgotten, so an account removed by hand can come back with the other kind. Then each
   outbox row left `sending` turns `may_not_have_gone_out` with its history entry; the intake rows of accounts the file
-  no longer holds are removed and their `owed` rows turn `account_removed` with their history entries; each saved
-  email whose copy folder is missing is written out (ADR-011 decision 2).
+  no longer holds are removed and their `owed` rows turn `account_removed` with their history entries; a row with no job
+  turns the same way with no history entry; each saved email whose copy folder is missing is written out (ADR-011
+  decision 2).
 - **Step 8, `start`.** The accounts layer removes the secret files of accounts the file no longer holds, then each
   account starts: an owned one connects for intake, a monitored one makes a login check, and each sender drains its
   owed rows once the account is ready.
@@ -1702,7 +1707,8 @@ A check reads `INBOX`'s UIDVALIDITY and UIDNEXT:
   that last error and its time and leaves the status `ready`: the account never shows `failing`, not even for one
   `mail_account_status` delta, because nothing stops it (REQ-005).
 - Otherwise each UID from the next UID on is taken in, in ascending order, one at a time, read with `BODY.PEEK[]` so
-  nothing is flagged on the server.
+  nothing is flagged on the server. A reminder email The Intern sent is passed over (see Reminders (S-011), What Email
+  gives Reminders).
 
 Taking in one email:
 
@@ -1733,10 +1739,12 @@ versions):
 
 - `intern_mail_intake (account, uidvalidity, next_uid, identity)`.
 - `intern_mail_messages (id, account, uidvalidity, uid, message_id, in_reply_to, refs, sender, subject, date, raw,
-  size, attachments, route, job, outcome)`, unique on `(account, uidvalidity, uid)`.
+  size, attachments, route, job, outcome)`, unique on `(account, uidvalidity, uid)` (`account_kind` added by Email's
+  migration 6, see Reminders (S-011)).
 - `intern_mail_thread (message_id, job, direction)`, indexed on `message_id`.
 - `intern_mail_outbox (id, key, job, account, kind, recipients, subject, mail_text, in_reply_to, refs, message_id, raw,
-  state, server_answer, copied)`, unique on `key`.
+  state, server_answer, copied)`, unique on `key` and indexed on `message_id`. `job` is null for mail that belongs to
+  no job (see Reminders (S-011), What Email gives Reminders).
 - `intern_jobs.mail_account`, `intern_jobs.mail_message` and `intern_jobs.request_mark`, with an index on
   `mail_account` for `jobs.list`'s filter. No backfill: no job has come by email.
 
@@ -1774,10 +1782,12 @@ the account turns `ready`:
    the same transaction (REQ-012).
 2. One transaction composes the message, turns the row `sending` and adds its thread row. The composer writes only
    the headers `mail_model.ts` lists (`From`, `To`, `Subject`, `Date`, `Message-ID`, `In-Reply-To`, `References`,
-   `MIME-Version` and the MIME part headers), and the `Message-ID` is a random UUID at the account address's domain,
-   so nothing the daemon adds names an internal (REQ-016).
+   `MIME-Version`, the MIME part headers and, on a reminder's email, `Auto-Submitted`), and the `Message-ID` is a random
+   UUID at the account address's domain, so nothing the daemon adds names an internal (REQ-016).
 3. The SMTP client sends the bytes as `raw`, with the envelope of the row's recipients.
 4. One transaction turns the row `sent` with its `sent` history entry.
+
+A row with no job writes no thread row and no history entry, here and in the paragraphs below.
 
 An SMTP failure before the server accepted the message, such as a refused connection, login or a `4xx` answer, puts
 the row back to `owed` and turns the account `failing`, so the row goes out once the account is ready again. A
@@ -1814,7 +1824,8 @@ account is next ready.
 The mail component installs the pi-durable extension `intern.mail` with eight tools: `mail_list_folders`,
 `mail_search`, `mail_read`, `mail_save_attachments`, `mail_move`, `mail_set_flags`, `mail_save_draft` and `mail_send`.
 `mail` in a role's tools is a tool-set entry: `isKnownTool` accepts it, and `resolveSeat` turns it into the eight
-names for a job's conversation and into none for the front desk (REQ-011; S-001 REQ-003).
+names, `set_email_reminder` and `read_clock` (see Reminders (S-011)) for a job's conversation, and into none for the
+front desk (REQ-011; S-001 REQ-003).
 
 - **Connection.** One tools' connection per account, opened at the first call and closed after 5 idle minutes. Calls
   on one account wait in imapflow's mailbox lock. Read-only calls open a folder with EXAMINE.
@@ -1865,11 +1876,231 @@ the schedules component. The
 mail rig's `timings` starts the daemon with a shorter connection timeout, so AC-005.1's outage fails each check
 without a long wait. The fake server's `commandsAnswered` counts the IMAP commands it answered: AC-023.1 counts the
 `SELECT` of each check to show that none ran before the test clock moved by the interval. The
-write points `mail-saved`, `mail-routed`, `mail-sending` and `mail-sent` mark the steps above, so the kill tests of
-AC-021.1, AC-022.1 and AC-022.2 stop the daemon between them. AC-020.1 searches the database file's bytes, the export,
-the logs, the recorded feed, command output and every request the fake model received for each secret.
+write points `mail-saved`, `mail-routed`, `mail-skipped`, `mail-sending` and `mail-sent` mark the steps above, so the
+kill tests of AC-021.1, AC-022.1 and AC-022.2 stop the daemon between them. AC-020.1 searches the database file's bytes,
+the export, the logs, the recorded feed, command output and every request the fake model received for each secret.
 `npm run test:live:mail` runs `test/live/live_mail.ts`, a real low-cost model against the fake mail server, for
 AC-008.2 and AC-016.2.
+
+## Reminders (S-011)
+
+This is how S-011 is built, with the amendments of S-000, S-001, S-002, S-004, S-005, S-006, S-008 and S-009 it
+carries. A requirement number with no spec named is S-011's. The durable part is the fourth bounded exception of
+ADR-001 decision 4; everything else can change inside its module. It applies once the product owner approves S-011.
+
+```
+ front desk tools ─┐                                   Reminders page · card · bob reminders
+ set_email_reminder┴─► intern_reminders_entries ◄──────── reminders.list, get, cancel
+   (reads the original email through Email)  │ waits, and its due time has passed
+                                             ▼
+                      look: each minute, and when an account turns ready
+                                             │ recipient and account from the settings as they are now
+                                             ▼
+                      Email: send(key) ──► outbox row with no job: sending ──► SMTP ──► sent, refused, unknown
+                                             │ the outcome
+                                             ▼
+                      the reminder's row: last outcome, next due time or end ──► reminder_changed
+```
+
+### Modules
+
+| Part | Module | Holds |
+|---|---|---|
+| Pure model | `src/reminders/reminder_model.ts` | Reading a date or a cron (REQ-002), the recipient table (REQ-005), the refusals (REQ-006, REQ-015), late and the latest missed due time, the email's subject and body (REQ-008). No I/O and no clock: the time is an argument |
+| Store | `src/reminders/reminders_schema.ts`, `src/reminders/reminder_store.ts` | The table and its queries, in job store transactions of the component API |
+| Sender | `src/reminders/reminder_sender.ts` | The look and the settling of outcomes |
+| Tools | `src/reminders/reminder_tools.ts` | The six tools and the guidance in their descriptions (REQ-016) |
+| Operations and feed | `src/reminders/reminder_operations.ts`, `src/reminders/reminder_feed.ts` | `reminders.*` and the `reminder_changed` delta |
+| Component | `src/reminders/reminders_component.ts` | The wiring of the above, the interface it needs from Email, the test-only hook |
+| Email's side | `src/mail/reminder_mail.ts` | What Email gives Reminders (below) |
+| Due times | `src/time/due_times.ts`, re-exported by `src/core/api/time.ts` | Cron reading, the next due time, the local time text |
+
+- **Wiring.** `serve.ts` creates Reminders after Email and Schedules and before the listeners, with
+  `accounts.clock` and `mail.reminderMail` as options (ADR-017 decision 5). Reminders declares the type of the second
+  itself, so neither component imports the other, not even a type; the type check of `serve.ts` proves they fit. The
+  folder joins `COMPONENT_FOLDERS`, and the schema joins `COMPONENT_SCHEMAS`.
+- **One clock.** Reminders reads the accounts layer's clock, as Email does, so one test clock moves due times and
+  retries together.
+- **The cron reader moves.** `src/schedules/schedule_time.ts` becomes `src/time/due_times.ts`, unchanged, because two
+  components need it and neither may import the other's. Schedules imports it through `src/core/api/time.ts`.
+  Reminders' own rule, that minute and hour are one number each, stays in its model: after `parseCron`, the first two
+  fields must be plain digits.
+
+### The reminder's row
+
+`intern_reminders_entries`, created by Reminders' migration 1:
+
+| Column | Holds |
+|---|---|
+| `number` | `INTEGER PRIMARY KEY`: the reminder number. No row is ever deleted, so none is reused |
+| `call_key` | `UNIQUE`: `<conversationId>:<callId>` of the set call |
+| `text`, `at`, `cron` | The text, and one of the two dates |
+| `due_at` | The due time that comes next or is owed; null once the reminder has ended |
+| `state` | `waiting`, `sent`, `not_sent` or `cancelled` |
+| `recipient_kind`, `recipient_address` | The kind, and the address a `sender`, `mailbox` or `address` reminder was set with |
+| `origin` | JSON: the front desk and its way in, or the job's id and short number, asked or decided, and the original email's account, `Message-ID`, `References`, sender, subject and date |
+| `origin_key` | The account and the original email's identity, for REQ-006's repeat rule; null for the front desk |
+| `late_since`, `late_reason` | `late_since` is set when a look finds it can't send, or at the start when the due time passed while the daemon wasn't running, then with no reason; both are cleared when the due time ends or a change of the date drops it. The reminder is late exactly while `late_since` is set |
+| `last` | JSON: the last outcome. Beside it, `sending`: where an email goes and the sending account's address, written before Email is asked and gone once the due time ends. An outcome settled after a crash takes its addresses from it, because the settings may have changed and Email's row holds only the account's name |
+| `created_at` | When it was set |
+
+- **Setting once.** One transaction looks up `call_key`, applies the repeat rule and inserts. A call run again finds
+  its row and returns it (REQ-019). The change and cancel tools use `jobs.resultOnce`.
+- **The thread headers are copied** into `origin` when the reminder is set. So a reply in the thread needs neither the
+  saved email nor the mailbox at the due time, after a removal or an import too.
+- **What is worked out, not stored:** the address and the account it would go to now, and whether it owes an email.
+  `nextDueAt` of a late recurring reminder is the first due time after now. The count `notSent` compares the time of
+  each last outcome with the clock at the read, so nothing has to run when its 7 days end.
+
+### What Email gives Reminders
+
+`MailComponent` gains `reminderMail`, an object with four functions. It exists from the component's creation, and each
+call reads the component's context, as the mail tools do.
+
+| Function | Does |
+|---|---|
+| `settings()` | The accounts (name, address, kind, whether each can send, an owned account's trusted list, its status and last error), the notice settings, and `allows(account, address)`, which is the allowlist rule of `mail_model.ts` |
+| `readOriginal(which)` | Reads one email and returns its account and the account's kind, `Message-ID`, `References`, sender, subject, date, and three facts: it is automatic, it is a reminder email, it answers one |
+| `outcomeOf(key)` | The outcome of a send with that key, or nothing |
+| `send(mail)` | Sends once and returns `sent`, `refused` with the server's answer, `unknown`, or `waiting` with a reason |
+
+- **The original email** is the job's first saved email, another saved email of the job named by its saved path, or a
+  mailbox message named as the mail tools name one (account, folder, UIDVALIDITY, UID). The first two are read from the
+  `intern_mail_messages` rows, and the third over the tools' connection. A mailbox message is refused to an agent whose
+  seat has no mail tools; `conversations.read` of the component API gains the seat's tool names for this check.
+- **`send` keeps ADR-001's order.** It returns a known key's outcome first. An account that isn't `ready` answers
+  `waiting` and writes nothing. Otherwise it composes, writes the row as `sending`, calls `sendRaw`, and writes the
+  outcome. `not_taken` deletes the row and reports the account failing, so S-009 REQ-005's retries decide when it is
+  ready again. The row holds no raw bytes and no Sent folder copy is made, as for the daemon's other mail.
+- **Refused for good.** The refusal and the notice to the notice address are one transaction, unless the email went to
+  the notice address. The notice is an ordinary `owed` row with no job, which the account's sender sends.
+- **The account's kind when the account is gone.** Intake writes the kind of the account an email came through on
+  its saved row, `intern_mail_messages.account_kind` (`owned` or `monitored`), in the transaction that saves it; the
+  kind of an account can't change while it exists (S-009 REQ-001), so it is never written again. Email's stored kind
+  by account name, `intern_mail_account_kind`, can't serve: a removal forgets it, and the name may come back with
+  the other kind. `readOriginal` of a saved email takes the kind from the row. A monitored one has the address of
+  the account the file holds under its name when that account is monitored, and no address when the file holds none
+  or an owned one: the account is gone. `recipientOf` makes a monitored email with no address a `notice` reminder
+  with no account, whoever asked, so it goes to the notice address from the notice account and never to the sender
+  (S-009 REQ-030, S-011 REQ-005). A mailbox message is read over a connection, so its account exists and its kind is
+  the configured one.
+- **The header.** `composeMessage` takes `autoSubmitted`, which adds `Auto-Submitted: auto-generated`;
+  `MAIL_HEADERS` gains the name, and `parseMessage` returns the header's value.
+
+**Email's tables.** A migration rebuilds `intern_mail_outbox`, because SQLite can't drop `NOT NULL` from a column: it
+creates the new table with `job` nullable, copies every row with its `rowid`, which is the sending order, drops the old
+table and renames the new one, then indexes `message_id`. A row with no job writes no history entry and no thread row,
+also in `markAccountRemoved` and at step 7. No core table changes, so `JOB_SCHEMA_VERSION` stays. Email's migration 6
+adds `account_kind TEXT NOT NULL DEFAULT 'owned'` to `intern_mail_messages`, after CR-013's migration 5
+(`intern_mail_skips`). The default is right for every older row: no release before it saved a monitored account's
+email.
+
+**Intake.** Right after it parses an email, `takeIn` checks whether the `Message-ID` is that of an outbox row of the
+kind `reminder`. If so, one transaction advances the highest UID, as for a message that is gone: nothing is saved,
+routed or changed on the server (S-009 REQ-030).
+
+### The look
+
+- **The start comes first.** At step 8, before the listeners open, the component goes once through the `waiting`
+  reminders whose `due_at` has passed, and sends nothing. It asks `outcomeOf` for the stored due time: a known outcome
+  is settled, as after a crash between Email's write and the reminder's. Whatever is still overdue then passed while
+  the daemon wasn't running, so it gets `late_since` with no reason, a recurring one at its latest passed due time. No
+  client can be connected yet, so every first read shows it late. The next look sends it or adds the reason.
+- The look runs at each whole minute of the clock and when a mail account turns `ready`, from step 8 on, and does
+  nothing while the daemon isn't ready. Looks run one at a time, and a trigger during one runs another after it. A look
+  starts sends and doesn't wait for them, so a server that hangs delays no later look (REQ-020). A stop ends the looks,
+  begins no further send and waits for every send in flight within the stop bound, as the outbox does.
+- For each `waiting` reminder whose `due_at` has passed and whose email isn't being sent, it settles a known outcome of
+  that due time, moves a recurring one to its latest passed due time, and works out the recipient and account. Then it
+  starts one run for each account that has reminders to send and no run yet.
+- **An account's run** sends its reminders one after another, and the runs of different accounts go side by side, so a
+  server that hangs holds up only its own. Before each send, the run claims the reminder: it reads the row again and
+  passes over one that is no longer waiting and due, is already being sent, or now goes from another account. Then it
+  calls `send` with the key `reminder:<number>:<due time in UTC>`, so two sends of one key never overlap. A look
+  passes over an account whose run still goes, which makes none of its reminders late, and one more look follows when
+  that run ends. A run that no look passed over starts no look when it ends, and a look that follows a run asks no
+  busy account for another one, so failing accounts cause no loop of looks.
+- **Settling.** An outcome is written to the reminder's row in one transaction, which also sets the state or the next
+  due time, and publishes the delta after it. `waiting` sets `late_since` and the reason. A missing setting is found
+  before `send` and handled the same way. With the owed due time and the reason unchanged, nothing is written or
+  published. The next due time is the first one after the due time that ended, not after now, so later missed ones
+  still send their one email.
+- **A change during a send.** A recurring reminder may change while its email is being sent. If its `due_at` is no
+  longer the one that was sent, settling writes the last outcome only, and a send that has to wait is dropped.
+- **Cancel and change** are refused `conflict` for a one-time reminder named in the sender's in-memory set of sends in
+  flight. The set needs no saving: after a crash, the outbox row says the same. The cancel's check and write, and the
+  sender's claim of a reminder, run in one serial section, so no email starts after a cancel returned.
+- **The sending account stays** the one the table names when the address falls back to the notice address: a `sender`
+  reminder of the account `sales` that `sales` no longer allows goes to the notice address from `sales`.
+
+### Tools and what agents are told
+
+| Tool | Offered | Replay |
+|---|---|---|
+| `set_reminder`, `change_reminder`, `cancel_reminder` | the front desk | not replayed |
+| `list_reminders` | the front desk | `safe` |
+| `set_email_reminder` | a job's conversation: the lead when the job came by email, and every seat whose role names `mail` | not replayed |
+| `read_clock` | wherever one of the two set tools is offered | `safe` |
+
+- **Offering.** The front desk's names join `FRONT_DESK_TOOL_NAMES`. `set_email_reminder` and `read_clock` join what
+  `resolveSeat` expands `mail` to in a job. For the lead of an email job, a request that came by email or a monitored
+  account's triage job (origin `mail_triage`), `writeSeat` in `src/host/seating.ts` adds the two names, because only
+  there are the conversation's origin and lead flag known; every seat change goes through it. So an agent that may not
+  set a reminder isn't offered the tool, which S-004 REQ-013 asks for, where `mark_request` is offered to all and
+  refused.
+- **Seats written before this version.** A stored seat lists its tools by name, and the front desk is seated once, so
+  an upgrade alone would never offer it a new tool. `offerPlaceTools` in `src/host/seating.ts` runs at step 7 beside
+  `upgradeEnabledSkills`, at every start: each conversation that isn't closed gets the names its place offers and its
+  seat lacks, in one commit, in the stored seat and in the agent's tool selection. A seat that lacks none commits
+  nothing. A job's seat that holds a mail tool counts as one whose role names `mail`. It keeps no record of having
+  run, so it also serves the next tool a version adds.
+- **The way in.** The component API's `conversations` gains `latestWayIn`, the function the desk's tools use today, for
+  the origin of a front desk reminder.
+- **The guidance is in the tool descriptions.** They ship in the program, reach exactly the agents offered the tool in
+  any role, also where the team edited an instruction file, and change no prompt bytes between requests. The shipped
+  `desk` instructions gain one bullet, because they tell the front desk to turn every request for work into a job. The
+  `triage` instructions don't change.
+- **The date comes from `read_clock`**, which returns the local date, weekday and time of the component's clock. The
+  system prompt can't hold it: its bytes must not change between requests (S-008 REQ-015). The set tools' descriptions
+  say to call it before working out a date such as "Friday".
+
+### Commands and pages
+
+- **Commands.** `src/cli/reminders_commands.ts` and `src/cli/reminder_text.ts`, as the schedules group is built.
+  `bob follow` prints nothing for `reminder_changed`.
+- **The card** is `web/ui/components/reminders_card.ts`, placed in `DeskSide` after the next schedule fires. It reads
+  `reminders.list` with the state `waiting` and the limit 3, whose answer also carries the counts, and reads again
+  after a snapshot and after each `reminder_changed`, throttled as `useNextFires` is.
+- **The page** is `web/ui/pages/reminders.ts` with the pure model `web/ui/model/reminders.ts` and a style file of its
+  own. `routes.ts` gains the address and `LINKS` in `shell.ts` gains nothing.
+- **Documentation.** The module structure and the durability rules of `coding_guidelines.md` gain Reminders with the
+  code. `docs/manual/reminders.md` is also copied into the `about-the-intern` skill and named in its
+  `SKILL.md`, and joins the page list of `test/unit/about_the_intern_skill.test.ts`.
+
+### Seams and deferred decisions
+
+- **Volatile: what a reminder is sent through.** Email is the only channel today. `send` takes a key, a recipient, a
+  subject and a text and returns an outcome, so another channel would be another function at the wiring.
+- **Volatile: how well agents choose asked or decided, and when to set one.** Only tool descriptions hold it.
+- **Stable:** due times. They get the plain function Schedules already uses, and no seam.
+- **Deferred:** setting reminders on the page and from the command line (REQ-017, REQ-018); the set rule is a function
+  apart from the tools, so an operation can call it. Also retention of old rows, for which no spec has a rule yet.
+
+### Checks
+
+| Criteria | Method and scope | What the product exposes |
+|---|---|---|
+| AC-002.1, AC-002.2, AC-005.2 | Unit tests of `reminder_model.ts` with `process.env.TZ` set, as `schedule_time.test.ts` does; one service test of a refusal | The time as an argument |
+| AC-001.1, AC-003.1, AC-004.1, AC-004.2, AC-006.1 to AC-006.3, AC-010.1, AC-016.2 | Service tests on the fake model with the mail rig | Each model request, which the fake model records already |
+| AC-005.1, AC-005.3, AC-007.1, AC-007.2, AC-008.1, AC-009.1 to AC-009.3, AC-010.2, AC-011.1, AC-015.1, AC-015.2, AC-020.1, S-009 AC-030.1, AC-030.2 | Service tests against the fake mail server under the test clock | The accounts layer's test clock |
+| AC-019.1, AC-019.2 | Service tests that kill the daemon process | `RemindersComponentOptions.afterWrite`, test-only, with the points `reminder-set` and `reminder-due` (found due, before Email is asked), and Email's `mail-sending` and `mail-sent` |
+| AC-021.1 | A service test with two instances, as `mail_export_import.test.ts` | Nothing new |
+| AC-012.1 | A command-line service test | Nothing new |
+| AC-013.1 | A web test; the daemon counts the 7 days, so the test moves the daemon's clock, not the browser's | The accounts layer's test clock |
+| AC-014.1 | A web test | Nothing new |
+| AC-016.1, AC-022.1 | Inspection | Nothing new |
+| The rebuilt outbox | A service test that starts the daemon on a file of the version before, holding rows of every state, as `mail_removal_migration.test.ts`: every row, its order and its owed sending are kept | Nothing new |
+| S-001 AC-003.8 (`offerPlaceTools`) | A service test that starts on a stored front desk seat and an open email job's seat without the new names, and on a job's seat that holds the mail tools | Nothing new |
 
 ## Installation and service setup
 
@@ -2492,9 +2723,10 @@ the rest. A requirement number with no spec named is S-009's.
     the line;
   - of an In progress job of the account: the row turns `held`; the turn-end hook holds the job;
   - of a Done job of the account: the row turns `held` and the job's number joins the removal's result;
-  - of a job that didn't come by the account: the row turns `account_removed`, as today.
+  - of a job that didn't come by the account: the row turns `account_removed`, as today;
+  - of no job: the row turns `account_removed`.
 
-  Each gets the `account_removed` history entry. At startup step 7, `settleMailRows` in
+  Each row of a job gets the `account_removed` history entry. At startup step 7, `settleMailRows` in
   `src/mail/mail_component.ts` does the same for each account that a job not Done, or an `owed` row, names and the
   file no longer holds, and logs a warning naming each Done job whose reply it held. Because a job that isn't Done
   still names the removed account, that step runs again at every later start, so the removal is idempotent: a job
@@ -2834,6 +3066,300 @@ rules are the product owner's decisions of 2026-12-13 (CR-010, Resolved 8 to 13)
   - The manual pages, the `about-the-intern` copies and the release notes: inspection, and S-008 REQ-017's unit test
     comparing the copies.
 
+## Email triage settings (CR-013)
+
+This is how CR-013 is built, from S-009 and the specs as CR-013 amends them (approved 2026-12-18). The durable parts
+are the CR-013 amendments of ADR-002 decisions 1 and 2 (who reaches the email way in, and the sender lists), ADR-001
+decision 4's third exception (monitored intake and the skip record) and ADR-009 decision 6 (the account's instruction
+file in the triage lead's prompt). A requirement number with no spec named is S-009's as CR-013 amends it. Decisions
+11 to 18 are those of CR-013's Context. A follow-up to a Done job with no lead turns `related` in
+`src/mail/intake.ts`, which changes nothing below.
+
+```
+ config.toml [[mail_account]]: triage switch, triage role, blocked, trusted, allow, [[...categories]]
+ <data dir>/instructions/accounts/<name>.md: the account's instructions (an instruction file, ADR-009)
+        │ read before each model request of the triage lead
+        ▼
+ lead prompt part "intern-mail-account" (Email) ──► system prompt, after intern-role
+ inbox (owned, or monitored with triage on) ──► intake: sender on the blocked list? ──yes──► skip record + next UID
+                                                        │ no
+                                                        ▼
+                                              save, copy, route, record (as today)
+ lead: set_category / mark_request ──► jobs' lead-mark check (Email) ──► intern_jobs.mail_category / request_mark
+ category folder missing ──► created at save (account ready) or when the account turns ready
+ front desk ──► desk mail settings tools ──► mail.* operations (no secret field, no sign-in)
+```
+
+### Where each setting lives
+
+- **The configuration file.** The triage switch, the triage role (now also on a monitored account), the blocked and
+  trusted lists, the allowlist and the categories are keys of the account's `[[mail_account]]` section. The categories
+  are sub-tables, `[[mail_account.categories]]`, each with a name, a description, an action, a role for a hand-off
+  and a folder. `categories = []` is a list written empty, and a missing key is the default set; smol-toml 1.9.1
+  writes the sub-tables and reads the two apart (checked on 2026-12-18). The key names are the contract S-009's
+  Interfaces fix. A write through an operation renders every value as smol-toml does, so a
+  description written by hand over several lines comes back as one string with `\n` escapes; descriptions are short,
+  and the Mail page edits them.
+- **The instructions are an instruction file**, `<data dir>/instructions/accounts/<name>.md` (ADR-009 decision 6 as
+  amended). The product owner's S-008 ruling puts the text the team edits in files edited in place, not in
+  `config.toml`; a hand edit reaches the lead at its next model request with no restart; and a configuration write
+  would turn a long text written by hand into one escaped string. An account name holds only letters, digits and
+  hyphens and can't change, so it is a safe file name that never moves.
+  - `mail.accounts.create` with instructions writes the file through the file store, then the configuration; without
+    them it removes a file left there by a removed account of that name. A crash between the two leaves a file no
+    account holds, which nothing reads, and the next create of the name replaces or removes it, as `roles.create` does
+    for a role's file.
+  - `mail.accounts.get` returns the text and its version token (`instructionsVersion`). `mail.accounts.change` with
+    instructions needs the token and is refused `conflict` when the file changed since, as `roles.change` is (S-008
+    REQ-007). Empty text leaves an empty file: the account has no instructions.
+  - `mail.accounts.remove` deletes the file after the configuration write and the removal's transaction. An account
+    removed from the file by hand leaves its file, which nothing reads until an account of that name exists again;
+    the manual says so.
+  - `files.read` and `files.write` accept the file already, since it lies below `<data dir>/instructions` (S-008
+    REQ-010). `files_changed` and `instructions.list` give it the kind `account`. `instructions.list` for the triage
+    lead's conversation lists it after the role's file, and for a role or any other conversation lists none.
+- **The default categories** are data in `src/mail/triage_categories.ts`: one list for an owned account and one for a
+  monitored account, as CR-013 part 5 names them. They are a default value of the configuration, as `triage_role =
+  "triage"` is, not shipped content in the internal folder: the manifest doesn't record them, and nothing seeds them
+  into the file. A create writes no `categories` key. An account with none uses the running version's default set of
+  its kind, and `mail.accounts.get` returns that set with `categoriesDefault: true`. The first change of an account's
+  categories through any operation writes the whole list, as `skills.enable` writes a shipped role's full list.
+- **Rules.** `mail_model.ts` holds the pure rules: a category's name is unique in its account without regard to letter
+  case and a description is required; an action is one the account's kind allows; a role only with the hand-off
+  action; a folder as text; list entries as the allowlist's (REQ-012); the triage switch on a monitored account only.
+  A category's role must exist, checked where the triage role is (step 6 and inside `ConfigStore.update`), and
+  `roles.addReferenceSource` names each account whose triage role or one of whose categories names the role, so
+  `roles.remove` refuses it `conflict`.
+- **The notice pairings** (REQ-013, decision 14). `checkNotice` in `mail_model.ts`, which step 6 and every operation
+  that writes either side already run, also refuses `invalid_input` a notice address that is the address of a
+  monitored account whose triage is on, and a notice address that an account's blocked list matches. So turning
+  triage on, adding a blocked entry, `mail.notices.set` and loading the file each refuse the pairing, from either side.
+
+### Sender lists at intake
+
+- **One matching rule.** `senderMatches(entries, address)` in `mail_model.ts` is the allowlist's rule (REQ-012), and
+  the three lists use it. The sender is the first address of the `From` header as `postal-mime` parses it, the value
+  the saved row's `sender` holds; an email with no `From` address matches no list. A sender on both lists is blocked.
+- **The check.** Intake reads the message as today, parses it and checks the sender before step 1 (Save) of taking in
+  one email. A blocked sender's email goes no further: one transaction adds it to the skip record and advances the
+  highest UID past it (ADR-001 decision 4, as amended). It is neither saved nor written out, so no job and no lead is
+  given it; intake doesn't touch it on the server, where an agent with the mail tools can still find it. The check
+  comes before routing, so a reply in the thread of an open, Done or held job is skipped the same way.
+- **The skip record** is Email's table `intern_mail_skips (account, count, last_at)`, added by an Email migration and
+  removed with the account's intake row, by a removal or at step 7. `mail.accounts.list` and `mail.accounts.get`
+  return it as `skipped: { count, lastAt }`. After each skip's commit, the component publishes the account's
+  `mail_account_status` delta carrying the new count, so the Mail page updates without a read.
+- **The trusted list at intake** (decision 13). Step 1 (Save) decides the route, and records it with the saved row
+  so a repeat follows it. When that route is `input` in an owned inbox, the account the email arrives in has a
+  non-empty trusted list, and the sender is neither on it nor the notice address, the route becomes `related`: the
+  email becomes a new triage job Related to the open job and never reaches its lead. The list is read from
+  `ConfigStore` at that step, as the blocked list is. Otherwise the trusted list decides only the request mark
+  (below).
+
+### Monitored accounts with triage on
+
+- **Intake.** An owned account, and a monitored account whose triage is on, hold the intake connection; a monitored
+  account with triage off keeps today's login check. A settings change that turns the switch on starts the
+  connection, and one that turns it off stops it and removes the intake row in the transaction after the file write
+  (ADR-001 decision 4 as amended). With no row, the next check records the starting point and takes nothing, so mail
+  already in the inbox starts nothing.
+- **The job's origin** (decision 11). Intake creates the job as an in-process job source, with letter `E` and the
+  origin `{ kind: "mail_triage", account, sender }`; the first input names no team member, and the request text is
+  the one `mail_model.ts` builds today. The origin carries no `Message-ID`: the job's email details and its thread
+  already hold it (S-004's `email` field, REQ-009), and nothing reads it from the origin. Only this caller differs
+  from an owned account's.
+- **Threads** (decision 12). A monitored account's email always becomes a new triage job. When it
+  names a recorded `Message-ID` of a job of the same account, the new job is Related to it. It never reaches a lead as
+  input, so `steerConversation` is never called for it, and ADR-004's email follow-up stays an owned account's.
+- **Sending.** Nothing changes: a monitored account has no SMTP host, so the mail policy already sends a blocked
+  question of such a job to the notice address (REQ-014), and a job without the request mark owes no result reply.
+  The hold of CR-011 never applies to a monitored account's job, since it owes no mail through its own account.
+  `markAccountRemoved` records no job whose saved email's `account_kind` is `monitored` (Reminders (S-011), "The
+  account's kind when the account is gone"), so this holds at a removal and at step 7 after any restart, also for an
+  account removed by hand: the stored kind by account name, which a removal forgets, isn't read for it.
+
+### What the triage lead is told
+
+- **A lead prompt part.** `CoreApi` gains `agents.addLeadPromptPart({ key, read })`, a need the component API grows
+  for (ADR-017 decision 1). For a conversation whose document says `isLead`, `readPromptParts` calls each registered
+  part's `read({ jobId, conversationId, seatRole })` in its parallel read, and `renderPromptSections` renders each text
+  as its own section after `intern-role` and before `intern-lead-duty`. A part that returns nothing leaves no section.
+- **Email's part, `intern-mail-account`.** It reads the job through the job store: it returns nothing unless the job
+  came by email, its account is in the configuration, and the seat's role is the role the job's `lead_start` names,
+  the role intake seated. It then reads the account's file through the file store's read, with no diagnostic when the
+  file is missing or empty, and the account's categories from `ConfigStore`. `renderAccountSection` in
+  `src/mail/triage_prompt.ts`, a pure function, writes: the account's name, kind and address; that where these
+  instructions and the role's differ, these win for this account; the instructions; the categories in their order,
+  each with its name, description, action, role and folder; how to record one with `set_category`, or none when none
+  fits; for a monitored account, that the email is no request to The Intern, so the mark is refused and nothing is
+  sent, and that the lead creates no follow-up job and hands off to no role, which nothing enforces (decision 16);
+  and, for an account whose list is written empty, that it triages by its instructions alone.
+- **Stable bytes.** The section is a pure function of the file and the account's values, so it changes only when they
+  do, and only its own bytes change (S-008 REQ-015 as CR-013 amends it).
+- **After a handoff** (decision 15), the new lead's role differs from `lead_start`'s, so the
+  section leaves the prompt. A lead seated back with the triage role gets it again.
+- **Why the system prompt.** The request text of the first input would freeze the instructions at intake and put team
+  text beside the untrusted text of the email; a tool the lead must call can be skipped. The system prompt holds the
+  team's trusted text (S-008 REQ-016) and every edit reaches the next model request.
+
+### The category on the job
+
+- **The field.** `intern_jobs.mail_category TEXT`, with an index on `(mail_category, created_at)` for `jobs.list`'s
+  filter, is a core column added by a core migration that raises `intern_schema`'s version, as
+  `request_mark` is (ADR-017 decision 3): S-004 defines it as part of the job record. The job keeps the category's
+  name as text, so a category renamed or removed later leaves the jobs it named as they are.
+- **The tool.** `set_category`, `{ category: string | null }`, joins `JOB_TOOL_NAMES` and is offered and refused as
+  `mark_request` is: to the lead of a job that came by email, whatever its role's tool set, until the job is Done.
+  The job store's `setMailCategory(jobId, name, author)` writes it with a history entry for the field `mailCategory`,
+  and the "job changed" delta carries it. `jobs.get` and `jobs.list` return `mailCategory`; `jobs.list` and the front
+  desk's `list_jobs` take a `mailCategory` filter, an exact match combined with the others, and `list_jobs` also the
+  mail account filter `jobs.list` already has. A job's conversation has no list jobs tool (S-004 job tools), and none
+  is added: an agent of a job reads another job with read job, or lists jobs with `bob jobs list --category` when its
+  role names `bash`.
+- **The lead-mark check.** The jobs' hooks gain `checkLeadMark(job, change)`, asked by `mark_request` and
+  `set_category` before their write; it returns nothing or a reason, which the tool returns as an error result while
+  the run goes on. It writes nothing, so it pairs no write with a job change (ADR-001 decision 4). Email's policy
+  registers it with its status-change and read hooks (`registerMailPolicy`), and reads the configuration at the call:
+  - the mark is refused for a monitored account's job, and for a job whose sender the account's non-empty trusted list
+    doesn't name; the notice address always counts as trusted (decision 13); clearing the mark is never refused;
+  - a category is refused when its name isn't one of the account's categories in force, and the reason lists them;
+    clearing it is never refused.
+- **The folder move.** The lead moves the email with `mail_move`, as the category's action and the shipped `triage`
+  instructions direct it. The daemon moves nothing: it evaluates the sender lists only (CR-013, Context).
+
+### Category folders
+
+- **The adapter.** `imap_client.ts` gains `createFolder(path)` on imapflow's `mailboxCreate`, beside the folder
+  listing `mail_list_folders` uses. A folder is named by the text the team member typed, with the server's
+  hierarchy delimiter as it is.
+- **`ensureCategoryFolders(account)`** lists the folders on the tools' connection and creates each category folder
+  that is missing. It runs in `mail.accounts.create` and `mail.accounts.change` after the file write, when the account
+  is `ready`, before the result returns; and each time the account turns `ready`, from the status hub listener that
+  wakes the sender. It lists first, so a repeat creates nothing, and no fact is kept. A folder the server refuses goes
+  into the operation's result, as `folders: [{ folder, created | refused, message }]`, and into the account's last
+  error through the status hub, which leaves the status `ready`, as for a UIDVALIDITY change. No other path creates a
+  folder, and `mail_move` still takes existing folders only (REQ-011).
+- **Suggestions.** `mail.accounts.folders` (read, input `name`) returns a `ready` account's folder names from the
+  tools' connection; `not_found` for an unknown account, `invalid_input` naming the status for one that isn't
+  `ready`. The Mail page calls it when the Triage tab of a `ready` account opens.
+
+### The front desk's mail settings tools
+
+`src/desk/desk_mail_tools.ts` adds eight tools to `FRONT_DESK_TOOL_NAMES`, built as the schedule tools are: each acts
+through its `mail.*` operation of the catalogue, so the desk component imports nothing of Email; the tools that act
+take the front desk's caller with `latestWayIn` and are refused while no team member has written; a refusal is an
+error result and the run goes on.
+
+| Tool | Acts through | Replay and repeats |
+|---|---|---|
+| `list_mail_accounts` | `mail.accounts.list` | `replay: "safe"` |
+| `read_mail_account` | `mail.accounts.get`, with the instructions and their token | `replay: "safe"` |
+| `create_mail_account` | `mail.accounts.create` | `settingsResultOnce`, keyed `<tool>:<conversationId>:<callId>` |
+| `change_mail_account` | `mail.accounts.change`: any setting, the instructions with their token, the lists and the categories as whole lists | `settingsResultOnce` |
+| `test_mail_account` | `mail.accounts.test` | not replayed; a new call tests again and changes nothing |
+| `remove_mail_account` | `mail.accounts.remove` | `settingsResultOnce`; a new call after an interrupted one is `not_found` |
+| `read_mail_notices` | `mail.notices.get` | `replay: "safe"` |
+| `set_mail_notices` | `mail.notices.set` | `settingsResultOnce` |
+
+- **No secret.** Each tool's parameters are a TypeBox object with `additionalProperties: false` that lists the
+  account's keys without `password`, `clientSecret` and `password_command`, and each tool builds the operation's input
+  field by field from its parameters, so no value it is given can reach a secret field or name a command the daemon
+  runs (S-001 REQ-022). No tool calls `mail.accounts.signin`. The operations' results have no secret field today
+  (REQ-020).
+- **A removal.** `remove_mail_account` gets the same refusals and history entries as a team member's removal, because
+  it is the same operation (CR-011).
+- **What the agent knows.** The `about-the-intern` skill's copy of the manual's email page explains the triage
+  settings. The rule never to ask for a password, and to say why before a team member offers one, is an instruction
+  to the agent and goes in the shipped `desk` instructions (S-001 REQ-002).
+
+### Operations, feed and commands
+
+- `mail.accounts.list` returns each account's settings with its triage summary values (switch, role, number of
+  categories, `skipped`) and no instructions; `mail.accounts.get` adds the instructions, `instructionsVersion`, the
+  categories in force and `categoriesDefault`. `mail.accounts.create` and `change` take the new keys and return
+  `folders` when they tried to create one. The catalogue gains `mail.accounts.folders` (S-002's operation table).
+- `settings_changed` covers every configuration change, `files_changed` the instruction file, and
+  `mail_account_status` the skip count.
+- `bob mail` takes the new keys as flags on `create` and `change`; a `change` that gives instructions calls
+  `mail.accounts.get` first for the token, as `bob roles change` calls `roles.list`. `bob mail show` prints the
+  instructions as `bob roles show` prints a role's (S-008 Exclusions). `bob jobs list` passes
+  `--category` to `jobs.list`.
+- `bob mail change <name> --categories <file>` (decision 18) reads the file, or standard input for `-`, as one JSON
+  list of category objects, the value of `categories` in `bob mail show <name> --json`, and sends it as the whole list
+  in one `mail.accounts.change`. The command checks only that the text is a JSON list; the operation applies every
+  rule of REQ-001, so a bad category is refused `invalid_input` naming it and the key, as from any other caller. The
+  show output's other values, `categoriesDefault` included, are not read from the file.
+
+### The Mail page
+
+- **Addresses.** `#/mail` is the list with "Add an account" and the notice settings; `#/mail/new` is the add sequence;
+  `#/mail/<name>/<tab>` is an account's page with the tab `triage`, `senders`, `sending` or `connection` in the
+  address, so a tab can be linked and the browser's back button works.
+- **Modules.** `web/ui/pages/mail.ts` (the list), `mail_add.ts` (the add sequence), `mail_account.ts` (the account
+  page and its tabs), `mail_triage.ts` (switch, role, instructions and the category list), `mail_entries.ts` (one list
+  editor for the blocked, trusted and allow lists), `web/ui/components/mail_fields.ts` (what the parts share: the text
+  and choice fields, the fields each `auth` needs, the buttons, the hook that holds one call at a time, and the answers
+  of a test and of a sign-in's start), `web/ui/components/folder_box.ts` (a category's folder field) and
+  `web/ui/model/mail.ts` (pure: the known providers' server values for Google and Microsoft, the triage summary, the
+  order of categories and the key of each refusal). They replace `mail_cards.ts` and `mail_form.ts`. ADR-006 holds:
+  TypeScript modules with no build step.
+- **Saving.** A save sends one `mail.accounts.change` with its own fields only. The Senders, Sending and Connection
+  tabs each save as one. As built, the Triage tab differs from the one save per tab designed here: it saves in three
+  parts, each with its own button, the switch with the role, the instructions, and the categories. So a refused
+  category doesn't hold back the instructions, and the instructions' version token travels only with them. A
+  refusal names the key (REQ-001), which the model maps to the box that holds it, and the page shows the message
+  beside that box; the instructions follow S-008 REQ-013's conflict rule (typed text kept, the disk text offered).
+- **Tabs with addresses.** `web/ui/components/tabs.ts` takes the optional `shown` and `onShow`: a page that passes them
+  decides which tab shows and is told when another is chosen, so the account's page keeps the tab in the address. A
+  page that passes neither keeps the tab in the component, as before.
+- **The add sequence** keeps its values in the page until its last step, which calls `mail.accounts.create`, then
+  `mail.accounts.signin` or the secret, then `mail.accounts.test`.
+- **Categories** are an ordered list with "Move up", "Move down", "Edit" and "Remove" buttons, all reachable from the
+  keyboard (S-006 REQ-020). They are edited as a draft in the page and sent whole by "Save categories". The folder box
+  (`folder_box.ts`) is a combobox drawn in the page, a text box with a list of the folders `mail.accounts.folders`
+  returns, and says "is a new folder, created when you save" when the typed name isn't among them. It is not a
+  `datalist`, as first designed: a pick from a `datalist` with the keyboard does not work in headless Chrome, where
+  AC-018.4's test runs.
+- **The Job page** shows the category as "Mail category" in its details card (`web/ui/components/job_record.ts`),
+  beside the mail account and the request mark, not in `job_email.ts` as first designed. The Board's search (S-006
+  REQ-002) runs in the page over the jobs it holds: `matchesSearch` in the Board's model also matches the
+  `mailCategory` that `jobs.list` returns, and the Board adds no filter control and no call.
+
+### Seams and deferred decisions
+
+- **Volatile: the default categories' wording.** It rests on the unconfirmed assumption that four categories match
+  what triage decides today. It is one data module, and accounts without a `categories` key follow the running
+  version, so a better wording reaches them with an upgrade.
+- **Volatile: folder creation on outside servers.** Delimiters and what a server refuses differ; `createFolder` in the
+  IMAP adapter is the only code that meets them.
+- **Volatile: what a monitored triage job may do** (decisions 11, 12 and 16, taken for an MVP and expected to move
+  with use). Its origin is one caller in intake, its
+  routing one branch of the route, and what it may not do is the lead-mark check and the prompt part's text.
+- **Deferred:** the Triage tab's "try it" check, front desk tools for roles, workspaces, skills and models, and
+  editing the default set itself. No requirement of CR-013 needs them. Reminders about a monitored email are S-011's.
+  `takeIn` checks for a reminder email (S-009 REQ-030, Reminders (S-011), Intake) before the blocked check, for an
+  owned account and for a monitored one, so the monitored route of this section leaves it alone too.
+
+### Checks
+
+| Area | Method and scope | What the product exposes |
+|---|---|---|
+| Configuration rules, sender matching, category rules, the prompt section's text and its stable bytes | Unit tests of `mail_model.ts` and `triage_prompt.ts` | Nothing new |
+| Blocked senders skipped and counted, in a new email and in a reply to an open, Done or held job; nothing saved | Service tests against the fake mail server | The skip record through `mail.accounts.get` |
+| A skipped email counted once across a kill | The kill test of AC-021.1, extended with blocked senders | The existing write points; a skip is one transaction |
+| Monitored triage on and off, mail already there, the job's origin, the question to the notice address, no reply | Service tests on the fake model against the fake mail server | Nothing new |
+| The mark refused for a monitored or untrusted job; a category recorded, refused and filtered | Service tests on the fake model | Nothing new |
+| An untrusted reply and the notice address's reply in an owned job's thread; a reply in a monitored thread | Service tests on the fake model against the fake mail server | Nothing new |
+| The notice pairings refused from either side | Service tests of the account operations, and a start with a hand edit | Nothing new |
+| `bob mail change --categories` from a file and from standard input | Command-line service test | Nothing new |
+| The Board's search matching a category | Web test | Nothing new |
+| The account section in the triage lead's request, an edit by hand reaching the next request, gone after a handoff | Service tests on the fake model through the skills rig, which captures each request's system prompt | Nothing new |
+| A category folder created at save and at the next connection; a refused one reported | Service tests against the fake mail server | The fake server gains a switch that refuses CREATE of a named folder |
+| The front desk's tools: offered, acting, no secret field, a removal's refusals | Service tests on the fake model | Nothing new |
+| `bob mail` and `bob jobs list --category` | Command-line service tests | Nothing new |
+| The Mail page's list, add sequence, tabs, refusals beside their box, keyboard reordering, folder suggestions; the Job page and board | Web tests | Nothing new |
+| The shipped `triage` and `desk` instructions, the manual, the `about-the-intern` copies | Inspection, and S-008 REQ-017's unit test | Nothing new |
+
 ## Rejected approaches
 
 Implementation approaches weighed and rejected. ADR-001, Alternatives Considered, gives the full reasoning for the ones
@@ -2863,7 +3389,7 @@ it records.
   Rejected: pi-durable allows one owner per storage. Worker threads stay a logical capacity unit
   (S-002 REQ-009).
 - **A retry loop, intake table or recovery code of the daemon's own.** Rejected: durability belongs to pi-durable,
-  with the three bounded exceptions under Daemon internals (ADR-001 decision 4).
+  with the four bounded exceptions under Daemon internals (ADR-001 decision 4).
 - **himalaya as the mail engine, or `bob mail` commands that agents call from `bash`.** See
   [tech_stack.md](tech_stack.md), Email, and S-009, Alternatives Considered.
 - **The providers' sign-in libraries, the secrets in the database or the keyring, or encrypted secret files.** See
@@ -2910,6 +3436,7 @@ that defines it.
 | Jobs | The job record and the life of a job, blocked jobs and answers, history, export and import | S-004 |
 | Schedules | Starts jobs at set times, with run history and on-demand runs | S-007 |
 | Email | Owned mail accounts as a way in and out, monitored ones that agents read, sort and draft in, and the mail tools. The accounts layer that signs in and keeps account secrets is the core's (ADR-017 decision 6) | S-009 |
+| Reminders | Reminders with a date, sent by email without an agent, once or recurring | S-011 |
 | Web interface | The team's browser view and configuration, built only on service operations | S-006 for jobs, conversations, roles, workspaces, status and the export download; later specs add their own pages |
 | Command line | The `bob` commands, built only on service operations | S-005 |
 | Skills and instructions | The common prompt, the roles' instruction files and the shipped skills in the internal folder, the skill catalog and its search paths, each agent's enabled set, and the `skill` tool | S-008 |
@@ -2926,8 +3453,10 @@ are not described here.
   decision) and imports nothing. `src/jobs/job_store.ts` imports no pi package: it uses only the host's `HostDatabase`
   type and never touches pi-durable's tables. Other files in `src/jobs/` reach pi-durable only through the host
   modules, except the `intern.jobs` extension, which is one of the-intern's own pi-durable extensions.
-- **Schedules.** `src/schedules/schedule_model.ts` and `schedule_time.ts` import nothing with I/O or a clock, so
+- **Schedules.** `src/schedules/schedule_model.ts` and `src/time/due_times.ts` import nothing with I/O or a clock, so
   REQ-005's rules are tested without a daemon. `scheduler.ts` imports no pi package.
+- **Reminders** (with S-011). `src/reminders/reminder_model.ts` and the due times in `src/time/due_times.ts`
+  import nothing with I/O or a clock. Reminders imports no mail library and nothing of Email.
 - **pi-durable only behind the host.** Only the harness host module and the-intern's own pi-durable extensions import
   pi-durable. The service layer and every other component depend on the host's interface, so an upgrade of the pi
   packages touches a few files.
@@ -2945,11 +3474,12 @@ are not described here.
   (`src/mail/mail_policy.ts`) and from the request's `writeOnCreate`. Email creates and migrates its `intern_mail_`
   tables in its own migrations, `src/mail/mail_schema.ts` (ADR-017 decision 3).
 - **Components reach the core only through the component API** (ADR-017 decisions 5 and 7). A component folder,
-  `src/mail/` or `src/schedules/` today, imports nothing of `src/` but its own files and `src/core/api/`. The core
-  imports no component file, except the wiring, `src/cli/serve.ts` and `src/cli/component_schemas.ts`, and an `import
-  type` in `src/cli/`, which erases before the code runs (ADR-005). `test/unit/component_boundaries.test.ts` checks
-  both on every unit run and names each violation by file and line; its `COMPONENT_FOLDERS` lists the component
-  folders. Biome's `noRestrictedImports` can't tell an `import type` apart, so the check is a test, not a lint rule.
+  `src/mail/`, `src/schedules/` or `src/reminders/` today, imports nothing of `src/` but its own files and
+  `src/core/api/`. The core imports no component file, except the wiring, `src/cli/serve.ts` and
+  `src/cli/component_schemas.ts`, and an `import type` in `src/cli/`, which erases before the code runs (ADR-005).
+  `test/unit/component_boundaries.test.ts` checks both on every unit run and names each violation by file
+  and line; its `COMPONENT_FOLDERS` lists the component folders. Biome's
+  `noRestrictedImports` can't tell an `import type` apart, so the check is a test, not a lint rule.
 - **Every job source ends in the same service operation.** Every way in and job source submits through the service layer.
 - **The command table imports no daemon module besides the path layout.** A `bob` command reaches the daemon only
   through the client library, except `serve` and `import`, which load the daemon's code by a dynamic import inside

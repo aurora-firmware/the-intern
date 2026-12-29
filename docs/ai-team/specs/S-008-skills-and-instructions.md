@@ -1,7 +1,7 @@
 ---
 id: S-008
 title: Skills and instructions
-version: '0.6'
+version: '0.8'
 status: approved  # draft | review | approved | superseded
 created: '2026-11-13'
 author: planner
@@ -28,10 +28,10 @@ service operation, page, way in) and the shared vocabulary of `docs/system_overv
 | Term | Meaning in this spec |
 |---|---|
 | Skill | A folder holding a `SKILL.md` file whose frontmatter gives a `name` and a `description`, plus any bundled files, in the shared Agent Skills format (REQ-004). |
-| Instruction file | A markdown file whose text goes into an agent's system prompt, or, for the job-lifecycle instructions' `part.md`, is delivered with an invoked agent's job prompt: the common prompt, the job-lifecycle instructions, a role's instructions, or a workspace's context file: the `AGENTS.md` or `CLAUDE.md` file, or the other name pi agent reads in its place, of the workspace or one of its parent folders (REQ-007). |
+| Instruction file | A markdown file whose text goes into an agent's system prompt, or, for the job-lifecycle instructions' `part.md`, is delivered with an invoked agent's job prompt: the common prompt, the job-lifecycle instructions, a role's instructions, a mail account's triage instructions (S-009 REQ-026), or a workspace's context file: the `AGENTS.md` or `CLAUDE.md` file, or the other name pi agent reads in its place, of the workspace or one of its parent folders (REQ-007). |
 | Common prompt | The instruction file every agent gets first, whatever its role (REQ-001). It replaces the fixed preamble. |
 | Shipped content | The common prompt, the job-lifecycle instructions, the shipped roles' instructions and the shipped skills, as the installed package carries them (REQ-001). |
-| Internal folder | The folder under the instance's data directory that holds the live copy of the shipped content and the team roles' instruction files (REQ-002). |
+| Internal folder | The folder under the instance's data directory that holds the live copy of the shipped content, the team roles' instruction files and the mail accounts' instruction files (REQ-002; S-009 REQ-026). |
 | Skill search path | A folder of skills the team names in the configuration (REQ-004). |
 | Skill catalog | Every skill found in the internal folder and the skill search paths, resolved by name (REQ-004). |
 | Enabled set | The skill names an agent has enabled. It is a fact of the agent, kept with its conversation and separate from its seat: changing it is not a seat change (REQ-006). |
@@ -72,7 +72,8 @@ Journeys, in priority order:
   The command line and the web change the configuration and the text of files that exist (REQ-010, REQ-012, REQ-013).
 - **Printing skill and instruction file text on the command line.** The `bob skills` and `bob instructions` commands
   print names, paths and states only, because file text can hold characters a terminal mishandles; the files are read
-  directly. `bob roles show` keeps printing a role's instructions as S-005 REQ-012 states.
+  directly. `bob roles show` keeps printing a role's instructions as S-005 REQ-012 states, and `bob mail show` prints
+  a mail account's instructions the same way (S-009 REQ-017).
 - **Fetching skills remotely.** No installing from a URL, git or a marketplace: the team puts folders on the machine and
   adds a search path.
 - **Edit history.** No versions or undo of edits, apart from restoring a shipped file (REQ-003).
@@ -131,6 +132,7 @@ Journeys, in priority order:
 <data dir>/instructions/job-lifecycle/lead.md    the job-lifecycle instructions (S-004 REQ-008, S-001 REQ-008)
 <data dir>/instructions/job-lifecycle/part.md    the job-lifecycle instructions (S-004 REQ-008, S-001 REQ-008)
 <data dir>/instructions/roles/<role>.md          a role's instructions, shipped and team roles
+<data dir>/instructions/accounts/<account>.md    a mail account's triage instructions (S-009 REQ-026)
 <data dir>/skills/<name>/SKILL.md                a shipped skill, with its bundled files beside it
 ```
 
@@ -190,7 +192,7 @@ Feed, on the instance scope (S-002 REQ-014):
 | Delta | Carries | Requirement |
 |---|---|---|
 | `settings_changed` (existing, S-002 REQ-022) | that a role's skills or the search paths changed | REQ-004, REQ-005 |
-| `files_changed` (new) | the path and kind of a file changed through `files.write`, a restore or a role operation; a file of `instructions/job-lifecycle/` has the kind `job-lifecycle` | REQ-010 |
+| `files_changed` (new) | the path and kind of a file changed through `files.write`, a restore, a role operation or a mail account operation; a file of `instructions/job-lifecycle/` has the kind `job-lifecycle`, and a file of `instructions/accounts/` the kind `account` (S-009 REQ-026) | REQ-010 |
 | `skills_changed` (new) | a conversation id and its new enabled set, after an enable, a disable or a seat change | REQ-006 |
 
 **Contract** (transcript entry): each enabled-set change is stored as an `intern.skills` entry in the conversation,
@@ -259,6 +261,7 @@ Team member adds a search path or drops a skill folder into one                 
 Team member enables a skill for a role or for one running agent                               REQ-005, REQ-006
   (unknown name → refused, nothing changes)                                                    REQ-005, REQ-006
 Agent's next model request: prompt built from common, role, `lead.md` for a lead, workspace files and enabled skills  REQ-007
+  (a triage lead with its starting role: the account's section after the role's)            REQ-007; S-009 REQ-026
 Agent invokes another: the job prompt delivered with `part.md`, read at that invocation        REQ-007; S-001 REQ-008
   (broken skill or missing file → left out with a diagnostic, the agent carries on)           REQ-004, REQ-007
 Agent loads a skill with `skill`                                                               REQ-008
@@ -306,8 +309,8 @@ rule covers the answer of every job, whatever its origin, mailed or not (S-004 R
 - **When:** a reviewer reads them against this requirement and S-001 REQ-002
 - **Then:** the common prompt covers the listed topics and mail without internals; `lead.md` covers the lead's lifecycle
   and mail texts and answers without internals; `part.md` covers carrying out a part; each skill covers its purpose;
-  and `bob-command-line` names only commands S-005, S-007, S-009 and this spec define, teaches `bob mail`, and names no
-  option
+  and `bob-command-line` names only commands S-005, S-007, S-009, S-011 and this spec define, teaches `bob mail`, and
+  names no option
 
 **Verification:** inspection — the shipped content in the package.
 
@@ -542,11 +545,15 @@ after the `seat_changed` delta, and records no `intern.skills` entry, because th
 
 ### REQ-007 — Instruction files and the system prompt
 
-An agent's system prompt SHALL be built, in this order, from the common prompt, its role's instruction file, for a
-job's lead the job-lifecycle instructions' `lead.md` (S-004 REQ-008), its workspace's context files, and the listing
-of its enabled skills (REQ-008), with the parts S-001, S-004 and S-007 add. Those added parts, such as the scheduled
-run notice (S-007 REQ-010), the workspace line and the wording of the skill listing, are not instruction files: an edit
-to `common.md` can't remove them. Each instruction file of the system prompt SHALL be read again before each model
+An agent's system prompt SHALL be built, in this order, from the common prompt, its role's instruction file, for a job's
+lead the job-lifecycle instructions' `lead.md` (S-004 REQ-008), its workspace's context files, and the listing of its
+enabled skills (REQ-008), with the parts S-001, S-004, S-007 and S-009 add. Those added parts, such as the scheduled run
+notice (S-007 REQ-010), the workspace line and the wording of the skill listing, are not instruction files: an edit to
+`common.md` can't remove them. For the lead of a triage job seated with the role the job started with, S-009 adds the
+account's section after the role's instruction file: the account's instruction file and its categories (S-009 REQ-026,
+REQ-028). The account's instruction file is read again before each model request as the other instruction files are; a
+missing or empty one SHALL leave the instructions out of that section with no diagnostic, since an account needs none.
+S-009 AC-026.2 verifies this part. Each instruction file of the system prompt SHALL be read again before each model
 request, so that an edit to it, an enabled-set change or a skill folder added or removed reaches every running agent it
 touches from its next model request. `part.md` SHALL be read at each invocation (S-001 REQ-008), so that an edit to it
 reaches the next invocation and not an agent already invoked.
@@ -659,7 +666,10 @@ doesn't hold, marked missing; and the skills left out, with the reason. For a co
 agent's seat. `instructions.list` SHALL return the instruction files that build that prompt in REQ-007's order, the
 workspace's parent folders included, each with its kind, path and whether it is shipped, edited or missing. For a
 conversation that leads a job it SHALL list `lead.md`, with the kind `job-lifecycle`, after the role's file; for a
-role, or a conversation that doesn't lead a job, it SHALL list no job-lifecycle file. Neither SHALL return file text.
+role, or a conversation that doesn't lead a job, it SHALL list no job-lifecycle file. For the lead conversation of a
+triage job, while its seat has the role the job started with, it SHALL list the account's instruction file, with the
+kind `account`, after the role's file and before `lead.md`; for a role, or any other conversation, it SHALL list no
+account file (S-009 REQ-026). Neither SHALL return file text.
 
 #### AC-009.1 — An agent's view
 
@@ -670,6 +680,19 @@ role, or a conversation that doesn't lead a job, it SHALL list no job-lifecycle 
   instructions list the common prompt, `bob`'s file, `lead.md` and the workspace's `AGENTS.md`, in that order
 
 **Verification:** test — `test/service/skill_operations.test.ts`.
+
+#### AC-009.2 — A triage lead's instructions
+
+- **Given:** a mail account `intern` with an instruction file, the lead conversation of one of its triage jobs seated
+  with `triage`, the role the job started with, and a `bob` job's lead conversation
+- **When:** a team member calls `instructions.list` for the triage lead's conversation, for the role `triage`, and for
+  the `bob` lead's conversation; then the triage lead hands off to `bob` and the team member calls it again for that
+  conversation
+- **Then:** the first lists the common prompt, `triage`'s file, `instructions/accounts/intern.md` with the kind
+  `account`, and `lead.md`, in that order; the role's list and the `bob` lead's list hold no account file; after the
+  handoff, the triage job's lead conversation lists no account file
+
+**Verification:** test — a service test on the fake model.
 
 ### REQ-010 — Editing file text through the service
 
@@ -857,9 +880,10 @@ conversation id.
 
 ### REQ-015 — A stable prompt
 
-When no instruction file, enabled set or skill folder an agent uses has changed, its system prompt SHALL be
-byte-identical from one model request to the next, so the provider's prompt cache holds. A change SHALL alter only the
-parts it touches.
+When no instruction file, enabled set or skill folder an agent uses has changed, and, for a triage lead, none of its
+account's values that its prompt shows (S-009 REQ-026), its system prompt SHALL be byte-identical from one model
+request to the next, so the provider's prompt cache holds. A change SHALL alter only the parts it touches: a change to
+an account's instructions or values alters only the account's section.
 
 #### AC-015.1 — No change, same bytes
 
@@ -981,3 +1005,7 @@ manual, and a check in `npm run check` SHALL fail when the skill and the manual 
 | 2026-12-01 | v0.4. A job's answer (CR-004). REQ-001 changed: the common prompt tells agents that a job's answer, like mail texts and the mail they send, shows no internals (short numbers, job, conversation and request IDs, role and tool names, saved-mail paths), and no file path either, unless the person asked; the rule covers the answer of every job, mailed or not (S-004 REQ-025; S-009 REQ-016). AC-001.2 changed: the common prompt's topics include answers without internals. No identifier added or retired. | Cross-spec amendment carried by CR-004, approved by the product owner on 2026-12-01; the Architect's consistency review (correction C7). | CR-004's tasks |
 | 2026-12-12 | v0.5. `gp` is retired (S-001 v0.22): REQ-001 ships the instructions of `bob`, `desk` and `triage`, and `carry-out-a-part` and `bob-command-line` are enabled by default for `bob` only; AC-001.1 lists `bob`'s defaults. Acceptance scenarios that used `gp` as a second role now use a team role `helper` that the scenario creates (AC-005.1, AC-005.2, AC-006.2, AC-006.4, AC-008.2); those where it only held `carry-out-a-part` or `bob-command-line` use `bob` (AC-004.1, AC-008.3, AC-011.1, AC-014.1, Success Criterion 6); AC-003.1 and AC-010.3 use `desk.md` as the shipped instruction file. | Product owner decision, 2026-12-12, outside the ai-team process. | none |
 | 2026-12-13 | v0.6. One owner for the job lifecycle (CR-008). Purpose: the job-lifecycle instructions and two skills, in place of three skills. Definitions: "Instruction file" also covers the job-lifecycle instructions, `part.md` being delivered with an invoked agent's job prompt; "Shipped content" includes the job-lifecycle instructions. Interfaces: the internal folder contract adds `instructions/job-lifecycle/lead.md` and `part.md`; `instructions.restore` takes `common`, `job-lifecycle` or a shipped role's name and returns `files`, one entry for `common` or a role, two for `job-lifecycle`; `instructions.list` gives `lead.md` the kind `job-lifecycle`, and `files_changed` gives that kind to a file of `instructions/job-lifecycle/`; the command table adds `bob instructions restore job-lifecycle`, and the command prints each restored file; the Roles page's Skills and instructions section offers `lead.md` and `part.md`. Workflow: `lead.md` in a lead's prompt; `part.md` with the job prompt. REQ-001 changed: ships the job-lifecycle instructions and two skills; `carry-out-a-part` leaves the table; `bob-command-line`'s purpose names no options; the common prompt keeps the topics, the report mechanism and the rule for mail an agent sends or drafts, and `lead.md` takes the rule for mail texts and answers. AC-001.1 and AC-001.2 changed to match. REQ-003 changed: `instructions.restore` restores the job-lifecycle instructions, both files at once. New AC-003.4 (an upgrade retires `carry-out-a-part`) and AC-003.5 (restore of `job-lifecycle`). REQ-007 changed: `lead.md` for a job's lead after the role's file; the lead's first duty is no longer an added part; `part.md` is read at each invocation; a missing `lead.md` or `part.md` gives a diagnostic. REQ-009 and AC-009.1 changed: `instructions.list` for a conversation that leads a job lists `lead.md` after the role's file. REQ-013 changed and new AC-013.4: the Roles page offers `lead.md` and `part.md` for editing and restores them through `job-lifecycle`. AC-002.1, AC-004.1, AC-008.2, AC-011.1 and AC-012.1 changed: their fixture skill is `bob-command-line`. Configuration Requirements, Instruction files: the job-lifecycle instructions. REQ-008 unchanged: the job-lifecycle instructions are not a skill. No identifier retired. | CR-008, approved by the product owner on 2026-12-13: "They are instruction files, not a skill: the daemon passes them to the agent itself, so they are in no role's `skills`, not in the skill listing, and not offered by the `skill` tool" … "`carry-out-a-part` is retired" … "Every `instructions.restore` returns `files`, a list of the restored files: one entry for `common` or a role, two for `job-lifecycle`" … "The Roles page's Skills and instructions section offers `lead.md` and `part.md` for editing beside the common prompt." | CR-008's tasks |
+| 2026-12-18 | v0.7. Reminders (S-011). AC-001.2 changed: the `bob-command-line` skill may also name the commands S-011 defines (`bob reminders`). No identifier added or retired. | Cross-spec amendment carried by S-011 Reminders, approved with it at Gate 1 on 2026-12-18 by the main session as the product owner's delegate. The product owner asked for reminders on 2026-12-18 and agreed the summary the same day. | S-011's tasks |
+| 2026-12-18 | v0.8. Per-account email triage instructions and a configurable triage (CR-013). Added: AC-009.2 (`instructions.list` for a triage lead's conversation lists the account's file after the role's, and none for a role, another conversation, or after a handoff). Changed: REQ-007 (the system prompt of the lead seated with the role its email's triage job started with gains the account's section, instructions and categories, after the role's, a part S-009 adds; a missing or empty account file leaves the instructions out with no diagnostic; S-009 AC-026.2 verifies it; AC-007.1 to AC-007.5 unchanged); REQ-009 (`instructions.list` lists the account's file, kind `account`, after the role's file for that conversation, and none for a role or another conversation; AC-009.1 unchanged); REQ-015 (the account's instructions and values are among what a stable prompt depends on, and a change alters only the account's section; AC-015.1 unchanged). Definitions (Instruction file adds a mail account's triage instructions; Internal folder also holds the accounts' instruction files), Exclusions ("Printing skill and instruction file text on the command line": `bob mail show` prints an account's instructions, as `bob roles show` prints a role's) and Interfaces (the internal folder contract gains `<data dir>/instructions/accounts/<account>.md`; `files_changed` gives it the kind `account`) follow. Unchanged, checked: REQ-001 and AC-001.2 (the default categories are a default value of the configuration, not shipped content; the password rule belongs to the `desk` instructions, which S-001 REQ-002 describes; the `about-the-intern` skill is drawn from the manual), REQ-010 (`files.read` and `files.write` already accept a file in the `instructions` folder), REQ-016 (the internal folder is trusted input) and REQ-017. No identifier retired. | CR-013, approved by the product owner on 2026-12-18: "The text is kept as a role's instructions are: a team file in the internal folder, read again before each model request (S-008 REQ-007). A hand edit reaches the lead's next model request with no restart." … "Only the lead seated with the role the triage job started with reads the account's instructions and categories." | None: the product owner decided on 2026-12-18 that CR-013 is built from the amended specs, with no task files |
+| 2026-12-19 | spec-truth reconciliation — PASS | Reminders work (T-714, T-716) agrees with AC-001.2. | none |
+| 2026-12-29 | spec-truth reconciliation — PASS | CR-013 (reviewed in T-719) agrees with REQ-007 (the account section after the role's, only for the lead seated with the job's starting role; a missing or empty file left out with no diagnostic), REQ-009 and AC-009.2 (`instructions.list` kind `account`), REQ-015, the internal folder contract `instructions/accounts/<account>.md` and `files_changed` kind `account`; no drift | none |

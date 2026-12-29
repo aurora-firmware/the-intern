@@ -9,6 +9,8 @@ export {
     type JobStatusChangeWork,
     type JobStatusHook,
     type JobTransaction,
+    type LeadMarkChange,
+    type LeadMarkHook,
 } from "../../jobs/job_hooks.ts";
 export type { JobAuthor, JobOriginOnDemand, JobStatus } from "../../jobs/job_model.ts";
 export { FIRED_INSTANT_SQL, type Job, type MailHistoryEntry } from "../../jobs/job_store.ts";

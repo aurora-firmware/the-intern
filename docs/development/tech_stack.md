@@ -239,7 +239,7 @@ code in `test/usability/` reusing the browser test support (S-006 REQ-026, CR-00
 
 This answer settles S-007's Open Question. The design is in [architecture.md](architecture.md), Schedules.
 
-**Which library works out due times?** None. `src/schedules/schedule_time.ts` is a small module of our own, with no new
+**Which library works out due times?** None. `src/time/due_times.ts` is a small module of our own, with no new
 dependency. `croner` was the feature review's preference, and version 11.0.0 was measured against REQ-005 on 2026-11-07:
 
 | Rule | `croner` 11.0.0, `TZ=Europe/Madrid` | REQ-005 |
@@ -373,6 +373,12 @@ variable carries a secret (S-009 REQ-017).
   and leaves them untrusted where a certificate must fail to verify (S-009 REQ-001).
 - The mail component takes a test-only clock, as the schedules component does, so retries and check intervals run
   under test time (AC-005.1, AC-023.1).
+
+**What do the triage settings of CR-013 need?** No new library. imapflow 2.12.1's `mailboxCreate` creates a
+category's folder, beside the folder listing the mail tools use. smol-toml 1.9.1 writes an account's categories as
+`[[mail_account.categories]]` sub-tables and reads `categories = []` apart from a missing key (checked on 2026-12-18).
+`test/support/fake_mail_server.ts` gains a switch that refuses CREATE of a named folder; imapkit 5.3.2 serves CREATE.
+The design is in [architecture.md](architecture.md), Email triage settings (CR-013).
 
 ## Work without a model
 

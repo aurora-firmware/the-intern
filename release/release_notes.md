@@ -18,6 +18,33 @@ To check a bundle by hand, download it with its `.sha256` file and run `sha256su
 macOS on Apple silicon is released like Linux, but it isn't yet verified on a real Mac. Its behaviour is covered by
 unit tests only.
 
+## In 0.26.0
+
+Reminders, triage settings for each mail account, and triage of a monitored account's mail.
+
+- **Reminders.** Ask the front desk to send someone an email on a date, once or on a repeating schedule, or let an agent
+  set one from an email it works on. On the date The Intern sends the email itself, with no job and no model. The Front
+  desk page shows a card with the next three waiting reminders and how many are late or weren't sent, and **See all**
+  opens the Reminders page. `bob reminders` lists, shows and cancels them. A reminder a sender asked for goes back to
+  the sender, unless the account's trusted list is set and doesn't name them: then it goes to the notice address.
+- **Triage settings for each mail account.** Each account has its own instructions, its own list of categories, each
+  with what to do and an optional folder, and its own blocked and trusted senders. Set them on the Mail page, with
+  `bob mail change`, or by asking the front desk, which now has mail settings tools. It never takes a password. A job
+  that came by email shows its category on the Job page and in `bob jobs show`, and the Board's search and
+  `bob jobs list --category` find it.
+- **Triage of a monitored account.** Switch it on with `--triage on`, on the Mail page or through the front desk. Each
+  new email then starts a triage job that records the category, moves the email to the category's folder and
+  completes with a summary. Nothing is ever sent to the email's sender or from the account.
+- **A new Mail page.** It lists the accounts, adds one in four steps, and opens each account on tabs: Triage, Senders,
+  Sending and Connection.
+- **Fixed: an unusable credential.** When an account's password is missing or refused at the moment an email is
+  sent, the email now stays owed and goes out once the account works again, and the account shows `needs_sign_in`.
+  Before, the email stayed `sending` and was never sent.
+
+Open conversations get the new tools at the next start, with no reset. If you edited the shipped `desk` or `triage`
+instructions, the upgrade keeps your text: to get the new behaviour, run `bob instructions restore desk` and
+`bob instructions restore triage` after you copy what you want to keep.
+
 ## In 0.25.0
 
 The front desk helps you add roles and skills.

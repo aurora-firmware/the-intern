@@ -16,6 +16,8 @@ export type BoardJob = {
     blockedReason?: string;
     /** When `jobs.list` last saw the job change. */
     updatedAt?: string;
+    /** The mail category the lead recorded on a job that came by email; `null` once the lead cleared it. */
+    mailCategory?: string | null;
     /** How a Done job ended, when the Board has read it. */
     resolutionKind?: BoardResolution["kind"];
 };
@@ -37,7 +39,9 @@ export type JobDelta =
     | {
           type: "job_changed";
           number: string;
-          fields: Partial<Pick<BoardJob, "title" | "description" | "definitionOfDone" | "blockedReason">>;
+          fields: Partial<
+              Pick<BoardJob, "title" | "description" | "definitionOfDone" | "blockedReason" | "mailCategory">
+          >;
       }
     | { type: "job_status_changed"; number: string; old: BoardStatus; new: BoardStatus; blockedReason?: string }
     | { type: "job_done"; number: string; resolution: BoardResolution }
@@ -161,13 +165,15 @@ export const blockedText = (blocked: BoardJob): string => {
 };
 
 /**
- * Whether a job matches what the team member typed to find it: its short number, its title or its lead's role contains
- * the text, ignoring case and the spaces around it. Empty text matches every job.
+ * Whether a job matches what the team member typed to find it: its short number, its title, its lead's role or its
+ * mail category contains the text, ignoring case and the spaces around it. Empty text matches every job.
  */
 export const matchesSearch = (job: BoardJob, leadRole: string | undefined, typed: string): boolean => {
     const wanted = typed.trim().toLowerCase();
     if (wanted === "") return true;
-    return [job.number, job.title, leadRole ?? ""].some((text) => text.toLowerCase().includes(wanted));
+    return [job.number, job.title, leadRole ?? "", job.mailCategory ?? ""].some((text) =>
+        text.toLowerCase().includes(wanted),
+    );
 };
 
 /** Which Done jobs the Done column shows: those changed today, in the last seven days, or all it holds. */

@@ -99,7 +99,7 @@ async function runMail(env: HermeticEnv, clock: TestClock, points: string[] = []
     const log: string[] = [];
     const logger = createLogger({ stream: { write: (chunk: string) => log.push(chunk) > 0 } });
     const catalog = { addReferenceSource() {}, get: () => ({}) };
-    const [agents, jobs] = [{ runtime: () => ({ catalog }) }, { options: {} }] as unknown as [
+    const [agents, jobs] = [{ runtime: () => ({ catalog }), addLeadPromptPart() {} }, { options: {} }] as unknown as [
         AgentsComponent,
         JobsComponent,
     ];

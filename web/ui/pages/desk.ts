@@ -21,6 +21,7 @@ import { isConnected } from "../components/connection_banner.ts";
 import { CreateJobForm } from "../components/create_job.ts";
 import { NextFires } from "../components/overview.ts";
 import { RefusalMessage } from "../components/refusal.ts";
+import { RemindersCard } from "../components/reminders_card.ts";
 import { AgentMarker, Dot, instanceView } from "../components/shell.ts";
 import { DraftTextBox } from "../components/text_box.ts";
 import { type FeedConnection, pageClient } from "../feed_connection.ts";
@@ -232,7 +233,10 @@ const Agents = () => {
     );
 };
 
-/** The side panel: what needs a team member, the agents, the next schedule fires, and creating a job directly. */
+/**
+ * The side panel: what needs a team member, the agents, the next schedule fires, the next reminders, and creating a job
+ * directly.
+ */
 const DeskSide = ({ feed }: { feed: FeedConnection | null | undefined }) =>
     h(
         "aside",
@@ -240,6 +244,7 @@ const DeskSide = ({ feed }: { feed: FeedConnection | null | undefined }) =>
         h(NeedsYou, null),
         h(Agents, null),
         h(NextFires, { feed, first: FIRST_FIRES, hasScheduleLink: true }),
+        h(RemindersCard, { feed }),
         h(
             "details",
             { class: "side-card desk-create" },

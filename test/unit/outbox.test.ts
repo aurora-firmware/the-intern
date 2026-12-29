@@ -67,6 +67,9 @@ async function completeWithReport(options: { bound: number; hasNotice: boolean }
             auth: "password",
             checkIntervalSeconds: 60,
             allow: [],
+            triageRole: "triage",
+            blocked: [],
+            trusted: [],
         },
     ];
     const notice = options.hasNotice ? NOTICE : undefined;
@@ -76,7 +79,7 @@ async function completeWithReport(options: { bound: number; hasNotice: boolean }
         notice: () => notice,
         credential: async (owned) => ({ user: owned.login, password: PASSWORD }),
         isReady: () => true,
-        fail: (name, message) => assert.fail(`the account ${name} failed: ${message}`),
+        fail: (name, error) => assert.fail(`the account ${name} failed: ${error.message}`),
         logger: quietLogger,
         maxStoredMailBytes: options.bound,
     });
@@ -95,6 +98,7 @@ async function completeWithReport(options: { bound: number; hasNotice: boolean }
     const saved = await writeMail(jobStore, (tx) =>
         tx.saveMessage({
             account: "work",
+            accountKind: "owned",
             uidvalidity: 1,
             uid: 1,
             messageId,

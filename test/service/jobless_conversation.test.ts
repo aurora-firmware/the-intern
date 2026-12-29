@@ -34,7 +34,12 @@ afterEach(async () => {
     for (const release of gates.splice(0)) release();
 });
 
-type Booted = { daemon: RunningDaemon; ctx: ServiceContext; seatFor(role: string): Seat; stop(): Promise<void> };
+type Booted = {
+    daemon: RunningDaemon;
+    ctx: ServiceContext;
+    seatFor(role: string, place?: "job" | "front_desk"): Seat;
+    stop(): Promise<void>;
+};
 type Rig = {
     /** Holds the model calls that start from now on until `release()`. */
     hold(): { release(): void };
@@ -116,7 +121,7 @@ async function createRig(): Promise<Rig> {
             return {
                 daemon,
                 ctx: captured as ServiceContext,
-                seatFor: (role) => jobs.options.agents.runtime().catalog.seatFor(role),
+                seatFor: (role, place = "job") => jobs.options.agents.runtime().catalog.seatFor(role, {}, place),
                 async stop() {
                     await daemon.stop();
                 },
@@ -131,7 +136,7 @@ async function seatJobless(booted: Booted, key: string): Promise<string> {
         scope: "jobless-test",
         key,
         job: { jobId: null, isLead: false, origin: { kind: "front_desk" }, depth: 0 },
-        seat: booted.seatFor(DEFAULT_LEAD_ROLE),
+        seat: booted.seatFor(DEFAULT_LEAD_ROLE, "front_desk"),
         actor: { kind: "daemon" },
     });
     return conversationId;

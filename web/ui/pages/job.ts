@@ -323,7 +323,11 @@ const FoundJob = ({ feed, number, view, record }: FoundProps) => {
                 leadRole,
                 now,
                 ...(email !== undefined && {
-                    email: { account: email.account, requestMark: (record as EmailJobRecord).requestMark },
+                    email: {
+                        account: email.account,
+                        requestMark: (record as EmailJobRecord).requestMark,
+                        category: (record as EmailJobRecord).mailCategory ?? undefined,
+                    },
                 }),
             }),
             record.status === "done" ? null : h(Finish, { record }),

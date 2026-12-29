@@ -9,15 +9,23 @@ import { parseRoute, type Route } from "./model/routes.ts";
 import { BoardPage } from "./pages/board.ts";
 import { DeskPage } from "./pages/desk.ts";
 import { JobPage } from "./pages/job.ts";
-import { MailPage } from "./pages/mail.ts";
+import { MailPage, type MailRoute } from "./pages/mail.ts";
 import { ModelsPage } from "./pages/models.ts";
+import { RemindersPage } from "./pages/reminders.ts";
 import { RolesPage } from "./pages/roles.ts";
 import { SchedulesPage } from "./pages/schedules.ts";
 import { StatusPage } from "./pages/status.ts";
 import { UsagePage } from "./pages/usage.ts";
 import { WorkspacesPage } from "./pages/workspaces.ts";
 
-type PageName = Exclude<Route["page"], "unknown" | "role">;
+type PageName = Exclude<Route["page"], "unknown" | "role" | "mail_new" | "mail_account">;
+
+/** The page a route is part of: a role's own page is the Roles page's, and the add sequence and an account the Mail page's. */
+const pageOf = (route: Route): PageName => {
+    if (route.page === "unknown") return "board";
+    if (route.page === "role") return "roles";
+    return route.page === "mail_new" || route.page === "mail_account" ? "mail" : route.page;
+};
 
 /** The headings of the pages. */
 const PAGE_HEADINGS: Record<PageName, string> = {
@@ -31,23 +39,32 @@ const PAGE_HEADINGS: Record<PageName, string> = {
     models: "Models",
     status: "Status",
     usage: "Usage report",
+    reminders: "Reminders",
+};
+
+/** The pages reached from another page, with the link back to it. */
+const BACK_LINKS: Partial<Record<PageName, { href: string; label: string; className?: string }>> = {
+    usage: { href: "#/status", label: "Status" },
+    reminders: { href: "#/desk", label: "Front desk", className: "reminders-back" },
 };
 
 const showRoute = (route: Route) => {
-    // A role's own page is part of the Roles page: same heading, same sidebar link.
-    const page: PageName = route.page === "unknown" ? "board" : route.page === "role" ? "roles" : route.page;
-    // The Usage report has no sidebar link: it is reached from the Status page, whose link stays marked.
+    // A part of a page has its page's heading and sidebar link.
+    const page = pageOf(route);
+    // The Usage report has no sidebar link: it is reached from the Status page, whose link stays marked. The Reminders
+    // page has none either, and is reached from the Front desk page's card.
+    const backLink = BACK_LINKS[page];
     return h(
         shell,
         { active: page === "usage" ? "status" : page },
         h(ConnectionBanner, null),
-        page === "usage"
-            ? h(
+        backLink === undefined
+            ? null
+            : h(
                   "p",
-                  { class: "page-back" },
-                  h("a", { href: "#/status" }, h("span", { "aria-hidden": "true" }, "← "), "Status"),
-              )
-            : null,
+                  { class: `page-back ${backLink.className ?? ""}`.trim() },
+                  h("a", { href: backLink.href }, h("span", { "aria-hidden": "true" }, "← "), backLink.label),
+              ),
         // The Board and the Job page draw their own heading row: the Board's holds the search, the Job page's the job.
         page === "board" || page === "job" ? null : h("h2", { class: "page-heading" }, PAGE_HEADINGS[page]),
         page === "board" ? h(BoardPage, { feed }) : null,
@@ -55,10 +72,11 @@ const showRoute = (route: Route) => {
         page === "roles" ? h(RolesPage, { feed, role: route.page === "role" ? route.name : undefined }) : null,
         route.page === "workspaces" ? h(WorkspacesPage, { feed }) : null,
         route.page === "schedules" ? h(SchedulesPage, { feed }) : null,
-        route.page === "mail" ? h(MailPage, { feed }) : null,
+        page === "mail" ? h(MailPage, { feed, route: route as MailRoute }) : null,
         route.page === "models" ? h(ModelsPage, { feed }) : null,
         route.page === "status" ? h(StatusPage, { feed }) : null,
         route.page === "usage" ? h(UsagePage, { feed }) : null,
+        route.page === "reminders" ? h(RemindersPage, { feed }) : null,
         route.page === "job" ? h(JobPage, { feed, number: route.number, key: route.number }) : null,
     );
 };

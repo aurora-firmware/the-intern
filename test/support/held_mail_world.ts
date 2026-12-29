@@ -95,7 +95,8 @@ export async function startDaemonWorld(
         const key = Object.keys(scripts).find((candidate) => text.includes(candidate));
         if (key === undefined) return fauxAssistantMessage("done");
         requests[key] = (requests[key] ?? 0) + 1;
-        const lastMessage = context.messages.at(-1);
+        // A prompt section that changed, as the account's does when its account is removed, follows as a system message.
+        const lastMessage = context.messages.findLast((message) => message.role !== "system");
         if (lastMessage?.role === "toolResult") toolResults[key] = textOf(lastMessage.content);
         const replies = context.messages.filter((m) => m.role === "assistant").length;
         let step = (scripts[key] as Step[])[replies];
