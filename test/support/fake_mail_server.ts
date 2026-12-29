@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import type net from "node:net";
+import net from "node:net";
 import { fileURLToPath } from "node:url";
 import imapkit from "imapkit";
 import { SMTPServer } from "smtp-server";
@@ -38,6 +38,11 @@ export type FakeMailServer = {
     mailbox(address: string, folder: string): FakeMailMessage[];
     setUidValidity(address: string, value: number): void;
     received(): ReceivedMail[];
+    /**
+     * Holds both servers until `resume`. On an SMTP connection, new or open, nothing passes in either direction, not
+     * even a greeting or a TLS handshake. An IMAP connection is not read, with two exceptions: a new one is still
+     * greeted, and one whose STARTTLS handshake ends meanwhile is read from then on.
+     */
     pause(): void;
     resume(): void;
     /** The number of IMAP and SMTP connections the server holds open. */
@@ -86,6 +91,7 @@ export async function startFakeMailServer(options: FakeMailOptions = {}): Promis
     let shouldDropAfterData = false;
     const held = new Set<net.Socket>();
     const accepted = new Set<net.Socket>();
+    const relayed = new Set<net.Socket>();
     let isPaused = false;
     let owner: string | undefined;
 
@@ -165,7 +171,16 @@ export async function startFakeMailServer(options: FakeMailOptions = {}): Promis
     // That is the outcome such a test wants, so it never fails the test run.
     smtp.on("error", () => undefined);
     await new Promise<void>((resolve) => smtp.listen(0, LOOPBACK, resolve));
-    const smtpPort = (smtp.server.address() as net.AddressInfo).port;
+    const smtpServerPort = (smtp.server.address() as net.AddressInfo).port;
+    // Clients reach `smtp-server` through a relay, which `pause` stops. Pausing the server's own sockets does not hold
+    // them: it sets a socket going again when it takes it up or upgrades it, and it greets on a timer.
+    const smtpRelay = net.createServer((client) => {
+        const upstream = net.connect({ host: LOOPBACK, port: smtpServerPort, noDelay: true });
+        relay(client, upstream);
+        relay(upstream, client);
+    });
+    await new Promise<void>((resolve) => smtpRelay.listen(0, LOOPBACK, resolve));
+    const smtpPort = (smtpRelay.address() as net.AddressInfo).port;
 
     function later(run: () => void): void {
         if (slowMs === 0) run();
@@ -178,9 +193,21 @@ export async function startFakeMailServer(options: FakeMailOptions = {}): Promis
         }
     }
 
-    function sockets(): net.Socket[] {
-        const open = [...imap.connections].flatMap((connection) => (connection.socket ? [connection.socket] : []));
-        return [...open, ...[...smtp.connections].map((connection) => connection._socket)];
+    function relay(from: net.Socket, to: net.Socket): void {
+        relayed.add(from);
+        from.on("data", (chunk) => to.write(chunk));
+        // After the listener, which sets the socket going.
+        if (isPaused) from.pause();
+        // A reset by either side is an ordinary end of the connection: `close` follows and ends the other side.
+        from.on("error", () => undefined);
+        from.once("close", () => {
+            relayed.delete(from);
+            to.end();
+        });
+    }
+
+    function imapSockets(): net.Socket[] {
+        return [...imap.connections].flatMap((connection) => (connection.socket ? [connection.socket] : []));
     }
 
     function holdIfPaused(socket: net.Socket): void {
@@ -194,11 +221,11 @@ export async function startFakeMailServer(options: FakeMailOptions = {}): Promis
         accepted.add(socket);
         socket.once("close", () => accepted.delete(socket));
     }
-    for (const server of [imap.server, smtp.server]) {
-        server.on("connection", track);
-        server.on("connection", holdIfPaused);
-        server.on("secureConnection", holdIfPaused);
-    }
+    imap.server.on("connection", track);
+    imap.server.on("connection", holdIfPaused);
+    imap.server.on("secureConnection", holdIfPaused);
+    smtpRelay.on("connection", track);
+    smtp.server.on("connection", (socket: net.Socket) => socket.setNoDelay(true));
 
     function requireOwner(address: string): void {
         if (owner === undefined || owner !== address.toLowerCase()) {
@@ -209,8 +236,13 @@ export async function startFakeMailServer(options: FakeMailOptions = {}): Promis
     let stopping: Promise<void> | undefined;
     const stop = (): Promise<void> => {
         stopping ??= (async () => {
+            for (const socket of relayed) socket.destroy();
             for (const connection of smtp.connections) connection._socket.destroy();
-            await Promise.all([imap.stop(), new Promise<void>((resolve) => smtp.close(resolve))]);
+            await Promise.all([
+                imap.stop(),
+                new Promise((resolve) => smtpRelay.close(resolve)),
+                new Promise<void>((resolve) => smtp.close(resolve)),
+            ]);
         })();
         return stopping;
     };
@@ -248,11 +280,12 @@ export async function startFakeMailServer(options: FakeMailOptions = {}): Promis
         received: () => [...mails],
         pause() {
             isPaused = true;
-            for (const socket of sockets()) holdIfPaused(socket);
+            for (const socket of imapSockets()) holdIfPaused(socket);
+            for (const socket of relayed) socket.pause();
         },
         resume() {
             isPaused = false;
-            for (const socket of [...held, ...sockets()]) socket.resume();
+            for (const socket of [...held, ...imapSockets(), ...relayed]) socket.resume();
             held.clear();
         },
         openConnections: () => accepted.size,
