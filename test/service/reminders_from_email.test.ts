@@ -386,6 +386,67 @@ describe("who is offered the tool that sets a reminder from an email (AC-004.2)"
         assert.equal(rig.toolsOffered(set())?.includes("mail_read"), false, "the new agent has no mail tools");
     });
 
+    describe("in the triage job of a monitored account (REQ-004)", () => {
+        /** A ready rig whose monitored account `boss` has triage on, led by `plain`, whose tool set names only `read`. */
+        const startWithTriage = async () => {
+            const server = await startServerOf(BOSS);
+            server.setUidValidity(BOSS, UID_VALIDITY);
+            const triaged = accountToml({
+                name: "boss",
+                address: BOSS,
+                server,
+                kind: "monitored",
+                triageRole: "plain",
+            });
+            const rig = await startReady(at(12, 10), {
+                configToml: (own) =>
+                    `${NOTICE_TOML}${internToml(own)}${triaged.replace('kind = "monitored"\n', 'kind = "monitored"\ntriage = true\n')}${ROLES}`,
+            });
+            await rig.untilStatus("boss", "ready");
+            await rig.untilWatching("boss");
+            return { rig, server };
+        };
+
+        scenario(
+            "offers the lead the two tools, and no agent it invokes, nor a command-line lead (AC-004.2)",
+            async () => {
+                const { rig, server } = await startWithTriage();
+                const look = { name: "read_job", arguments: {} };
+                const job = await rig.emailJob(INVOICE, { server, address: BOSS });
+                const typed = await jobOf(rig, { role: "plain" });
+                const invokedCalls = [look, look];
+                const invoke = {
+                    name: "invoke",
+                    arguments: {
+                        agents: [{ role: "plain", contextMode: "clean", jobPrompt: callsText(...invokedCalls) }],
+                        // biome-ignore lint/suspicious/noThenProperty: `then` is the invoke tool's parameter name
+                        then: "parked",
+                    },
+                };
+
+                await rig.askLead(job, invoke);
+                await until("the invoked agent's request", () => rig.toolsOffered(...invokedCalls) !== undefined, {
+                    timeoutMs: WAIT_MS,
+                });
+                assert.equal(isOffered(rig, [invoke]), true, "the lead of the triage job");
+                assert.equal(isOffered(rig, invokedCalls), false, "the agent that lead invoked");
+                await rig.askLead(typed, look);
+                assert.equal(isOffered(rig, [look]), false, "the command-line job's lead");
+            },
+        );
+
+        scenario("sets a reminder the sender asked for, to the monitored mailbox's address (AC-005.2)", async () => {
+            const { rig, server } = await startWithTriage();
+            const job = await rig.emailJob(INVOICE, { server, address: BOSS });
+
+            const [result] = await rig.askLead(job, set());
+
+            assert.equal(answerOf(result).number, 1);
+            const { recipient } = await rig.reminder(1);
+            assert.deepEqual(recipient, { kind: "sender", address: BOSS });
+        });
+    });
+
     scenario("refuses a call that doesn't say who decided, and sets nothing", async () => {
         const rig = await startWithRoles();
         const job = await rig.emailJob(INVOICE);
