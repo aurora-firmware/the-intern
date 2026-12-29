@@ -50,6 +50,20 @@ for (const name of BROWSERS) {
     });
 }
 
+for (const name of BROWSERS) {
+    // Only Chromium's error names a network change. The host's interfaces can't be changed from a test.
+    test(`a ${name} page from launchBrowser has a goto that survives a network change only in Chromium`, async (t) => {
+        const browser = await launchBrowser(t, name);
+        if (browser === undefined) {
+            return;
+        }
+        const ofBrowser = await browser.newPage();
+        const ofContext = await (await browser.newContext()).newPage();
+        const isReplaced = [ofBrowser, ofContext].map((page) => Object.hasOwn(page, "goto"));
+        t.assert.deepEqual(isReplaced, name === "firefox" ? [false, false] : [true, true]);
+    });
+}
+
 test("pageUrl gives the intern.test address of a path", (t) => {
     t.assert.equal(pageUrl(4321, "/ui/"), "http://intern.test:4321/ui/");
 });
