@@ -48,6 +48,13 @@ describe("requestFailure", () => {
         assert.equal(requestFailure(message), "The model request failed: not supported\nby this account");
     });
 
+    it("strips what the command line strips: string sequences, other escapes and reordering characters", () => {
+        const errorMessage =
+            "\u001b]8;;http://x.example\u0007link\u001b]8;;\u0007 \u001b(Ba\u061cb\u200ec\u200fd \u001b[3";
+
+        assert.equal(requestFailure({ stopReason: "error", errorMessage }), "The model request failed: link abcd");
+    });
+
     it("says so when the provider gave no message", () => {
         assert.equal(requestFailure({ stopReason: "error" }), "The model request failed: no error message");
     });

@@ -120,14 +120,30 @@ export const collapseOutput = (text: string): { isCollapsed: boolean; shown: str
     return { isCollapsed: true, shown: clipToBytes(firstLines, PREVIEW_BYTES) };
 };
 
-// Terminal control sequences and control characters a provider's message may carry; newlines and tabs stay.
+// What a provider's message must not bring to the page, as `bob` strips it (`src/cli/terminal_text.ts`, which a page
+// can't import): control sequences, string sequences and any other escape, one cut off at the end included, then the
+// C0 controls except tab and newline, delete, the C1 controls and the characters that reorder text.
+const ESC = "\u001b";
+const BEL = "\u0007";
+const ESCAPE_SEQUENCES = new RegExp(
+    [
+        `${ESC}\\[[0-?]*[ -/]*[@-~]`,
+        `${ESC}\\[[0-?]*[ -/]*$`,
+        `${ESC}[\\]PX^_][^${BEL}${ESC}\\n]*(?:${BEL}|${ESC}\\\\)?`,
+        `${ESC}[ -/]*[0-~]?`,
+    ].join("|"),
+    "g",
+);
 // biome-ignore lint/suspicious/noControlCharactersInRegex: matching control characters is what this does
-const CONTROLS = /\u001b\[[0-?]*[ -/]*[@-~]|[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g;
+const CONTROL_CHARACTERS = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
 
 /** What a model message whose request failed reads as: the provider's error. Undefined for any other message. */
 export const requestFailure = (message: { stopReason?: unknown; errorMessage?: unknown }): string | undefined => {
     if (message.stopReason !== "error") return undefined;
-    const reason = typeof message.errorMessage === "string" ? message.errorMessage.replace(CONTROLS, "").trim() : "";
+    const reason =
+        typeof message.errorMessage === "string"
+            ? message.errorMessage.replace(ESCAPE_SEQUENCES, "").replace(CONTROL_CHARACTERS, "").trim()
+            : "";
     return `The model request failed: ${reason || "no error message"}`;
 };
 
