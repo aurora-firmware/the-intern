@@ -1,6 +1,6 @@
 ---
 title: Agent roles and conversations
-version: '0.28'
+version: '0.29'
 status: approved  # draft | review | approved | superseded
 created: '2026-10-15'
 author: planner
@@ -50,10 +50,11 @@ members and turns their requests into jobs. Success Criteria lists the observabl
 | Job source, origin | A job source starts a job and its lead conversation: a request from a team member (command line, web interface, email), a schedule fire, the triage of a monitored mail account, started by the team's standing request when a team member switched its triage on (S-009 REQ-010), or a follow-up job created by an agent. The origin of a conversation records its job source, the invoking conversation for an agent invocation, or "front desk" for the front desk. |
 | Front desk | The one standing conversation of an instance that assists team members (REQ-021). It belongs to no job. Team members reach it from the command line and the web interface; it answers questions about the work, creates jobs that agents take, sets up and runs schedules, sets mail settings, and passes answers and steering to a job's conversations. It never does the work itself. |
 | Front-desk tools | The tools offered only in the front desk: job tools that name the job they act on, reads of conversations, status and usage, steering of a job's conversations, schedule tools, reminder tools, the current date tool, and mail settings tools (REQ-022). S-004 offers two of these, read schedule runs and current date, in a job's conversations too. |
-| No model | A role or a seat has no model when no override, no role default and no pi agent default names a model for it (REQ-003). This is the case when the pi agent folder in use names no default model, and also once pi agent's settings stop naming a default model while the daemon runs (REQ-027). A model that is named but can't be resolved is not "no model": it stays an error (Configuration Requirements). |
+| Unknown model | A model that is named but that the service's pi doesn't know: its model registry doesn't hold it. It is one of the two reasons for a pi agent error (S-002 REQ-024). |
+| No model | A role or a seat has no model when no override, no role default and no pi agent default names a model for it (REQ-003). A role whose own model is an unknown model has no model either, and neither has a role that names none while pi agent's default is an unknown model. No model is the case when the pi agent folder in use names no default model, and also once pi agent's settings stop naming a default model while the daemon runs (REQ-027). A seat that already names a model keeps naming it when that model becomes unknown; it isn't a seat with no model (REQ-027). |
 | Waiting for a model | The state of a conversation whose seat has no model and that has work to do: input it has accepted, the continuation of a handoff, or a compaction it needs. It runs no model turn, is idle and holds no worker thread, and its transcript shows the no-model notice (REQ-027). |
 | Waiting period | The stretch of time a conversation is waiting for a model. It starts with the first input that waits and ends when the conversation runs. A daemon stop, kill or restart doesn't end it (REQ-027). |
-| No-model notice | The error notice that there is no default model. A conversation waiting for a model shows it in its transcript once per waiting period (REQ-027); the daemon status reports it with how to sign in through The Intern, or that an external pi agent folder is managed with pi (S-002 REQ-003). Roles that configure their own model still run. |
+| No-model notice | The error notice that there is no default model or, for an unknown model, the notice that names that model instead. A conversation waiting for a model shows it in its transcript once per waiting period, and one seated on an unknown model shows it when its run ends for that reason (REQ-027). The daemon status reports a missing default model with how to sign in through The Intern, or that an external pi agent folder is managed with pi (S-002 REQ-003). Roles that configure their own model still run. |
 
 ### pi agent and pi-durable terms
 
@@ -115,7 +116,8 @@ Journeys, in priority order:
 8. **Work waits for a model.** With no default model, the front desk still exists and a team member's input and jobs
    are accepted; they wait with the no-model notice and run, in the order their input was accepted, once a team member
    signs in through The Intern, or the external pi agent folder names a default model, with no restart and nothing
-   sent again. Delivered by REQ-003, REQ-010, REQ-012, REQ-013, REQ-021,
+   sent again. The same holds when the default model or a role's own model is an unknown model: the notice names it, and
+   the work runs once the role has a model. Delivered by REQ-003, REQ-010, REQ-012, REQ-013, REQ-021,
    REQ-027.
 
 ## Exclusions
@@ -256,8 +258,9 @@ Clients read these entry kinds through `conversations.entries` and the conversat
 - **`intern.skills`**, a change to the agent's enabled set: actor, skill, enabled or disabled, and the new set (S-008
   REQ-006). It is not part of the model's context.
 - **`intern.notice`**, the no-model notice, written once per waiting period, after the period's first waiting input:
-  it says that there is no default model (REQ-027; ADR-014 decision 8). It is not part of the model's context. It stays
-  in the transcript once a model is available.
+  it says that there is no default model or, for an unknown model, names that model (REQ-027; ADR-014 decisions 8
+  and 9). A run that ends because its seat names an unknown model gets it too. It is not part of the model's context.
+  It stays in the transcript once a model is available.
 
 Each assistant entry is returned with the seat that produced it (REQ-007).
 
@@ -289,7 +292,7 @@ Unknown role, unresolvable override or team role with no instruction file?      
 Jobs creates the job → the daemon starts its lead conversation, origin = job source         REQ-012
   ↓
 Seat has no model? → waits for a model: idle, no worker thread, no-model notice;            REQ-027
-                     a pi login appears → runs in the order its input was accepted
+                     its role has a model → runs in the order its input was accepted
   ↓
 Waits for a worker thread if all are busy (arrival order)                                   REQ-010
   ↓
@@ -331,7 +334,7 @@ Startup: the daemon makes sure the front desk exists                            
   ↓
 A team member writes from the command line or the web interface (way in C or W)            REQ-021, REQ-023
   ↓
-No model? → input accepted, no-model notice, waits for a model; runs once a default model appears  REQ-027
+No model? → input accepted, no-model notice, waits for a model; runs once its role has a model     REQ-027
   ↓
 Waits for a worker thread if all are busy, like any input                                   REQ-010, REQ-021
   ↓
@@ -463,8 +466,12 @@ Defaults and changes MUST follow these rules:
 - A role without a configured default model, while pi agent's settings name no default model either, has no model.
   That doesn't stop startup, and the role can still be seated: an agent seated with it and no model override has no
   model, and its conversation waits for a model (REQ-027). The same holds once pi agent's settings stop naming a
-  default model while the daemon runs (REQ-027). Only a model that is named and can't be resolved is an error
-  (Configuration Requirements).
+  default model while the daemon runs (REQ-027).
+- A role whose configured model is an unknown model has no model, and doesn't fall back to pi agent's default model.
+  A role without a configured default model has no model while pi agent's default is an unknown model. Neither stops
+  startup, and new work of such a role waits for a model (REQ-027).
+- A change that sets a role's default model, or an override that names a model for a seat, is refused when it names an
+  unknown model. A role whose model is already unknown can have its other settings changed (S-002 REQ-022).
 - A role without a configured default workspace uses a default workspace that the-intern creates and registers for
   that role, owner-only, under the-intern's own data location.
 - A tool set can name only tools the-intern ships. A change naming an unknown tool is refused.
@@ -474,7 +481,7 @@ Defaults and changes MUST follow these rules:
   in the front desk (S-008 REQ-008).
 - A change to a role's tool set, default skills, default model, thinking level or workspace affects only agents seated
   after the change. Agents already seated keep their tools, enabled set, model, thinking level and workspace until
-  their seat changes.
+  their seat changes. An agent seated with no model gets its role's model once the role has one (REQ-027).
 - An edit to the common prompt, to a role's instructions or to the job-lifecycle instructions' `lead.md` reaches every
   running agent it applies to from that agent's next model request, without a seat change (S-008 REQ-007). An edit to
   `part.md` reaches the next invocation, not an agent already invoked (REQ-008). A change to one agent's enabled set
@@ -667,9 +674,10 @@ model turn finish with the old seat and runs the next turn with the new one").
 
 After a seat is applied, every model turn in that conversation MUST:
 
-- use the seat's model and thinking level. A seat with no model (REQ-003) takes no model turn until pi agent's settings
-  name a default model. The daemon then gives the seat that default model with an ordinary seat change, recorded with
-  the daemon as actor (REQ-007, REQ-027), and its model turns use it from then on
+- use the seat's model and thinking level. A seat with no model (REQ-003) takes no model turn until its role has a
+  model: the role's own, or pi agent's default for a role that names none. The daemon then gives the seat that model
+  with an ordinary seat change, recorded with the daemon as actor (REQ-007, REQ-027), and its model turns use it from
+  then on
 - see the common prompt, its role's instructions and, for a job's lead, the job-lifecycle instructions' `lead.md`, as
   their files hold them at that model request, and the listing of the agent's enabled skills (S-008 REQ-006, REQ-007;
   S-004 REQ-008)
@@ -791,8 +799,9 @@ Every seat change MUST show in the transcript. The record names:
 - the previous seat and the new seat (role, model, thinking level, workspace); a seat with no model (REQ-003) shows
   its model as `null`
 - the actor: a team member (with the way in they used), the agent that handed off (with its role), a job source, or
-  the daemon, for input it sends under a job's rules (S-004 REQ-008), for the front desk's first seat (REQ-021) and
-  for taking up pi agent's default model in a seat with no model (REQ-027)
+  the daemon, for input it sends under a job's rules (S-004 REQ-008), the note of a rerun included (S-004 REQ-006),
+  for the front desk's first seat (REQ-021) and for giving a seat with no model its role's own model or pi agent's
+  default model (REQ-027)
 - for a handoff, the context mode, and the handoff note when there is one
 
 Every assistant message MUST be attributed to the seat that produced it.
@@ -954,6 +963,8 @@ When an invoked agent decides its part is done, the report-back clean-up step SH
   the invoking conversation gets a report that says the invoked conversation was aborted, with the invoked agent's
   last answer when there is one. A parked invoking conversation then continues under its continue rule. An abort
   that cascades from the invoking conversation (REQ-008), or that aborts the whole job, delivers no report.
+- When the run that ends an invoked agent's part fails on a pi agent error (S-002 REQ-024), the report says that the
+  invoked agent failed and gives the error, in place of the last answer. The job isn't blocked for it (S-004 REQ-008).
 
 When the lead agent decides the job is done, completing the job follows the Jobs spec.
 
@@ -999,6 +1010,15 @@ When the lead agent decides the job is done, completing the job follows the Jobs
 
 **Verification:** test — `test/service/abort_cascade.test.ts` ("a lone abort of an invoked conversation with report
 delivery running").
+
+#### AC-019.6 — The report of a pi agent error
+
+- **Given:** a lead that invoked an agent whose model requests end in a model error after pi-durable's retries
+- **When:** the invoked agent's run ends
+- **Then:** the invoking conversation gets one report that names the invoked agent and gives the error, runs on it, and
+  the job stays In progress
+
+**Verification:** test — a service test on the fake model.
 
 ### REQ-009 — Depth cap
 
@@ -1226,10 +1246,10 @@ of a fire's behaviour (product owner ruling, 2026-10-31): refusing an entry that
 loaded or created, how an agent reads its entry's earlier runs, skipping a fire whose seat workspace folder no longer
 exists, skipping a fire while the entry's previous job still works, and skipping a fire whose seat has no model.
 
-A fire whose seat has no model (the entry names none, and neither its role nor pi agent's settings do, REQ-003) SHALL
-start no job and no lead conversation; S-007 REQ-006 records it as a skipped fire with the reason "no model". This is
-unlike a team member's start (REQ-012). A run on demand of the entry is a team member's request and starts its job as
-REQ-012 states (S-007 REQ-008).
+A fire whose seat has no model (the entry names none, and its role has none, REQ-003) SHALL start no job and no lead
+conversation; S-007 REQ-006 records it as a skipped fire with the reason "no model". This is unlike a team member's
+start (REQ-012). A run on demand of the entry is a team member's request and starts its job as REQ-012 states (S-007
+REQ-008).
 
 #### AC-013.1 — A fire starts a lead conversation with its role
 
@@ -1807,7 +1827,9 @@ details of the same day):
 - It is waiting for a model: it stays idle, not parked, doesn't fail and holds no worker thread (REQ-010, REQ-014), and
   its job doesn't fail or end (S-004 REQ-023).
 - Its transcript shows the no-model notice once per waiting period, after the period's first waiting input. Later
-  input in the same period adds no second notice, and neither does a daemon stop, kill or restart.
+  input in the same period adds no second notice, and neither does a daemon stop, kill or restart. When the seat has
+  no model because its role's own model, or pi agent's default for a role that names none, is an unknown model, the
+  notice names that model instead of saying that there is no default model.
 - Its waiting work survives a daemon stop, a kill and a restart, and is still waiting afterwards. An abort of the
   conversation ends its wait, so its waiting input is not answered when a model is available (REQ-008), and the close
   of its job ends the wait too (REQ-026).
@@ -1827,8 +1849,17 @@ period. A conversation whose seat already took up pi agent's default keeps it, l
 seats resolved after the default disappears have no model (product owner, 2026-11-24, accepting ADR-014 decision 5).
 
 A conversation waiting for a model SHALL also run, with nothing sent again, once a team member's seat change (REQ-004)
-or reset with a new seat (REQ-011) gives it a model. A change to a role's default model doesn't reach an agent already
-seated (AC-003.7), so it doesn't end a waiting period.
+or reset with a new seat (REQ-011) gives it a model.
+
+The daemon SHALL likewise give an open conversation whose seat has no model the model of its role, with the same seat
+change and the daemon as actor, once the role has one: when a team member changes the role's default model, or when the
+service's pi comes to know the unknown model that the role or pi agent's settings name. A role whose own model is
+unknown never gets pi agent's default model in its place. A seat that names a model keeps it (AC-003.7).
+
+A seat that names an unknown model isn't a seat with no model, and its conversation doesn't wait. Input it gets is
+accepted, its run ends with no model request, and its transcript shows the notice that names the model. The message
+isn't answered later by itself: the front desk's team member sends it again once the seat has a working model. A job's
+lead follows S-004 REQ-008.
 
 The daemon SHALL read the pi agent folder once every reading period to notice the change (ADR-014 decision 6). The
 reading period is 10 seconds, so a team member sees a change take effect within that time plus the work it starts.
@@ -1836,8 +1867,9 @@ The period is a value the daemon is started with, and a test may start the daemo
 is held in the transcript itself (ADR-014 decision 1).
 
 A seat that names a model, through an override or a role default, runs as before whether or not pi agent's settings
-name a default model. A login that names a model but fails is outside this requirement: its model requests fail with an
-error the agent run shows (S-002 Configuration Requirements, pi agent folder).
+name a default model. A failed model request, such as with a login that fails, is outside this requirement: it is a
+pi agent error (S-002 REQ-024), and the conversation doesn't wait. The front desk doesn't answer a failed message again
+by itself: the team member sends it again.
 
 #### AC-027.1 — Front-desk input with no model
 
@@ -1933,6 +1965,46 @@ a length of time.
 
 **Verification:** test — a service test on a fake provider.
 
+#### AC-027.10 — An unknown default model at startup
+
+- **Given:** pi agent settings that name an unknown model as the default, and a `desk` role with no configured model
+- **When:** the daemon starts, a team member sends the front desk a message, and later the settings name the fake model
+  as the default
+- **Then:** the daemon starts; the message is accepted and waits, and the front desk's transcript shows one notice,
+  which names the unknown model; at the next reading of the folder the front desk gets the fake model by a seat record
+  that names the daemon as actor, and the message is answered once with nothing sent again
+
+**Verification:** test — a service test on the fake model, changing the isolated pi agent folder.
+
+#### AC-027.11 — A role whose own model is unknown
+
+- **Given:** pi agent settings that name the fake model as the default, and a configuration that names an unknown model
+  for a team role
+- **When:** the daemon starts, a team member creates a job with that role, and later changes the role's model to one the
+  service's pi knows
+- **Then:** the job's lead waits with a notice that names the unknown model and makes no request on pi agent's default;
+  after the change it gets the role's new model by a seat record that names the daemon as actor, and runs on its
+  accepted input once, with nothing sent again
+
+**Verification:** test — a service test on the fake model.
+
+#### AC-027.12 — A conversation seated on an unknown model
+
+- **Given:** a front desk seated on a model that the service's pi no longer knows after a restart
+- **When:** a team member sends it a message, then moves it to the fake model, then sends a second message
+- **Then:** the first message is accepted, no model request is made for it, and the transcript shows a notice that names
+  the unknown model; the seat change starts no run; the second message is answered
+
+**Verification:** test — a service test on the fake model, restarting the daemon with a changed `models.json`.
+
+#### AC-027.13 — A failed message is not answered again by itself
+
+- **Given:** a front desk whose model request for a message ended in a model error
+- **When:** the pi agent error clears, and the team member then sends the message again
+- **Then:** clearing the error starts no run of the front desk; the message sent again is answered
+
+**Verification:** test — a service test on the fake model.
+
 ## Quality Requirements
 
 ### REQ-017 — Durability
@@ -1976,15 +2048,16 @@ report exactly once when the host closed before it was delivered").
     the internal folder (S-008 REQ-002, REQ-007).
   - **Constraints:** role names are unique; a tool set names only shipped tools; default skills are skill names,
     resolved through the skill catalog, and a name the catalog doesn't hold doesn't stop startup (S-008 REQ-005); a
-    model must be one that the pi agent login and model registry can resolve; a thinking level must be one pi-durable
-    accepts; a default workspace must be registered; a team role's instruction file must exist and be non-empty for
-    the role to be seated (S-008 REQ-007).
+    model that a change sets must be one the pi agent login and model registry can resolve; a thinking level must be
+    one pi-durable accepts; a default workspace must be registered; a team role's instruction file must exist and be
+    non-empty for the role to be seated (S-008 REQ-007).
   - **Missing:** only the shipped roles, with pi agent's default model and thinking level and their per-role default
     workspaces. When pi agent's settings name no default model either, a role with no configured model has no model:
-    the daemon starts, and its work waits for a model (REQ-003, REQ-027). A configured model that can't be resolved,
-    an invalid thinking level, an unknown tool or a reference
-    to an unregistered workspace stops the daemon at startup with an error naming the role and the value. An
-    override at seat time that can't be resolved is refused, and the seat stays unchanged.
+    the daemon starts, and its work waits for a model (REQ-003, REQ-027). A configured model that is unknown doesn't
+    stop the daemon at startup either: the role has no model, and its work waits (REQ-003, REQ-027). An invalid
+    thinking level, one that the role's known model doesn't support included, an unknown tool or a reference to an
+    unregistered workspace stops the daemon at startup with an error naming the role and the value. An override at
+    seat time that can't be resolved is refused, and the seat stays unchanged.
 - **Registered workspaces.**
   - **What:** the folders that may be used as workspaces.
   - **Where:** the-intern's configuration, plus the per-role default workspaces the-intern creates. Registrations
@@ -1997,7 +2070,8 @@ report exactly once when the host closed before it was delivered").
 
 A change to one of the settings above made while the daemon runs is checked as at startup. Where an invalid value in
 the file stops the daemon at startup, an invalid runtime change is refused with the reason and nothing changes
-(S-002 REQ-022).
+(S-002 REQ-022). A change that names an unknown model is refused too, although such a model in the file doesn't stop
+startup.
 
 - **Seat values in a schedule entry.**
   - **What:** an optional role, model, thinking level and workspace per schedule entry.
@@ -2044,7 +2118,8 @@ the file stops the daemon at startup, an invalid runtime change is refused with 
 - **pi agent login and settings** of the pi agent folder the instance uses (S-002 REQ-021). They give the models, the
   default model and the default thinking level (REQ-003). A missing login, which leaves pi agent's settings with no
   default model, doesn't stop the daemon: a seat with no model waits for one, and runs once the settings name a default
-  model (REQ-027). A login that names a model but fails fails model requests, not the daemon (S-002).
+  model (REQ-027). A login that names a model but fails fails model requests, not the daemon, and that is a pi
+  agent error (S-002 REQ-024). An unknown default model doesn't stop the daemon either (REQ-003).
 - **Signing in includes choosing a default model.** "Signs in" in REQ-027 means that the settings the daemon reads
   come to name a default model. Through The Intern, signing in includes choosing a default model and thinking level
   (S-002 REQ-023). With an external pi agent folder, the team member chooses one with pi.
@@ -2115,6 +2190,7 @@ Jobs spec for creating jobs. Its phases can be developed against a minimal host 
 | 6 | The front desk: the shipped `desk` role, its creation and recovery at startup, `desk.get` and the front-desk mark in `conversations.list`, the front-desk tools, its attribution, and the refusals of REQ-025; live acceptance test 4 | Phases 1–5, S-004's job tools and `list_jobs` (S-004 REQ-021) |
 | 7 | Closed conversations: the closed mark written with a job's abort, `closed` in the status, the `conflict` refusals of input and control, the error results of the steering tools, and the closed mark in repair rule 4 (S-004 REQ-018) | Phases 1–6, S-004's complete, cancel and repair rules |
 | 8 | Work without a model: roles and seats with no model, the front desk created with no model, input accepted and waiting with the no-model notice, fires with no model skipped, and waiting work run once a default model appears | Phases 1–7, S-002's startup with no model |
+| 9 | Unknown models and failed requests (CR-014): roles and seats whose model is unknown, the notice that names it, a role change that ends the wait, and the report of an invoked agent that fails on a pi agent error | Phase 8, S-002 REQ-024 |
 
 ## Open Questions
 
@@ -2187,3 +2263,4 @@ answers:
 | 2026-12-19 | spec-truth reconciliation — PASS | Reminders work (T-708, T-710, T-711, T-713, B-122) agrees with REQ-002, REQ-003, REQ-021 and REQ-022. | none |
 | 2026-12-29 | v0.28. New AC-003.9: REQ-003's rule for the tools a new version adds also covers CR-013's mail settings tools in the front desk and set category for the lead of a job that came by email. No requirement text changes. | Ruling of the product owner's delegate of 2026-12-19, for when CR-013 and S-011 meet. | T-719 |
 | 2026-12-29 | spec-truth reconciliation — PASS | CR-013 (built outside the tracker, reviewed and fixed in T-719), T-719 and B-119 checked: REQ-002 (`desk` changes mail settings and never takes a secret), REQ-003 with AC-003.8 and AC-003.9 (an open front desk gains the eight mail settings tools and an email job's lead gains set category, nothing else of the seat changes) and REQ-022 (the mail settings tools; `list_jobs` takes the mail filters as S-004 REQ-021 defines, fixed in T-719); B-119 touches no S-001 statement; no drift | none |
+| 2026-12-30 | v0.29. A pi agent error turns the status red, and the jobs it blocked rerun when it clears (CR-014). Added: AC-019.6 (an invoked agent's report of a pi agent error), AC-027.10 (an unknown default model at startup), AC-027.11 (a role whose own model is unknown), AC-027.12 (a conversation seated on an unknown model), AC-027.13 (a failed message isn't answered again by itself), and Implementation Order phase 9. Changed: Definitions (new "Unknown model"; "No model", "No-model notice"), journey 8, Interfaces (`intern.notice`), Workflow, REQ-003 (an unknown model means no model, with no fallback to the default; a change that names one is refused), REQ-005, REQ-007 (the daemon as actor when it gives a seat its role's model, and for the note of a rerun), REQ-013 (a fire's seat has no model when its role has none), REQ-019, REQ-027 (an unknown model makes work wait; a change to a role's model ends the wait), Configuration Requirements (Roles) and Assumptions. Retired: none. | CR-014, approved by the product owner on 2026-12-30: "An unknown model does not stop startup, whether pi agent's settings or The Intern's configuration name it. A role whose model is unknown has no model, and does not fall back to the default. Its new work waits, as with no default model, and runs once the role has a model." | tasks of CR-014 |
