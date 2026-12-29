@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import type { Page } from "playwright-core";
 import { launchBrowser, pageUrl } from "../support/browser.ts";
-import { type DaemonProcess, type FakeScript, startDaemon } from "../support/daemon_process.ts";
+import { type DaemonProcess, type FakeScript, MODEL_ERROR_MESSAGE, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { scaled } from "../support/time_scale.ts";
 import { until } from "../support/wait.ts";
@@ -87,6 +87,21 @@ async function openJob(page: Page, port: number, number: string): Promise<void> 
 }
 
 describe("the Job page's live activity in chrome", () => {
+    it("shows the provider's error of a model request that failed", { timeout: TEST_TIMEOUT_MS }, async (t) => {
+        const { daemon, port } = await startNetworkDaemon("model-error");
+        const job = (await daemon.invoke("jobs.create", { text: "look into it" })) as Job;
+        const lead = await leadOf(daemon, job);
+        const browser = await launchBrowser(t, "chrome");
+        if (browser === undefined) return;
+        const page = await browser.newPage();
+        await openJob(page, port, job.number);
+
+        await sectionOf(page, lead)
+            .getByText(`The model request failed: ${MODEL_ERROR_MESSAGE}`)
+            .first()
+            .waitFor({ timeout: WAIT_MS });
+    });
+
     it("shows the lead's tool call and result and the invoked agents' activity, each under its agent", {
         timeout: TEST_TIMEOUT_MS,
     }, async (t) => {

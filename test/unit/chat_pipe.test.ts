@@ -23,10 +23,17 @@ function entriesPage(entries: Entry[], after: unknown, pageSize = entries.length
     return { entries: entries.slice(start, end), ...(end < entries.length && { next: String(end) }) };
 }
 
+/** The entry pi-durable records for a model request that failed: the provider's message and the text written so far. */
+const failedAssistant = (errorMessage: string, text: string, id: string): Entry => ({
+    id,
+    kind: "pi.assistant",
+    data: [{ role: "assistant", content: [{ type: "text", text }], stopReason: "error", errorMessage }],
+});
+
 /** A client whose waits answer from the script in order and whose entries grow when a line is submitted. */
 function scriptedClient(options: {
     waits: string[];
-    answers: string[];
+    answers: (string | { error: string; text: string })[];
     pageSize?: number;
     held?: boolean;
     /** The front desk's seat model; `null` is no model. Absent: the seat is left out of `desk.get`. */
@@ -59,7 +66,12 @@ function scriptedClient(options: {
                 if (options.held === true) return { held: true };
                 submitted += 1;
                 entries.push(user(String(record.content), `u${submitted}`));
-                entries.push(assistant(answers.shift() ?? "", `a${submitted}`));
+                const answer = answers.shift() ?? "";
+                entries.push(
+                    typeof answer === "string"
+                        ? assistant(answer, `a${submitted}`)
+                        : failedAssistant(answer.error, answer.text, `a${submitted}`),
+                );
                 return { submissionId: `s${submitted}` };
             }
             if (name === "submissions.wait") return { state: waits.shift() };
@@ -81,9 +93,14 @@ function pipedIo(lines: string[]) {
         text += chunk;
     });
     stdin.end(lines.map((line) => `${line}\n`).join(""));
+    const stderr = new PassThrough();
+    let errors = "";
+    stderr.on("data", (chunk) => {
+        errors += chunk;
+    });
     const io: CommandIo = {
         stdout,
-        stderr: new PassThrough(),
+        stderr,
         stdin,
         env: {},
         cwd: "/work",
@@ -91,7 +108,7 @@ function pipedIo(lines: string[]) {
         isStdoutTerminal: false,
         isStdinTerminal: false,
     };
-    return { io, stdout: () => text };
+    return { io, stdout: () => text, stderr: () => errors };
 }
 
 describe("runPipedChat", () => {
@@ -102,6 +119,21 @@ describe("runPipedChat", () => {
         assert.equal(status, 0);
         assert.equal(calls.filter((call) => call.name === "submissions.wait").length, 2);
         assert.equal(piped.stdout(), "two are blocked\n");
+    });
+
+    it("prints a failed request's error on standard error and only answers on standard output", async () => {
+        const { client } = scriptedClient({
+            waits: ["unanswered", "unanswered"],
+            answers: [
+                { error: "not supported \u001b[31mhere", text: "" },
+                { error: "cut off", text: "half an answer" },
+            ],
+        });
+        const piped = pipedIo(["one", "two"]);
+        const status = await runPipedChat(client, piped.io, false);
+        assert.equal(status, 0);
+        assert.equal(piped.stdout(), "half an answer\n");
+        assert.equal(piped.stderr(), "model request failed: not supported here\nmodel request failed: cut off\n");
     });
 
     it("submits each line as a follow-up only after the previous one settled and prints answers in order", async () => {

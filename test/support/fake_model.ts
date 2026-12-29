@@ -22,7 +22,11 @@ import { startTimer } from "./wait.ts";
 
 export type FakeTranscript = readonly { role: "user" | "assistant" | "toolResult"; text: string }[];
 
-export type FakeReply = string | { toolCall: { name: string; arguments: Record<string, unknown> } };
+export type FakeReply =
+    | string
+    | { toolCall: { name: string; arguments: Record<string, unknown> } }
+    /** The request fails with this provider message. */
+    | { modelError: string };
 
 /** Starts a timer that calls `callback` after `ms`, and returns the function that stops it. */
 export type FakeTimer = (callback: () => void, ms: number) => () => void;
@@ -137,6 +141,9 @@ function toolCallIdFor(transcript: FakeTranscript, toolCall: { name: string; arg
 
 function messageFor(reply: FakeReply, transcript: FakeTranscript) {
     if (typeof reply === "string") return fauxAssistantMessage(reply);
+    if ("modelError" in reply) {
+        return fauxAssistantMessage("", { stopReason: "error", errorMessage: reply.modelError });
+    }
     const { name, arguments: toolArguments } = reply.toolCall;
     const id = toolCallIdFor(transcript, reply.toolCall);
     return fauxAssistantMessage([fauxToolCall(name, toolArguments as JsonObject, { id })], { stopReason: "toolUse" });

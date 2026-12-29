@@ -24,7 +24,7 @@ import {
     type SqliteDatabase,
     type Storage,
 } from "../host/harness_host.ts";
-import { logCompactionFailures } from "../host/host_observation.ts";
+import { logCompactionFailures, logModelFailures } from "../host/host_observation.ts";
 import { componentToolsExtension } from "../host/intern_tools.ts";
 import { recordOpenedVersions, runningVersions } from "../host/versions.ts";
 import {
@@ -366,6 +366,9 @@ export function runDaemon(options: DaemonOptions): RunningDaemon {
         const jobStore = createJobStore(options.wrapJobDatabase?.(jobDatabase) ?? jobDatabase, {
             onWriteFailure: (error) => void exitAfterFailure("job store write failed; the daemon exits", error),
         });
+        // Subscribed here, before the host resumes, so a run resumed at startup is heard.
+        const modelLog = logModelFailures(host, logger, async (jobId) => (await jobStore.getJob(jobId)).number);
+        undoStack.push(async () => modelLog.stop());
         return { models, signIn, host, gateAdmission, jobStore };
     }
 

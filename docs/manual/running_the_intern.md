@@ -188,6 +188,23 @@ unless you set a `model` for `desk` in `config.toml`. A message you send and a j
 a notice that there is no default model, and a schedule fire with no model is skipped. A role with a `model` of its own
 keeps running. `bob status`, the Status page and a banner on every web page say there is no default model.
 
+### When a model request fails
+
+A provider can refuse a request, for example when it stops supporting a model. A job whose lead fails this way still
+becomes Blocked with its usual reason, such as "the lead stopped without completing or blocking". To find the provider's
+message, look in any of these places:
+
+- the **Activity** tab of the Job page, or the Front desk page;
+- `bob conversations show <id>`, `bob jobs follow <job>` or `bob chat`;
+- the service's log, which has one `ERROR model request failed` line for each failed run, with the conversation, the
+  job, the model and the message. Anything that reads like a key is replaced by `[redacted]`.
+
+A conversation keeps its model when pi agent's default model changes. To move it to another model, seat it again with
+`bob conversations seat <id> --role <role>`, adding `--model <provider/id>` for a model other than the role's.
+
+The service doesn't start when pi agent's default model is one it doesn't know. The startup error names the pi agent
+folder to change it in.
+
 ### Sign in
 
 Run `bob models providers` to see the providers, the folder in use and the default model. Then sign in to one:

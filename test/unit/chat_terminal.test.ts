@@ -158,12 +158,17 @@ function chatOnScriptedFeed(reportedColumns = SCREEN_COLUMNS) {
     io.stdout.on("data", (chunk) => {
         screen += chunk;
     });
+    let errors = "";
+    io.stderr.on("data", (chunk) => {
+        errors += chunk;
+    });
     openChats.push(io.stdin as PassThrough);
     const finished = runTerminalChat(() => client, io, { reset: false, json: false });
     return {
         entries,
         finished,
         screen: () => screen,
+        stderr: () => errors,
         /** What a terminal shows after the bytes written so far. */
         rendered: () => renderTerminal(screen, { columns: SCREEN_COLUMNS, height: SCREEN_ROWS }).rows,
         /** The screen, with its scrollback, cursor and visible rows. */
@@ -216,6 +221,20 @@ describe("runTerminalChat on a feed with a partial answer", () => {
         await chat.leave();
 
         assert.deepEqual(rows, ["two are blocked and one is late", ">"]);
+    });
+
+    it("prints the error of a request that failed, once", async () => {
+        const chat = chatOnScriptedFeed();
+        chat.feed({ snapshot: { entries: [], live: {} } });
+        await chat.drained();
+
+        const message = { role: "assistant", content: [], stopReason: "error", errorMessage: "no such model" };
+        chat.entries.push({ id: "e1", kind: "pi.assistant", data: [{ ...message, timestamp: 7 }] });
+        chat.feed({ seq: 1, delta: { seq: 1, view: { live: {} } } });
+        await chat.drained();
+        await chat.leave();
+
+        assert.equal(chat.stderr(), "model request failed: no such model\n");
     });
 
     it("prints an answer whose entry landed before the older partial of it arrived only once", async () => {

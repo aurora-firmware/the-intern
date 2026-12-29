@@ -4,7 +4,7 @@
  */
 import type { InstanceDelta } from "../feed/instance_feed.ts";
 import type { JobStatus } from "../jobs/job_model.ts";
-import { continued, flat } from "./terminal_text.ts";
+import { continued, flat, requestFailure } from "./terminal_text.ts";
 
 const STATUS_LABELS: Record<JobStatus, string> = {
     to_do: "To do",
@@ -93,7 +93,9 @@ function assistantText(message: Message): string {
         if (part.type === "toolCall") return [`calls ${flat(String(part.name))}`];
         return [];
     });
-    return pieces.join("; ");
+    const failure = requestFailure(message);
+    if (failure !== undefined) pieces.push(oneLine(failure));
+    return pieces.filter((piece) => piece !== "").join("; ");
 }
 
 function reportLine(data: unknown): string {

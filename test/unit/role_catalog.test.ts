@@ -21,6 +21,7 @@ const SHIPPED: RoleDefinition[] = [
 const SHIPPED_TEXT: Record<string, string> = { bob: "Lead the team.", triage: "Triage the mail." };
 const REVIEW_TEXT = "Review the work.";
 const KNOWN_LEVELS = ["low", "high"];
+const PI_FOLDER = { path: "/home/team/.pi/agent", isOwn: false };
 
 const teamRole = (overrides: Partial<RoleDefinition> = {}): RoleDefinition => ({
     name: "reviewer",
@@ -140,6 +141,7 @@ describe("createRoleCatalog", () => {
                     return { ok: true };
                 },
                 defaultChoice: () => defaultChoice,
+                folder: PI_FOLDER,
             },
         });
         initialText = await fileText();
@@ -313,7 +315,7 @@ describe("createRoleCatalog", () => {
             instructionPath: instructionFile,
             fileStore: store,
             shippedRoot,
-            models: { checkModelChoice: () => ({ ok: true }), defaultChoice: () => defaultChoice },
+            models: { checkModelChoice: () => ({ ok: true }), defaultChoice: () => defaultChoice, folder: PI_FOLDER },
         });
         assert.equal(config.current(rolesSection).older.triage?.instructions, "Old text.");
         await older.restore("triage");
@@ -486,6 +488,25 @@ describe("createRoleCatalog", () => {
         assert.deepEqual(catalog.defaultWorkspaceUsers(join(root, "other")), []);
     });
 
+    const FROM_PI_DEFAULT = `It is pi agent's default model, from the pi agent folder ${PI_FOLDER.path}.`;
+
+    it("says the unresolved model is pi agent's default and names the folder, at startup and at a seat", () => {
+        defaultChoice = { model: "p/unknown" };
+
+        const atStartup = refusal(() => catalog.checkConfigured());
+        const atSeat = refusal(() => catalog.seatFor("bob"));
+
+        for (const error of [atStartup, atSeat]) {
+            assert.equal(error.message, `Role "bob" model "p/unknown": unknown model p/unknown ${FROM_PI_DEFAULT}`);
+        }
+    });
+
+    it("does not name pi agent's default for a model the override names", () => {
+        const error = refusal(() => catalog.seatFor("bob", { model: "p/missing" }));
+
+        assert.equal(error.message, 'Role "bob" model "p/missing": unknown model p/missing');
+    });
+
     it("refuses a configured role whose model or thinking level the model check refuses at startup", async () => {
         catalog.checkConfigured();
         await createReviewer({ model: "p/m", thinkingLevel: "low" });
@@ -502,7 +523,11 @@ describe("createRoleCatalog", () => {
             dataDir,
             instructionPath: instructionFile,
             fileStore: store,
-            models: { checkModelChoice: () => ({ ok: false, reason: "gone" }), defaultChoice: () => undefined },
+            models: {
+                checkModelChoice: () => ({ ok: false, reason: "gone" }),
+                defaultChoice: () => undefined,
+                folder: PI_FOLDER,
+            },
         });
         const error = refusal(() => strict.checkConfigured());
         assert.deepEqual([error.kind, error.role, error.field, error.value], ["invalid", "reviewer", "model", "p/m"]);

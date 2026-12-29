@@ -49,7 +49,7 @@ export type RoleCatalogOptions = {
     config: ConfigStore;
     shipped: RoleDefinition[];
     workspaces: WorkspaceRegistry;
-    models: Pick<InternModels, "checkModelChoice" | "defaultChoice">;
+    models: Pick<InternModels, "checkModelChoice" | "defaultChoice" | "folder">;
     dataDir: string;
     instructionPath(role: string): string;
     fileStore: FileStore;
@@ -132,10 +132,21 @@ export function createRoleCatalog(options: RoleCatalogOptions): RoleCatalog {
         throw new RoleRefusedError("invalid", role, reason, field, describeValue(value));
     };
 
-    const checkModelAndLevel = (role: string, model: string | undefined, thinkingLevel: string | undefined): void => {
+    const checkModelAndLevel = (
+        role: string,
+        model: string | undefined,
+        thinkingLevel: string | undefined,
+        isPiDefault: boolean,
+    ): void => {
         if (model === undefined) return;
         const modelCheck = models.checkModelChoice({ model });
-        if (!modelCheck.ok) refuseField(role, "model", model, modelCheck.reason);
+        if (!modelCheck.ok) {
+            // Nothing of The Intern's names this model, so the refusal says where to change it.
+            const source = isPiDefault
+                ? ` It is pi agent's default model, from the pi agent folder ${models.folder.path}.`
+                : "";
+            refuseField(role, "model", model, `${modelCheck.reason}${source}`);
+        }
         if (thinkingLevel === undefined) return;
         const levelCheck = models.checkModelChoice({ model, thinkingLevel });
         if (!levelCheck.ok) refuseField(role, "thinkingLevel", thinkingLevel, levelCheck.reason);
@@ -150,7 +161,7 @@ export function createRoleCatalog(options: RoleCatalogOptions): RoleCatalog {
     // A thinking level without a model of its own is checked against pi agent's default model.
     const checkChoices = (role: string, choices: SeatOverrides & { model?: string }): void => {
         const model = choices.model ?? models.defaultChoice()?.model;
-        checkModelAndLevel(role, model, choices.thinkingLevel);
+        checkModelAndLevel(role, model, choices.thinkingLevel, choices.model === undefined);
         checkWorkspace(role, choices.workspace);
     };
 

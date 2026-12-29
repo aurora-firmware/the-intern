@@ -4,14 +4,24 @@
  * pi-durable's delivery and are never awaited, so a listener can't delay a commit; buffering is the feed's job.
  */
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import type { CommitChange, ConversationId, EntryRecord, JsonObject, TaskId } from "@earendil-works/pi-durable";
+import {
+    type CommitChange,
+    type ConversationId,
+    type EntryRecord,
+    GenerationTask,
+    type JsonObject,
+    type TaskId,
+} from "@earendil-works/pi-durable";
+import { flat } from "../cli/terminal_text.ts";
 import type { Logger } from "../daemon/logger.ts";
+import { redactKeys } from "../daemon/redact_keys.ts";
 import { HostNotFoundError } from "./conversation_control.ts";
 import { parseConversationId, toConversationId } from "./conversation_id.ts";
 import { type HarnessHost, type HostEntry, internalHarness, toHostEntry } from "./harness_host.ts";
 import {
     CONVERSATION_META_KIND,
     type ConversationMeta,
+    readConversationMeta,
     SEAT_RECORD_KIND,
     type SeatRecord,
     type SeatSummary,
@@ -263,6 +273,75 @@ export function logCompactionFailures(host: HarnessHost, logger: Logger): { stop
                 cause: outcome.error?.message ?? "",
             });
         }
+    });
+    return {
+        stop() {
+            isStopped = true;
+            unsubscribe();
+        },
+    };
+}
+
+const GENERATION_TASK_KIND = GenerationTask.definition.name;
+
+type FailedRequest = { conversationId: string; model?: string; error: string };
+
+// The generations of one commit that failed with `model_error`, each with the model of the assistant entry the same
+// commit appended. A generation that failed at its compaction sent no request and appends no entry.
+function failedRequests(changes: readonly CommitChange[]): FailedRequest[] {
+    return changes.flatMap((change) => {
+        if (change.type !== "task" || change.value.kind !== GENERATION_TASK_KIND) return [];
+        const { conversationId, state } = change.value;
+        if (state.status !== "terminal" || state.outcome.status !== "failed") return [];
+        const { error } = state.outcome;
+        if ((error?.detail as { reason?: string } | undefined)?.reason !== "model_error") return [];
+        const [entry] = changes.flatMap((other) =>
+            other.type === "entry" &&
+            other.value.kind === ASSISTANT_ENTRY_KIND &&
+            other.value.conversationId === conversationId
+                ? [other.value]
+                : [],
+        );
+        const message = entry?.model?.[0] as { provider?: string; model?: string } | undefined;
+        return [
+            {
+                conversationId: String(conversationId),
+                ...(message?.provider !== undefined && { model: `${message.provider}/${message.model}` }),
+                error: error?.message ?? "",
+            },
+        ];
+    });
+}
+
+/**
+ * Logs each model request that failed for good to standard error: its conversation, its job when it has one, the model
+ * and the provider's message, with anything that reads like a credential taken out (S-002 REQ-018). A retried attempt
+ * is not logged. Only commits after the call are heard, so a caller subscribes before the host resumes.
+ */
+export function logModelFailures(
+    host: HarnessHost,
+    logger: Logger,
+    jobNumber: (jobId: string) => Promise<string>,
+): { stop(): void } {
+    let isStopped = false;
+    const log = async ({ conversationId, model, error }: FailedRequest): Promise<void> => {
+        const fields: Record<string, string> = { conversation: conversationId };
+        let seatModel: string | null | undefined;
+        try {
+            const meta = await readConversationMeta(host, conversationId);
+            seatModel = meta?.seat.model;
+            if (meta?.jobId) fields.job = await jobNumber(meta.jobId);
+        } catch {
+            // The failure is logged all the same: the host or the job store may be closing.
+        }
+        fields.model = model ?? seatModel ?? "unknown";
+        // The provider's text loses its control sequences and line breaks first: the logger does not escape them all.
+        fields.error = redactKeys(flat(error));
+        logger.error("model request failed", fields);
+    };
+    const unsubscribe = internalHarness(host).subscribeCommits((publication) => {
+        if (isStopped) return;
+        for (const failure of failedRequests(publication.changes)) void log(failure);
     });
     return {
         stop() {

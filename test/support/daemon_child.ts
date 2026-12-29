@@ -33,7 +33,13 @@ import { createRemindersComponent } from "../../src/reminders/reminders_componen
 import { createSchedulesComponent } from "../../src/schedules/schedules_component.ts";
 import { createJob, type JobView } from "../../src/service/job_operations.ts";
 import { type Caller, defineOperation, ServiceError, type ServiceErrorCode } from "../../src/service/operations.ts";
-import { NETWORK_STATE_OPERATION, RESUME_MARKER, type StartDaemonOptions } from "./daemon_process.ts";
+import {
+    CONTROL_ERROR_MESSAGE,
+    MODEL_ERROR_MESSAGE,
+    NETWORK_STATE_OPERATION,
+    RESUME_MARKER,
+    type StartDaemonOptions,
+} from "./daemon_process.ts";
 import { createFakeModel, type FakeReply, type FakeTranscript } from "./fake_model.ts";
 import { createFakeSignInProviders } from "./fake_sign_in_provider.ts";
 import { HELPER_ROLE } from "./helper_role.ts";
@@ -276,6 +282,8 @@ function replyFor(script: Script, transcript: FakeTranscript): FakeReply {
     if (script === "long-output-failing-summary") return longOutputReply(transcript, true);
     if (script === "desk-create-job") return deskCreateJobReply(transcript);
     if (script === "desk-set-reminder") return deskSetReminderReply(transcript);
+    if (script === "model-error") return { modelError: MODEL_ERROR_MESSAGE };
+    if (script === "model-error-controls") return { modelError: CONTROL_ERROR_MESSAGE };
     if (script !== "bash-sleep") return echo;
     if (hasToolResult(transcript)) return "slept";
     const seconds = /^\d+(\.\d+)?$/.test(lastText) ? lastText : DEFAULT_SLEEP_SECONDS;

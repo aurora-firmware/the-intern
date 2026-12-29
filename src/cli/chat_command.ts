@@ -10,7 +10,7 @@ import { createInterface } from "node:readline";
 import { type Client, createClient } from "../client/client.ts";
 import { createNoticeWatcher } from "../client/desk_notices.ts";
 import { nodeTransport } from "../client/node_transport.ts";
-import { assistantText } from "./chat_screen.ts";
+import { assistantText, requestFailures } from "./chat_screen.ts";
 import { runTerminalChat } from "./chat_terminal.ts";
 import type { CommandIo, CommandSpec } from "./command_line.ts";
 import { EXIT_CODES } from "./command_line.ts";
@@ -95,7 +95,13 @@ async function exchange(client: Client, io: CommandIo, conversationId: string, l
         if (json) writeJson(io, page);
     });
     if (json) return true;
-    for (const entry of entries.filter(({ kind }) => kind === "pi.assistant")) writeLine(io, assistantText(entry));
+    for (const entry of entries.filter(({ kind }) => kind === "pi.assistant")) {
+        const text = assistantText(entry);
+        const failures = requestFailures(entry);
+        // A failed request that wrote nothing has no answer to print.
+        if (text !== "" || failures.length === 0) writeLine(io, text);
+        for (const failure of failures) writeError(io, failure);
+    }
     return true;
 }
 
