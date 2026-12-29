@@ -38,6 +38,10 @@ export type FakeMailServer = {
     mailbox(address: string, folder: string): FakeMailMessage[];
     setUidValidity(address: string, value: number): void;
     received(): ReceivedMail[];
+    /**
+     * Holds both servers until `resume`: they read nothing, and a new SMTP connection is not greeted. A new IMAP
+     * connection still is.
+     */
     pause(): void;
     resume(): void;
     /** The number of IMAP and SMTP connections the server holds open. */
@@ -86,6 +90,7 @@ export async function startFakeMailServer(options: FakeMailOptions = {}): Promis
     let shouldDropAfterData = false;
     const held = new Set<net.Socket>();
     const accepted = new Set<net.Socket>();
+    const heldGreetings: (() => void)[] = [];
     let isPaused = false;
     let owner: string | undefined;
 
@@ -124,7 +129,7 @@ export async function startFakeMailServer(options: FakeMailOptions = {}): Promis
         disabledCommands: security === "starttls" ? [] : ["STARTTLS"],
         allowInsecureAuth: true,
         authMethods: ["PLAIN", "LOGIN", "XOAUTH2"],
-        onConnect: (_session, done) => later(() => done()),
+        onConnect: (session, done) => later(() => greetUnlessPaused(session.id, done)),
         onAuth: (auth, _session, done) =>
             later(() => {
                 const account = auth.username === undefined ? undefined : accounts.get(auth.username);
@@ -173,9 +178,23 @@ export async function startFakeMailServer(options: FakeMailOptions = {}): Promis
     }
 
     function dropConnection(sessionId: string): void {
-        for (const connection of smtp.connections) {
-            if (connection.session.id === sessionId) connection._socket.destroy();
+        smtpSocket(sessionId)?.destroy();
+    }
+
+    function smtpSocket(sessionId: string): net.Socket | undefined {
+        return [...smtp.connections].find((connection) => connection.session.id === sessionId)?._socket;
+    }
+
+    // `smtp-server` sets a socket going after the `connection` listeners and greets on a timer, so pausing the socket
+    // there holds neither. The socket is paused again here, and the greeting waits for `resume`.
+    function greetUnlessPaused(sessionId: string, greet: () => void): void {
+        if (!isPaused) {
+            greet();
+            return;
         }
+        const socket = smtpSocket(sessionId);
+        if (socket !== undefined) holdIfPaused(socket);
+        heldGreetings.push(greet);
     }
 
     function sockets(): net.Socket[] {
@@ -254,6 +273,7 @@ export async function startFakeMailServer(options: FakeMailOptions = {}): Promis
             isPaused = false;
             for (const socket of [...held, ...sockets()]) socket.resume();
             held.clear();
+            for (const greet of heldGreetings.splice(0)) greet();
         },
         openConnections: () => accepted.size,
         commandsAnswered: (name) => answered.get(name.toUpperCase()) ?? 0,

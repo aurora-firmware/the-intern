@@ -236,6 +236,27 @@ describe("fake mail server", () => {
             server.resume();
             await client.until(/^a1 OK .*\r\n/m);
         });
+
+        it("sends nothing on an SMTP connection made while paused until resume, not even the greeting", async () => {
+            const server = await start();
+            const other = await start();
+            const serverRuns = await watcher(server);
+            server.pause();
+            const client = await RawClient.connect(server.smtpPort);
+            deferCleanup(() => client.close());
+            // The SMTP server greets on a timer, so a later connection's greeting comes after this one's was due.
+            const later = await RawClient.connect(other.smtpPort);
+            deferCleanup(() => later.close());
+            await later.until(/^220 .*\r\n/m);
+            // Sent without the greeting: a server that read it now would answer that the client talks too soon.
+            client.send("EHLO tester.example.test");
+            await serverRuns();
+
+            assert.equal(client.unread, "");
+            server.resume();
+            await client.until(/^220 .*\r\n/m);
+            await client.until(/^250 .*\r\n/m);
+        });
     });
 
     describe("refused recipients", () => {

@@ -176,20 +176,9 @@ export const internToml = (
 export const roleToml = (name: string, tools: string[]): string =>
     `[roles.${name}]\ntools = ${JSON.stringify(tools)}\nskills = []\n\n`;
 
-/**
- * The fake server behind a relay that holds both directions of every connection from `pause` to `resume`. The fake's
- * own `pause` holds no SMTP connection that opens after it, because its SMTP library sets the paused socket going
- * again, and a reminder's email always opens one.
- */
-async function startHoldableServer(): Promise<FakeMailServer> {
-    const server = await startFakeMailServer();
-    const { pause, resume, imapPort, smtpPort } = await startMailRelay(server);
-    return { ...server, pause, resume, imapPort, smtpPort };
-}
-
 /** Another fake server, for a second account: one server serves one address. */
 export async function startServerOf(address: string): Promise<FakeMailServer> {
-    const server = await startHoldableServer();
+    const server = await startFakeMailServer();
     server.addAccount({ address, login: address, password: PASSWORD });
     return server;
 }
@@ -257,7 +246,7 @@ function toolNamesOf(context: Parameters<FauxResponseFactory>[0]): string[] {
 
 export async function startReminderRig(options: ReminderRigOptions) {
     const env = options.restartOf?.env ?? (await createHermeticEnv());
-    const server = options.restartOf?.server ?? options.server ?? (await startHoldableServer());
+    const server = options.restartOf?.server ?? options.server ?? (await startFakeMailServer());
     const letInternIn = () => server.addAccount({ address: INTERN, login: INTERN, password: PASSWORD });
     if (options.restartOf === undefined) {
         if (options.isInternKnown !== false) letInternIn();
