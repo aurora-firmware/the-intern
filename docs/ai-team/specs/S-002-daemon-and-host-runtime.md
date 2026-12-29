@@ -1,6 +1,6 @@
 ---
 title: Daemon and host runtime
-version: '0.28'
+version: '0.29'
 status: approved  # draft | review | approved | superseded
 created: '2026-10-16'
 author: planner
@@ -37,6 +37,7 @@ This spec uses S-001's Definitions. It adds these terms:
 | Admission | The daemon's decision on when an agent run may take a worker thread (S-001 REQ-010). |
 | Supervisor | The operating system's startup manager (systemd on Linux, launchd on macOS). It starts the daemon when the machine starts, without anyone logging in, and restarts it when it exits with an error. |
 | Service account | The operating-system account the daemon runs as. In v1 it is the account of the person who installed the-intern. Its keys and account credentials are the-intern's. The pi agent login the-intern uses is the one in the pi agent folder in use (REQ-021). |
+| pi agent error | A reason The Intern cannot run model requests on a model: a failed request, or an unknown model (S-001 Definitions). There is one error for each model (REQ-024). |
 | Fake model | A deterministic model whose replies are a pure function of the transcript. Used only by tests. |
 
 pi-durable terms (Harness, task, submission, document, extension, registry) keep the meanings given in S-001 and in
@@ -59,8 +60,8 @@ Journeys, in priority order:
    directories, takes single ownership, opens the database, resumes work and reports ready, or exits non-zero naming the
    failing step. A missing pi login doesn't stop it: it reaches ready, its listeners answer, and its status says that
    there is no default model and how to sign in through The Intern, or, for an external pi agent folder, that the folder
-   is managed with pi, with a link to pi's documentation. Delivered by REQ-002, REQ-003, REQ-004, REQ-006, REQ-021,
-   REQ-001.
+   is managed with pi, with a link to pi's documentation. An unknown model doesn't stop it either: its status reports
+   the pi agent error. Delivered by REQ-002, REQ-003, REQ-004, REQ-006, REQ-021, REQ-001, REQ-024.
 2. **Work survives every stop.** A shutdown, a storage failure or a kill at any point loses no committed work, and the
    next start resumes it. Delivered by REQ-005, REQ-007, REQ-008.
 3. **A caller drives work through the service layer.** Every capability is a named read or control operation with
@@ -76,6 +77,8 @@ Journeys, in priority order:
 7. **The service account's credentials are used in place,** except the account secrets the instance keeps (S-009).
    Delivered by REQ-018, REQ-019, REQ-020. A team member signs the instance in to a model provider through The Intern,
    into the instance's own pi agent folder. Delivered by REQ-018, REQ-023.
+8. **The team sees why a model can't be used.** Each pi agent error is kept, shown in the status and checked when a team
+   member asks. Delivered by REQ-003, REQ-024.
 
 ## Exclusions
 
@@ -128,7 +131,7 @@ failed (REQ-013). **Contract** (operation names and kinds):
 
 | Operation | Kind | Purpose |
 |---|---|---|
-| `daemon.status` | read | Phase, versions, start time, instance directories, worker threads in use and waiting, each mail account's status, the default model (`defaultModel`: its `provider/id` and thinking level, or `null` while pi agent's settings name none), and, while pi agent's settings name no default model, that fact, whether the pi agent folder in use is the instance's own (`own`), and how to sign in through The Intern, or, for an external folder, that it is managed with pi, with a link to pi's documentation (REQ-003, REQ-011, REQ-020; S-009 REQ-005) |
+| `daemon.status` | read | Phase, versions, start time, instance directories, worker threads in use and waiting, each mail account's status, the default model (`defaultModel`: its `provider/id` and thinking level, or `null` while pi agent's settings name none), and, while pi agent's settings name no default model, that fact, whether the pi agent folder in use is the instance's own (`own`), and how to sign in through The Intern, or, for an external folder, that it is managed with pi, with a link to pi's documentation; and each pi agent error (`modelErrors`, empty when there is none): the model, the message, since when, the affected jobs and conversations, and what to do (REQ-003, REQ-011, REQ-020, REQ-024; S-009 REQ-005) |
 | `conversations.list`, `conversations.get` | read | Conversations with seat, enabled set, origin, status, depth and invocation links; the list marks the front desk; a seat with no model shows its model as `null` (REQ-012; S-001 REQ-016, REQ-021, REQ-027; S-008 REQ-006) |
 | `desk.get` | read | The front desk's conversation id and seat, whose model is `null` when the seat has no model (REQ-012; S-001 REQ-021, REQ-027) |
 | `conversations.invocations` | read | The conversations a conversation invoked, recursively (S-001 REQ-016) |
@@ -143,6 +146,7 @@ failed (REQ-013). **Contract** (operation names and kinds):
 | `models.signin.start`, `models.signin.answer`, `models.signin.cancel` | control | Start a sign-in to a model provider into the own folder, answer its open prompt, or cancel it (REQ-023) |
 | `models.signout` | control | Remove a provider's credential from the own folder (REQ-023) |
 | `models.default.set` | control | Set the default model and thinking level in the own folder (REQ-023) |
+| `models.check` | control | Check the connection for each pi agent error, and return which errors cleared and which stay (REQ-024) |
 | `usage.get` | read | Usage per conversation and in total |
 | `usage.list` | read | Input `{ limit }`: the `limit` conversations with any usage that cost most, each with its usage, and `count`, the number of conversations with any usage (REQ-012) |
 | `tasks.live` | read | Live pi-durable tasks per conversation |
@@ -257,16 +261,17 @@ Seed and upgrade the internal folder, convert older configuration keys          
 Read job schema version → newer? exit non-zero, naming both versions            REQ-002
   ↓
 Open database, create or migrate job store, ready the tools → check             REQ-002
-  the models and thinking levels configured for roles → unresolvable? exit non-zero, naming
-  the role and value (a role that nothing names a model for has no model; that goes on)  S-001 REQ-003
+  the thinking levels configured for roles → not supported? exit non-zero, naming the
+  role and value (a role with no model or an unknown one has no model; that goes on)    S-001 REQ-003
   ↓
 Ensure per-role default workspaces and the front desk, also with no model               S-001 REQ-021
   ↓
 Restore admission order, apply the job repair rules (S-004 REQ-018), resume     REQ-010
   unfinished work (held worker threads first, then the queue), then submit the
   input those rules owe (S-004 REQ-018); before resuming, mark crash-cut waits   S-001 REQ-027
-  and take up the folder's default model; after, start the waiting conversations
-  whose seat now has a model
+  and give each seat with no model its role's model; after, start the waiting
+  conversations whose seat now has a model, and rerun the jobs blocked for a     S-004 REQ-018
+  pi agent error that has cleared
   ↓
 Remove the secrets of accounts the file no longer holds; start listeners,       REQ-003,
   scheduler and mail intake → status "ready"                                    S-009 REQ-002
@@ -327,16 +332,20 @@ cause:
    convert the older configuration keys (S-008 REQ-011)
 4. read the job schema version, open the database, create or migrate the job store's tables, and make the-intern's
    tools ready, before anything resumes
-5. check that every model and thinking level configured for a role resolves (S-001 Configuration Requirements); a
-   schedule entry's model is checked at a fire (S-007 REQ-002). A role that no setting names a model for, while pi
-   agent's settings name no default model either, has no model (S-001 REQ-003); that doesn't fail this step
+5. check that every thinking level configured for a role is one the role's model supports (S-001 Configuration
+   Requirements); a schedule entry's model is checked at a fire (S-007 REQ-002). A role that no setting names a model
+   for, while pi agent's settings name no default model either, has no model (S-001 REQ-003); that doesn't fail this
+   step. An unknown model doesn't fail it either, whether pi agent's settings or the configuration name it: the role
+   has no model, no thinking level is checked against an unknown model, and the status reports the pi agent error
+   (REQ-024)
 6. ensure the per-role default workspaces (S-001 REQ-003) and the front desk (S-001 REQ-021), also when the front
    desk's seat has no model
 7. restore admission (REQ-010), apply the job repair rules (S-004 REQ-018), resume unfinished work, then submit the
    input those rules owe (S-004 REQ-018). Before it resumes unfinished work, the daemon marks as waiting for a model,
    with the no-model notice, each conversation a crash left with work its seat's missing model couldn't take, and gives
-   the default model the pi agent folder names, if any, to every seat with no model (S-001 REQ-027). After it resumes
-   unfinished work, it starts each waiting conversation whose seat now has a model (ADR-014 decision 7)
+   every seat with no model the model its role has, if any (S-001 REQ-027). After it resumes unfinished work, it starts
+   each waiting conversation whose seat now has a model (ADR-014 decision 7), and reruns the jobs blocked for a pi agent
+   error whose lead's model has none any more (S-004 REQ-018)
 8. remove the secrets of every account the configuration file no longer holds (S-009 REQ-002), start the
    components that start after work resumes (listeners, scheduler, mail intake, reminders), then report ready
 
@@ -353,12 +362,12 @@ cause:
 
 - **Given:** an invalid configuration file, an unknown key, an invalid skill search path, an unsafe directory, a
   relative directory flag, a live owner, an internal folder that can't be written, an older role skill path that can't
-  be converted (S-008 AC-011.2), an unopenable database, a newer job schema, an unresolvable model configured for a
-  role, a failing workspace or a component that fails to start in step 8
+  be converted (S-008 AC-011.2), an unopenable database, a newer job schema, a thinking level configured for a role
+  that the role's known model doesn't support, a failing workspace or a component that fails to start in step 8
 - **When:** the daemon starts
 - **Then:** it exits non-zero naming the failing step and its cause, creates no database file where the step precedes
   step 4, releases ownership it took, and stops the components already started. A role with no model at all is not
-  among these failures (AC-002.3)
+  among these failures (AC-002.3), and neither is an unknown model (AC-002.4)
 
 **Verification:** test — `test/service/daemon_startup.test.ts` ("runDaemon startup failures"),
 `test/service/daemon_lifecycle.test.ts` ("startup failures"), `test/service/agents_startup.test.ts`.
@@ -372,6 +381,16 @@ cause:
   `daemon.status` and `desk.get`
 
 **Verification:** test — `test/service/daemon_startup.test.ts`, `test/service/agents_startup.test.ts`.
+
+#### AC-002.4 — An unknown model
+
+- **Given:** a valid instance whose isolated pi agent folder names an unknown model as the default, and in a second case
+  one whose configuration names an unknown model for a role
+- **When:** the daemon starts
+- **Then:** it runs all eight steps, status reports "ready" and the pi agent error of the unknown model, and both
+  listeners answer
+
+**Verification:** test — a service test with the isolated pi agent folder.
 
 ### REQ-003 — Readiness
 
@@ -391,6 +410,9 @@ again at the next reading. Reading the pi agent folder for this writes nothing i
 The status operation SHALL also give the default model, as its `provider/id` and the thinking level the settings name
 with it, or `null` while pi agent's settings name none (product owner, 2026-12-10, CR-006). No other operation gives the
 default model's name.
+
+The status operation SHALL also report each pi agent error (REQ-024), with the model, the message, since when, the
+affected jobs and conversations, and what to do (product owner, 2026-12-30, CR-014).
 
 #### AC-003.1 — Starting until ready
 
@@ -433,6 +455,16 @@ while the daemon runs.
 - **Then:** the first answer gives the fake model's `provider/id` as the default model; the second gives `null`
 
 **Verification:** test — a service test with the isolated pi agent folder.
+
+#### AC-003.5 — A pi agent error in the status
+
+- **Given:** a ready daemon with no pi agent error
+- **When:** `daemon.status` is called, then a job's lead has a request end in a model error and its job blocks, and
+  `daemon.status` is called again
+- **Then:** the first answer reports no error; the second reports one, with the model, the message, since when, that job
+  and its lead conversation, and what to do
+
+**Verification:** test — a service test on the fake model.
 
 ### REQ-004 — Supervision contract
 
@@ -646,7 +678,7 @@ names):
   The status operation reports each mail account's status (S-009 REQ-005).
 - Reminders: the `reminders.*` operations of S-011, read and control as Interfaces marks them.
 - Models: the `models.providers.list`, `models.signin.*`, `models.signout` and `models.default.set` operations of
-  REQ-023, read and control as Interfaces marks them.
+  REQ-023, and the check of the connection, `models.check`, of REQ-024, read and control as Interfaces marks them.
 
 Listing the conversations that cost most (`usage.list`, product owner, 2026-12-10, CR-006) takes `limit`, a positive
 integer, 20 when not given; another value is refused as invalid input. It returns the `limit` conversations with any
@@ -938,11 +970,14 @@ at the next restart.
 The settings in the configuration file SHALL also be changeable through control operations (REQ-012), from any client.
 
 - The daemon validates the change as at startup (S-001 REQ-018, Configuration Requirements). An invalid change is
-  refused with a message naming the setting and the reason, and nothing changes.
+  refused with a message naming the setting and the reason, and nothing changes. A change that sets a role's model to
+  an unknown model is refused too, although an unknown model in the file doesn't stop startup. A role whose model is
+  already unknown can have its other settings changed.
 - A valid change is written to the configuration file first, atomically and owner-only, and applies at once. The
   file stays the single source of truth, so the change survives a restart.
 - A change applies as S-001 states: a change to a role's tools, default skills, model, thinking level or workspace
-  affects only agents seated after it, while an edit to its instructions reaches running agents from their next model
+  affects only agents seated after it, apart from a seat with no model, which gets its role's model once the role has
+  one (S-001 REQ-027), while an edit to its instructions reaches running agents from their next model
   request (S-008 REQ-007); a change to the skill search paths is seen from the next catalog read (S-008 REQ-004); a
   newly registered workspace can be used at once, and unregistering follows S-001 REQ-018 (refused while a role's
   default workspace is that workspace or a schedule entry names it; seated agents keep it until their seat changes;
@@ -986,6 +1021,17 @@ The settings in the configuration file SHALL also be changeable through control 
 
 **Verification:** test — `test/unit/role_catalog.test.ts`, `test/service/role_prompt_extension.test.ts`,
 `test/service/instruction_files.test.ts`.
+
+#### AC-022.4 — An unknown model in a change
+
+- **Given:** a running daemon, a role with a known model and a role whose configured model is unknown
+- **When:** a change sets the first role's model to an unknown model, another reseats a conversation on an unknown
+  model, and a third changes the second role's tools without naming a model
+- **Then:** the first two are refused `invalid_input` naming the model and change nothing; the third applies and leaves
+  the second role's model as it was
+
+**Verification:** test — `test/unit/role_catalog.test.ts`, `test/service/role_operations.test.ts`,
+`test/service/seat_operations.test.ts`.
 
 ### REQ-023 — Signing in to a model provider
 
@@ -1106,6 +1152,107 @@ Each scenario below runs on a fake provider.
   holds the credential, and `settings.json` is as it was before the sign-in
 
 **Verification:** test, unit — `test/unit/signin_session.test.ts`.
+
+### REQ-024 — Pi agent errors
+
+The daemon SHALL record a pi agent error when it cannot run model requests on a model (product owner, 2026-12-30,
+CR-014; ADR-019). There are two reasons:
+
+- **A failed request:** a request on the model ends in a model error after pi-durable's own retries. Examples are a lost
+  login or session, a model the provider no longer offers, and a usage limit. A compaction's own request counts too.
+- **An unknown model:** the service's pi doesn't know a model that pi agent's settings name as the default, that the
+  configuration names for a role, or that a conversation is seated on.
+
+Recording follows these rules:
+
+- There is one error for each model, kept across restarts. A later failure on the same model updates the message and
+  keeps the time the error started.
+- The message has its control sequences removed and its credentials redacted.
+- The affected jobs are those blocked for a pi agent error whose lead is seated on the model (S-004 REQ-008).
+- The affected conversations are the front desk and the conversations of open jobs that are seated on the model, or that
+  wait because it is their role's unknown model or the unknown default (S-001 REQ-027).
+
+A model is in use while pi agent's settings name it as the default, a role names it, or the front desk or a conversation
+of an open job is seated on it.
+
+`models.check` SHALL check the connection for every pi agent error. For each error it:
+
+- sends one small request to the model, when the service's pi knows the model and it is in use
+- clears the error when the request succeeds, or when the model is no longer in use
+- otherwise keeps the error, with the latest message
+
+It returns which errors cleared and which stay. The usage figures don't count the tokens of its requests.
+
+No timer runs the check. A successful request elsewhere SHALL NOT clear an error: a job whose own context is refused
+would otherwise block and rerun without end. The error of an unknown model SHALL also clear without the check, once the
+service's pi knows the model or the model is no longer in use.
+
+Clearing an error reruns the jobs blocked for it (S-004 REQ-006).
+
+#### AC-024.1 — One error for each model, kept across restarts
+
+- **Given:** a daemon on the fake model whose requests end in a model error
+- **When:** the front desk has a request fail, a job's lead then has one fail on the same model with another message,
+  and the daemon is stopped and started, and in a second case killed with `kill -9` and started
+- **Then:** `daemon.status` reports one error for the model, with the time of the first failure and the message of the
+  second, before and after each restart
+
+**Verification:** test — a service test on the fake model.
+
+#### AC-024.2 — The message is safe to show
+
+- **Given:** a provider's error message that holds a terminal control sequence and an API key
+- **When:** the request fails with it and `daemon.status` is read
+- **Then:** the message holds neither the control sequence nor the key, and keeps the rest of the text
+
+**Verification:** test — a unit test of the message's cleaning, and a service test on the fake model.
+
+#### AC-024.3 — Affected jobs and conversations follow the seats
+
+- **Given:** a pi agent error on a model, with the front desk and the leads of two open jobs seated on it, one job
+  blocked for the error, and a third job blocked with a question whose lead is seated on it too
+- **When:** `daemon.status` is read, then the lead of the job blocked for the error is moved to another model and
+  `daemon.status` is read again
+- **Then:** the first answer lists only the job blocked for the error as an affected job, and all four conversations as
+  affected; the second lists neither that job nor its lead
+
+**Verification:** test — a service test on the fake model.
+
+#### AC-024.4 — An unknown model shows and clears by itself
+
+- **Given:** an open job whose idle lead is seated on a model that the service's pi no longer knows after a restart
+- **When:** the daemon starts, and then the job is cancelled; in a second case, the service's pi comes to know the model
+  again
+- **Then:** `daemon.status` reports the error with no message sent to the conversation; after the job ends, or the model
+  is known, the error clears at the daemon's next reading of the pi agent folder, with no check asked for
+
+**Verification:** test — a service test with a changed `models.json` in the isolated pi agent folder.
+
+#### AC-024.5 — The check clears or keeps each error
+
+- **Given:** pi agent errors on a model that answers again, on a model that still fails with a new message, on an
+  unknown model still in use, and on a model no longer in use
+- **When:** `models.check` is called
+- **Then:** the first and the last error clear and the other two stay, the failing one with its new message; the result
+  names each; the first two models got one request each and the other two got none; and usage is unchanged
+
+**Verification:** test — a service test on fake models whose answers the test switches.
+
+#### AC-024.6 — Nothing else clears a failed request's error
+
+- **Given:** a pi agent error from a failed request, and a second conversation seated on the same model
+- **When:** a request of the second conversation succeeds, and the daemon then reads the pi agent folder again
+- **Then:** the error stays, with no check request sent
+
+**Verification:** test — a service test on the fake model.
+
+#### AC-024.7 — A failed compaction
+
+- **Given:** an open job whose lead is idle and still waits for an invoked agent
+- **When:** a team member compacts the lead's conversation and the compaction's request ends in a model error
+- **Then:** `daemon.status` reports the error, and the job stays In progress
+
+**Verification:** test — a service test on the fake model.
 
 ## Quality Requirements
 
@@ -1260,9 +1407,10 @@ anywhere else.
     with pi (REQ-003; S-001 REQ-003, REQ-027). Once the folder names a default model, the running daemon notices it at
     its next reading of the folder, without a restart (S-001 REQ-027). When it stops naming one while the daemon runs,
     the daemon notices that at its next reading too: a role with no configured model has no model again, and the status
-    operation reports that there is no default model again. A model configured for a role that can't be resolved still
-    stops startup at step 5 (S-001 Configuration Requirements). With a login that names a model but fails, model
-    requests fail with an error the agent run shows.
+    operation reports that there is no default model again. An unknown model, whether the folder's settings name it as
+    the default or the configuration names it for a role, doesn't stop startup: the role has no model, and the status
+    operation reports the pi agent error (REQ-024; S-001 REQ-003, Configuration Requirements). With a login that names a
+    model but fails, model requests fail with an error the agent run shows, and that is a pi agent error too (REQ-024).
 - **Fake model (test only).**
   - **What:** runs the daemon on the fake model with no network, for deterministic tests. A second test-only switch
     sets a smaller worker-thread count, so tests can fill every worker thread.
@@ -1302,7 +1450,7 @@ amendment.
 ## Success Criteria
 
 1. Every requirement's acceptance scenarios pass in `npm test` on the fake model, with an isolated instance, an
-   isolated pi agent folder and no network, including the kill-and-restart scenarios (REQ-001 to REQ-023).
+   isolated pi agent folder and no network, including the kill-and-restart scenarios (REQ-001 to REQ-024).
 2. Live acceptance test 1: the daemon starts under the account running the test, answers a prompt in the lead
    conversation of a test job, and leaves `~/.pi` unchanged apart from a token refresh (REQ-002, REQ-003, REQ-012,
    REQ-018). Measured by `npm run test:live` (`test/live/live_daemon.ts`) against a real model.
@@ -1318,7 +1466,7 @@ amendment.
 
 Delivered: phases 1 to 5 are implemented, apart from live acceptance test 3, which waits for Installation's
 supervisor registration. Phase 6 comes with CR-002 and the v0.19 amendment, and phase 7 with CR-006 and the v0.23
-amendment. Phase 8 comes with CR-010 and the v0.25 amendment.
+amendment. Phase 8 comes with CR-010 and the v0.25 amendment, and phase 9 with CR-014 and the v0.29 amendment.
 
 | Phase | What | Depends On |
 |---|---|---|
@@ -1330,6 +1478,7 @@ amendment. Phase 8 comes with CR-010 and the v0.25 amendment.
 | 6 | Startup with no model, the no-default-model notice in the status, and noticing a default model that appears or disappears while the daemon runs (CR-002) | Phases 1–5 |
 | 7 | The default model in `daemon.status` (`defaultModel`) and the read operation `usage.list` (CR-006) | Phase 6 |
 | 8 | The instance's own pi agent folder and signing in to model providers through The Intern (CR-010) | Phase 7 |
+| 9 | Pi agent errors: recording them, startup with an unknown model, `modelErrors` in `daemon.status`, and the check, `models.check` (CR-014) | Phase 8 |
 
 S-001 phase 1 needs phases 1 to 3 of this spec. S-001 phase 4 needs phase 4.
 
@@ -1387,3 +1536,4 @@ The two design questions CR-002 left to its Feature Architecture are resolved:
 | 2026-12-18 | v0.28. Per-account email triage instructions and a configurable triage (CR-013). Changed: REQ-012 (a monitored account's triage is a job source that states its own origin details, the account and the sender; AC-012.5 unchanged). Definitions (Caller: Email's intake also starts a monitored account's triage job as a job source) and Interfaces, the service operation catalogue (the `mail.accounts.list`, `mail.accounts.get` row also returns the triage settings, the skip count and the instructions; new row `mail.accounts.folders`, read) follow. Unchanged, checked: REQ-014 and the feed in Interfaces name `mail_account_status` without its fields, which S-009's feed table gives. No identifier added or retired. | CR-013, approved by the product owner on 2026-12-18: "A monitored account's triage job is started by the team's standing request: switching triage on. Letter `E`; the origin names the account and the sender; it records no team member." | None: the product owner decided on 2026-12-18 that CR-013 is built from the amended specs, with no task files |
 | 2026-12-19 | spec-truth reconciliation — PASS | Reminders work (T-708 to T-710) agrees with REQ-002, REQ-012 and REQ-014. | none |
 | 2026-12-29 | spec-truth reconciliation — PASS | CR-013 (built outside the tracker, reviewed and fixed in T-719) agrees with REQ-012 (a monitored account's triage is a job source whose origin `mail_triage` names the account and the sender and no team member), Definitions (Caller) and the catalogue rows `mail.accounts.list`, `mail.accounts.get` and `mail.accounts.folders`; the range adds no other service operation; no drift | none |
+| 2026-12-30 | v0.29. A pi agent error turns the status red, and the jobs it blocked rerun when it clears (CR-014). Added: REQ-024 "Pi agent errors" with AC-024.1 to AC-024.7 (recording, the affected jobs and conversations, the check and clearing), AC-002.4 (an unknown model at startup), AC-003.5 (a pi agent error in the status), AC-022.4 (an unknown model in a change), the catalogue row `models.check`, `modelErrors` in the `daemon.status` row, and Implementation Order phase 9. Changed: Definitions, journeys 1 and 8, Workflow, REQ-002 steps 5 and 7, AC-002.2 (an unsupported thinking level in place of an unresolvable model), REQ-003, REQ-012, REQ-022, Configuration Requirements (pi agent folder) and Success Criterion 1. Retired: none. | CR-014, approved by the product owner on 2026-12-30: "There is one error for each model, kept across restarts. The daemon status reports each with the model, the message (control sequences removed, credentials redacted), since when, the affected jobs and conversations, and what to do." and "No timer runs the check, and a successful request elsewhere does not clear an error". | tasks of CR-014 |
