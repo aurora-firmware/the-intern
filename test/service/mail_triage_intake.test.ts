@@ -1,13 +1,21 @@
 /**
- * Intake under the triage settings (S-009 REQ-003, REQ-007, REQ-009, REQ-010, REQ-027: AC-003.11, AC-007.3, AC-009.4,
- * AC-009.5, AC-010.3, AC-010.4, AC-027.1): the blocked senders, the trusted senders at a reply, and the triage of a
- * monitored account, on the fake model against one fake mail server for each account.
+ * Intake under the triage settings (S-009 REQ-003, REQ-007, REQ-009, REQ-010, REQ-027, REQ-030: AC-003.11, AC-007.3,
+ * AC-009.4, AC-009.5, AC-010.3, AC-010.4, AC-027.1, AC-030.3): the blocked senders, the trusted senders at a reply, the
+ * triage of a monitored account, and a reminder email in an inbox that blocks its sender, on the fake model against one
+ * fake mail server for each account.
  */
 import assert from "node:assert/strict";
 import { stat } from "node:fs/promises";
 import { describe, it } from "node:test";
 import { readConversationMeta } from "../../src/host/seating.ts";
 import { parseMessage } from "../../src/mail/mime.ts";
+import {
+    accountToml,
+    INTERN as INTERN_ADDRESS,
+    internToml,
+    startReminderRig,
+    startServerOf,
+} from "../support/reminder_rig.ts";
 import { scaled } from "../support/time_scale.ts";
 import {
     call,
@@ -328,5 +336,77 @@ describe("removing a monitored account (S-009 AC-003.11)", () => {
         );
         const removed = await world.context().jobStore.read((tx) => tx.all("SELECT job FROM intern_mail_removed_jobs"));
         assert.deepEqual(removed, []);
+    });
+});
+
+describe("a reminder email in an inbox that blocks its sender (S-009 AC-030.3)", () => {
+    const NOTICES = "notices@intern.example";
+    const SUPPORT_ADDRESS = "support@example.com";
+    const BLOCKED = 'blocked = ["@intern.example"]';
+    /** The account's section with more keys of its own. */
+    const withKeys = (section: string, ...keys: string[]): string => `${section.trimEnd()}\n${keys.join("\n")}\n\n`;
+    /** A local time on Friday 13 November 2026. */
+    const at = (hour: number, minute = 0) => new Date(2026, 10, 13, hour, minute);
+
+    it("starts no job, reaches no lead, keeps its flags and adds no skip, in a monitored and an owned inbox", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async () => {
+        const [notices, support] = [await startServerOf(NOTICES), await startServerOf(SUPPORT_ADDRESS)];
+        const rig = await startReminderRig({
+            clockStart: at(8, 50),
+            configToml: (own) =>
+                `[mail]\nnotice_to = "${OPS}"\nnotice_from = "notices"\n\n` +
+                withKeys(internToml(own), BLOCKED) +
+                accountToml({ name: "notices", address: NOTICES, server: notices, allow: [SUPPORT_ADDRESS] }) +
+                withKeys(
+                    accountToml({ name: "support", address: SUPPORT_ADDRESS, server: support, kind: "monitored" }),
+                    "triage = true",
+                    BLOCKED,
+                ),
+        });
+        for (const name of ["intern", "notices", "support"]) {
+            await rig.untilStatus(name, "ready");
+            await rig.untilWatching(name);
+        }
+        const toSupport = { server: support, address: SUPPORT_ADDRESS };
+        const job = await rig.emailJob(
+            { from: "x@other.org", subject: "Order", messageId: "<order@other.org>" },
+            toSupport,
+        );
+        const [set] = await rig.askLead(job, {
+            name: "set_email_reminder",
+            arguments: { text: "Check the order.", date: "2026-11-13", senderAsked: true },
+        });
+        assert.equal(set?.isError, false, set?.text);
+        await rig.moveClock(at(9));
+        const [sent] = notices.received();
+        assert.ok(sent, "the reminder's email went out from the notice account");
+        assert.deepEqual(sent.envelope.to, [SUPPORT_ADDRESS]);
+        const entriesOf = async () =>
+            await rig.invoke("conversations.entries", {
+                conversationId: await rig.ctx.jobs.leadConversation(job.id),
+                limit: 500,
+            });
+        const leadBefore = await entriesOf();
+
+        // It arrives in support's inbox, and a mail rule brings it to the owned inbox too; an ordinary email follows it
+        // in each, and intake takes an inbox's mail in order, so its job says that the reminder was passed.
+        support.deliver(SUPPORT_ADDRESS, sent.raw);
+        rig.server.deliver(INTERN_ADDRESS, sent.raw);
+        await rig.emailJob({ from: BO, subject: "After", messageId: "<after@example.org>" }, toSupport);
+        await rig.emailJob({ from: BO, subject: "After", messageId: "<after-2@example.org>" });
+
+        const jobs = (await rig.invoke("jobs.list")) as { jobs: unknown[] };
+        assert.equal(jobs.jobs.length, 3);
+        assert.deepEqual(await entriesOf(), leadBefore);
+        for (const [name, server, address] of [
+            ["support", support, SUPPORT_ADDRESS],
+            ["intern", rig.server, INTERN_ADDRESS],
+        ] as const) {
+            const read = (await rig.invoke("mail.accounts.get", { name })) as { account: Detail };
+            assert.equal(read.account.skipped.count, 0, name);
+            const reminder = server.mailbox(address, "INBOX").find((message) => message.raw.equals(sent.raw));
+            assert.deepEqual(reminder?.flags, [], name);
+        }
     });
 });
