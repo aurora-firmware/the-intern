@@ -12,22 +12,31 @@ type Load = { lost?: string; rejects?: string };
 /** A page whose loads go as `loads` says, one after the other, and which records how each one was asked for. */
 async function fakePage(loads: Load[]) {
     const asked: string[] = [];
-    const listeners = new Set<(request: Request) => void>();
+    const listeners = new Map<string, (argument: unknown) => void>();
+    const errorPage = { url: () => "chrome-error://chromewebdata/" };
     const load = async (how: string) => {
         asked.push(how);
         const { lost, rejects } = loads.shift() ?? {};
         if (lost !== undefined) {
             const request = { resourceType: () => "script", url: () => SCRIPT, failure: () => ({ errorText: lost }) };
-            for (const listener of listeners) listener(request as unknown as Request);
+            listeners.get("requestfailed")?.(request as unknown as Request);
         }
-        if (rejects !== undefined) throw new Error(`page.goto: ${rejects} at ${ADDRESS}`);
+        if (rejects !== undefined) {
+            // As Chrome does, the fake shows its error page only after the navigation has rejected.
+            setImmediate(() => {
+                asked.push("error page");
+                listeners.get("framenavigated")?.(errorPage);
+            });
+            throw new Error(`page.goto: ${rejects} at ${ADDRESS}`);
+        }
         return how;
     };
     const page = {
         goto: (url: string) => load(`goto ${url}`),
         reload: () => load("reload"),
-        on: (_event: string, listener: (request: Request) => void) => listeners.add(listener),
-        off: (_event: string, listener: (request: Request) => void) => listeners.delete(listener),
+        mainFrame: () => errorPage,
+        on: (event: string, listener: (argument: unknown) => void) => listeners.set(event, listener),
+        off: (event: string) => listeners.delete(event),
     } as unknown as Page;
     const browser = { newContext: async () => ({ newPage: async () => page }) as unknown as BrowserContext };
     const context = await withReloadOnNetworkChange(browser as unknown as Browser).newContext();
@@ -57,10 +66,10 @@ test("goto reloads a page that lost a script to a network change, and stops list
     t.assert.equal(listeners.size, 0);
 });
 
-test("goto goes to the address again when the navigation itself is lost to a network change", async (t) => {
+test("goto goes to the address again, after Chrome's error page, when the navigation is lost", async (t) => {
     const { page, asked } = await fakePage([{ rejects: CHANGED }, {}]);
     await page.goto(ADDRESS);
-    t.assert.deepEqual(asked, [`goto ${ADDRESS}`, `goto ${ADDRESS}`]);
+    t.assert.deepEqual(asked, [`goto ${ADDRESS}`, "error page", `goto ${ADDRESS}`]);
 });
 
 test("goto leaves another error alone", async (t) => {

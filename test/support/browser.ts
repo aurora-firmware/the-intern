@@ -6,6 +6,7 @@ import {
     type Browser,
     type BrowserType,
     chromium,
+    type Frame,
     firefox,
     type LaunchOptions,
     type Page,
@@ -19,6 +20,11 @@ export type BrowserName = "chrome" | "msedge" | "firefox";
 export interface LaunchBrowserOptions {
     /** The port of a forward proxy on the loopback address that every request of the browser goes through. */
     proxyPort?: number;
+    /**
+     * The network error a page's load is repeated for, in place of a network change. The tests of the reload set one
+     * that they can produce.
+     */
+    reloadOn?: string;
 }
 
 /** The name the pages are opened at: not loopback, so a page is no secure context, as on a team's network. */
@@ -57,11 +63,17 @@ const NETWORK_CHANGED = "net::ERR_NETWORK_CHANGED";
 /** The requests a page can't start without. */
 const PAGE_RESOURCES = new Set(["document", "script", "stylesheet"]);
 const MAX_PAGE_LOADS = 3;
+/** The address of the page Chrome puts in place of a document it could not load. */
+const ERROR_PAGE = "chrome-error:";
 
 /** Decides what the failed requests of a page's `load`th load (from 1) mean. */
-export function pageLoadAction(failures: RequestFailure[], load: number): "keep" | "reload" | "fail" {
+export function pageLoadAction(
+    failures: RequestFailure[],
+    load: number,
+    reloadOn = NETWORK_CHANGED,
+): "keep" | "reload" | "fail" {
     const isLost = failures.some(
-        ({ resourceType, errorText }) => PAGE_RESOURCES.has(resourceType) && errorText.includes(NETWORK_CHANGED),
+        ({ resourceType, errorText }) => PAGE_RESOURCES.has(resourceType) && errorText.includes(reloadOn),
     );
     if (!isLost) {
         return "keep";
@@ -96,7 +108,7 @@ export function withScaledDefaultTimeout(browser: Browser): Browser {
 }
 
 /** Makes the page's `goto` load the page again while `pageLoadAction` says so. */
-function reloadOnNetworkChange(page: Page): void {
+function reloadOnNetworkChange(page: Page, reloadOn: string): void {
     const goto = page.goto.bind(page);
     const reload = page.reload.bind(page);
     page.goto = async (url, options) => {
@@ -108,28 +120,36 @@ function reloadOnNetworkChange(page: Page): void {
                 failures.push({ resourceType: request.resourceType(), errorText, url: request.url() });
             };
             let response: Awaited<ReturnType<typeof goto>> = null;
+            const errorPage = Promise.withResolvers<void>();
+            const watch = (frame: Frame) => {
+                if (frame === page.mainFrame() && frame.url().startsWith(ERROR_PAGE)) errorPage.resolve();
+            };
             page.on("requestfailed", record);
+            page.on("framenavigated", watch);
             try {
                 response = await visit();
                 visit = () => reload(options);
             } catch (error) {
                 const errorText = error instanceof Error ? error.message : String(error);
-                if (!errorText.includes(NETWORK_CHANGED)) {
+                if (!errorText.includes(reloadOn)) {
                     throw error;
                 }
                 failures.push({ resourceType: "document", errorText, url });
+                // Chrome rejects the `goto` before it shows its error page, which would interrupt the next one.
+                await errorPage.promise;
                 visit = () => goto(url, options);
             } finally {
                 page.off("requestfailed", record);
+                page.off("framenavigated", watch);
             }
-            const action = pageLoadAction(failures, load);
+            const action = pageLoadAction(failures, load, reloadOn);
             if (action === "keep") {
                 return response;
             }
             if (action === "fail") {
-                const lost = failures.filter(({ errorText }) => errorText.includes(NETWORK_CHANGED));
+                const lost = failures.filter(({ errorText }) => errorText.includes(reloadOn));
                 throw new Error(
-                    `${load} loads of ${url} failed with ${NETWORK_CHANGED}; ` +
+                    `${load} loads of ${url} failed with ${reloadOn}; ` +
                         `the last one lost ${[...new Set(lost.map((failure) => failure.url))].join(", ")}`,
                 );
             }
@@ -142,14 +162,14 @@ function reloadOnNetworkChange(page: Page): void {
  * without. `browser.newPage` makes its page through `newContext`, so its pages are covered too. Answers the same
  * browser.
  */
-export function withReloadOnNetworkChange(browser: Browser): Browser {
+export function withReloadOnNetworkChange(browser: Browser, reloadOn = NETWORK_CHANGED): Browser {
     const newContext = browser.newContext.bind(browser);
     browser.newContext = async (...args) => {
         const context = await newContext(...args);
         const newPage = context.newPage.bind(context);
         context.newPage = async () => {
             const page = await newPage();
-            reloadOnNetworkChange(page);
+            reloadOnNetworkChange(page, reloadOn);
             return page;
         };
         return context;
@@ -240,7 +260,6 @@ export async function launchBrowser(
     };
     // Outside node:test the caller's stand-in context runs it.
     if (!deferCleanup(close)) t.after(close);
-    const scaledBrowser = withScaledDefaultTimeout(browser);
-    // The error to reload on is Chromium's.
-    return name === "firefox" ? scaledBrowser : withReloadOnNetworkChange(scaledBrowser);
+    // Only Chromium reports a network change, so a Firefox page is never loaded again.
+    return withReloadOnNetworkChange(withScaledDefaultTimeout(browser), options.reloadOn);
 }
