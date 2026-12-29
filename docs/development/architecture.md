@@ -381,7 +381,7 @@ small.
   length of time. `DaemonOptions.startStopBound` replaces the stop bound's timer, so a test reads the order of the
   bound passing and the exit (AC-005.3).
 - **Durability belongs to the runtime.** Recovery, exactly-once admission of input, queued input and checkpoints come
-  from pi-durable. The daemon adds no retry loops, intake tables or recovery code of its own, except four bounded
+  from pi-durable. The daemon adds no retry loops, intake tables or recovery code of its own, except five bounded
   exceptions (ADR-001 decision 4). The first: the facts the-intern owns about a conversation (held messages, awaiting
   links, parked state, the abort mark, the stop mark, the closed mark, the enabled set, the waiting fact and creation
   keys) live in its own documents, and the only recovery is redelivering the input those facts show as undelivered,
@@ -392,7 +392,8 @@ small.
   the only job recovery (S-004 REQ-018). The third: Email's intake record, job threads and outbox, with intake made
   safe to repeat, owed mail written in the job write that owes it, and a send cut short by a crash never sent again
   (see Email). The fourth: the reminders, whose due emails go out through that outbox, once per due time (see
-  Reminders (S-011)).
+  Reminders (S-011)). The fifth: the model errors and the jobs they blocked, which resume once their lead's model has no
+  error (see Model errors and the jobs they block (CR-014)).
 - **Report delivery.** Report delivery hears the commits that set an abort mark through `watchConversationMeta` in
   `src/host/host_observation.ts` and handles them in its one serial queue, like the end of a run; the abort itself never
   calls delivery.
@@ -3452,9 +3453,10 @@ at 60 seconds by `modelCheckTimeoutMs` in `DEFAULT_TIMINGS`.
 ### Rerun
 
 One function lists the Blocked jobs with `model_error` set and no hold, oldest block first. It resumes each one whose
-lead's seat names no model with a row. It runs after rows are removed, after a seat change or a reset with a new seat,
-after a mail hold is released, and at step 7 after the host has resumed. The jobs then take worker threads in arrival
-order as any other work. Jobs blocked before the upgrade have no mark and stay Blocked.
+lead's seat names a model that has no row. It runs after rows are removed, after a seat change or a reset with a new
+seat, after a mail hold is released, and at step 7 after the host has resumed. A lead whose seat has no model keeps its
+job Blocked. The take-up that gives the seat a model is a seat change, so the function runs after it too. The jobs then
+take worker threads in arrival order as any other work. Jobs blocked before the upgrade have no mark and stay Blocked.
 
 ### Status, pages and command line
 
@@ -3536,7 +3538,7 @@ it records.
   Rejected: pi-durable allows one owner per storage. Worker threads stay a logical capacity unit
   (S-002 REQ-009).
 - **A retry loop, intake table or recovery code of the daemon's own.** Rejected: durability belongs to pi-durable,
-  with the four bounded exceptions under Daemon internals (ADR-001 decision 4).
+  with the five bounded exceptions under Daemon internals (ADR-001 decision 4).
 - **himalaya as the mail engine, or `bob mail` commands that agents call from `bash`.** See
   [tech_stack.md](tech_stack.md), Email, and S-009, Alternatives Considered.
 - **The providers' sign-in libraries, the secrets in the database or the keyring, or encrypted secret files.** See

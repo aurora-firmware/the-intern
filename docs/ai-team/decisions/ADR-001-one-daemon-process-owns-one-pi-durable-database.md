@@ -24,7 +24,7 @@ and must take in each email exactly once and send each at most once (S-009 REQ-0
 ## Decision
 
 The Intern is one daemon process that owns one SQLite file per instance, holding pi-durable's tables and the job
-store. pi-durable sits behind a narrow host, and durability comes from pi-durable, apart from the four bounded
+store. pi-durable sits behind a narrow host, and durability comes from pi-durable, apart from the five bounded
 exceptions in decision 4.
 
 1. **One process, one database per instance.** The file lives in the state directory, and nothing but the daemon reads
@@ -58,7 +58,7 @@ exceptions in decision 4.
    worker thread. Their number, 32, is built in and changes only with a release (S-002 REQ-009). Work beyond it waits
    in a stored arrival order (S-002 REQ-010). CPU-heavy work runs in child processes.
 4. **Durability belongs to the runtime.** Resume, exactly-once admission, queued input and checkpoints come from
-   pi-durable. The daemon writes no retry loop, intake table or recovery of its own, except the four bounded
+   pi-durable. The daemon writes no retry loop, intake table or recovery of its own, except the five bounded
    exceptions below. The host sets `settings.restartLimit` to `Infinity`, so every start resumes every unfinished task
    (S-002 REQ-008); a finite limit needs S-002 amended first. It also sets `settings.afterFailedRun` to `"continue"`:
    input queued during a run that fails, such as one that ends at a failed automatic compaction, is taken by the next
@@ -222,14 +222,14 @@ exceptions in decision 4.
    - Nothing else: a reminder starts no job, submits no input and changes no job. Another fact, another sender or
      another timer amends this decision first.
 
-   **Fifth bounded exception: model errors, and resuming the jobs they blocked** (amended 2026-12-29 for CR-014; until
-   the product owner approves CR-014, there are four exceptions and this one doesn't apply; ADR-019).
+   **Fifth bounded exception: model errors, and resuming the jobs they blocked** (amended 2026-12-29 for CR-014,
+   approved 2026-12-30; ADR-019).
    - The facts are one row per model with an error, and the `model_error` mark of a job blocked for one. The block
      writes both in its one job store transaction. It pairs with the lead's park, which repair rule 2 repairs.
-   - The only recovery resumes each Blocked job that has the mark, isn't held, and whose lead's seat names no model
-     with a row. It runs after a row is removed, after a seat change and at startup step 7 after `host.resume()`. The
-     note reaches the lead first with the request id `resume:<jobId>:<n>`, and the job resumes after it, so repair
-     rule 3 covers a crash in between.
+   - The only recovery resumes each Blocked job that has the mark, isn't held, and whose lead's seat names a model
+     that has no row. It runs after a row is removed, after a seat change, after a mail hold is released and at startup
+     step 7 after `host.resume()`. The note reaches the lead first with the request id `resume:<jobId>:<n>`, and the
+     job resumes after it, so repair rule 3 covers a crash in between.
    - Nothing else: no timer checks a model or a job, and no failed request is sent again.
 5. **A storage error ends the process.** When a storage error closes the harness, the daemon logs it, stops taking
    calls and exits non-zero within the 10-second stop bound, and the supervisor restarts it (S-002 REQ-004, REQ-007).

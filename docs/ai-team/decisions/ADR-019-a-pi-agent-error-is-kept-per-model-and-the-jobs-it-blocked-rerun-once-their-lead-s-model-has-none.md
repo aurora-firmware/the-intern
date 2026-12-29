@@ -39,9 +39,11 @@ lead's current model.
    succeeds, or when the model is no longer in use. An `unknown` row also goes at a reading of the pi agent folder or
    a role change that finds the registry holds the model or the model is no longer in use. That reading repeats every
    10 seconds and sends no request. A successful request in a conversation removes nothing, and no timer sends one.
-5. **The rerun.** After a row is removed, after a seat change, and at startup once the host has resumed, the daemon
-   looks at each Blocked job with the mark and no hold. It resumes those whose lead's seat names no model with a row,
-   as `jobs.resume` does, with a note from the daemon.
+5. **The rerun.** After a row is removed, after a seat change, after a mail hold is released, and at startup once the
+   host has resumed, the daemon looks at each Blocked job with the mark and no hold. It resumes those whose lead's seat
+   names a model that has no row, as `jobs.resume` does, with a note from the daemon. A lead whose seat has no model
+   isn't on a working model, so its job stays Blocked until the seat gets one. The daemon's own seat change that gives
+   it one (ADR-014 decision 9) counts as a seat change here.
 6. **The check request.** It is one `completeSimple` call on the harness's current `Models`, outside pi-durable: no
    conversation, no entry, no worker thread, no retry, and a bound of 60 seconds. Its few tokens are not in the usage
    ledger.
