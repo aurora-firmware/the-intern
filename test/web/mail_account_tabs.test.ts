@@ -263,7 +263,7 @@ describe("the tabs of a mail account's page in chrome", () => {
         t.assert.equal(await page.locator(list("blocked")).count(), 1);
     });
 
-    it("shows a monitored account's trusted senders, says they have no effect there, and removes one, ac_018_5", {
+    it("shows a monitored account's trusted senders, says they have no effect there, and removes one (S-009 REQ-018, REQ-027)", {
         timeout: TEST_TIMEOUT_MS,
     }, async (t) => {
         const world = await startMailPageWorld({ accounts: [{ ...SUPPORT, toml: 'trusted = ["ana@example.com"]\n' }] });
