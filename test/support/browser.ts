@@ -35,6 +35,32 @@ export function launchFailureAction(name: BrowserName, message: string, allBrows
     return allBrowsers && name !== "msedge" ? "fail" : "skip";
 }
 
+/** A request that failed while a page was loading. */
+export interface RequestFailure {
+    resourceType: string;
+    errorText: string;
+}
+
+/**
+ * Chrome aborts the requests in flight when the host's network interfaces change, as when a container starts beside the
+ * tests. The page then counts as loaded, but its app never starts.
+ */
+const NETWORK_CHANGED = "net::ERR_NETWORK_CHANGED";
+/** The requests a page can't start without. */
+const PAGE_RESOURCES = new Set(["document", "script", "stylesheet"]);
+const MAX_PAGE_LOADS = 3;
+
+/** Decides what the failed requests of a page's `load`th load (from 1) mean. */
+export function pageLoadAction(failures: RequestFailure[], load: number): "keep" | "reload" | "fail" {
+    const isLost = failures.some(
+        ({ resourceType, errorText }) => PAGE_RESOURCES.has(resourceType) && errorText.includes(NETWORK_CHANGED),
+    );
+    if (!isLost) {
+        return "keep";
+    }
+    return load < MAX_PAGE_LOADS ? "reload" : "fail";
+}
+
 /** The address of a path on the daemon's listener, as the browser tests open it. */
 export function pageUrl(port: number, path: string): string {
     return `http://${PAGE_HOST}:${port}${path}`;
