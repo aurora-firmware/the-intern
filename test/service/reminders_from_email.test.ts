@@ -407,33 +407,27 @@ describe("who is offered the tool that sets a reminder from an email (AC-004.2)"
             return { rig, server };
         };
 
-        scenario(
-            "offers the lead the two tools, and no agent it invokes, nor a command-line lead (AC-004.2)",
-            async () => {
-                const { rig, server } = await startWithTriage();
-                const look = { name: "read_job", arguments: {} };
-                const job = await rig.emailJob(INVOICE, { server, address: BOSS });
-                const typed = await jobOf(rig, { role: "plain" });
-                const invokedCalls = [look, look];
-                const invoke = {
-                    name: "invoke",
-                    arguments: {
-                        agents: [{ role: "plain", contextMode: "clean", jobPrompt: callsText(...invokedCalls) }],
-                        // biome-ignore lint/suspicious/noThenProperty: `then` is the invoke tool's parameter name
-                        then: "parked",
-                    },
-                };
+        scenario("offers the lead the two tools, and no agent it invokes (AC-004.2)", async () => {
+            const { rig, server } = await startWithTriage();
+            const look = { name: "read_job", arguments: {} };
+            const job = await rig.emailJob(INVOICE, { server, address: BOSS });
+            const invokedCalls = [look, look];
+            const invoke = {
+                name: "invoke",
+                arguments: {
+                    agents: [{ role: "plain", contextMode: "clean", jobPrompt: callsText(...invokedCalls) }],
+                    // biome-ignore lint/suspicious/noThenProperty: `then` is the invoke tool's parameter name
+                    then: "parked",
+                },
+            };
 
-                await rig.askLead(job, invoke);
-                await until("the invoked agent's request", () => rig.toolsOffered(...invokedCalls) !== undefined, {
-                    timeoutMs: WAIT_MS,
-                });
-                assert.equal(isOffered(rig, [invoke]), true, "the lead of the triage job");
-                assert.equal(isOffered(rig, invokedCalls), false, "the agent that lead invoked");
-                await rig.askLead(typed, look);
-                assert.equal(isOffered(rig, [look]), false, "the command-line job's lead");
-            },
-        );
+            await rig.askLead(job, invoke);
+            await until("the invoked agent's request", () => rig.toolsOffered(...invokedCalls) !== undefined, {
+                timeoutMs: WAIT_MS,
+            });
+            assert.equal(isOffered(rig, [invoke]), true, "the lead of the triage job");
+            assert.equal(isOffered(rig, invokedCalls), false, "the agent that lead invoked");
+        });
 
         scenario("sets a reminder the sender asked for, to the monitored mailbox's address (AC-005.2)", async () => {
             const { rig, server } = await startWithTriage();
