@@ -36,6 +36,8 @@ export type ReminderMailAccount = {
     kind: MailKind;
     /** Whether it is an owned account with an SMTP host, whatever its status. */
     canSend: boolean;
+    /** An owned account's trusted senders, when it has any (S-009 REQ-027). */
+    trusted?: string[];
     status?: AccountStatusView["status"];
     lastError?: string;
 };
@@ -278,6 +280,7 @@ export function createReminderMail(deps: ReminderMailDeps): ReminderMail {
                         address: account.address,
                         kind: account.kind,
                         canSend: account.kind === "owned" && account.smtpHost !== undefined,
+                        ...(account.kind === "owned" && account.trusted.length > 0 && { trusted: account.trusted }),
                         ...(view !== undefined && { status: view.status }),
                         ...(view?.lastError !== undefined && { lastError: view.lastError.message }),
                     };
