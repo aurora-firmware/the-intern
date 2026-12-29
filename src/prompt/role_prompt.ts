@@ -23,9 +23,26 @@ function renderWorkspaceContext(workspace: string, contextFiles: { path: string;
     return lines.join("\n");
 }
 
+/** What a lead prompt part is asked with: the lead's job, its conversation and the role its seat has now. */
+export type LeadPromptInput = { jobId: string; conversationId: string; seatRole: string };
+
+/**
+ * A part a component adds to a lead's system prompt, as a section of its own after the role's instructions (ADR-017
+ * decision 1). `read` runs before each model request of a lead; a part that returns nothing leaves no section.
+ */
+export type LeadPromptPart = {
+    /** The section's key: lowercase letters, digits, hyphens and underscores, starting with a letter. */
+    key: string;
+    read(input: LeadPromptInput): Promise<string | undefined>;
+    /** The instruction file the part reads for this lead, which `instructions.list` names after the role's file. */
+    file?(input: LeadPromptInput): Promise<{ kind: "account"; path: string } | undefined>;
+};
+
 export type PromptParts = {
     common?: string;
     role?: string;
+    /** The text of each lead prompt part that gave one, in the order the parts were added. */
+    leadParts?: PromptSection[];
     isLead: boolean;
     /** The text of the job-lifecycle instructions' `lead.md`, read for a lead; none when the file gave no text. */
     leadDuty?: string;
@@ -72,6 +89,7 @@ export function renderPromptSections(parts: PromptParts): PromptSection[] {
     const candidates: PromptSection[] = [
         { key: "intern-common", text: parts.common ?? "" },
         { key: "intern-role", text: parts.role ?? "" },
+        ...(parts.isLead ? (parts.leadParts ?? []) : []),
         { key: "intern-lead-duty", text: parts.isLead ? (parts.leadDuty ?? "") : "" },
         { key: "intern-workspace-context", text: renderWorkspaceContext(parts.workspace, parts.contextFiles) },
         { key: "intern-skills", text: parts.skills.length === 0 ? "" : renderSkillListing(parts.skills) },

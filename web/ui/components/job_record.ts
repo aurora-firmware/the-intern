@@ -19,6 +19,7 @@ export type OnDemand = { wayIn: string; observed?: Observed; frontDesk?: string 
 export type Origin =
     | { kind: "request"; wayIn: string; observed?: Observed; frontDesk?: string }
     | { kind: "schedule"; entry: string; fireTime: string; onDemand?: OnDemand }
+    | { kind: "mail_triage"; account: string; sender?: string }
     | { kind: "follow_up"; jobId: string };
 export type JobRecord = {
     id: string;
@@ -77,6 +78,8 @@ const originText = (origin: Origin, sourceNumber: string | undefined, now: Date)
                 : `Request by ${origin.wayIn} through the front desk`;
         case "schedule":
             return `Schedule ${origin.entry}, fire time ${timeText(origin.fireTime, now)}${origin.onDemand === undefined ? "" : onDemandText(origin.onDemand)}`;
+        case "mail_triage":
+            return `Triage of the mail account ${origin.account}${origin.sender === undefined ? "" : `, email from ${origin.sender}`}`;
         case "follow_up":
             return sourceNumber === undefined ? "Follow-up of another job" : `Follow-up of job ${sourceNumber}`;
     }
@@ -156,7 +159,7 @@ export const JobDetails = ({
     record: JobRecord;
     leadRole: string | undefined;
     now: Date;
-    email?: { account: string; requestMark: string | undefined };
+    email?: { account: string; requestMark: string | undefined; category: string | undefined };
 }) => {
     const { origin } = record.request;
     const sourceNumber = useJobNumber(origin.kind === "follow_up" ? origin.jobId : undefined);
@@ -184,6 +187,11 @@ export const JobDetails = ({
                           Detail,
                           { name: "request-mark", label: "Request mark", key: "mark" },
                           email.requestMark === "true" ? "Set" : "Not set",
+                      ),
+                      h(
+                          Detail,
+                          { name: "category", label: "Mail category", key: "category" },
+                          email.category === undefined ? "None" : h("span", { "data-verbatim": "" }, email.category),
                       ),
                   ],
         ),

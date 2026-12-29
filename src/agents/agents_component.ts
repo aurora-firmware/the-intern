@@ -14,6 +14,7 @@ import { recoverWaiting, releaseWaiting } from "../host/model_wait.ts";
 import { startReportDelivery } from "../host/reports.ts";
 import { changeSeat, readConversationMeta } from "../host/seating.ts";
 import { readPartInstructions } from "../prompt/prompt_sources.ts";
+import type { LeadPromptPart } from "../prompt/role_prompt.ts";
 import { createRolePromptExtension } from "../prompt/role_prompt_extension.ts";
 import { createRoleCatalog, type RoleCatalog } from "../roles/role_catalog.ts";
 import { rolesSection, workspacesSection } from "../roles/roles_section.ts";
@@ -43,6 +44,10 @@ export type AgentsComponent = {
     operations: Operation<ServiceContext, any, any>[];
     runtime(): AgentsRuntime;
     skills: SkillsComponent;
+    /** Adds a component's part to every lead's system prompt (ADR-017 decision 1); called at startup step 5. */
+    addLeadPromptPart(part: LeadPromptPart): void;
+    /** The lead prompt parts added so far, in their order. */
+    leadPromptParts(): readonly LeadPromptPart[];
     /**
      * Gives every open conversation with no model pi agent's default model, by an ordinary seat write, then releases the
      * waiting ones one at a time in the order they began to wait (ADR-014 decision 5). The model runtime calls it when
@@ -78,6 +83,15 @@ export async function createAgentsComponent(options: {
         if (host === undefined) throw new Error("The harness host exists only after startup step 4 (open the host)");
         return host;
     };
+
+    const leadParts: LeadPromptPart[] = [];
+    const rolePrompt = createRolePromptExtension({
+        dataDir: skills.dataDir,
+        searchPaths: () => searchPaths(),
+        defaultsOf: (role) => new Set(requireRuntime().catalog.get(role)?.skills ?? []),
+        diagnostics,
+        shippedRoot: skills.shippedRoot,
+    });
 
     const buildRuntime = (ctx: ServiceContext): AgentsRuntime => {
         const dataDir = ctx.dirs.dataDir;
@@ -209,13 +223,7 @@ export async function createAgentsComponent(options: {
         name: "agents",
         extensions: [
             ...(skills.component.extensions ?? []),
-            createRolePromptExtension({
-                dataDir: skills.dataDir,
-                searchPaths: () => searchPaths(),
-                defaultsOf: (role) => new Set(requireRuntime().catalog.get(role)?.skills ?? []),
-                diagnostics,
-                shippedRoot: skills.shippedRoot,
-            }),
+            rolePrompt.extension,
             createShippedToolsExtension({ runtimeDir: () => skills.runtimeDir() }),
             createCoordinationExtension({
                 host: requireHost,
@@ -280,6 +288,11 @@ export async function createAgentsComponent(options: {
         operations: [...skills.operations],
         runtime: requireRuntime,
         skills,
+        addLeadPromptPart(part) {
+            rolePrompt.addLeadPart(part);
+            leadParts.push(part);
+        },
+        leadPromptParts: () => leadParts,
         takeUpDefaultModel() {
             const ctx = service;
             if (ctx === undefined) return Promise.reject(new Error("The agents component has not started"));
@@ -290,7 +303,7 @@ export async function createAgentsComponent(options: {
             return result;
         },
     };
-    skills.connectAgents(requireRuntime);
+    skills.connectAgents(requireRuntime, () => leadParts);
     agents.operations.push(...roleOperations(agents), ...workspaceOperations(agents), ...seatOperations(agents));
     return agents;
 }

@@ -23,7 +23,7 @@ export class FileRefusedError extends Error {
     }
 }
 
-export type FileChangeKind = "common" | "role" | "job-lifecycle" | "instructions" | "workspace" | "skill";
+export type FileChangeKind = "common" | "role" | "job-lifecycle" | "account" | "instructions" | "workspace" | "skill";
 
 export type FileChange = { path: string; kind: FileChangeKind };
 

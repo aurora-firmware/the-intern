@@ -1,6 +1,6 @@
 ---
 title: Agent roles and conversations
-version: '0.26'
+version: '0.27'
 status: approved  # draft | review | approved | superseded
 created: '2026-10-15'
 author: planner
@@ -47,9 +47,9 @@ members and turns their requests into jobs. Success Criteria lists the observabl
 | Reset | Clears what the model sees of a conversation. The conversation, its id and its stored entries stay. |
 | Transcript, context | The transcript is every stored entry of a conversation. The context is what the model receives on the next request, after resets and compactions. |
 | Workspace | A registered local folder that an agent works in. It supplies extra instructions and skills, and is where tools start. Agents work on the OS and filesystem with the account the-intern runs as; the workspace doesn't limit what they reach. |
-| Job source, origin | A job source starts a job and its lead conversation: a request from a team member (command line, web interface, email), a schedule fire, or a follow-up job created by an agent. The origin of a conversation records its job source, the invoking conversation for an agent invocation, or "front desk" for the front desk. |
-| Front desk | The one standing conversation of an instance that assists team members (REQ-021). It belongs to no job. Team members reach it from the command line and the web interface; it answers questions about the work, creates jobs that agents take, sets up and runs schedules, and passes answers and steering to a job's conversations. It never does the work itself. |
-| Front-desk tools | The tools offered only in the front desk: job tools that name the job they act on, reads of conversations, status and usage, steering of a job's conversations, schedule tools, reminder tools, and the current date tool (REQ-022). S-004 offers two of these, read schedule runs and current date, in a job's conversations too. |
+| Job source, origin | A job source starts a job and its lead conversation: a request from a team member (command line, web interface, email), a schedule fire, the triage of a monitored mail account, started by the team's standing request when a team member switched its triage on (S-009 REQ-010), or a follow-up job created by an agent. The origin of a conversation records its job source, the invoking conversation for an agent invocation, or "front desk" for the front desk. |
+| Front desk | The one standing conversation of an instance that assists team members (REQ-021). It belongs to no job. Team members reach it from the command line and the web interface; it answers questions about the work, creates jobs that agents take, sets up and runs schedules, sets mail settings, and passes answers and steering to a job's conversations. It never does the work itself. |
+| Front-desk tools | The tools offered only in the front desk: job tools that name the job they act on, reads of conversations, status and usage, steering of a job's conversations, schedule tools, reminder tools, the current date tool, and mail settings tools (REQ-022). S-004 offers two of these, read schedule runs and current date, in a job's conversations too. |
 | No model | A role or a seat has no model when no override, no role default and no pi agent default names a model for it (REQ-003). This is the case when the pi agent folder in use names no default model, and also once pi agent's settings stop naming a default model while the daemon runs (REQ-027). A model that is named but can't be resolved is not "no model": it stays an error (Configuration Requirements). |
 | Waiting for a model | The state of a conversation whose seat has no model and that has work to do: input it has accepted, the continuation of a handoff, or a compaction it needs. It runs no model turn, is idle and holds no worker thread, and its transcript shows the no-model notice (REQ-027). |
 | Waiting period | The stretch of time a conversation is waiting for a model. It starts with the first input that waits and ends when the conversation runs. A daemon stop, kill or restart doesn't end it (REQ-027). |
@@ -83,8 +83,8 @@ models, login, settings, skills and context files. Where a term exists in both, 
 
 | Actor | Goal |
 |---|---|
-| Team member | Gives jobs, shapes the roles and workspaces agents are made from, follows which role works where, and steers, reseats or resets any conversation. Talks to the front desk to ask for work, set up schedules, ask what is going on, and answer or steer jobs. |
-| Front desk agent | Assists team members in the front desk: creates jobs, sets up and runs schedules, reports on jobs and conversations, and passes answers and steering on. It does no work itself. |
+| Team member | Gives jobs, shapes the roles and workspaces agents are made from, follows which role works where, and steers, reseats or resets any conversation. Talks to the front desk to ask for work, set up schedules, set up mail accounts and their triage, ask what is going on, and answer or steer jobs. |
+| Front desk agent | Assists team members in the front desk: creates jobs, sets up and runs schedules, advises on and changes mail settings, reports on jobs and conversations, and passes answers and steering on. It does no work itself, and never takes a password or a client secret. |
 | Lead agent | Carries its job from definition to verification, doing the work itself, handing the conversation to a better-suited role or invoking specialist agents. |
 | Specialist (invoked) agent | Does one part of a job in its own conversation and reports back. It never completes the job. |
 | Job sources (downstream systems) | The Jobs component and schedule fires start a job's lead conversation with a role and an origin. |
@@ -109,8 +109,9 @@ Journeys, in priority order:
 7. **A team member talks to the front desk.** From the command line or the web interface, a team member asks the
    front desk for work and it creates a job whose lead takes it as usual; asks what is going on and it answers from
    jobs, conversations, status and usage; asks it to pass an answer to a Blocked job or to stop or redirect a job's
-   agents; and resets it to start clean, while compaction keeps it within its context. Delivered by REQ-021, REQ-022,
-   REQ-023, REQ-024, REQ-025.
+   agents; asks it to set up or change a mail account, its triage or the notice settings, and it does, telling the team
+   member to enter any password or sign-in on the Mail page or with `bob mail`; and resets it to start clean, while
+   compaction keeps it within its context. Delivered by REQ-002, REQ-021, REQ-022, REQ-023, REQ-024, REQ-025.
 8. **Work waits for a model.** With no default model, the front desk still exists and a team member's input and jobs
    are accepted; they wait with the no-model notice and run, in the order their input was accepted, once a team member
    signs in through The Intern, or the external pi agent folder names a default model, with no restart and nothing
@@ -143,11 +144,12 @@ What this specification explicitly does NOT cover:
   An instance has one front desk (REQ-021), with no "new chat": a reset is how a team member starts clean (REQ-024).
   Team members also follow, answer and steer jobs directly through the command line, the web interface and email.
 - **Email to the front desk.** Mail doesn't reach the front desk; S-009 sorts mail into jobs and answers, and the
-  front desk is never offered the mail tools (REQ-022).
+  front desk is never offered the mail tools, so it can't read, move, draft or send mail (REQ-022). It changes mail
+  settings with its mail settings tools, which act as S-009's operations do (CR-013).
 - **Work in the front desk.** The front desk invokes no agents, hands off to no role, edits no files itself and is
-  offered no workspace tools (REQ-022); its schedule tools act as the operations do, and its `skill` tool only reads
-  its enabled skills (S-008 REQ-008). Real work always becomes a job. A team member who reseats the front desk with a
-  role whose tool set names more tools makes that choice; the front desk can't make it itself.
+  offered no workspace tools (REQ-022); its schedule tools and its mail settings tools act as the operations do, and its
+  `skill` tool only reads its enabled skills (S-008 REQ-008). Real work always becomes a job. A team member who reseats
+  the front desk with a role whose tool set names more tools makes that choice; the front desk can't make it itself.
 - **A job record for the front desk.** The front desk is never on the board, has no definition of done, and the Jobs
   spec's turn-end rule, actions and repair rules don't apply to it (REQ-025).
 - **How the front desk is presented.** `bob chat` belongs to the command-line spec, and the web chat to the Web
@@ -214,10 +216,11 @@ REQ-013 also offers in a job's conversations:
 | State | read a conversation's status, entries and invocations; read the daemon status; read usage | The same answers as `conversations.get`, `conversations.entries`, `conversations.invocations`, `daemon.status` and `usage.get` |
 | Reminders | set, list, change and cancel reminders; read the current date; tool names are not contract | S-011 REQ-003, REQ-010, REQ-011 and REQ-016 |
 | Schedules | list, create, change, remove and run schedule entries; read schedule runs | The same paths as the `schedules.*` operations (S-007 REQ-013) |
+| Mail settings | list mail accounts; read a mail account with its instructions; create, change, test and remove a mail account; read and set the notice settings | The same paths as the `mail.accounts.*` and `mail.notices.*` operations, with no field for a password or client secret and no sign-in (S-009 REQ-001, REQ-003, REQ-013, REQ-026) |
 | Steering | send input to a job's conversation; stop a job's conversation | The same paths as `conversations.submit` and `conversations.abort`; the input is recorded as from the front desk (REQ-023) |
 
-The names of the state and steering tools and the parameter layouts of all of them are not contract; the tasks fix
-them.
+The names of the state, steering and mail settings tools and the parameter layouts of all of them are not contract;
+the tasks fix them.
 
 ### Exposed: service operations
 
@@ -336,6 +339,7 @@ The desk agent answers with the front-desk tools only                           
     ├─ asks for work → creates a job (way in's letter, front-desk origin detail);
     │                  the job's lead takes it as usual                                     REQ-022; S-004 REQ-021
     ├─ asks what is going on → reads jobs, conversations, status and usage                  REQ-022
+    ├─ asks for mail settings → acts as the mail.* operations; no secret, no sign-in        REQ-022
     └─ answers or steers → input from the front desk to a job's conversation, or a stop     REQ-022, REQ-023
           (a Blocked job's lead resumes on the input)                                       REQ-020; S-004 REQ-006
   ↓
@@ -365,8 +369,8 @@ the transcript.
 ### REQ-001 — Shipped roles
 
 The-intern SHALL ship three roles, `bob`, `desk` and `triage`, and `bob` SHALL be the default lead role. `desk`
-is the role the front desk is created with (REQ-021), and `triage` is the default triage role of an owned mail account
-(S-009 REQ-008, REQ-019). Every role, shipped or created by a team member, MUST have a name,
+is the role the front desk is created with (REQ-021), and `triage` is the default triage role of a mail account, owned
+or monitored (S-009 REQ-001, REQ-008, REQ-019). Every role, shipped or created by a team member, MUST have a name,
 instructions, a tool set (possibly empty), default skills (possibly none, S-008 REQ-005), a default model, a default
 thinking level and a default workspace.
 
@@ -385,24 +389,32 @@ thinking level and a default workspace.
 The shipped roles' instructions MUST satisfy these descriptions:
 
 - **`bob`** leads jobs and carries out parts of them. Its instructions direct the agent, as a lead, to do the work
-  itself, hand it to a better-suited role or invoke other agents for parts of it, and to treat their reports as
-  evidence to check; the lifecycle of the job comes from the job-lifecycle instructions' `lead.md` (S-004 REQ-008).
-  When another agent invokes it for a part, the job-lifecycle instructions' `part.md`, delivered with the job prompt
-  (REQ-008), direct it to carry out the part to completion and report back. It is offered the coordination capabilities (REQ-006 to REQ-008,
-  REQ-019).
+  itself, hand it to a better-suited role or invoke other agents for parts of it, and to treat their reports as evidence
+  to check; the lifecycle of the job comes from the job-lifecycle instructions' `lead.md` (S-004 REQ-008). When another
+  agent invokes it for a part, the job-lifecycle instructions' `part.md`, delivered with the job prompt (REQ-008),
+  direct it to carry out the part to completion and report back. It is offered the coordination capabilities (REQ-006 to
+  REQ-008, REQ-019).
 - **`desk`** assists team members in the front desk. Its instructions direct the agent to answer questions about the
   work from jobs, conversations, status and usage, to turn every request for real work into a job instead of doing
-  it, to report the new job's short number, to set up and run schedules when a team member asks, and to pass answers and
-  steering to a job's conversations when a team
-  member asks. Its tool set names none of the tools the-intern ships, so in the front desk it is offered only the
-  front-desk tools and `skill` (REQ-022; S-008 REQ-008).
-- **`triage`** leads the triage job of an email that arrives in an owned mail account (S-009 REQ-008, REQ-019). Its
-  instructions direct the agent to write the definition of done "a decision is taken about this email" under the
-  job-lifecycle instructions' `lead.md`, to read the saved email and its attachments, to take one of the four decisions of S-009 REQ-008 (discard, information only, request, missing
-  information), and to set the request mark only when the email asks the-intern for something. For a request, it
-  rewrites the job so that its definition of done states the work and hands the job off to a suitable role. It writes
-  mail texts for the person who will read them, showing none of the-intern's internals (S-009 REQ-016), and it follows
-  the team's own triage instructions and skills. Its tool set is `read` and `mail`.
+  it, to report the new job's short number, to set up and run schedules when a team member asks, to advise on and
+  change mail settings when a team member asks, and to pass answers and steering to a job's conversations when a team
+  member asks. They direct it never to ask for a password or a client secret, and to say why before a team member
+  offers one: what is typed in the chat goes to the model's provider and stays in the transcript; it tells the team
+  member to enter the secret, or to sign in, on the Mail page or with `bob mail` (S-009 REQ-020). Its tool set names
+  none of the tools the-intern ships, so in the front desk it is offered only the front-desk tools and `skill`
+  (REQ-022; S-008 REQ-008).
+- **`triage`** leads the triage job of an email that arrives in an owned mail account, or in a monitored account
+  whose triage is on (S-009 REQ-008, REQ-010, REQ-019). Its instructions direct the agent to write the definition of
+  done "a decision is taken about this email" under the job-lifecycle instructions' `lead.md`, to read the saved email
+  and its attachments, to follow the account's instructions, which win over the role's where they differ (S-009
+  REQ-026), to pick one of the account's categories or none and record it (S-009 REQ-028), to take one of the four
+  decisions of S-009 REQ-008 (discard, information only, request, missing information), and to set the request mark
+  only when the email asks the-intern for something. For a request, it rewrites the job so that its definition of
+  done states the work and hands the job off to a suitable role. For a monitored account's job, it sorts the email,
+  saves a draft answer when the category says so and completes with a short summary of the email, with no handoff and
+  no follow-up job (S-009 REQ-010). It writes mail texts for the person who will read them, showing none of the-intern's
+  internals (S-009 REQ-016), and it follows the team's own triage instructions and skills. Its tool set is `read` and
+  `mail`.
 
 The `desk` role also sets, lists, changes and cancels reminders when a team member asks; S-011 REQ-016 states what it is
 told about them.
@@ -416,9 +428,10 @@ enable each by default.
 - **Given:** the shipped `bob`, `desk` and `triage` instruction files and the job-lifecycle instructions
 - **When:** a reviewer reads them against this requirement
 - **Then:** `bob`'s text covers doing, delegating and checking reports; `lead.md` covers defining, asking, verifying and
-  completing; `part.md` covers carrying out a part to completion and reporting back; and `desk`'s text covers answering about the work,
-  turning requests for work into jobs with their number, setting up and running schedules, and passing answers and
-  steering on; and `triage`'s text covers what S-009 AC-019.1 lists
+  completing; `part.md` covers carrying out a part to completion and reporting back; and `desk`'s text covers answering
+  about the work, turning requests for work into jobs with their number, setting up and running schedules, advising
+  on and changing mail settings, never asking for a password or client secret and saying why before a team member
+  offers one, and passing answers and steering on; and `triage`'s text covers what S-009 AC-019.1 lists
 
 **Verification:** inspection — the shipped instruction files and skills as the package carries them (S-008 REQ-001);
 `test/unit/shipped_roles.test.ts` checks that each shipped role's default skills are those S-008 REQ-001 names
@@ -438,9 +451,9 @@ The-intern SHALL let a team member, in its configuration or while the daemon run
   shipped text back (S-008 REQ-003, REQ-005).
 - **remove** a role the team created. Removing a shipped role, `desk` included, is refused. Removing a role that a
   schedule entry names, or whose per-role default workspace (REQ-018) an entry names, is refused, with an error naming
-  them. Removing a role that an owned mail account names as its triage role is refused `conflict`, naming the account
-  (S-009 REQ-001). Removing a role while an open conversation has an agent seated with it is refused `conflict`, naming
-  the conversations (S-008 REQ-007).
+  them. Removing a role that a mail account of either kind names as its triage role, or that one of an account's triage
+  categories names, is refused `conflict`, naming the account (S-009 REQ-001). Removing a role while an open
+  conversation has an agent seated with it is refused `conflict`, naming the conversations (S-008 REQ-007).
 - **register and unregister** workspaces (REQ-018)
 
 Defaults and changes MUST follow these rules:
@@ -1138,7 +1151,8 @@ When a job is created (Jobs spec), the daemon SHALL start its lead conversation:
   request or the schedule entry names a model, a thinking level or a registered workspace
 - with the job's first input as its first input
 - with an origin that records the job source: the team member's request and its way in, the schedule entry and fire
-  time, or the conversation that created the follow-up job
+  time, the triage of a monitored mail account with the account and the sender (S-009 REQ-007), or the conversation
+  that created the follow-up job
 
 A start that names a team role whose instruction file is missing or empty is refused like an unknown role, and creates
 nothing (REQ-003; S-008 REQ-007).
@@ -1412,6 +1426,17 @@ are:
   what the matching read operation returns (REQ-016; S-002 REQ-012).
 - **Schedules:** list, create, change, remove and run schedule entries and read their run history, each acting as the
   matching operation (S-007 REQ-013).
+- **Mail settings:** list mail accounts with their status; read an account with its instructions and their version
+  token; create, change, test and remove an account; read and set the notice settings. Each of the eight tools acts as
+  its `mail.*` operation, with the same refusals and the same history entries (S-009 REQ-001, REQ-003, REQ-013,
+  REQ-026). A change covers any setting: the instructions, the sender lists, the allowlist, the categories, the triage
+  switch and the triage role. A removal through the front desk is refused where a team member's is, such as for the
+  notice account, and holds a job's mail as a team member's does (S-009 REQ-003). No tool has a field for a password,
+  a client secret or a password command, none starts a sign-in, and a call that carries one of them is refused with an
+  error result; nothing it carries reaches the secrets store or the configuration file (S-009 REQ-020). A password
+  command is a command the daemon runs, and the front desk runs no command: a team member sets it on the Mail page or
+  with `bob mail`, and a change through the front desk leaves it as it is. These tools are no mail tools: the front
+  desk still can't read, move, draft or send mail (product owner, 2026-12-18, CR-013).
 - **Steering:** send input to a conversation of a job, which acts as `conversations.submit` does: a steer or a
   follow-up for a running conversation, a held message for one parked for reports, and the input that continues a lead
   parked because its job is Blocked (REQ-020; S-004 REQ-006), except for a job held for a removed account (S-009
@@ -1427,7 +1452,8 @@ The front desk itself takes input only from team members (REQ-020). A steering t
 or a conversation that doesn't exist returns an error result, and the run goes on. Only a team member changes the
 front desk's seat (REQ-004); the agent in it can't hand off or reseat itself. The `desk` role's tool set names none
 of the tools the-intern ships (REQ-002), so an agent of it in the front desk edits no file itself and runs no command;
-its schedule tools act as the operations do, and `skill` only reads the text of its enabled skills.
+its schedule tools and its mail settings tools act as the operations do, and `skill` only reads the text of its
+enabled skills.
 
 #### AC-022.1 — Exactly the front-desk tools
 
@@ -1493,6 +1519,32 @@ its schedule tools act as the operations do, and `skill` only reads the text of 
 - **Then:** the call resumes, and the lead's transcript holds the input exactly once
 
 **Verification:** test — a service test on the fake model, killing the daemon during the steering call.
+
+#### AC-022.8 — The mail settings tools act as the operations
+
+- **Given:** the front desk seated as `desk`, the fake mail server, the notice address sent from the owned account
+  `intern`, and an owned account `sales` with a Done job whose result reply is owed
+- **When:** a team member asks the front desk to set up a monitored account, and its fake model calls create mail
+  account for `support`; change mail account with `support`'s triage switch on, its categories, its blocked and
+  trusted senders and its instructions; read mail account for `support`; remove mail account for `intern`; and remove
+  mail account for `sales`
+- **Then:** `support` exists with those values, as `mail.accounts.get` returns them; the read returns its
+  instructions and their version token; the removal of `intern` returns an error result, refused `conflict` as a team
+  member's removal of the notice account is, and the front desk's run goes on; the removal of `sales` holds the reply
+  and its result names the job, as a team member's removal does; the history entries are those the operations write
+
+**Verification:** test — a service test on the fake model against the fake mail server.
+
+#### AC-022.9 — No secret, no sign-in
+
+- **Given:** the front desk seated as `desk`
+- **When:** its fake model is offered its tools, and calls create mail account and change mail account each with a
+  `password` and a `clientSecret` value, and each with a `password_command` value
+- **Then:** no tool the model is offered has a field for a password, a client secret or a password command, and none
+  starts a sign-in; each call is refused with an error result and the run goes on; no account is created or changed,
+  the secrets store holds neither secret, and the configuration file holds no such command
+
+**Verification:** test — a service test on the fake model.
 
 ### REQ-023 — The front desk's origin and attribution
 
@@ -1970,8 +2022,9 @@ the file stops the daemon at startup, an invalid runtime change is refused with 
   decides when a job is blocked and delivers its answer (REQ-014); completes and cancels jobs, and its complete and
   cancel actions call this spec's abort capability (REQ-008); adds the job tools to every role (REQ-003, REQ-005).
 - **S-007, S-009 (Email) and S-005.** They own the fire behaviour (REQ-013), the monitoring views (REQ-016) and mail:
-  S-009 defines the mail tools that `mail` names, the triage job the `triage` role leads, and the owned mail accounts
-  that name a triage role, which this spec's REQ-001 to REQ-003 refer to. This spec's live acceptance test 1 moved to
+  S-009 defines the mail tools that `mail` names, the triage job the `triage` role leads, the mail accounts that name
+  a triage role and the categories that name a role, which this spec's REQ-001 to REQ-003 refer to, and the `mail.*`
+  operations the front desk's mail settings tools act as (REQ-022). This spec's live acceptance test 1 moved to
   S-007 (product owner ruling, 2026-10-31).
 - **pi-durable** (the pinned version in `README.md`). Provides the durable conversations, inbox, reset, compaction,
   fork and task-owned abort that seating, handoff, invocation and steering use. The-intern's own facts about a
@@ -2120,4 +2173,5 @@ answers:
 | 2026-12-13 | v0.24. One owner for the job lifecycle (CR-008). Interfaces, Consumed: the job-lifecycle instructions from S-008, with S-008 REQ-001. REQ-002 changed: `bob`'s instructions direct it, as a lead, to do the work itself, hand it off or invoke other agents for parts, and to treat their reports as evidence to check, the job's lifecycle coming from the job-lifecycle instructions' `lead.md` (S-004 REQ-008); invoked for a part, `part.md`, delivered with the job prompt, directs it; `triage` writes the definition of done "a decision is taken about this email" under `lead.md`. AC-002.1 changed: the job-lifecycle instructions in place of the `carry-out-a-part` skill; `bob`'s text covers doing, delegating and checking reports, `lead.md` defining, asking, verifying and completing, `part.md` carrying out a part and reporting back; `bob`'s defaults become `about-the-intern` and `bob-command-line`. REQ-003 changed: an edit to `lead.md` reaches every running agent it applies to from its next model request; an edit to `part.md` reaches the next invocation. REQ-005 changed: a job's lead sees `lead.md` as its file holds it at that model request. REQ-006 changed: a handoff that passes a job's lead gives the new lead `lead.md` unless the conversation holds it, which the lead's system prompt section satisfies in every context mode; a handoff in an invoked conversation gives only what its context mode gives. AC-006.3 changed: the new lead's first model request holds `lead.md`. REQ-008 changed: the job prompt is delivered with `part.md`'s text, read at each invocation, in every context mode, whatever the role's skills; a Compact compaction is guided by the job prompt alone. AC-008.1 changed to match. New AC-008.8: `part.md` with the job prompt in each mode, an edit between two invocations reaches the second only, a deleted file gives the job prompt alone and a diagnostic. Assumptions and Dependencies, S-008: it also holds the job-lifecycle instructions. No identifier retired. | CR-008, approved by the product owner on 2026-12-13: "`part.md` reaches an invoked agent with the job prompt of the invocation (S-001 REQ-008), in every context mode, whatever the role's `skills` list holds" … "A handoff that makes a new lead (S-001 REQ-006) includes `lead.md` if it is not in the conversation already" … "A handoff inside an invoked conversation delivers nothing extra." | CR-008's tasks |
 | 2026-12-13 | v0.25. Signing in to model providers through The Intern (CR-010). Added: AC-027.9 (waiting work runs once `models.signin.wait` reports `signed_in` with a default model, with no wait for the reading period). Changed: REQ-027 (a default model comes to be named when a team member signs in through The Intern, S-002 REQ-023, or signs in with pi to an external pi agent folder); Definitions, "No model" (the pi agent folder in use names no default model), "No-model notice" (how to sign in through The Intern, or that an external folder is managed with pi) and "Default model, thinking level" (the settings of the folder the instance uses, which The Intern's sign-in writes); journey 8 ("Work waits for a model"); Interfaces, Consumed; Workflow ("runs once a default model appears"); Assumptions, the `/model` assumption restated. No identifier retired. | CR-010, approved by the product owner on 2026-12-13: "we should sign in through the intern. We give the option to use an existing pi installation credentials, but the-intern shall not explain how to login there." and "the-intern does not modify the existing pi folder. It shall keep its own pi folder if it needs to. … The authentication of pi is kept internally but giving the option for the user to use an existing pi folder external to the-intern." | CR-010's tasks |
 | 2026-12-18 | v0.26. Reminders (S-011). REQ-022 changed: the front-desk tools gain set, list, change and cancel reminders and current date; the mail tools stay refused. REQ-003 changed, with new AC-003.8: an open conversation is offered the tools of a new version that its agent would get if seated again with the same tool set; REQ-021 follows. REQ-002 changed: the `desk` role sets, lists, changes and cancels reminders when a team member asks. Definitions (Front-desk tools) and Interfaces (the front-desk tools table) follow. Also verified by S-011 AC-003.1, AC-004.2 and AC-016.2. No identifier retired. | Cross-spec amendment carried by S-011 Reminders, approved with it at Gate 1 on 2026-12-18 by the main session as the product owner's delegate. The product owner asked for reminders on 2026-12-18 and agreed the summary the same day. | S-011's tasks |
+| 2026-12-18 | v0.27. Per-account email triage instructions and a configurable triage (CR-013). Added: AC-022.8 (the mail settings tools act as the operations: a create, a change of the categories and the lists, a removal refused as a team member's is) and AC-022.9 (no tool takes a password or client secret or starts a sign-in; a call carrying one is refused and nothing reaches the secrets store). Changed: REQ-001 (`triage` is the default triage role of a mail account of either kind, S-009 REQ-001); REQ-002 (`triage` leads the triage job of an email in an owned account or a monitored account with triage on, follows the account's instructions, picks a category, and for a monitored account's job sorts, drafts and summarises with no handoff and no follow-up job; `desk` advises on and changes mail settings, never asks for a password or client secret, and says why before a team member offers one); AC-002.1 (`desk`'s text covers mail settings and the password rule); REQ-003 (removing a role is refused while a monitored account names it as its triage role or a category names it; AC-003.3 unchanged, S-009 AC-001.2 verifies it); REQ-012 (the origin records a monitored account's triage with the account and the sender; AC-012.2 unchanged in wording, its test gains the new job source); REQ-022 (a Mail settings bullet: the eight tools, each acting as its `mail.*` operation, no secret field, no sign-in; the mail tools stay refused). Definitions (Job source, origin; Front desk; Front-desk tools), Users and Journeys (the Team member and Front desk agent rows, journey 7), Exclusions ("Email to the front desk", "Work in the front desk"), Interfaces (the Mail settings group of the front-desk tools), Workflow and Assumptions and Dependencies (the S-007, S-009 and S-005 bullet) follow. No identifier retired. | CR-013, approved by the product owner on 2026-12-18: "The front desk gains mail settings tools: list accounts with their status; read an account with its instructions; create, change, test and remove accounts; read and set the notice settings." … "It never takes or sets a password or a client secret, and never starts a sign-in: none of its tools has a field for one." … "The rule never to ask for a password, and to say why before a team member offers one, is an instruction to the agent. It goes in the shipped `desk` instructions" … "It still gets no mail tools". | None: the product owner decided on 2026-12-18 that CR-013 is built from the amended specs, with no task files |
 | 2026-12-19 | spec-truth reconciliation — PASS | Reminders work (T-708, T-710, T-711, T-713, B-122) agrees with REQ-002, REQ-003, REQ-021 and REQ-022. | none |

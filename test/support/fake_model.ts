@@ -40,6 +40,8 @@ export type FakeModelOptions = {
      * prompt sections, in order. `sessionId` is the pi-durable provider session id of the requesting conversation.
      */
     onSystemPrompt?: (text: string, sessionId?: string) => void;
+    /** Called with the prompt sections in force for each model request as it starts (`sectionsInForce`). */
+    onSections?: (sections: Map<string, string>, sessionId?: string) => void;
     /** An answer waits until this promise settles (or the run is aborted), for a test that decides when a run ends. */
     gate?: Promise<void>;
     /** With `gate`: only the answers to the transcripts it accepts wait; all of them do when it is absent. */
@@ -81,6 +83,23 @@ export function systemTextOf(context: TranscriptContext): string {
                 : [],
         )
         .join("\n\n");
+}
+
+/**
+ * The prompt sections in force for a model request, by key and in order: the request's system messages replayed as
+ * pi-durable replays them. A later message sets a section in place, `null` removes it, and a section added again goes
+ * to the end.
+ */
+export function sectionsInForce(context: TranscriptContext): Map<string, string> {
+    const sections = new Map<string, string>();
+    for (const message of context.messages) {
+        if (message.role !== "system") continue;
+        for (const [key, text] of Object.entries(message.sections ?? {})) {
+            if (text == null) sections.delete(key);
+            else sections.set(key, text);
+        }
+    }
+    return sections;
 }
 
 function waitUnlessAborted(delayMs: number, signal: AbortSignal | undefined, timer: FakeTimer): Promise<void> {
@@ -250,6 +269,7 @@ export function createFakeModel(
         const transcript = toFakeTranscript(context);
         options.onRequest?.(transcript);
         options.onSystemPrompt?.(systemTextOf(context), streamOptions?.sessionId);
+        options.onSections?.(sectionsInForce(context), streamOptions?.sessionId);
         await waitUnlessAborted(options.delayMs?.(transcript) ?? 0, streamOptions?.signal, options.timer ?? realTimer);
         if (options.gate && (options.isGated?.(transcript) ?? true))
             await untilOrAborted(options.gate, streamOptions?.signal);

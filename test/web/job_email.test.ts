@@ -1,7 +1,8 @@
 /**
  * The email section of the Job page (S-009 REQ-018, AC-018.1; S-006 REQ-003): a job that came by email shows its
- * account, sender, subject, saved message, attachments, job thread and request mark, and offers no download. The
- * daemon runs in this process, with a scripted lead, so the test sets the request mark when it chooses.
+ * account, sender, subject, saved message, attachments, job thread, request mark and mail category, and offers no
+ * download. The Board's search finds such a job by its mail category (S-006 AC-002.6). The daemon runs in this
+ * process, with a scripted lead, so the test sets the request mark and the category when it chooses.
  */
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -41,6 +42,8 @@ const PASSWORD = "s3cret";
 const CLOCK_START = "2026-03-02T11:00:00.000Z";
 const UNUSED_CONFIGURED_PORT = 1;
 const HOLD_MARKER = "hold the mark";
+const SORT_MARKER = "sort this one";
+const CATEGORY = "Invoices";
 const REPORT = { filename: "report.pdf", contentType: "application/pdf", content: Buffer.alloc(10_240, 7) };
 const TIME_ZONE = "Asia/Kolkata";
 const DATE_HEADER = "Thu, 05 Mar 2026 10:09:00 +0000";
@@ -55,18 +58,24 @@ const textOf = (content: unknown): string =>
         ? content
         : (content as { type: string; text?: string }[]).map((part) => part.text ?? "").join("");
 
-/** Answers "done", except for a job whose first message holds the marker: its lead waits, then marks the request. */
+/**
+ * Answers "done", except for a job whose first message holds a marker: its lead waits, then marks the request, or
+ * records the category for the other marker.
+ */
 function leadScript(fake: FauxProviderRegistration, gate: Promise<void>): FauxResponseFactory {
     const respond: FauxResponseFactory = async (context) => {
         fake.appendResponses([respond]);
         const first = context.messages.find((message) => message.role === "user");
-        const isHeld = first !== undefined && textOf(first.content).includes(HOLD_MARKER);
+        const request = first === undefined ? "" : textOf(first.content);
+        const isSorted = request.includes(SORT_MARKER);
+        const isHeld = isSorted || request.includes(HOLD_MARKER);
         const hasAnswered = context.messages.some((message) => message.role === "assistant");
         if (!isHeld || hasAnswered) return fauxAssistantMessage("done");
         await gate;
-        return fauxAssistantMessage([fauxToolCall("mark_request", { marked: true }, { id: "call-mark" })], {
-            stopReason: "toolUse",
-        });
+        const call = isSorted
+            ? fauxToolCall("set_category", { category: CATEGORY }, { id: "call-category" })
+            : fauxToolCall("mark_request", { marked: true }, { id: "call-mark" });
+        return fauxAssistantMessage([call], { stopReason: "toolUse" });
     };
     return respond;
 }
@@ -90,6 +99,10 @@ async function writeConfig(env: HermeticEnv, fake: FauxProviderRegistration, ser
             'imap_security = "none"',
             'auth = "password_command"',
             `password_command = ["printf", "%s", "${PASSWORD}"]`,
+            "[[mail_account.categories]]",
+            `name = "${CATEGORY}"`,
+            'description = "Bills to pay."',
+            'action = "record"',
             "",
         ].join("\n"),
     );
@@ -209,6 +222,71 @@ describe("the Job page's email section in chrome", () => {
         t.assert.match(thread[0] ?? "", /bob@example\.test/);
         t.assert.match(thread[0] ?? "", /Files for you/);
         t.assert.equal(await emailField(page, "request-mark").locator(".job-value").textContent(), "Not set");
+        t.assert.equal(await emailField(page, "category").locator(".job-value").textContent(), "None");
+    });
+
+    it("shows the mail category without a reload once the lead records it, ac_018_1", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const world = await startWorld();
+        const job = await deliver(world, `A bill, ${SORT_MARKER}`);
+        const browser = await launchBrowser(t, "chrome");
+        if (browser === undefined) return;
+        const page = await browser.newPage();
+        await openJob(page, world.port, job.number);
+        await page.waitForSelector("main .job-email");
+        t.assert.equal(await emailField(page, "category").locator(".job-value").textContent(), "None");
+
+        world.markRequest();
+
+        await page.waitForFunction(
+            (wanted) =>
+                document.querySelector('main .job-details [data-field="category"] .job-value')?.textContent === wanted,
+            CATEGORY,
+            { timeout: WAIT_MS },
+        );
+        await page.reload();
+        await page.waitForSelector("main .job-email");
+        t.assert.equal(await emailField(page, "category").locator(".job-value").textContent(), CATEGORY);
+    });
+
+    it("finds a job on the Board by its mail category, and shows every job again once the text is cleared (S-006 AC-002.6)", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const world = await startWorld();
+        const sorted = await deliver(world, `A bill, ${SORT_MARKER}`);
+        const plain = await deliver(world, "Lunch on Friday");
+        const typed = (await world.daemon.catalogue.invoke("jobs.create", { text: "tidy up" }, asTeamMember)) as Job;
+        const browser = await launchBrowser(t, "chrome");
+        if (browser === undefined) return;
+        const page = await browser.newPage();
+        const shown = async () =>
+            (
+                await page
+                    .locator("main .board-column .board-card a[href^='#/jobs/']")
+                    .evaluateAll((links) => links.map((link) => link.getAttribute("href")))
+            ).sort();
+        const every = [sorted, plain, typed].map((job) => `#/jobs/${job.number}`).sort();
+        const waitForCards = (wanted: number) =>
+            page.waitForFunction(
+                (count) => document.querySelectorAll("main .board-column .board-card").length === count,
+                wanted,
+                { timeout: WAIT_MS },
+            );
+        await page.goto(pageUrl(world.port, "/ui/#/board"));
+        await waitForCards(every.length);
+        const find = page.getByRole("searchbox", { name: "Find a job" });
+
+        // The Board holds the job before its lead records the category: the search matches what the feed brought.
+        await find.fill("Invoic");
+        await waitForCards(0);
+        world.markRequest();
+        await waitForCards(1);
+        t.assert.deepEqual(await shown(), [`#/jobs/${sorted.number}`]);
+
+        await find.fill("");
+        await waitForCards(every.length);
+        t.assert.deepEqual(await shown(), every);
     });
 
     it("shows an email's date in the browser's time zone, not as an ISO string (S-006 AC-005.6)", {

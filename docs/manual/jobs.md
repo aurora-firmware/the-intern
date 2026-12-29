@@ -318,6 +318,8 @@ Intern records it from the way in you used.
 List jobs, newest first. `jobs.list` takes the optional `status` (`to_do`, `in_progress`, `blocked` or `done`),
 `letter` (`C`, `W`, `E`, `S` or `A`), `relatedTo` (a job), `schedule` (a schedule entry's name, for the jobs it ran),
 `mailAccount` (a mail account's name, for the jobs that came through it; `bob jobs list --mail <name>` does the same),
+`mailCategory` (a [mail category](email.md#categories)'s name, for the jobs that carry it;
+`bob jobs list --category <name>` does the same),
 `frontDesk` (`true` only: the jobs the front desk created with its create job tool and the scheduled runs it
 started with its run tool), `limit` (1 to 500, 50 when you
 give none) and `cursor`.

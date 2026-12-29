@@ -1,7 +1,7 @@
 ---
 id: S-007
 title: Schedules
-version: '0.11'
+version: '0.12'
 status: approved  # draft | review | approved | superseded
 created: '2026-11-07'
 author: planner
@@ -66,7 +66,9 @@ Journeys, in priority order:
 ## Exclusions
 
 - **Triggers and any event-started job.** A job ending or mail arriving starts nothing by itself. Product owner ruling,
-  2026-11-07: agents create the jobs they find need for, and REQ-014 removes triggers from the product.
+  2026-11-07: agents create the jobs they find need for, and REQ-014 removes triggers from the product. A monitored
+  mail account's triage job is no trigger either: a team member asked for it by switching the account's triage on, as
+  a schedule entry asks for its fires (S-009 REQ-010; CR-013).
 - **Catching up on missed scheduled runs.** S-000 excludes it.
 - **Records of fires missed while the daemon was down.** A missed due time shows no scheduled run and no skipped fire,
   to keep startup free of that calculation (REQ-007).
@@ -725,10 +727,11 @@ CR-012).
 
 No event SHALL start a job. A job ending, mail arriving or any other happening SHALL create no job unless an agent or a
 team member creates one. An email to an owned account is a team member's request through the `email` way in, not an
-event (S-009 REQ-006); mail in a monitored account starts nothing. The origin letter `T`, the trigger origin and the
-reserved group `triggers` SHALL NOT exist: `jobs.create` refuses a trigger origin from any caller, `bob triggers` is an
-unknown command, and the manual and the web interface don't mention triggers. The "job done" delta stays for clients
-that follow the feed.
+event (S-009 REQ-006). Mail in a monitored account starts nothing unless a team member switched its triage on; then each
+new email starts a triage job by the team's standing request, as a schedule entry's fires do, not by an event (S-009
+REQ-007, REQ-010). The origin letter `T`, the trigger origin and the reserved group `triggers` SHALL NOT exist:
+`jobs.create` refuses a trigger origin from any caller, `bob triggers` is an unknown command, and the manual and the web
+interface don't mention triggers. The "job done" delta stays for clients that follow the feed.
 
 #### AC-014.1 — A job ending starts nothing
 
@@ -825,8 +828,9 @@ This spec adds no other setting. One minute (REQ-015, REQ-007) is built in.
 - **S-001 v0.17, S-002 v0.15, S-003 v0.7, S-004 v0.15, S-005 v0.6 and S-006 v0.6**, as amended on this planning branch,
   and S-000 v0.7. If any amendment is refused at Gate 1, this spec changes with it.
 - **S-009 Email** treats mail as an input an agent triages, as S-000 v0.7 states: an email to an owned account is a
-  team member's request through the `email` way in, and mail in a monitored account starts nothing. No event passes
-  from Email to this spec.
+  team member's request through the `email` way in, and mail in a monitored account starts nothing unless a team
+  member switched its triage on, which is a standing request as a schedule entry is (S-009 REQ-010; CR-013). No event
+  passes from Email to this spec.
 
 ## Success Criteria
 
@@ -879,3 +883,4 @@ None. Feature Architecture settled the scheduling library question (`docs/develo
 | 2026-12-13 | v0.10. Interfaces, "Exposed: the `bob schedules` commands", the `bob schedules create` row: it names the seat options `--role`, `--model`, `--thinking` and `--workspace`. REQ-011 unchanged: it already follows S-005's conventions, where `--thinking` is now a contract option name (S-005 v0.16). No REQ or AC identifier added, changed or retired. | CR-009, approved by the product owner on 2026-12-13: "After the change, `bob schedules create` and `bob schedules change` take `--thinking <value>`, with the same meaning: the thinking level of the run's lead. … `--thinking-level` is dropped, with no alias." | CR-009's tasks |
 | 2026-12-13 | v0.11. The front desk notices of the scheduled runs it started (CR-012). REQ-013 changed: a scheduled run the front desk starts gets the front desk notices (S-006 REQ-008, S-005 REQ-009). Exclusions, "Notices about skipped fires or failed scheduled runs", follows: nobody is told, apart from the front desk notice of a run the front desk started. No identifier added or retired. | CR-012, approved by the product owner on 2026-12-13: "A scheduled run the front desk starts with its run tool (S-007 REQ-013) gets the front desk notices that a job the front desk created with `create_job` gets today (S-006 REQ-008, S-005 REQ-009) … A run a team member starts with `bob schedules run` or the Schedules page, and a run the schedule fires itself, get no notice." | CR-012's tasks |
 | 2026-12-15 | spec-truth reconciliation — PASS | S-007 v0.11 checked after B-107 (the entry's name is its main text on the Schedules page, within REQ-001 and REQ-012) and B-110 (the skill copy of the Schedules manual page matches it again, S-008 REQ-017); no drift | none |
+| 2026-12-18 | v0.12. Per-account email triage instructions and a configurable triage (CR-013). Changed: REQ-014 (mail in a monitored account starts nothing unless a team member switched its triage on; then each new email starts a triage job by the team's standing request, as a schedule entry's fires do, not by an event; AC-014.1 to AC-014.3 unchanged). Exclusions ("Triggers and any event-started job" says the same of a monitored account's triage) and Assumptions and Dependencies (the S-009 bullet) follow. Unchanged, checked: Alternatives Considered, "Keep triggers with two kinds, job done and mail arriving": a standing request the team made is not a trigger. No identifier added or retired. | CR-013, approved by the product owner on 2026-12-18: "The team's standing request starts the job: a team member asked for it by switching triage on, as a team member asks for scheduled runs by adding a schedule entry." | None: the product owner decided on 2026-12-18 that CR-013 is built from the amended specs, with no task files |

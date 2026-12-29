@@ -1,7 +1,8 @@
 /**
- * `bob jobs` for email jobs (T-447, S-005 REQ-004, S-009 REQ-017, AC-017.1): `list --mail` keeps one account's jobs,
- * `show` prints the email section of an email job and none for another, and `complete --answer` completes a marked
- * email job whose sender receives the text. The daemon runs in this process, with its local socket, the mail policy
+ * `bob jobs` for email jobs (T-447, CR-013, S-005 REQ-004, S-009 REQ-017, AC-017.1): `list --mail` keeps one account's
+ * jobs and `list --category` the jobs of one mail category, `show` prints the email section of an email job with its
+ * mail category and none for another, and `complete --answer` completes a marked email job whose sender receives the
+ * text. The daemon runs in this process, with its local socket, the mail policy
  * and the sender over the fake mail server.
  */
 import assert from "node:assert/strict";
@@ -55,6 +56,9 @@ const account = (name: string): MailAccount => ({
     auth: "password",
     checkIntervalSeconds: 60,
     allow: [],
+    triageRole: "triage",
+    blocked: [],
+    trusted: [],
 });
 
 type World = {
@@ -199,6 +203,49 @@ describe("bob jobs with email", () => {
         assert.doesNotMatch(listed.stdout, new RegExp(work.number));
     });
 
+    scenario("lists only the jobs of the mail category --category names, with --mail too, ac_017_1", async () => {
+        const world = await start();
+        const request = await world.emailJob("intern", 1);
+        const information = await world.emailJob("intern", 2);
+        const otherAccount = await world.emailJob("work", 3);
+        const uncategorised = await world.emailJob("intern", 4);
+        await world.ctx.jobStore.setMailCategory(request.id, "Request", daemonAuthor);
+        await world.ctx.jobStore.setMailCategory(information.id, "For information", daemonAuthor);
+        await world.ctx.jobStore.setMailCategory(otherAccount.id, "Request", daemonAuthor);
+
+        const byCategory = await world.bob(["jobs", "list", "--category", "Request", "--json"]);
+        const byBoth = await world.bob(["jobs", "list", "--mail", "intern", "--category", "Request"]);
+        const unknown = await world.bob(["jobs", "list", "--category", "request"]);
+
+        assert.equal(byCategory.status, 0, byCategory.stderr);
+        const { jobs } = JSON.parse(byCategory.stdout) as { jobs: { number: string; mailCategory?: string }[] };
+        assert.deepEqual(jobs.map((job) => job.number).sort(), [request.number, otherAccount.number].sort());
+        assert.deepEqual(new Set(jobs.map((job) => job.mailCategory)), new Set(["Request"]));
+        assert.equal(byBoth.status, 0, byBoth.stderr);
+        assert.match(byBoth.stdout, new RegExp(`^${request.number}  `));
+        for (const other of [information, otherAccount, uncategorised]) {
+            assert.doesNotMatch(byBoth.stdout, new RegExp(other.number));
+        }
+        assert.equal(unknown.status, 0, unknown.stderr);
+        assert.equal(unknown.stdout, "");
+    });
+
+    scenario("shows the mail category of an email job, and none while the job has none, ac_017_1", async () => {
+        const world = await start();
+        const job = await world.emailJob("intern", 1);
+
+        const before = await world.bob(["jobs", "show", job.number]);
+        await world.ctx.jobStore.setMailCategory(job.id, "For information", daemonAuthor);
+        const shown = await world.bob(["jobs", "show", job.number]);
+        const json = await world.bob(["jobs", "show", job.number, "--json"]);
+
+        assert.match(before.stdout, /^ {2}Category: \(none\)$/m);
+        assert.equal(shown.status, 0, shown.stderr);
+        assert.match(shown.stdout, /^ {2}Category: For information$/m);
+        const data = JSON.parse(json.stdout) as { "jobs.get": { mailCategory?: string } };
+        assert.equal(data["jobs.get"].mailCategory, "For information");
+    });
+
     scenario(
         "shows an email job's account, sender, subject, message, attachments, thread and mark (AC-2)",
         async () => {
@@ -238,7 +285,7 @@ describe("bob jobs with email", () => {
         const shown = await world.bob(["jobs", "show", job.number]);
 
         assert.equal(shown.status, 0, shown.stderr);
-        assert.doesNotMatch(shown.stdout, /Email:|Request mark:/);
+        assert.doesNotMatch(shown.stdout, /Email:|Request mark:|Category:/);
     });
 
     scenario("completes a marked email job with --answer and the sender receives the text (AC-3)", async () => {

@@ -19,6 +19,10 @@ const ACCOUNT_KEYS: readonly string[] = [
     "check_interval_seconds",
     "triage_role",
     "allow",
+    "triage",
+    "blocked",
+    "trusted",
+    "categories",
 ];
 const NOTICE_KEYS: readonly string[] = ["notice_to", "notice_from"];
 
@@ -64,10 +68,13 @@ const serializeAccount = (account: MailAccount): Record<string, unknown> => {
     if (account.clientId !== undefined) table.client_id = account.clientId;
     if (account.tenant !== undefined) table.tenant = account.tenant;
     table.check_interval_seconds = account.checkIntervalSeconds;
-    if (account.triageRole !== undefined) {
-        table.triage_role = account.triageRole;
-        table.allow = account.allow;
-    }
+    table.triage_role = account.triageRole;
+    if (account.kind === "owned") table.allow = account.allow;
+    if (account.triage !== undefined) table.triage = account.triage;
+    if (account.blocked.length > 0) table.blocked = account.blocked;
+    if (account.trusted.length > 0) table.trusted = account.trusted;
+    // A missing key is the default set and an empty list is no categories, so the key is written only when set.
+    if (account.categories !== undefined) table.categories = account.categories.map((category) => ({ ...category }));
     return table;
 };
 

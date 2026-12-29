@@ -75,6 +75,9 @@ const accountOf = (rig: Rig, name: string): MailAccount => ({
     auth: "password",
     checkIntervalSeconds: 60,
     allow: [],
+    triageRole: "triage",
+    blocked: [],
+    trusted: [],
 });
 
 /** Writes `config.toml` with the named owned accounts, none for an empty list. */

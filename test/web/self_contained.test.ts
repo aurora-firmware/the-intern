@@ -146,7 +146,7 @@ async function startMailJob(): Promise<{ port: number; job: Job }> {
 const mailPagesToOpen = (job: Job): PageToOpen[] => [
     { name: "Mail", path: "/ui/#/mail", ready: "main .mail-account" },
     { name: "Job that came by email", path: `/ui/#/jobs/${job.number}`, ready: "main .job-email" },
-    ...mailFormPages(),
+    ...mailFormPages(MAIL_ACCOUNT.name),
 ];
 
 async function openAndSettle(page: Page, port: number, target: PageToOpen): Promise<void> {

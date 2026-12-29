@@ -12,10 +12,12 @@ import type { InstanceDirs } from "../../daemon/state_layout.ts";
 import type { SteerInput } from "../../host/steering.ts";
 import type { ComponentSchema, JobStore } from "../../jobs/job_store.ts";
 import type { JobTurnEndHook } from "../../jobs/turn_end_rule.ts";
+import type { LeadPromptPart } from "../../prompt/role_prompt.ts";
 import type { RoleReferenceSource } from "../../roles/role_catalog.ts";
 import type { Seat, SeatOverrides } from "../../roles/role_model.ts";
 import type { CreateJobRequest, JobView } from "../../service/job_operations.ts";
 import type { Caller, DaemonPhase, Operation } from "../../service/operations.ts";
+import type { FileStore } from "../../skills/file_store.ts";
 import type { WorkspaceReferenceSource } from "../../workspaces/workspace_registry.ts";
 import type { InternTool } from "./tool.ts";
 
@@ -34,6 +36,7 @@ export type CoreJobs = Pick<
     | "read"
     | "onStatusChange"
     | "onRead"
+    | "onLeadMark"
 > & {
     /** Creates a job and starts its lead, as `jobs.create` does for the caller (S-004 REQ-002). */
     create(request: CreateJobRequest, caller: Caller): Promise<JobView>;
@@ -42,6 +45,8 @@ export type CoreJobs = Pick<
      * line it answers blocks the job held (CR-011). Returns the function that removes the hook.
      */
     onTurnEnd(hook: JobTurnEndHook): () => void;
+    /** The role the job's lead was first seated with: the one its creation named, or the default lead role. */
+    startingRole(jobId: string): Promise<string>;
     /** The job's lead conversation; undefined until the lead is seated. */
     leadConversation(jobId: string): Promise<string | undefined>;
     /**
@@ -77,6 +82,20 @@ export type CoreRoles = {
     addReferenceSource(source: RoleReferenceSource): void;
 };
 
+export type CoreAgents = {
+    /**
+     * Adds a part to the system prompt of every lead, as a section of its own after the role's instructions. Call it
+     * at step 5; the part's `read` runs before each model request of a lead.
+     */
+    addLeadPromptPart(part: LeadPromptPart): void;
+};
+
+/**
+ * The file store, the only writer of instruction files (ADR-009 decision 5): a write may carry the version token of a
+ * read and is then refused `conflict` when the file changed since, and each write tells the feed with `announce`.
+ */
+export type CoreFiles = Pick<FileStore, "read" | "write" | "remove">;
+
 export type CoreWorkspaces = {
     isRegistered(path: string): boolean;
     /** The default workspaces of the role. */
@@ -102,6 +121,8 @@ export type CoreApi = {
     jobs: CoreJobs;
     conversations: CoreConversations;
     roles: CoreRoles;
+    agents: CoreAgents;
+    files: CoreFiles;
     workspaces: CoreWorkspaces;
     /** The accounts layer of ADR-010, the core's since ADR-017 decision 6. */
     accounts: Accounts;
@@ -162,4 +183,5 @@ export type ComponentShape<C> = {
 };
 
 export type ComponentDefinition = ComponentShape<CoreApi>;
-export type { ComponentSchema };
+export type { LeadPromptInput } from "../../prompt/role_prompt.ts";
+export type { ComponentSchema, LeadPromptPart };

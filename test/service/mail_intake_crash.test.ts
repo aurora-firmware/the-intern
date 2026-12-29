@@ -1,7 +1,8 @@
 /**
  * Intake across a real `kill -9` (S-009 REQ-021, AC-021.1; ADR-001 decision 4): the child daemon kills itself at a
  * write point of the mail component (`mailCrashAt`), the next child starts on the same instance while the fake server
- * is paused, and each email still ends as exactly one triage job, or as one input to the open job's lead.
+ * is paused, and each email still ends as exactly one triage job, or as one input to the open job's lead, or as one
+ * counted skip when its sender is blocked.
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
@@ -21,19 +22,23 @@ const CLOCK_START = "2026-03-02T09:00:00.000Z";
 const ADDRESS = "bob@example.test";
 const SENDER = "ann@example.test";
 const PASSWORD = "s3cret";
+const BLOCKED_SENDER = "x@spam.example";
+/** Every fourth email, from the second on, comes from the blocked sender: 5 of the 20. */
+const isFromBlocked = (n: number): boolean => n % 4 === 1;
 
 type Job = { id: string; leadConversation?: string; status: string; request: { text: string } };
 type Entry = { kind: string; data: { content?: string } };
 
-const rawMail = (subject: string, headers: string[] = []): string =>
-    `From: ${SENDER}\r\nTo: ${ADDRESS}\r\nSubject: ${subject}\r\nMessage-ID: <${subject.replaceAll(" ", "-")}@example.test>\r\n` +
+const rawMail = (subject: string, headers: string[] = [], sender = SENDER): string =>
+    `From: ${sender}\r\nTo: ${ADDRESS}\r\nSubject: ${subject}\r\nMessage-ID: <${subject.replaceAll(" ", "-")}@example.test>\r\n` +
     `${headers.map((header) => `${header}\r\n`).join("")}\r\nbody of ${subject}\r\n`;
 
 const subjectOf = (job: Job): string | undefined => /Subject: (.*)/.exec(job.request.text)?.[1];
 
 /** A rig whose own daemon is replaced by the tests' children, which take the crash switch the rig cannot pass. */
-async function startRig(): Promise<MailRig> {
+async function startRig(blocked: string[] = []): Promise<MailRig> {
     const rig = await startMailRig({ accounts: [{ name: "work", address: ADDRESS, password: PASSWORD }] });
+    if (blocked.length > 0) await rig.process().invoke("mail.accounts.change", { name: "work", blocked });
     await rig.waitForStatus("work", "ready");
     rig.process().kill9();
     await rig.process().exited;
@@ -113,6 +118,40 @@ describe("intake across a kill", () => {
             const taken = (await jobsOf(last)).map(subjectOf).filter((subject) => subject !== "marker");
             assert.equal(jobs.length >= EMAIL_COUNT, true);
             assert.deepEqual(taken.toSorted(), subjects.toSorted());
+        });
+    }
+
+    for (const point of ["mail-skipped", "mail-saved"] as const) {
+        it(`ends with 15 triage jobs and a skip count of 5 for ${EMAIL_COUNT} emails, 5 from a blocked sender, after kills at ${point} (AC-021.1)`, {
+            timeout: TEST_TIMEOUT_MS,
+        }, async () => {
+            const rig = await startRig(["@spam.example"]);
+            const first = await launch(rig, point);
+            await untilWatching(first);
+            const numbers = Array.from({ length: EMAIL_COUNT }, (_, n) => n);
+            for (const n of numbers) {
+                rig.deliver(ADDRESS, rawMail(`email ${n}`, [], isFromBlocked(n) ? BLOCKED_SENDER : SENDER));
+            }
+            await killRepeatedly(rig, point, first);
+
+            const last = await launch(rig);
+            await untilWatching(last);
+            // The marker is a later email, so its job exists only once intake has gone past all twenty.
+            rig.deliver(ADDRESS, rawMail("marker"));
+            await until(
+                "the marker's job",
+                async () => ((await jobsOf(last)).some((job) => subjectOf(job) === "marker") ? true : undefined),
+                { timeoutMs: WAIT_MS },
+            );
+            const taken = (await jobsOf(last)).map(subjectOf).filter((subject) => subject !== "marker");
+            const { account } = (await last.invoke("mail.accounts.get", { name: "work" })) as {
+                account: { skipped: { count: number } };
+            };
+            const expected = numbers.filter((n) => !isFromBlocked(n)).map((n) => `email ${n}`);
+            assert.deepEqual(taken.toSorted(), expected.toSorted());
+            assert.equal(taken.length, 15);
+            assert.equal(account.skipped.count, 5);
+            assert.equal(taken.length + account.skipped.count, EMAIL_COUNT);
         });
     }
 

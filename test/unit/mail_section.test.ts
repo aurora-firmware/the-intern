@@ -82,9 +82,13 @@ describe("mailAccountSection", () => {
         const accounts = mailAccountSection.parse([monitored]);
         const [table] = mailAccountSection.serialize(accounts) as Record<string, unknown>[];
         assert.ok(table);
-        for (const key of ["smtp_host", "smtp_port", "password_command", "tenant", "triage_role", "allow"]) {
+        const neverSet = ["smtp_host", "smtp_port", "password_command", "tenant", "allow", "blocked", "trusted"];
+        for (const key of [...neverSet, "categories"]) {
             assert.equal(key in table, false, key);
         }
+        // A monitored account has a triage role and a triage switch, written with their defaults (CR-013).
+        assert.equal(table.triage_role, "triage");
+        assert.equal(table.triage, false);
         assert.equal(table.client_id, "client-1");
         assert.deepEqual(mailAccountSection.parse([table]), accounts);
     });

@@ -105,6 +105,15 @@ const MAIL_MIGRATIONS: readonly string[] = [
     ALTER TABLE intern_mail_outbox_rebuilt RENAME TO intern_mail_outbox;
     CREATE INDEX intern_mail_outbox_by_message ON intern_mail_outbox (message_id);
     `,
+    // The emails each account skipped because its blocked list names their sender, and the time of the last one
+    // (S-009 REQ-027). A skip adds to the count in the transaction that moves the account's next UID past the email.
+    `
+    CREATE TABLE intern_mail_skips (
+        account TEXT PRIMARY KEY,
+        count INTEGER NOT NULL,
+        last_at TEXT NOT NULL
+    );
+    `,
 ];
 
 export const MAIL_SCHEMA: ComponentSchema = { version: MAIL_MIGRATIONS.length, migrations: MAIL_MIGRATIONS };

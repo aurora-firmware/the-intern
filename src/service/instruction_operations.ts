@@ -27,7 +27,7 @@ import { defineOperation, type Operation, ServiceError } from "./operations.ts";
 type ListInput = { role: string } | { conversation: string };
 
 type InstructionFile = {
-    kind: "common" | "role" | "job-lifecycle" | "workspace";
+    kind: "common" | "role" | "account" | "job-lifecycle" | "workspace";
     path: string;
     shipped: boolean;
     edited: boolean;
@@ -81,7 +81,7 @@ function shippedInstruction(name: string): { kind: "common" | "role"; shippedNam
 
 /** One instruction file as `instructions.list` shows it. */
 async function internalFile(
-    kind: "common" | "role" | "job-lifecycle",
+    kind: "common" | "role" | "account" | "job-lifecycle",
     path: string,
     state: ShippedFileState | undefined,
 ): Promise<InstructionFile> {
@@ -99,13 +99,17 @@ export function instructionOperations(component: SkillsComponent) {
     const seatOf = async (
         { host }: ServiceContext,
         input: ListInput,
-    ): Promise<{ seat: ConversationMeta["seat"]; isLead: boolean }> => {
+    ): Promise<{ seat: ConversationMeta["seat"]; isLead: boolean; jobId?: string; conversationId?: string }> => {
         if ("conversation" in input) {
             const meta = await readConversationMeta(host, input.conversation);
             if (meta === undefined) {
                 throw new ServiceError("not_found", `There is no seated conversation ${input.conversation}`);
             }
-            return { seat: meta.seat, isLead: meta.isLead };
+            return {
+                seat: meta.seat,
+                isLead: meta.isLead,
+                ...(meta.jobId !== null && { jobId: meta.jobId, conversationId: input.conversation }),
+            };
         }
         const found = component.agentsRuntime().catalog.get(input.role);
         if (found === undefined) throw new ServiceError("not_found", `There is no role ${input.role}`);
@@ -118,12 +122,25 @@ export function instructionOperations(component: SkillsComponent) {
         };
     };
 
+    /** The files the lead prompt parts read for this lead, such as its mail account's instructions (S-008 REQ-009). */
+    const leadPartFiles = async (seat: Awaited<ReturnType<typeof seatOf>>): Promise<InstructionFile[]> => {
+        if (!seat.isLead || seat.jobId === undefined || seat.conversationId === undefined) return [];
+        const input = { jobId: seat.jobId, conversationId: seat.conversationId, seatRole: seat.seat.role };
+        const files: InstructionFile[] = [];
+        for (const part of component.leadPromptParts()) {
+            const file = await part.file?.(input);
+            if (file !== undefined) files.push(await internalFile(file.kind, file.path, undefined));
+        }
+        return files;
+    };
+
     const listOperation = defineOperation<ServiceContext, ListInput, { files: InstructionFile[] }>({
         name: "instructions.list",
         kind: "read",
         parse: parseList,
         async run(ctx, input) {
-            const { seat, isLead } = await seatOf(ctx, input);
+            const seated = await seatOf(ctx, input);
+            const { seat, isLead } = seated;
             const dataDir = component.dataDir();
             const states = await shippedFileStates({ dataDir, shippedRoot: component.shippedRoot });
             // The prompt's own read decides which context files it holds; its other parts are not used here.
@@ -143,6 +160,7 @@ export function instructionOperations(component: SkillsComponent) {
                         roleInstructionPath(dataDir, seat.role),
                         states[`instructions/roles/${seat.role}.md`],
                     ),
+                    ...(await leadPartFiles(seated)),
                     ...(isLead
                         ? [
                               await internalFile(

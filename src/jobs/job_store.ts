@@ -6,7 +6,14 @@
 
 import { randomUUID } from "node:crypto";
 import type { HostDatabase, HostSqlExecutor, HostSqlValue } from "../host/harness_host.ts";
-import type { JobReadHook, JobStatusChangeWork, JobStatusHook, JobTransaction } from "./job_hooks.ts";
+import type {
+    JobReadHook,
+    JobStatusChangeWork,
+    JobStatusHook,
+    JobTransaction,
+    LeadMarkChange,
+    LeadMarkHook,
+} from "./job_hooks.ts";
 import {
     changeKindOf,
     checkAction,
@@ -58,7 +65,7 @@ export type JobHold = {
 /** The text the lead wrote for the person who asked, and the files it kept with it (S-004 REQ-025). */
 export type JobAnswer = { text: string; files: { path: string; size: number }[] };
 
-export const JOB_SCHEMA_VERSION = 11;
+export const JOB_SCHEMA_VERSION = 12;
 
 /**
  * The jobs the front desk started: its request origin names the front desk, or its scheduled run's `onDemand` does. The
@@ -167,6 +174,8 @@ export type Job = {
     /** The mail account the job came through, present only for a job that came by email. */
     mailAccount?: string;
     requestMark?: string;
+    /** The category the lead recorded, by name; present only for a job that came by email and has one. */
+    mailCategory?: string;
     answer?: JobAnswer;
 };
 
@@ -206,6 +215,8 @@ export type JobListFilter = {
     schedule?: string;
     /** Only the jobs that came through this mail account. */
     mailAccount?: string;
+    /** Only the jobs whose lead recorded this mail category, matched exactly. */
+    mailCategory?: string;
     /** Only the jobs the front desk created with its create job tool, not a schedule run it started. */
     frontDesk?: true;
     limit?: number;
@@ -236,7 +247,10 @@ export type JobChange =
     | {
           type: "job_changed";
           number: string;
-          fields: Partial<Record<EditableField | "requestMark" | "blockedReason", string>>;
+          fields: Partial<Record<EditableField | "requestMark" | "blockedReason", string>> & {
+              /** The new mail category; null when the lead cleared it. */
+              mailCategory?: string | null;
+          };
       }
     | { type: "worklog_added"; number: string; entry: WorklogEntry }
     | { type: "status_changed"; number: string; old: JobStatus; new: JobStatus; blockedReason?: string }
@@ -261,6 +275,12 @@ export type JobStore = {
     updateFields(ref: string, fields: Partial<Record<EditableField, string>>, author: JobAuthor): Promise<Job>;
     /** Sets or clears the request mark of a job that is not Done, with a `requestMark` history entry. */
     setRequestMark(ref: string, marked: boolean, author: JobAuthor): Promise<Job>;
+    /** Sets the mail category of a job that is not Done, or clears it with null, with a `mailCategory` history entry. */
+    setMailCategory(ref: string, category: string | null, author: JobAuthor): Promise<Job>;
+    /** Registers a hook the mark request and set category tools ask before their write. Returns its remover. */
+    onLeadMark(hook: LeadMarkHook): () => void;
+    /** The first reason a lead mark hook refuses the change with, or undefined when none does. */
+    leadMarkRefusal(job: Job, change: LeadMarkChange): Promise<string | undefined>;
     addWorklog(ref: string, text: string, author: JobAuthor): Promise<WorklogEntry>;
     listWorklog(ref: string, page: EntryPage): Promise<{ entries: WorklogEntry[]; cursor?: string }>;
     listHistory(ref: string, page: EntryPage): Promise<{ entries: HistoryEntry[]; cursor?: string }>;
@@ -472,6 +492,11 @@ export const JOB_MIGRATIONS: readonly string[] = [
     `,
     // The hold of a Blocked job, JSON or null: the mail a job owes through a removed mail account (CR-011). No data.
     "ALTER TABLE intern_jobs ADD COLUMN hold TEXT;",
+    // The category a triage lead recorded on a job that came by email, by name, or null (S-009 REQ-028). No data.
+    `
+    ALTER TABLE intern_jobs ADD COLUMN mail_category TEXT;
+    CREATE INDEX intern_jobs_by_mail_category ON intern_jobs (mail_category, created_at);
+    `,
 ];
 
 if (JOB_MIGRATIONS.length !== JOB_SCHEMA_VERSION) throw new Error("JOB_SCHEMA_VERSION and MIGRATIONS are out of step");
@@ -591,12 +616,13 @@ type JobRow = {
     done_at: string | null;
     mail_account: string | null;
     request_mark: string | null;
+    mail_category: string | null;
     answer_text: string | null;
 };
 
 const JOB_COLUMNS = `id, letter, n, title, description, definition_of_done, status, blocked_reason, hold, resolution_kind,
     resolution_justification, request_text, origin, stated_by, created_at, updated_at, done_at, mail_account,
-    request_mark, answer_text`;
+    request_mark, mail_category, answer_text`;
 
 async function relatedNumbers(executor: HostSqlExecutor, id: string): Promise<string[]> {
     const rows = await executor.all<{ letter: Letter; n: number }>(
@@ -629,6 +655,7 @@ async function toJob(executor: HostSqlExecutor, row: JobRow): Promise<Job> {
     if (row.mail_account !== null) {
         job.mailAccount = row.mail_account;
         if (row.request_mark !== null) job.requestMark = row.request_mark;
+        if (row.mail_category !== null) job.mailCategory = row.mail_category;
     }
     if (row.blocked_reason !== null) job.blockedReason = row.blocked_reason;
     if (row.hold !== null && row.status === "blocked") {
@@ -716,6 +743,10 @@ async function listConditions(
     if (filter.mailAccount !== undefined) {
         where.push("j.mail_account = ?");
         params.push(filter.mailAccount);
+    }
+    if (filter.mailCategory !== undefined) {
+        where.push("j.mail_category = ?");
+        params.push(filter.mailCategory);
     }
     if (filter.frontDesk === true) {
         where.push(FRONT_DESK_ORIGIN_SQL);
@@ -1026,6 +1057,24 @@ async function setRequestMarkIn(
     await addHistory(tx, row.id, { at, author, field: "requestMark", old: row.request_mark, new: next });
     const job = await toJob(tx, await findRow(tx, row.id));
     return { value: job, changes: [{ type: "job_changed", number: job.number, fields: { requestMark: next } }] };
+}
+
+async function setMailCategoryIn(
+    tx: HostSqlExecutor,
+    ref: string,
+    category: string | null,
+    author: JobAuthor,
+): Promise<Written<Job>> {
+    const row = await findRow(tx, ref);
+    if (row.status === "done") {
+        refuse({ code: "conflict", message: "mail category refused: the job is Done and Done is final" });
+    }
+    if (row.mail_category === category) return { value: await toJob(tx, row), changes: [] };
+    const at = new Date().toISOString();
+    await tx.run("UPDATE intern_jobs SET mail_category = ?, updated_at = ? WHERE id = ?", category, at, row.id);
+    await addHistory(tx, row.id, { at, author, field: "mailCategory", old: row.mail_category, new: category });
+    const job = await toJob(tx, await findRow(tx, row.id));
+    return { value: job, changes: [{ type: "job_changed", number: job.number, fields: { mailCategory: category } }] };
 }
 
 async function addWorklogIn(
@@ -1375,6 +1424,7 @@ export function createJobStore(db: HostDatabase, options: JobStoreOptions = {}):
     const listeners = new Set<(change: JobChange) => void>();
     const statusHooks = new Set<JobStatusHook>();
     const readHooks = new Set<JobReadHook>();
+    const leadMarkHooks = new Set<LeadMarkHook>();
 
     // A listener or a committed callback runs after the commit: its throw leaves the write committed.
     const afterCommit = (call: () => void): void => {
@@ -1488,6 +1538,15 @@ export function createJobStore(db: HostDatabase, options: JobStoreOptions = {}):
         },
         updateFields: (ref, fields, author) => write((tx) => updateFieldsIn(tx, ref, fields, author)),
         setRequestMark: (ref, marked, author) => write((tx) => setRequestMarkIn(tx, ref, marked, author)),
+        setMailCategory: (ref, category, author) => write((tx) => setMailCategoryIn(tx, ref, category, author)),
+        onLeadMark: (hook) => register(leadMarkHooks, hook),
+        async leadMarkRefusal(job, change) {
+            for (const hook of [...leadMarkHooks]) {
+                const reason = await hook(job, change);
+                if (reason !== undefined) return reason;
+            }
+            return undefined;
+        },
         addWorklog: (ref, text, author) => write((tx) => addWorklogIn(tx, ref, text, author)),
         listWorklog: (ref, page) =>
             listEntries<WorklogRow, WorklogEntry>(db, "intern_worklog", "at, author, text", ref, page, toWorklogEntry),

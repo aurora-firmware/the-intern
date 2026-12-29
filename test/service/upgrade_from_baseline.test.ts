@@ -83,10 +83,13 @@ async function snapshot(db: HostDatabase, skipsTable: string): Promise<Snapshot>
     return tables;
 }
 
-/** What the upgrade adds to a job row the baseline file holds: the null `hold` column of job schema version 11. */
+/**
+ * What the upgrade adds to a job row the baseline file holds: the null `hold` column of job schema version 11 and the
+ * null `mail_category` column of version 12.
+ */
 const withNewColumns = (before: Snapshot): Snapshot => ({
     ...before,
-    intern_jobs: (before.intern_jobs ?? []).map((row) => ({ ...row, hold: null })),
+    intern_jobs: (before.intern_jobs ?? []).map((row) => ({ ...row, hold: null, mail_category: null })),
 });
 
 async function seedBaselineFile(env: HermeticEnv): Promise<Snapshot> {

@@ -46,6 +46,12 @@ export type FakeMailServer = {
     commandsAnswered(name: string): number;
     setSlow(ms: number): void;
     refuseRecipient(address: string, answer: string): void;
+    /** Makes the IMAP server answer `NO` with `answer` to each CREATE of the folder, which is then not created. */
+    refuseCreate(folder: string, answer: string): void;
+    /** The names of the address's folders, INBOX included. */
+    folders(address: string): string[];
+    /** Creates a folder in the address's mailbox, as a mail client does. */
+    createFolder(address: string, folder: string): void;
     dropAfterData(on: boolean): void;
     stop(): Promise<void>;
 };
@@ -267,6 +273,22 @@ export async function startFakeMailServer(options: FakeMailOptions = {}): Promis
                 throw new Error(`a refusal is a permanent 5xx answer such as "550 no such user", not "${answer}"`);
             }
             refused.set(address.toLowerCase(), answer);
+        },
+        refuseCreate(folder, answer) {
+            imap.script.add({
+                on: "command",
+                command: "CREATE",
+                when: (context: { data: string }) => context.data.includes(folder),
+                send: `$TAG NO ${answer}\r\n`,
+            });
+        },
+        folders(address) {
+            requireOwner(address);
+            return imap.control.listMailboxes().map((mailbox: { path: string }) => mailbox.path);
+        },
+        createFolder(address, folder) {
+            requireOwner(address);
+            imap.control.createMailbox(folder);
         },
         dropAfterData(on) {
             shouldDropAfterData = on;

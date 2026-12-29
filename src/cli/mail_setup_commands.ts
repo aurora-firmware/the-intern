@@ -1,17 +1,20 @@
 /**
  * The `bob mail` commands that set an account up (S-009 REQ-017): `create`, `change` and `signin`. A secret is read by
- * `secret_prompt.ts`, never from a flag or the environment. The service validates every value, so a refusal is printed
- * as the service gives it. Imports no daemon code.
+ * `secret_prompt.ts`, never from a flag or the environment. The service validates every value, the categories of
+ * `--categories` included, so a refusal is printed as the service gives it. Imports no daemon code.
  */
+import { readFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import { text as readStream } from "node:stream/consumers";
 import { createClient } from "../client/client.ts";
 import { nodeTransport } from "../client/node_transport.ts";
-import type { MailAccountView } from "../mail/mail_operations.ts";
+import type { MailAccountDetail, MailAccountWritten } from "../mail/mail_operations.ts";
 import type { CommandInput, OptionSpec } from "./command_line.ts";
 import { EXIT_CODES } from "./command_line.ts";
 import { socketPathFor, withClient } from "./connection.ts";
 import { followFeed } from "./feed_follower.ts";
 import { mailCommand, namePositional, printAnswer } from "./mail_command_kit.ts";
-import { formatAccountDetail, formatSignInStart } from "./mail_text.ts";
+import { formatAccountDetail, formatFolderOutcomes, formatSignInStart } from "./mail_text.ts";
 import { writeError, writeJson, writeLine } from "./output.ts";
 import { readSecret } from "./secret_prompt.ts";
 
@@ -40,6 +43,14 @@ const SECRET_KEYS: Record<string, "password" | "clientSecret"> = {
     microsoft_app: "clientSecret",
 };
 const SECRET_LABELS = { password: "Password", clientSecret: "Client secret" } as const;
+// The lists of entries: the key of the account's section, the flag that adds one entry and the flag that removes one.
+const ENTRY_LISTS = [
+    { key: "allow", add: "allow", remove: "disallow" },
+    { key: "blocked", add: "block", remove: "unblock" },
+    { key: "trusted", add: "trust", remove: "untrust" },
+] as const;
+const TRIAGE_SWITCH: Record<string, boolean> = { on: true, off: false };
+const STDIN_FILE = "-";
 
 const text = (description: string): OptionSpec => ({ type: "string", description });
 const SETTING_OPTIONS: Record<string, OptionSpec> = {
@@ -63,6 +74,18 @@ const SETTING_OPTIONS: Record<string, OptionSpec> = {
     "check-interval": text("Seconds between checks of the inbox."),
     "triage-role": text("The role that triages the account's mail."),
     allow: { type: "string", multiple: true, description: "An address or @domain allowed; repeat for several." },
+    triage: text("on or off: whether a monitored account's new mail starts triage jobs."),
+    block: {
+        type: "string",
+        multiple: true,
+        description: "An address or @domain whose mail is skipped; repeat for several.",
+    },
+    trust: {
+        type: "string",
+        multiple: true,
+        description: "An address or @domain that may ask an owned account for work; repeat for several.",
+    },
+    instructions: text("The text of the account's triage instructions."),
     "secret-stdin": { type: "boolean", description: "Read the secret from standard input, not the terminal." },
 };
 
@@ -90,7 +113,67 @@ function settingsOf(input: CommandInput): Record<string, unknown> {
     }
     const command = stringsOf(input.options["password-command"]);
     if (command.length > 0) table.password_command = command;
+    const { triage } = input.options;
+    if (typeof triage === "string") {
+        const isOn = TRIAGE_SWITCH[triage];
+        if (isOn === undefined) throw new UsageError(`--triage must be on or off, not "${triage}".`);
+        table.triage = isOn;
+    }
     return table;
+}
+
+// The instructions `--instructions` gives, as the field of a create or a change.
+function instructionsOf(input: CommandInput): { instructions?: string } {
+    const { instructions } = input.options;
+    return typeof instructions === "string" ? { instructions } : {};
+}
+
+function hasEntryFlags(input: CommandInput): boolean {
+    return ENTRY_LISTS.some(({ add, remove }) => [add, remove].some((flag) => stringsOf(input.options[flag]).length));
+}
+
+// Each list a flag adds to or removes from, whole, from the entries the account has now.
+function entryLists(input: CommandInput, current?: MailAccountDetail): Record<string, string[]> {
+    const lists: Record<string, string[]> = {};
+    for (const { key, add, remove } of ENTRY_LISTS) {
+        const added = stringsOf(input.options[add]);
+        const removed = stringsOf(input.options[remove]);
+        if (added.length === 0 && removed.length === 0) continue;
+        lists[key] = [...new Set([...(current?.[key] ?? []), ...added])].filter((entry) => !removed.includes(entry));
+    }
+    return lists;
+}
+
+/**
+ * The list `--categories <file>` holds, read from the file or, for `-`, from standard input. Only its being one JSON
+ * list is checked here: the service applies the rules of a category, as it does for any caller.
+ */
+async function categoriesOf(input: CommandInput): Promise<{ categories?: unknown[] }> {
+    const file = input.options.categories;
+    if (typeof file !== "string") return {};
+    const isStdin = file === STDIN_FILE;
+    if (isStdin && input.options["secret-stdin"] === true) {
+        throw new UsageError(
+            "--categories - and --secret-stdin both read standard input: give the categories as a file.",
+        );
+    }
+    const source = isStdin ? "standard input" : file;
+    let content: string;
+    try {
+        content = isStdin ? await readStream(input.io.stdin) : await readFile(resolve(input.io.cwd, file), "utf8");
+    } catch (error) {
+        throw new UsageError(`--categories: can't read ${source}: ${error instanceof Error ? error.message : error}`);
+    }
+    let categories: unknown;
+    try {
+        categories = JSON.parse(content);
+    } catch {
+        throw new UsageError(`--categories: ${source} doesn't hold JSON.`);
+    }
+    if (!Array.isArray(categories)) {
+        throw new UsageError(`--categories: ${source} must hold one JSON list of categories.`);
+    }
+    return { categories };
 }
 
 async function readSecretFor(input: CommandInput, key: "password" | "clientSecret"): Promise<string> {
@@ -113,7 +196,9 @@ async function orUsage(input: CommandInput, action: () => Promise<number>): Prom
     }
 }
 
-const accountText = (answer: { account: MailAccountView }): string => formatAccountDetail(answer.account);
+// The account as `bob mail show` prints it, then one line for each category folder the daemon tried to create.
+const writtenText = ({ account, folders }: MailAccountWritten): string =>
+    [formatAccountDetail(account), ...formatFolderOutcomes(folders ?? [])].join("\n");
 
 export const mailCreate = mailCommand(
     {
@@ -127,24 +212,16 @@ export const mailCreate = mailCommand(
             const table = settingsOf(input);
             const secretKey = SECRET_KEYS[String(table.auth)];
             const secret = secretKey === undefined ? {} : { [secretKey]: await readSecretFor(input, secretKey) };
-            const allow = stringsOf(input.options.allow);
             const answer = (await client.invoke("mail.accounts.create", {
                 name: input.positionals[0],
                 ...table,
-                ...(allow.length > 0 && { allow }),
+                ...entryLists(input),
+                ...instructionsOf(input),
                 ...secret,
-            })) as { account: MailAccountView };
-            return printAnswer(input, answer, accountText(answer));
+            })) as MailAccountWritten;
+            return printAnswer(input, answer, writtenText(answer));
         }),
 );
-
-// The allowlist after `--allow` and `--disallow`, from the account's current one.
-function changedAllow(current: string[], input: CommandInput): string[] | undefined {
-    const added = stringsOf(input.options.allow);
-    const removed = stringsOf(input.options.disallow);
-    if (added.length === 0 && removed.length === 0) return undefined;
-    return [...new Set([...current, ...added])].filter((entry) => !removed.includes(entry));
-}
 
 export const mailChange = mailCommand(
     {
@@ -158,6 +235,17 @@ export const mailChange = mailCommand(
                 multiple: true,
                 description: "An allowed entry to remove; repeat for several.",
             },
+            unblock: {
+                type: "string",
+                multiple: true,
+                description: "A blocked entry to remove; repeat for several.",
+            },
+            untrust: {
+                type: "string",
+                multiple: true,
+                description: "A trusted entry to remove; repeat for several.",
+            },
+            categories: text("A file holding the account's whole list of categories as JSON; - reads standard input."),
             "new-secret": { type: "boolean", description: "Read a new password or client secret." },
         },
     },
@@ -165,11 +253,16 @@ export const mailChange = mailCommand(
         orUsage(input, async () => {
             const [name] = input.positionals;
             const table = settingsOf(input);
-            const needsAccount = input.options["new-secret"] === true || changedAllow([], input) !== undefined;
+            const categories = await categoriesOf(input);
+            const instructions = instructionsOf(input);
+            // The account as it is gives the lists their entries, the secret its kind and the instructions their
+            // version token, without which the service refuses to replace an instruction file.
+            const needsAccount =
+                input.options["new-secret"] === true || hasEntryFlags(input) || instructions.instructions !== undefined;
             const current = needsAccount
-                ? ((await client.invoke("mail.accounts.get", { name })) as { account: MailAccountView }).account
+                ? ((await client.invoke("mail.accounts.get", { name })) as { account: MailAccountDetail }).account
                 : undefined;
-            const allow = changedAllow(current?.allow ?? [], input);
+            const version = instructions.instructions === undefined ? undefined : current?.instructionsVersion;
             const secretKey =
                 input.options["new-secret"] === true ? SECRET_KEYS[String(table.auth ?? current?.auth)] : undefined;
             if (input.options["new-secret"] === true && secretKey === undefined) {
@@ -179,10 +272,13 @@ export const mailChange = mailCommand(
             const answer = (await client.invoke("mail.accounts.change", {
                 name,
                 ...table,
-                ...(allow !== undefined && { allow }),
+                ...entryLists(input, current),
+                ...categories,
+                ...instructions,
+                ...(version !== undefined && { instructionsVersion: version }),
                 ...secret,
-            })) as { account: MailAccountView };
-            return printAnswer(input, answer, accountText(answer));
+            })) as MailAccountWritten;
+            return printAnswer(input, answer, writtenText(answer));
         }),
 );
 
