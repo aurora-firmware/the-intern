@@ -402,12 +402,10 @@ export function mailOperations(deps: MailOperationsDeps) {
             mappingRefusals(async () => {
                 const { config, jobs } = ctx;
                 let address = name;
-                let kind: MailAccount["kind"] = "owned";
                 await config.update(mailAccountSection, (current) => {
                     const removed = current.find((candidate) => candidate.name === name);
                     if (removed === undefined) throw missing(name);
                     address = removed.address;
-                    kind = removed.kind;
                     if (config.current(mailSection)?.from === name) {
                         throw new ServiceError(
                             "conflict",
@@ -418,11 +416,11 @@ export function mailOperations(deps: MailOperationsDeps) {
                 });
                 await accounts.removeAccount(accountKey(name));
                 // The sender only takes `owed` rows, so an account added again under the name never sends these.
-                // A monitored account sends nothing, so its jobs owe no mail through it and its removal holds none.
+                // A monitored account sends nothing: its jobs owe no mail through it, and the removal holds none.
                 const heldResultReplies = await writeMail(jobs, async (tx) => {
                     await tx.forgetAccountKind(name);
                     await tx.removeSkips(name);
-                    return kind === "monitored" ? [] : tx.markAccountRemoved(name, address);
+                    return tx.markAccountRemoved(name, address);
                 });
                 control.stopAccount(name);
                 await removeInstructions(ctx, name);

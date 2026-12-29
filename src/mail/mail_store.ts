@@ -411,7 +411,8 @@ async function markAccountRemoved(tx: JobTransaction, account: string, address: 
     await tx.run(
         `INSERT OR IGNORE INTO intern_mail_removed_jobs (job, account, address)
          SELECT j.id, ?, ? FROM intern_jobs j WHERE j.mail_account = ? AND j.status <> 'done'
-         AND NOT EXISTS (SELECT 1 FROM intern_mail_messages m WHERE m.id = j.mail_message AND m.account_kind = 'monitored')`,
+         AND NOT EXISTS (SELECT 1 FROM intern_mail_messages m
+             WHERE m.id = j.mail_message AND m.account_kind = 'monitored')`,
         account,
         address,
         account,
