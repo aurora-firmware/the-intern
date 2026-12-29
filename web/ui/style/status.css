@@ -3,7 +3,7 @@
    on White alone, so a tinted tile writes its labels in Dark Blue (REQ-020). */
 
 .page-back {
-    margin: 0 0 -0.5rem;
+    margin: 0 0 0.5rem;
 }
 
 .page-intro {
