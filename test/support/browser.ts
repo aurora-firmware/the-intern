@@ -2,7 +2,15 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { sep } from "node:path";
 import type { TestContext } from "node:test";
-import { type Browser, type BrowserType, chromium, firefox, type LaunchOptions } from "playwright-core";
+import {
+    type Browser,
+    type BrowserType,
+    chromium,
+    firefox,
+    type LaunchOptions,
+    type Page,
+    type Request,
+} from "playwright-core";
 import { deferCleanup } from "./cleanup.ts";
 import { scaled } from "./time_scale.ts";
 
@@ -83,6 +91,68 @@ export function withScaledDefaultTimeout(browser: Browser): Browser {
         const page = await newPage(...args);
         page.context().setDefaultTimeout(scaled(30_000));
         return page;
+    };
+    return browser;
+}
+
+/** Makes the page's `goto` load the page again while `pageLoadAction` says so. */
+function reloadOnNetworkChange(page: Page): void {
+    const goto = page.goto.bind(page);
+    const reload = page.reload.bind(page);
+    page.goto = async (url, options) => {
+        let visit = () => goto(url, options);
+        for (let load = 1; ; load += 1) {
+            const failures: (RequestFailure & { url: string })[] = [];
+            const record = (request: Request) => {
+                const errorText = request.failure()?.errorText ?? "";
+                failures.push({ resourceType: request.resourceType(), errorText, url: request.url() });
+            };
+            let response: Awaited<ReturnType<typeof goto>> = null;
+            page.on("requestfailed", record);
+            try {
+                response = await visit();
+                visit = () => reload(options);
+            } catch (error) {
+                const errorText = error instanceof Error ? error.message : String(error);
+                if (!errorText.includes(NETWORK_CHANGED)) {
+                    throw error;
+                }
+                failures.push({ resourceType: "document", errorText, url });
+                visit = () => goto(url, options);
+            } finally {
+                page.off("requestfailed", record);
+            }
+            const action = pageLoadAction(failures, load);
+            if (action === "keep") {
+                return response;
+            }
+            if (action === "fail") {
+                const lost = failures.filter(({ errorText }) => errorText.includes(NETWORK_CHANGED));
+                throw new Error(
+                    `${load} loads of ${url} failed with ${NETWORK_CHANGED}; ` +
+                        `the last one lost ${[...new Set(lost.map((failure) => failure.url))].join(", ")}`,
+                );
+            }
+        }
+    };
+}
+
+/**
+ * Makes every page of the browser's contexts load again when a network change on the host took what it can't start
+ * without. `browser.newPage` makes its page through `newContext`, so its pages are covered too. Answers the same
+ * browser.
+ */
+export function withReloadOnNetworkChange(browser: Browser): Browser {
+    const newContext = browser.newContext.bind(browser);
+    browser.newContext = async (...args) => {
+        const context = await newContext(...args);
+        const newPage = context.newPage.bind(context);
+        context.newPage = async () => {
+            const page = await newPage();
+            reloadOnNetworkChange(page);
+            return page;
+        };
+        return context;
     };
     return browser;
 }
