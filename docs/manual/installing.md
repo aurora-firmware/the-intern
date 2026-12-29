@@ -189,8 +189,9 @@ you lose and what may repeat:
 
 - **Lost:** every job and conversation since the upgrade, and every change to the configuration, roles, instructions
   and skills since, including mail accounts you added.
+- **Lost, too:** every reminder set since the upgrade.
 - **May repeat:** work that was in progress at the upgrade may run again. Mail received since may be taken in again,
-  and mail sent since may be sent again.
+  and mail sent since may be sent again, a reminder's email too when the copy still holds it as waiting.
 
 It asks "Stop the service and roll back to X?" unless you give `--yes`. Without a terminal and without `--yes`, it
 refuses. It also refuses, changing nothing, when there is no previous version or no copy for it. The database it

@@ -9,6 +9,8 @@ const BROWSERS: BrowserName[] = ["chrome", "msedge", "firefox"];
 const WAIT_MS = scaled(30_000);
 const TEST_TIMEOUT_MS = scaled(120_000);
 const PAGE_HASHES = ["#/", "#/desk", "#/roles", "#/workspaces", "#/schedules", "#/mail", "#/status", "#/usage"];
+/** The page with no sidebar link, reached from the Front desk's reminders card (S-011 REQ-014). */
+const REMINDERS_HASH = "#/reminders";
 const JOB_TEXT = "which colour";
 
 type Job = { id: string; number: string };
@@ -48,7 +50,7 @@ for (const name of BROWSERS) {
             const job = (await daemon.invoke("jobs.create", { text: JOB_TEXT })) as Job;
 
             await shows(blockedCount(page, 1));
-            for (const hash of [...PAGE_HASHES, `#/jobs/${job.number}`]) {
+            for (const hash of [...PAGE_HASHES, REMINDERS_HASH, `#/jobs/${job.number}`]) {
                 await page.evaluate((to) => {
                     location.hash = to;
                 }, hash);

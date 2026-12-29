@@ -23,10 +23,10 @@ import {
     ServiceError,
     STORE_PAGE_SIZE,
 } from "../core/api/operations.ts";
+import { localTimeText, nextDueTime, parseCron } from "../core/api/time.ts";
 import { latestScheduledRun as latestRunOf, listScheduleRuns } from "./schedule_history.ts";
 import { checkEntry, type ScheduleEntry } from "./schedule_model.ts";
 import { scheduleSection } from "./schedule_section.ts";
-import { localTimeText, nextDueTime, parseCron } from "./schedule_time.ts";
 import type { SchedulesComponent } from "./schedules_component.ts";
 
 const CLEARABLE_KEYS = ["role", "model", "thinkingLevel", "workspace"];

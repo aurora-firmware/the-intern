@@ -13,6 +13,7 @@ import { createJobsComponent } from "../jobs/jobs_component.ts";
 import { createLocalSocketComponent } from "../listeners/local_socket.ts";
 import { createNetworkListenerComponent } from "../listeners/network_listener.ts";
 import { createMailComponent } from "../mail/mail_component.ts";
+import { createRemindersComponent } from "../reminders/reminders_component.ts";
 import { createSchedulesComponent } from "../schedules/schedules_component.ts";
 
 const FAILURE_EXIT_STATUS = 1;
@@ -50,6 +51,7 @@ export async function runServe(flags: ServeFlags): Promise<number> {
     const accounts = createAccounts();
     const mail = await createMailComponent({ logger, accounts });
     const schedules = await createSchedulesComponent({ logger });
+    const reminders = createRemindersComponent({ logger, clock: accounts.clock, reminderMail: mail.reminderMail });
     const daemon = runDaemon({
         flags: {
             ...(flags["config-dir"] !== undefined && { configDir: flags["config-dir"] }),
@@ -70,6 +72,7 @@ export async function runServe(flags: ServeFlags): Promise<number> {
             desk.component,
             mail.component,
             schedules.component,
+            reminders.component,
             createLocalSocketComponent(),
             createNetworkListenerComponent(),
         ],

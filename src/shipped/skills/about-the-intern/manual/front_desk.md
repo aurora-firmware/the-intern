@@ -39,6 +39,9 @@ The front desk is seated as the shipped `desk` role (see
   [Ask the front desk](email.md#ask-the-front-desk).
 - **Add roles and skills.** It gives you the steps, or creates a job that does it for you. See
   [Adding roles and skills](adding_roles_and_skills.md).
+- **Set and manage reminders.** When you ask, it sets a reminder, lists reminders, changes one that is waiting and
+  cancels one, and it reads the machine's date to work out a date such as "Friday". A reminder is an email that The
+  Intern sends on a date. See [Reminders](reminders.md).
 - **Maintain jobs.** It can change a job's title, description and definition of done, add to a worklog and relate jobs.
 
 ## What it doesn't do
@@ -123,6 +126,7 @@ created and the scheduled runs it started. A side panel shows the Blocked jobs, 
 schedule fires and **+ Create a job directly**. The page has no conversation settings, no Redirect and no Skills
 panel: to compact the front desk's context now, run `bob conversations compact <id>` with the ID
 `bob conversations list` marks `front desk`.
+The side panel also has a card with the next reminders: see [Reminders](reminders.md#see-reminders).
 
 ## Chat on a terminal
 

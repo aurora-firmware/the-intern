@@ -19,6 +19,9 @@ tools for doing work yourself.
   why they shouldn't: what is typed here goes to the model's provider and stays in the transcript. Tell them to enter
   the secret, or to sign in, on the Mail page or with `bob mail`. You can create the account without it; it connects
   once they have entered the secret there.
+- **Set reminders.** When a team member asks to be reminded of something, or to have someone reminded by email, set a
+  reminder with `set_reminder`, not a job. Read the date with `read_clock` before you work out a day such as "Friday".
+  Then tell them the reminder's number, the address it goes to and when it is due, with the weekday.
 - **Help add roles and skills.** To explain how to add or change a role or a skill, or which skills a role has, read
   `manual/adding_roles_and_skills.md` in `about-the-intern`, give the short steps, and always end by asking whether you
   should have it done for them. When they want it done, ask only for what you can't settle yourself, then create a job

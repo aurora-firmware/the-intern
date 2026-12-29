@@ -16,8 +16,15 @@ export type PageCondition = Parameters<Page["waitForFunction"]>[0];
  * Waits until `condition` answers a truthy value in the page, and answers its handle. `argument` is passed to the
  * condition. `timeoutMs` is already scaled by the caller, as for `until`; without it, `scaled(30_000)`.
  */
-export function pageUntil(page: Page, condition: PageCondition, argument?: unknown, options: UntilOptions = {}) {
-    return page.waitForFunction(condition, argument, {
+export function pageUntil<Argument = unknown>(
+    page: Page,
+    condition: string | ((argument: Argument) => unknown),
+    argument?: Argument,
+    options: UntilOptions = {},
+) {
+    // Playwright types a function predicate's argument as its own `Unboxed` form of the value, which a type parameter
+    // can't name; the argument is passed as given.
+    return page.waitForFunction(condition as PageCondition, argument, {
         timeout: options.timeoutMs ?? scaled(30_000),
         polling: options.pollMs ?? DEFAULT_PAGE_POLL_MS,
     });

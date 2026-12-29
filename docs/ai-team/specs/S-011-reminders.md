@@ -1,7 +1,7 @@
 ---
 id: S-011
 title: Reminders
-version: '0.1'
+version: '0.3'
 status: approved  # draft | review | approved | superseded | withdrawn
 created: '2026-12-18'
 author: planner
@@ -35,7 +35,7 @@ page) and the shared vocabulary of `docs/system_overview.html`. It adds these te
 | Asked, decided | What the agent states when it sets a reminder from an email: the email's sender asked for it, or the agent decided on it itself (REQ-004). |
 | Notice account | The owned account that `[mail]` names as `notice_from` (S-009 REQ-013). |
 | Reminder email | The one email a due time sends (REQ-007, REQ-008). |
-| Late | A reminder whose email is overdue: a look for due reminders (REQ-020) found that it can't go out, or its due time passed while the daemon wasn't running. One that is being sent on time is not late (REQ-009). |
+| Late | A reminder whose email is overdue: a look for due reminders (REQ-020) found that it can't go out, or its due time passed while the daemon wasn't running. One that is being sent on time, or waits for its account's other sends (REQ-020), is not late for that reason (REQ-009). |
 | Automatic email | An email whose `Auto-Submitted` header is present and isn't `no` (RFC 3834), such as an out-of-office reply. |
 
 In the specs before this one, "reminder" also names the one nudge a job's lead gets under S-004 REQ-008's reminder
@@ -102,7 +102,7 @@ them with no listener change. Each returns S-002's errors. A reminder is named b
 
 | Operation | Kind | Input | Result | Requirement |
 |---|---|---|---|---|
-| `reminders.list` | read | optional `state`, `limit` (default 50, at most 500), `cursor` | reminders, the waiting ones first, soonest first by `late.dueAt` for a late one and by `nextDueAt` for the rest, then the others, newest set first; a cursor; and two counts over all reminders, whatever the input: `late`, the late ones, and `notSent`, the one-time reminders in state `not_sent` and the recurring ones whose last outcome is `not_sent`, where that outcome is of the last 7 days; `invalid_input` | REQ-011 |
+| `reminders.list` | read | optional `state`, `limit` (default 50, at most 500), `cursor` | reminders, the waiting ones first, soonest first by `late.dueAt` for a late one and by `nextDueAt` for the rest, then the others, newest set first; a cursor; and two counts over all reminders, whatever the input: `late`, the late ones, and `notSent`, the reminders, of any kind and state, whose last outcome is `not_sent` and at most 7 days old; `invalid_input` | REQ-011 |
 | `reminders.get` | read | `number` | the reminder; `not_found` | REQ-011 |
 | `reminders.cancel` | control | `number` | the reminder; `not_found`, `conflict` | REQ-010 |
 
@@ -115,7 +115,7 @@ No operation sets or changes a reminder: only the tools below do, until REQ-017 
 | `number` | the reminder number |
 | `text` | the saved text |
 | `at` or `cron` | one of the two: the one-time due time, or the cron expression of a recurring reminder |
-| `nextDueAt` | the due time that comes next or is being sent; for a late recurring reminder, its next due time still to come; absent for a late one-time reminder and when no due time is left |
+| `nextDueAt` | the due time that comes next, or the one whose email is being sent or waits for its account's other sends (REQ-020); for a late recurring reminder, its next due time still to come; absent for a late one-time reminder and when no due time is left |
 | `recipient` | `kind`, one of `sender`, `notice`, `mailbox` or `address` (REQ-005), and `address`, the address it would go to now; `address` is absent while none can be used |
 | `origin` | `{ "kind": "front_desk", "wayIn": <way in> }`, or `{ "kind": "job", "job": <short number>, "asked": <true or false>, "email": { "messageId", "account", "sender", "subject", "date" } }`, a part the email lacks being absent |
 | `state` | `waiting`, `sent`, `not_sent` or `cancelled` (REQ-009) |
@@ -192,7 +192,7 @@ Due time arrives                                                                
   (machine was off → late, at the next start; several dates missed → one email)           REQ-007
   (server down, sign-in needed, or no account can send → late, sent once it can be)       REQ-009
   (server refuses for good → not sent, with the server's message and one notice)          REQ-009
-  (crash while sending → not sent again, shown as maybe not gone out)                     REQ-009, REQ-019
+  (crash or connection lost while sending → not sent again, shown as maybe not gone out)  REQ-009, REQ-019
 The reminder email comes back to an inbox The Intern reads → left alone                   REQ-015
   (a person replies → ordinary mail; an automatic reply → sets no new reminder)           REQ-015
 ```
@@ -492,7 +492,8 @@ A due time SHALL end as not sent, never tried again, in two cases:
 
 - the mail server refuses the email for good. The reason is the server's message, and one refused-mail notice goes to
   the notice address, unless the email was itself for the notice address (S-009 REQ-022).
-- a crash left it unknown whether the email went out (REQ-019). The reason says that it may or may not have gone out.
+- a crash, or a connection lost once the email had begun to go to the server, left it unknown whether the email went
+  out (REQ-019). The reason says that it may or may not have gone out.
 
 After either, a recurring reminder goes on with its next due time.
 
@@ -738,7 +739,9 @@ waiting.
 ### REQ-020 — Timeliness
 
 While it is ready, the daemon SHALL look for due reminders at least once every minute of its clock, and SHALL begin
-sending each one it finds at that look. A reminder never goes out before its due time.
+sending what it finds at that look, one email at a time for each sending account. A reminder whose account is still
+sending goes out once those sends end; until then it isn't late for that reason. One account's sends SHALL NOT delay
+another's. A reminder never goes out before its due time.
 
 #### AC-020.1 — At the next look
 
@@ -847,3 +850,8 @@ where the text of REQ-016 lives and how an agent learns the date, which facts re
 
 | Date | What changed | Why | Affected tasks |
 |------|-------------|-----|----------------|
+| 2026-12-19 | spec-truth reconciliation — FAIL | T-707 to T-716 and B-122 checked. REQ-020, REQ-009 and the `notSent` contract were stale and are amended; one manual sentence goes to a follow-up task. | none |
+| 2026-12-19 | v0.2. REQ-020 changed: an account sends one email at a time, a reminder whose account is still sending goes out once those sends end and isn't late for that reason, and one account's sends don't delay another's; Definitions (Late) and Interfaces (`nextDueAt`) follow. REQ-009 changed: a connection lost after the email was handed over also ends a due time as not sent; the Workflow follows. Interfaces changed: `notSent` of `reminders.list` counts the reminders of any kind and state whose last outcome is `not_sent` and at most 7 days old. No REQ or AC identifier added or retired, and no scope change. | Findings D1 to D3 of the spec-truth reconciliation of 2026-12-19: the product, as the architecture's "Reminders (S-011)" decides it, is right and the spec was stale. | T-717 (the manual's sentence, finding D4) |
+| 2026-12-19 | spec-truth reconciliation — FAIL | Re-run on v0.2 and T-717: D1 to D4 are corrected. REQ-009 and the manual place the lost connection too late: a due time ends once the email has begun to go to the server. REQ-009 is amended and the manual goes to a follow-up task. | none |
+| 2026-12-19 | v0.3. REQ-009 changed: a lost connection ends a due time as not sent once the email had begun to go to the server, however much of it arrived, in place of "after the email was handed over". No REQ or AC identifier added or retired, and no scope change. | Finding D5 of the second spec-truth reconciliation of 2026-12-19: the product is right, as REQ-019 states, and v0.2's wording put the moment too late. | T-718 (the manual's sentence) |
+| 2026-12-19 | spec-truth reconciliation — PASS | Re-run on v0.3 and T-718, limited to D5: REQ-009 and the manual now end a due time on a connection lost once the email has begun to go to the server, as built. D1 to D5 are closed. The same wording in Email's older texts is B-123. | none |

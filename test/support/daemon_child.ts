@@ -29,6 +29,7 @@ import { createNetworkListenerComponent, type NetworkListenerComponent } from ".
 import { networkSection } from "../../src/listeners/network_section.ts";
 import { createMailComponent, type MailComponentOptions, type MailWritePoint } from "../../src/mail/mail_component.ts";
 import type { InternModels } from "../../src/models/model_runtime.ts";
+import { createRemindersComponent } from "../../src/reminders/reminders_component.ts";
 import { createSchedulesComponent } from "../../src/schedules/schedules_component.ts";
 import { createJob, type JobView } from "../../src/service/job_operations.ts";
 import { type Caller, defineOperation, ServiceError, type ServiceErrorCode } from "../../src/service/operations.ts";
@@ -157,6 +158,8 @@ const FAILING_SUMMARY_DELAY_MS = 3000;
 /** An input starting with this text is answered with text and no tool call by the lead of `long-output`. */
 const TEXT_ONLY_INPUT_PREFIX = "text only: ";
 const DESK_CREATE_JOB_PREFIX = "create job ";
+const DESK_SET_REMINDER_PREFIX = "set reminder ";
+const SET_EMAIL_REMINDER_PREFIX = "set email reminder ";
 const INVOKE_MANY_CALL = {
     name: "invoke",
     arguments: {
@@ -215,6 +218,20 @@ function deskCreateJobReply(transcript: FakeTranscript): FakeReply {
     return { toolCall: { name: "create_job", arguments: { text: lastText.slice(DESK_CREATE_JOB_PREFIX.length) } } };
 }
 
+function deskSetReminderReply(transcript: FakeTranscript): FakeReply {
+    const lastText = lastUserText(transcript);
+    if (hasToolResult(transcript)) return `echo: ${lastText}`;
+    for (const [prefix, name] of [
+        [DESK_SET_REMINDER_PREFIX, "set_reminder"],
+        [SET_EMAIL_REMINDER_PREFIX, "set_email_reminder"],
+    ] as const) {
+        if (lastText.startsWith(prefix)) {
+            return { toolCall: { name, arguments: JSON.parse(lastText.slice(prefix.length)) } };
+        }
+    }
+    return `echo: ${lastText}`;
+}
+
 type Script = NonNullable<Switches["script"]>;
 
 /** The scripts whose runs wait for `releaseRuns()`, and which answers of them wait. */
@@ -258,6 +275,7 @@ function replyFor(script: Script, transcript: FakeTranscript): FakeReply {
     if (script === "long-output") return longOutputReply(transcript, false);
     if (script === "long-output-failing-summary") return longOutputReply(transcript, true);
     if (script === "desk-create-job") return deskCreateJobReply(transcript);
+    if (script === "desk-set-reminder") return deskSetReminderReply(transcript);
     if (script !== "bash-sleep") return echo;
     if (hasToolResult(transcript)) return "slept";
     const seconds = /^\d+(\.\d+)?$/.test(lastText) ? lastText : DEFAULT_SLEEP_SECONDS;
@@ -756,6 +774,12 @@ async function main(): Promise<void> {
         logger,
         ...(testClock && { clock: testClock }),
     });
+    const reminders = createRemindersComponent({
+        logger,
+        clock: accounts.clock,
+        reminderMail: mail.reminderMail,
+        ...(switches.reminderCrashAt !== undefined && { afterWrite: killingAt(switches.reminderCrashAt) }),
+    });
     const signIn = switches.signInProviders ? createFakeSignInProviders() : undefined;
     const daemon = runDaemon({
         agents,
@@ -781,6 +805,7 @@ async function main(): Promise<void> {
             desk.component,
             mail.component,
             schedules.component,
+            reminders.component,
             createLocalSocketComponent(),
             ...(network ? [network.component] : []),
             ...createComponents(switches, hold.promise),

@@ -5,6 +5,7 @@
  */
 import type { AgentsComponent } from "../agents/agents_component.ts";
 import type { CoreApi } from "../core/api/component.ts";
+import { latestWayIn } from "../desk/desk_tools_extension.ts";
 import { settingsResultOnce } from "../host/idempotency.ts";
 import { readConversationMeta } from "../host/seating.ts";
 import { steerConversation } from "../host/steering.ts";
@@ -62,8 +63,10 @@ export function createCoreApi(ctx: ServiceContext, parts: CoreParts): CoreApiPar
             async read(conversationId) {
                 const meta = await readConversationMeta(ctx.host, conversationId);
                 if (meta === undefined) return undefined;
-                return { jobId: meta.jobId, isLead: meta.isLead, role: meta.seat.role };
+                const { role, tools } = meta.seat;
+                return { jobId: meta.jobId, isLead: meta.isLead, role, tools };
             },
+            latestWayIn: (conversationId) => latestWayIn(ctx.host, conversationId),
         },
         roles: {
             exists: (role) => runtime().catalog.get(role) !== undefined,

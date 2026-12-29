@@ -22,6 +22,7 @@ import { mailAccountStatusDelta, mailAccountStatusOf } from "./mail_status.ts";
 import { type MailSkips, readMail, writeMail } from "./mail_store.ts";
 import { createMailTools } from "./mail_tools.ts";
 import { createMailPolicy, createOutbox, type Outbox } from "./outbox.ts";
+import { createReminderMail, type ReminderMail } from "./reminder_mail.ts";
 import { hasSavedCopy, writeSavedCopy } from "./saved_copy.ts";
 import { checkSmtpLogin } from "./smtp_client.ts";
 import { createToolConnections } from "./tool_connection.ts";
@@ -50,6 +51,8 @@ export type MailControl = {
 export type MailComponent = {
     component: ComponentDefinition;
     control: MailControl;
+    /** What Email gives Reminders; its functions work while the component is started. */
+    reminderMail: ReminderMail;
 };
 
 /** The address of a removed account, from the identity its intake record kept; the name when it kept none. */
@@ -224,6 +227,25 @@ export async function createMailComponent(options: MailComponentOptions): Promis
         }
         return outcomes;
     }
+    const reminderMail = createReminderMail({
+        context: () => {
+            if (context === undefined || outbox === undefined) {
+                throw new Error("reminder emails go out only while the mail component is started");
+            }
+            return {
+                jobStore: context.jobs,
+                outbox,
+                accounts: context.config.current(mailAccountSection),
+                notice: context.config.current(mailSection),
+                connectionTimeoutMs: connectionTimeoutMs(),
+            };
+        },
+        connections: toolConnections,
+        credential: (account) => accounts.credentialFor(authOf(account), scopesOf(account)),
+        status: (name) => accountStatus.get(MAIL_OWNER, name),
+        fail: (name, error) => accountStatus.report(MAIL_OWNER, name, outcomeOfFailure(error)),
+        ...(options.afterWrite && { afterWrite: options.afterWrite }),
+    });
 
     const endCheck = (name: string): void => {
         checks.get(name)?.abort();
@@ -464,5 +486,5 @@ export async function createMailComponent(options: MailComponentOptions): Promis
         },
     };
 
-    return { component, control };
+    return { component, control, reminderMail };
 }

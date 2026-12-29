@@ -1,11 +1,13 @@
 /**
  * The forms the web pages draw only on request: a role's form after Edit, the form that creates a role, the Mail
  * page's notice form, add sequence and account tabs, a schedule entry's form after Edit, the form that adds one and
- * the question Remove asks, the Front desk's form that creates a job, and a job's edit form, its worklog and its
- * history. The page-wide checks (contrast, page words, self-contained)
+ * the question Remove asks, the question Cancel asks on the Reminders page, the Front desk's form that creates a job,
+ * and a job's edit form, its worklog and its history. The page-wide checks (contrast, page words, self-contained)
  * open each before they read the page, so what the forms draw is checked too.
  */
+import assert from "node:assert/strict";
 import type { Page } from "playwright-core";
+import { startReminderRig } from "./reminder_rig.ts";
 import { scaled } from "./time_scale.ts";
 
 const WAIT_MS = scaled(30_000);
@@ -139,6 +141,38 @@ export const scheduleFormPages = (): FormPage[] => [
         open: opener("main .schedule .schedule-remove", "main .schedule dialog[open] .schedule-remove-confirm"),
     },
 ];
+
+/** The Reminders page with the question Cancel asks open. */
+export const reminderFormPages = (): FormPage[] => [
+    {
+        name: "Reminders with Cancel asking",
+        path: "/ui/#/reminders",
+        ready: "main .reminder",
+        open: opener("main .reminder .reminder-cancel", "main .reminder dialog[open] .reminder-cancel-confirm"),
+    },
+];
+
+/** The Reminders page, and the Front desk with its reminders card, which each hold a reminder to read. */
+export const reminderPages = (): Omit<FormPage, "open">[] => [
+    { name: "Reminders", path: "/ui/#/reminders", ready: "main .reminder" },
+    { name: "Front desk with the reminders card", path: "/ui/#/desk", ready: "main .reminders-card .reminder-item" },
+];
+
+/**
+ * A daemon of the reminder rig that serves the web interface and holds one waiting reminder, so the Reminders page and
+ * the card have content for the page-wide checks. Settles with its port.
+ */
+export async function startRemindersWorld(): Promise<number> {
+    const rig = await startReminderRig({ clockStart: new Date(2026, 10, 12, 8, 59), hasNetworkListener: true });
+    await rig.untilStatus("intern", "ready");
+    const [result] = await rig.ask({
+        name: "set_reminder",
+        arguments: { text: "Renew the certificate.", date: "2026-11-20" },
+    });
+    assert.equal(result?.isError, false, result?.text);
+    assert.ok(rig.port !== undefined, "the rig serves the web interface");
+    return rig.port;
+}
 
 /** The Front desk with the form that creates a job unfolded. */
 export const deskFormPages = (): FormPage[] => [

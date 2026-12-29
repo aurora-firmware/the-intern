@@ -124,7 +124,8 @@ an error exit, and unfinished work resumes from its checkpoints.
   whose count is `JOB_SCHEMA_VERSION`, kept in `intern_schema`. A component that owns tables declares `schema: {
   version, migrations }` on its `ComponentDefinition`, and its version is its row in `intern_component_schema
   (component, version)`. Email's `intern_mail_*` tables are Email's (`src/mail/mail_schema.ts`), and the skipped
-  fires are Schedules' `intern_schedules_skips` (`src/schedules/schedules_schema.ts`). Core migration 9 creates
+  fires are Schedules' `intern_schedules_skips` (`src/schedules/schedules_schema.ts`). Reminders are Reminders'
+  `intern_reminders_entries` (`src/reminders/reminders_schema.ts`). Core migration 9 creates
   `intern_component_schema`, so a release from before the decision, which reads only `intern_schema`, refuses every
   file written after it.
   - **History stays replayable.** Core migrations 3 and 6 created `intern_schedule_skips` and the mail tables until
@@ -149,7 +150,8 @@ an error exit, and unfinished work resumes from its checkpoints.
   - **The import step** (`src/host/database_import.ts`) refuses a newer core or component version in the same way,
     reading `intern_component_schema` with `readComponentSchemaVersions`. It runs without the daemon, so `bob import`
     passes it `COMPONENT_SCHEMAS` from `src/cli/component_schemas.ts`, the release's components with tables;
-    `test/unit/component_schemas.test.ts` keeps that list equal to the mail and schedules components' definitions.
+    `test/unit/component_schemas.test.ts` keeps that list equal to the mail, schedules and reminders components'
+    definitions.
   - **S-010's upgrade, switch-back and rollback** read no version themselves: they classify the new version's startup
     report (`unreadableDatabase`, ADR-013 decision 6) and restore a database with the previous version's import step,
     so each carries the checks of the version that runs it, and `src/install/` is unchanged.
@@ -245,20 +247,20 @@ an error exit, and unfinished work resumes from its checkpoints.
   usage errors and the notice for a reserved group, and otherwise runs the command and returns its exit code. The table
   lists `CommandSpec` entries (group, verb, positionals, options, `isData`, `callsService`, `run`), and the parser adds
   `--help` to each, `--json` to a data command and `--runtime-dir` to a command that calls the service. The groups are
-  `jobs`, `conversations`, `roles`, `workspaces`, `models`, `schedules`, `skills` and `instructions`
-  (`jobs_commands.ts`, `conversations_commands.ts`, `roles_commands.ts`, `schedules_commands.ts`, `skills_commands.ts`,
-  `instructions_commands.ts`), and the top-level commands are `serve`,
+  `jobs`, `conversations`, `roles`, `workspaces`, `models`, `schedules`, `reminders`, `skills` and
+  `instructions` (`jobs_commands.ts`, `conversations_commands.ts`, `roles_commands.ts`, `schedules_commands.ts`,
+  `reminders_commands.ts`, `skills_commands.ts`, `instructions_commands.ts`), and the top-level commands are `serve`,
   `status`, `usage`, `export`, `import`, `follow` and
   `chat` (`instance_commands.ts`, `follow_commands.ts`, `chat_command.ts`, `chat_terminal.ts`). Text output is built in
-  `job_text.ts`, `conversation_text.ts` and `feed_text.ts`. Data an agent or a team member wrote goes through
-  `terminal_text.ts` first (`flat`, `block` and `continued`), which removes control sequences and line breaks that would
-  forge a line, and `writeLine` and `writeError` strip any that remain. `output.ts` writes data to standard output,
-  errors to standard error and `--json` answers as one line. `chat_screen.ts` writes the front desk's answers on a
-  terminal as they stream: a line of the answer that has ended goes above the prompt once, in one piece with no line
-  feed inside it, so the terminal wraps it and a copy of it is one line. The line still arriving is a single
-  transient row between them and the prompt, its last part that fits the width (`lastRow` in `text_rows.ts`), written
-  again as it grows; it holds no line feed and never reaches the scrollback, so a very long line appears whole only
-  when it ends. The line editor owns the prompt and the typed line, and the screen only asks it to draw them again
+  `job_text.ts`, `conversation_text.ts`, `reminder_text.ts` and `feed_text.ts`. Data an agent or a team member wrote
+  goes through `terminal_text.ts` first (`flat`, `block` and `continued`), which removes control sequences and line
+  breaks that would forge a line, and `writeLine` and `writeError` strip any that remain. `output.ts` writes data to
+  standard output, errors to standard error and `--json` answers as one line. `chat_screen.ts` writes the front desk's
+  answers on a terminal as they stream: a line of the answer that has ended goes above the prompt once, in one piece
+  with no line feed inside it, so the terminal wraps it and a copy of it is one line. The line still arriving is a
+  single transient row between them and the prompt, its last part that fits the width (`lastRow` in `text_rows.ts`),
+  written again as it grows; it holds no line feed and never reaches the scrollback, so a very long line appears whole
+  only when it ends. The line editor owns the prompt and the typed line, and the screen only asks it to draw them again
   (`prompt(true)`), so its history and cursor stay as they were. A data command ends with exit 0
   when the reader of its output closes it (`bob.ts`). Every command except `serve` and `import` is a thin client:
   `withClient` (`connection.ts`) resolves the socket from `--runtime-dir`, `BOB_RUNTIME_DIR` or the default runtime
@@ -313,7 +315,7 @@ A requirement number with no spec named in this section is S-001's.
 | Role prompt | Builds what the model sees before each model request: the common prompt, the role's instruction file, the lead's duty, the workspace's instructions (`AGENTS.md`/`CLAUDE.md`) and the listing of the agent's enabled skills | Reads every part again for each request and stays byte-stable while none of them changes (AC-005.4; S-008 REQ-007, REQ-015; ADR-009 decision 6). Built under Skills and instructions below |
 | Agent coordination | Agent-callable handoff, agent invocation and steer capabilities; parking and continuing invoking conversations; the report-back clean-up step; the depth cap and the worker threads | Every role is offered the same coordination capabilities in a job's conversations, and none in the front desk (REQ-022). Consumes seating, conversation reset, compaction and fork, conversation creation, the inbox of the target conversation, and each conversation's own `intern.conversation` document (below) |
 | Entry routing | Starts a job's lead conversation for each job source with the role it names (`bob` when it names none) and records its origin; at startup, makes sure the front desk exists and records its conversation id (REQ-021); serves team members' requests to reset conversations | Holds no channel knowledge beyond choosing the role and recording the origin. Called by the Jobs component when a job is created, and by startup for the front desk |
-| Front-desk tools | The tools offered only in the front desk: the job tools that name a job, the state reads, the steering of a job's conversations and the schedule tools (REQ-022) | Calls the job operations (S-004), the `schedules.*` operations (S-007) and the same paths as `conversations.submit` and `conversations.abort`, recording the jobs and the input it passes on as from the front desk (REQ-023) |
+| Front-desk tools | The tools offered only in the front desk: the job tools that name a job, the state reads, the steering of a job's conversations, the schedule tools and the reminder tools with the current date (REQ-022) | Calls the job operations (S-004), the `schedules.*` operations (S-007) and the same paths as `conversations.submit` and `conversations.abort`, recording the jobs and the input it passes on as from the front desk (REQ-023) |
 | Monitoring | Lists conversations with their job, lead flag, front-desk mark, seats, origins, status, invocation links and live transcripts | Read-only. Abort, reset and steer go through other components |
 
 **The conversation's own document.** Each conversation's `intern.conversation` document holds the conversation's parked
@@ -397,14 +399,14 @@ small.
 
 ### The component API
 
-A component outside the core, Email or Schedules today, reaches the core only through `src/core/api/` (ADR-017
-decision 1). `component.ts` holds `ComponentDefinition`, its hooks at their S-002 REQ-002 steps, and `CoreApi`, the
-one object every component's hooks and operations get:
+A component outside the core, Email, Schedules or Reminders today, reaches the core only through `src/core/api/`
+(ADR-017 decision 1). `component.ts` holds `ComponentDefinition`, its hooks at their S-002 REQ-002 steps, and
+`CoreApi`, the one object every component's hooks and operations get:
 
 | Group | Methods |
 |---|---|
 | `jobs` | `create` (as `jobs.create`), `leadConversation`, the job record reads `getJob`, `jobByKey`, `listJobs`, `listHistory`, `readAnswerFile`, the idempotent `resultOnce`, a component's own `transaction` and `read`, and the hooks `onStatusChange` and `onRead` (see Job hooks) |
-| `conversations` | `steer` (as `conversations.steer`), `read` (the job, whether it is the lead, the seat's role) |
+| `conversations` | `steer` (as `conversations.steer`), `read` (the job, whether it is the lead, the seat's role and tool names), `latestWayIn` (the way in of the latest team member input) |
 | `roles` | `exists`, `seatFor`, `addReferenceSource` |
 | `workspaces` | `isRegistered`, `defaultsOf` (a role's default workspaces), `addReferenceSource` |
 | `accounts` | The accounts layer (ADR-010) |
@@ -438,7 +440,8 @@ The rest of `src/core/api/` re-exports what components build with: `tool.ts` (th
 section type, `defineConfigSection` and the configuration errors), `operations.ts` (`defineOperation`, the caller,
 `ServiceError` and the input checks), `jobs.ts` (job, seat and steer types, the job hook types, `MailHistoryEntry`,
 the core's refusals and `DEFAULT_LEAD_ROLE`), `daemon.ts` (the logger type, the directories, the durations and their
-defaults) and `accounts.ts` (the accounts layer's types and `CredentialFailure`).
+defaults), `accounts.ts` (the accounts layer's types and `CredentialFailure`) and `time.ts` (the cron reading, the
+next due time and the local time text).
 
 #### Job hooks
 
@@ -972,7 +975,7 @@ else here can change inside its module, so this feature adds no ADR.
 | Part | Where | Holds |
 |---|---|---|
 | Pure model | `src/schedules/schedule_model.ts` | The entry's type, the rules of REQ-001 that need no other component, the fire's key |
-| Pure time | `src/schedules/schedule_time.ts` | Reading a cron expression, the next due time, the local time text |
+| Pure time | `src/time/due_times.ts`, through `src/core/api/time.ts` | Reading a cron expression, the next due time, the local time text |
 | Configuration | `src/schedules/schedule_section.ts` | The `schedule` section |
 | Scheduler | `src/schedules/scheduler.ts` | The tick and the clock. It imports no pi package |
 | Component | `src/schedules/schedules_component.ts` | The daemon hooks, the holds on roles and workspaces, the test clock |
@@ -1632,8 +1635,9 @@ account status when it is created, before any hook runs.
   `mail_account.<name>.kind`; an account with no stored kind has its kind recorded, and the stored kind of an account
   the file no longer holds is forgotten, so an account removed by hand can come back with the other kind. Then each
   outbox row left `sending` turns `may_not_have_gone_out` with its history entry; the intake rows of accounts the file
-  no longer holds are removed and their `owed` rows turn `account_removed` with their history entries; each saved
-  email whose copy folder is missing is written out (ADR-011 decision 2).
+  no longer holds are removed and their `owed` rows turn `account_removed` with their history entries; a row with no job
+  turns the same way with no history entry; each saved email whose copy folder is missing is written out (ADR-011
+  decision 2).
 - **Step 8, `start`.** The accounts layer removes the secret files of accounts the file no longer holds, then each
   account starts: an owned one connects for intake, a monitored one makes a login check, and each sender drains its
   owed rows once the account is ready.
@@ -1703,7 +1707,8 @@ A check reads `INBOX`'s UIDVALIDITY and UIDNEXT:
   that last error and its time and leaves the status `ready`: the account never shows `failing`, not even for one
   `mail_account_status` delta, because nothing stops it (REQ-005).
 - Otherwise each UID from the next UID on is taken in, in ascending order, one at a time, read with `BODY.PEEK[]` so
-  nothing is flagged on the server.
+  nothing is flagged on the server. A reminder email The Intern sent is passed over (see Reminders (S-011), What Email
+  gives Reminders).
 
 Taking in one email:
 
@@ -1737,7 +1742,8 @@ versions):
   size, attachments, route, job, outcome)`, unique on `(account, uidvalidity, uid)`.
 - `intern_mail_thread (message_id, job, direction)`, indexed on `message_id`.
 - `intern_mail_outbox (id, key, job, account, kind, recipients, subject, mail_text, in_reply_to, refs, message_id, raw,
-  state, server_answer, copied)`, unique on `key`.
+  state, server_answer, copied)`, unique on `key` and indexed on `message_id`. `job` is null for mail that belongs to
+  no job (see Reminders (S-011), What Email gives Reminders).
 - `intern_jobs.mail_account`, `intern_jobs.mail_message` and `intern_jobs.request_mark`, with an index on
   `mail_account` for `jobs.list`'s filter. No backfill: no job has come by email.
 
@@ -1775,10 +1781,12 @@ the account turns `ready`:
    the same transaction (REQ-012).
 2. One transaction composes the message, turns the row `sending` and adds its thread row. The composer writes only
    the headers `mail_model.ts` lists (`From`, `To`, `Subject`, `Date`, `Message-ID`, `In-Reply-To`, `References`,
-   `MIME-Version` and the MIME part headers), and the `Message-ID` is a random UUID at the account address's domain,
-   so nothing the daemon adds names an internal (REQ-016).
+   `MIME-Version`, the MIME part headers and, on a reminder's email, `Auto-Submitted`), and the `Message-ID` is a random
+   UUID at the account address's domain, so nothing the daemon adds names an internal (REQ-016).
 3. The SMTP client sends the bytes as `raw`, with the envelope of the row's recipients.
 4. One transaction turns the row `sent` with its `sent` history entry.
+
+A row with no job writes no thread row and no history entry, here and in the paragraphs below.
 
 An SMTP failure before the server accepted the message, such as a refused connection, login or a `4xx` answer, puts
 the row back to `owed` and turns the account `failing`, so the row goes out once the account is ready again. A
@@ -1815,7 +1823,8 @@ account is next ready.
 The mail component installs the pi-durable extension `intern.mail` with eight tools: `mail_list_folders`,
 `mail_search`, `mail_read`, `mail_save_attachments`, `mail_move`, `mail_set_flags`, `mail_save_draft` and `mail_send`.
 `mail` in a role's tools is a tool-set entry: `isKnownTool` accepts it, and `resolveSeat` turns it into the eight
-names for a job's conversation and into none for the front desk (REQ-011; S-001 REQ-003).
+names, `set_email_reminder` and `read_clock` (see Reminders (S-011)) for a job's conversation, and into none for the
+front desk (REQ-011; S-001 REQ-003).
 
 - **Connection.** One tools' connection per account, opened at the first call and closed after 5 idle minutes. Calls
   on one account wait in imapflow's mailbox lock. Read-only calls open a folder with EXAMINE.
@@ -1931,7 +1940,7 @@ ADR-001 decision 4; everything else can change inside its module. It applies onc
 | `origin` | JSON: the front desk and its way in, or the job's id and short number, asked or decided, and the original email's account, `Message-ID`, `References`, sender, subject and date |
 | `origin_key` | The account and the original email's identity, for REQ-006's repeat rule; null for the front desk |
 | `late_since`, `late_reason` | `late_since` is set when a look finds it can't send, or at the start when the due time passed while the daemon wasn't running, then with no reason; both are cleared when the due time ends or a change of the date drops it. The reminder is late exactly while `late_since` is set |
-| `last` | JSON: the last outcome |
+| `last` | JSON: the last outcome. Beside it, `sending`: where an email goes and the sending account's address, written before Email is asked and gone once the due time ends. An outcome settled after a crash takes its addresses from it, because the settings may have changed and Email's row holds only the account's name |
 | `created_at` | When it was set |
 
 - **Setting once.** One transaction looks up `call_key`, applies the repeat rule and inserts. A call run again finds
@@ -1986,12 +1995,19 @@ routed or changed on the server (S-009 REQ-030).
   the daemon wasn't running, so it gets `late_since` with no reason, a recurring one at its latest passed due time. No
   client can be connected yet, so every first read shows it late. The next look sends it or adds the reason.
 - The look runs at each whole minute of the clock and when a mail account turns `ready`, from step 8 on, and does
-  nothing while the daemon isn't ready. Looks run one at a time, and a trigger during one runs another after it. A stop
-  ends the looks and waits for a send in flight within the stop bound, as the outbox does.
-- For each `waiting` reminder whose `due_at` has passed, it settles a known outcome of that due time, moves a
-  recurring one to its latest passed due time, works out the recipient and account, and calls `send` with the key
-  `reminder:<number>:<due time in UTC>`. Reminders of one account go one after another, and different accounts side by
-  side, so a server that hangs holds up only its own.
+  nothing while the daemon isn't ready. Looks run one at a time, and a trigger during one runs another after it. A look
+  starts sends and doesn't wait for them, so a server that hangs delays no later look (REQ-020). A stop ends the looks,
+  begins no further send and waits for every send in flight within the stop bound, as the outbox does.
+- For each `waiting` reminder whose `due_at` has passed and whose email isn't being sent, it settles a known outcome of
+  that due time, moves a recurring one to its latest passed due time, and works out the recipient and account. Then it
+  starts one run for each account that has reminders to send and no run yet.
+- **An account's run** sends its reminders one after another, and the runs of different accounts go side by side, so a
+  server that hangs holds up only its own. Before each send, the run claims the reminder: it reads the row again and
+  passes over one that is no longer waiting and due, is already being sent, or now goes from another account. Then it
+  calls `send` with the key `reminder:<number>:<due time in UTC>`, so two sends of one key never overlap. A look
+  passes over an account whose run still goes, which makes none of its reminders late, and one more look follows when
+  that run ends. A run that no look passed over starts no look when it ends, and a look that follows a run asks no
+  busy account for another one, so failing accounts cause no loop of looks.
 - **Settling.** An outcome is written to the reminder's row in one transaction, which also sets the state or the next
   due time, and publishes the delta after it. `waiting` sets `late_since` and the reason. A missing setting is found
   before `send` and handled the same way. With the owed due time and the reason unchanged, nothing is written or
@@ -2694,9 +2710,10 @@ the rest. A requirement number with no spec named is S-009's.
     the line;
   - of an In progress job of the account: the row turns `held`; the turn-end hook holds the job;
   - of a Done job of the account: the row turns `held` and the job's number joins the removal's result;
-  - of a job that didn't come by the account: the row turns `account_removed`, as today.
+  - of a job that didn't come by the account: the row turns `account_removed`, as today;
+  - of no job: the row turns `account_removed`.
 
-  Each gets the `account_removed` history entry. At startup step 7, `settleMailRows` in
+  Each row of a job gets the `account_removed` history entry. At startup step 7, `settleMailRows` in
   `src/mail/mail_component.ts` does the same for each account that a job not Done, or an `owed` row, names and the
   file no longer holds, and logs a warning naming each Done job whose reply it held. Because a job that isn't Done
   still names the removed account, that step runs again at every later start, so the removal is idempotent: a job
@@ -3420,10 +3437,10 @@ are not described here.
   decision) and imports nothing. `src/jobs/job_store.ts` imports no pi package: it uses only the host's `HostDatabase`
   type and never touches pi-durable's tables. Other files in `src/jobs/` reach pi-durable only through the host
   modules, except the `intern.jobs` extension, which is one of the-intern's own pi-durable extensions.
-- **Schedules.** `src/schedules/schedule_model.ts` and `schedule_time.ts` import nothing with I/O or a clock, so
+- **Schedules.** `src/schedules/schedule_model.ts` and `src/time/due_times.ts` import nothing with I/O or a clock, so
   REQ-005's rules are tested without a daemon. `scheduler.ts` imports no pi package.
-- **Reminders** (with S-011). `src/reminders/reminder_model.ts` and the due times in `src/time/due_times.ts`, to which
-  `schedule_time.ts` moves, import nothing with I/O or a clock. Reminders imports no mail library and nothing of Email.
+- **Reminders** (with S-011). `src/reminders/reminder_model.ts` and the due times in `src/time/due_times.ts`
+  import nothing with I/O or a clock. Reminders imports no mail library and nothing of Email.
 - **pi-durable only behind the host.** Only the harness host module and the-intern's own pi-durable extensions import
   pi-durable. The service layer and every other component depend on the host's interface, so an upgrade of the pi
   packages touches a few files.
@@ -3441,11 +3458,12 @@ are not described here.
   (`src/mail/mail_policy.ts`) and from the request's `writeOnCreate`. Email creates and migrates its `intern_mail_`
   tables in its own migrations, `src/mail/mail_schema.ts` (ADR-017 decision 3).
 - **Components reach the core only through the component API** (ADR-017 decisions 5 and 7). A component folder,
-  `src/mail/` or `src/schedules/` today, imports nothing of `src/` but its own files and `src/core/api/`. The core
-  imports no component file, except the wiring, `src/cli/serve.ts` and `src/cli/component_schemas.ts`, and an `import
-  type` in `src/cli/`, which erases before the code runs (ADR-005). `test/unit/component_boundaries.test.ts` checks
-  both on every unit run and names each violation by file and line; its `COMPONENT_FOLDERS` lists the component
-  folders. Biome's `noRestrictedImports` can't tell an `import type` apart, so the check is a test, not a lint rule.
+  `src/mail/`, `src/schedules/` or `src/reminders/` today, imports nothing of `src/` but its own files and
+  `src/core/api/`. The core imports no component file, except the wiring, `src/cli/serve.ts` and
+  `src/cli/component_schemas.ts`, and an `import type` in `src/cli/`, which erases before the code runs (ADR-005).
+  `test/unit/component_boundaries.test.ts` checks both on every unit run and names each violation by file
+  and line; its `COMPONENT_FOLDERS` lists the component folders. Biome's
+  `noRestrictedImports` can't tell an `import type` apart, so the check is a test, not a lint rule.
 - **Every job source ends in the same service operation.** Every way in and job source submits through the service layer.
 - **The command table imports no daemon module besides the path layout.** A `bob` command reaches the daemon only
   through the client library, except `serve` and `import`, which load the daemon's code by a dynamic import inside

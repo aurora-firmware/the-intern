@@ -1,7 +1,7 @@
 ---
 
 name: about-the-intern
-description: "Explain how The Intern works and how a team member uses and configures it, from the user manual. Use it to answer questions about jobs, roles, workspaces, schedules, skills and instructions, the front desk, email accounts, the `bob` commands, the web interface, running the service, and installing and upgrading it."
+description: "Explain how The Intern works and how a team member uses and configures it, from the user manual. Use it to answer questions about jobs, roles, workspaces, schedules, reminders, skills and instructions, the front desk, email accounts, the `bob` commands, the web interface, running the service, and installing and upgrading it."
 ---
 
 # About The Intern
@@ -25,6 +25,8 @@ cut; read the rest with `read` when you have it, and otherwise say that the page
 - `manual/roles_and_agents.md`: the roles The Intern ships, how roles and workspaces are configured, and how agents
   share the work of a job.
 - `manual/schedules.md`: recurring work: schedule entries, due times and scheduled runs.
+- `manual/reminders.md`: reminders: emails The Intern sends on a date, set in the front desk or by an agent from an
+  email, who they go to, dates, late and not sent reminders, and how to see, change and cancel them.
 - `manual/front_desk.md`: the front desk, what it does and doesn't do, and talking to it with `bob chat`.
 - `manual/email.md`: email accounts: owned and monitored accounts, setting one up, signing in with Google or Microsoft,
   the triage settings of an account (the triage switch of a monitored account, the account's instructions, its

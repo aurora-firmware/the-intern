@@ -9,6 +9,7 @@ import type { AgentsRuntime } from "../agents/agents_component.ts";
 import type { ConfigSection } from "../config/config_file.ts";
 import type { DaemonComponent, ServiceContext } from "../daemon/daemon.ts";
 import type { Logger } from "../daemon/logger.ts";
+import { offerPlaceTools } from "../host/seating.ts";
 import { upgradeEnabledSkills } from "../host/skill_set.ts";
 import type { LeadPromptPart } from "../prompt/role_prompt.ts";
 import { rolesSection, workspacesSection } from "../roles/roles_section.ts";
@@ -129,6 +130,7 @@ export function createSkillsComponent(options: SkillsComponentOptions): SkillsCo
         // Step 7, after admission is restored and before the jobs repair rules and `host.resume()`.
         async repair(ctx) {
             await upgradeEnabledSkills(ctx.host, (role) => [...(agentsRuntime().catalog.get(role)?.skills ?? [])]);
+            await offerPlaceTools(ctx.host);
         },
     };
 

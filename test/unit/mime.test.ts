@@ -76,6 +76,19 @@ describe("composeMessage and parseMessage", () => {
         }
     });
 
+    it("marks_a_message_auto_generated_only_when_asked_and_reads_the_header_back (S-009 REQ-016)", async () => {
+        const marked = await composeMessage({ ...baseInput, autoSubmitted: true });
+        const plain = await composeMessage(baseInput);
+        assert.match(marked.raw.toString("latin1"), /^Auto-Submitted: auto-generated\r$/m);
+        assert.equal((await parseMessage(marked.raw)).autoSubmitted, "auto-generated");
+        assert.ok(!headerNames(plain.raw).includes("Auto-Submitted"));
+        assert.equal((await parseMessage(plain.raw)).autoSubmitted, null);
+        const allowed = MAIL_HEADERS.map((name) => name.toLowerCase());
+        for (const name of headerNames(marked.raw)) {
+            assert.ok(allowed.includes(name.toLowerCase()), `header ${name} is outside MAIL_HEADERS`);
+        }
+    });
+
     it("composes_different_message_ids_for_two_messages", async () => {
         const first = await composeMessage(baseInput);
         const second = await composeMessage(baseInput);

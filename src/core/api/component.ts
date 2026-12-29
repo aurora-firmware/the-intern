@@ -57,13 +57,21 @@ export type CoreJobs = Pick<
 };
 
 /** What a component reads of a conversation. */
-export type ConversationFacts = { jobId: string | null; isLead: boolean; role: string };
+export type ConversationFacts = {
+    jobId: string | null;
+    isLead: boolean;
+    role: string;
+    /** The names of the tools its seat is offered. */
+    tools: readonly string[];
+};
 
 export type CoreConversations = {
     /** Steers the conversation, as `conversations.steer` does; a closed one refuses with `ConversationClosedError`. */
     steer(conversationId: string, input: SteerInput): Promise<{ held: boolean; submissionId?: string }>;
-    /** The conversation's job, whether it is the lead and its seat's role; undefined for an unknown one. */
+    /** The conversation's job, whether it is the lead, and its seat's role and tools; undefined for an unknown one. */
     read(conversationId: string): Promise<ConversationFacts | undefined>;
+    /** The way in of the latest team member input the conversation took; undefined when it took none. */
+    latestWayIn(conversationId: string): Promise<string | undefined>;
 };
 
 export type CoreRoles = {

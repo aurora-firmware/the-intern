@@ -32,6 +32,11 @@ export const FRONT_DESK_TOOL_NAMES = [
     "remove_mail_account",
     "read_mail_notices",
     "set_mail_notices",
+    "set_reminder",
+    "change_reminder",
+    "cancel_reminder",
+    "list_reminders",
+    "read_clock",
 ] as const;
 
 // The creation key of the front desk's conversation (ADR-001 decision 4).

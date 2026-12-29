@@ -218,6 +218,12 @@ async function takeIn(session: Session, uid: number, uidvalidity: number): Promi
         return writeMail(ctx.jobs, (tx) => tx.writeIntake(account.name, next));
     }
     const parsed = await parseOrUnreadable(raw);
+    const { messageId } = parsed;
+    if (messageId !== null && (await readMail(ctx.jobs, (tx) => tx.isReminderEmail(messageId)))) {
+        // The Intern's own reminder, come back by a mail rule, stays as it is (S-009 REQ-030).
+        const next = { uidvalidity, nextUid: uid + 1, identity: identityOf(account) };
+        return writeMail(ctx.jobs, (tx) => tx.writeIntake(account.name, next));
+    }
     if (isBlockedSender(currentOf(session), parsed.from)) {
         // One transaction counts the skip and moves past the email, so a crash counts it once or not yet (REQ-021).
         const at = deps.clock.now().toISOString();

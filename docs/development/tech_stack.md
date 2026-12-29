@@ -239,7 +239,7 @@ code in `test/usability/` reusing the browser test support (S-006 REQ-026, CR-00
 
 This answer settles S-007's Open Question. The design is in [architecture.md](architecture.md), Schedules.
 
-**Which library works out due times?** None. `src/schedules/schedule_time.ts` is a small module of our own, with no new
+**Which library works out due times?** None. `src/time/due_times.ts` is a small module of our own, with no new
 dependency. `croner` was the feature review's preference, and version 11.0.0 was measured against REQ-005 on 2026-11-07:
 
 | Rule | `croner` 11.0.0, `TZ=Europe/Madrid` | REQ-005 |

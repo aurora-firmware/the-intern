@@ -109,6 +109,8 @@ such as a reply with its answer or a question to its sender, is handled as follo
   has checked each recipient.
 - A job that didn't come by the account's email, such as a job you created with `bob jobs create`, never has its mail
   sent through the removed account. Its owed mail is dropped, and its history gets an `account_removed` entry.
+- A reminder set from the job's email is not held and not dropped. Removing the account doesn't remove any
+  [reminder](reminders.md); a reminder that was to go from the removed account goes from the notice account.
 - A Done job's held result reply is never sent. `bob mail remove` and the Mail page name each such job by its short
   number.
 
@@ -315,6 +317,8 @@ inbox after the account's first successful connection. Mail already in the inbox
 doesn't become a job. Intake doesn't filter on sender, content or auto-reply markers: reaching the address makes a team
 member's request. A new email becomes a job within the check interval, or within seconds when the server announces new
 mail at once. Its short number has the letter `E`. See [Short numbers](jobs.md#short-numbers).
+The one exception is a reminder email that The Intern sent itself: see
+[Replies to a reminder email](#replies-to-a-reminder-email).
 
 The Intern saves the email and each attachment as files, and starts a triage job. The job's first lead has the account's
 triage role. It reads the saved email, follows [the account's instructions](#account-instructions), picks one of the
@@ -464,6 +468,13 @@ matches.
 
 The lists match a header that a sender can forge. They filter mail; they prove nothing about who sent it.
 
+### Replies to a reminder email
+
+A [reminder email](reminders.md#the-email-a-reminder-sends) that The Intern sent itself and that arrives in an inbox it
+reads, for example through a forwarding rule, starts no job and reaches no lead. It stays in the mailbox unchanged. The
+Intern knows it by the `Message-ID` it gave the email, so a mail server that rewrites that `Message-ID` makes the email
+look like any other. A person's reply to a reminder is ordinary mail and follows the rules above.
+
 ### Add triage rules
 
 Rules for one mailbox belong in [the account's instructions](#account-instructions) and [categories](#categories).
@@ -493,6 +504,8 @@ allowed.
 
 If any recipient of an email isn't allowed, The Intern sends none of it. The agent is told which recipient isn't
 allowed, the job's history records the held-back email, and a held-back notice goes to the notice address.
+A [reminder](reminders.md#who-a-reminder-goes-to) is the exception: it goes to the notice address instead, with no
+held-back notice.
 
 Change the list with `bob mail change <name> --allow <entry>` and `--disallow <entry>`. Repeat each option for several
 entries.
@@ -522,11 +535,14 @@ notice_from = "intern"
 `bob mail notices` shows the settings, and `bob mail notices clear` removes them. `bob mail remove` refuses the account
 that sends the notices. Without a notice address, no notice is mailed: held-back mail, refused mail and blocked
 questions stay in the job's history, on the Job page and in `bob`.
+A [reminder](reminders.md) that an agent decided on, or that has no other address it may use, goes to the notice
+address too.
 
 ## What The Intern sends
 
 The Intern sends plain-text email, from the account the job came through or from the notice account. It sends nothing
 from a monitored account. An agent's own mail, through the mail tools, follows the allowlist too.
+A reminder email goes from the account its reminder names.
 
 | Mail | To | When |
 | ---- | -- | ---- |
@@ -534,6 +550,7 @@ from a monitored account. An agent's own mail, through the mail tools, follows t
 | Result reply | The job's sender, in the job's thread. | A job with the request mark is completed with an answer. |
 | Held-back notice | The notice address. | The allowlist holds back an email. |
 | Refused-mail notice | The notice address. | The mail server permanently refuses an email, unless it was addressed to the notice address. Also when The Intern refuses a result reply too large to store. |
+| Reminder email | The address [the reminder](reminders.md#who-a-reminder-goes-to) names: the sender, the notice address, a mailbox's own address or one a team member named. | A reminder's due time. It belongs to no job: the reminder records what happened to it. |
 
 A lead writes the mail text of a blocked question and the answer that the result reply carries, each for the person who
 reads it. The Blocked reason and the completion justification are written for the team and never mailed. Mail shows no

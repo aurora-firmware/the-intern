@@ -441,6 +441,8 @@ export type Outbox = {
     refusalFor(account: string): string | undefined;
     /** Sends a tool's email once, then copies it to the account's Sent folder. */
     sendFromTool(mail: ToolMail): Promise<ToolSendResult>;
+    /** Writes what became of a row's send in one transaction, with the history entry and the refused-mail notice it owes. */
+    record(row: OutboxRow, account: MailAccount, outcome: SmtpOutcome): Promise<void>;
     /** Wakes every started sender, after a commit that adds an owed row. */
     wake(): void;
     /** Starts the account's sender, which at once takes the account's owed rows. The account is `ready`. */
@@ -536,7 +538,7 @@ export function createOutbox(deps: OutboxDeps): Outbox {
 
     // The result reply carries the kept copy of each file of its job's answer, under its name only (S-009 REQ-015).
     async function answerAttachments(row: OutboxRow): Promise<ComposeAttachment[]> {
-        if (!row.key.startsWith("result:")) return [];
+        if (row.job === null || !row.key.startsWith("result:")) return [];
         const { answer } = await jobStore.getJob(row.job);
         const attachments: ComposeAttachment[] = [];
         for (let position = 1; position <= (answer?.files.length ?? 0); position++) {
@@ -585,6 +587,7 @@ export function createOutbox(deps: OutboxDeps): Outbox {
         }
         await writeMail(jobStore, async (tx) => {
             await tx.setOutboxState(row.id, "sending", { messageId: composed.messageId, raw: composed.raw });
+            if (row.job === null) return;
             await tx.addThread({ messageId: composed.messageId, job: row.job, direction: "out" });
         });
         await deps.afterWrite?.("mail-sending");
@@ -858,6 +861,7 @@ export function createOutbox(deps: OutboxDeps): Outbox {
     return {
         refusalFor,
         sendFromTool,
+        record,
         wake,
         startAccount(account) {
             const sender = senders.get(account.name) ?? { name: account.name, isStopped: false, isQueued: false };

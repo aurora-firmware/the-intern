@@ -14,8 +14,11 @@ import {
     deskFormPages,
     jobFormPages,
     mailFormPages,
+    reminderFormPages,
+    reminderPages,
     roleFormPages,
     scheduleFormPages,
+    startRemindersWorld,
 } from "../support/opened_forms.ts";
 import { pageUntil } from "../support/page_wait.ts";
 import { scaled } from "../support/time_scale.ts";
@@ -239,6 +242,17 @@ const tabTo = (page: Page, selector: string) => pressUntilFocused(page, "Tab", s
 const tabBackTo = (page: Page, selector: string) => pressUntilFocused(page, "Shift+Tab", selector);
 
 describe("contrast and keyboard use in chrome", () => {
+    it("reaches 4.5:1 on the Reminders page, its question and the card (S-006 REQ-020)", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const port = await startRemindersWorld();
+        const browser = await launchBrowser(t, "chrome");
+        if (browser === undefined) return;
+        const page = await browser.newPage();
+
+        t.assert.deepEqual(await contrastFound(page, port, [...reminderPages(), ...reminderFormPages()]), []);
+    });
+
     it("reaches 4.5:1 on every page", { timeout: TEST_TIMEOUT_MS }, async (t) => {
         const { port, job } = await startBlockedJob();
         const browser = await launchBrowser(t, "chrome");
