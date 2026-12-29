@@ -256,8 +256,26 @@ describe("the tabs of a mail account's page in chrome", () => {
             "Senders",
             "Connection",
         ]);
-        t.assert.equal(await page.locator(list("trusted")).count(), 0);
         t.assert.equal(await page.locator(list("blocked")).count(), 1);
+    });
+
+    it("shows a monitored account's trusted senders, says they have no effect there, and removes one, ac_018_5", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const world = await startMailPageWorld({ accounts: [{ ...SUPPORT, toml: 'trusted = ["ana@example.com"]\n' }] });
+        const read = async () => (await world.invoke<Detail>("mail.accounts.get", { name: SUPPORT.name })).account;
+        const page = await openMailPage(t, world, `/ui/#/mail/${SUPPORT.name}/senders`);
+        if (page === undefined) return;
+
+        await page.waitForSelector(`${list("trusted")} .mail-entry`, { timeout: WAIT_MS });
+        t.assert.deepEqual(await entriesOf(page, "trusted"), ["ana@example.com"]);
+        t.assert.match(
+            await textOf(page, `${list("trusted")} .mail-entries-sentence`),
+            /no effect on a monitored account/,
+        );
+        await page.click(`${list("trusted")} button[aria-label="Remove ana@example.com"]`);
+        await waitForText(page, SAVED, "Removed ana@example.com from the trusted senders.");
+        t.assert.deepEqual((await read()).trusted, []);
     });
 
     it("saves the blocked and trusted senders and the allowlist, refuses the notice address beside its box, and counts a skip live, ac_018_5", {

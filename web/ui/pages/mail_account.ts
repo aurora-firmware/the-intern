@@ -100,27 +100,26 @@ const SendersTab = ({ account, change, report }: TabProps) => {
                       ],
             ),
         }),
-        account.kind === "owned"
-            ? h(EntryList, {
-                  name: "trusted",
-                  title: "Trusted senders",
-                  listName: "trusted senders",
-                  sentence:
-                      "Only these senders can ask The Intern for work. Mail from anyone else is still triaged, but " +
-                      "starts no work. With an empty list, anyone can ask.",
-                  verb: "Trust",
-                  entries: account.trusted,
-                  emptyText: "Nobody yet, so anyone can ask.",
-                  save: save("trusted"),
-                  report,
-              })
-            : null,
+        h(EntryList, {
+            name: "trusted",
+            title: "Trusted senders",
+            listName: "trusted senders",
+            sentence:
+                account.kind === "owned"
+                    ? "Only these senders can ask The Intern for work. Mail from anyone else is still triaged, but " +
+                      "starts no work. With an empty list, anyone can ask."
+                    : "This list has no effect on a monitored account: its mail never asks The Intern for work, and " +
+                      "every reply starts a new job.",
+            verb: "Trust",
+            entries: account.trusted,
+            emptyText: account.kind === "owned" ? "Nobody yet, so anyone can ask." : NOBODY,
+            save: save("trusted"),
+            report,
+        }),
         h(
             "p",
             { class: "mail-tab-note secondary" },
-            account.kind === "owned"
-                ? "Both lists go by the address in the email's From line, which a sender can fake. A sender on both lists is blocked."
-                : "The list goes by the address in the email's From line, which a sender can fake.",
+            "Both lists go by the address in the email's From line, which a sender can fake. A sender on both lists is blocked.",
         ),
     );
 };

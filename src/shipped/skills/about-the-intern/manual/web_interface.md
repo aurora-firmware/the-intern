@@ -520,8 +520,8 @@ mailbox or "is a new folder, created when you save". Leave the box empty to keep
 [Category folders](email.md#category-folders).
 
 **Senders** holds **Blocked senders**, with the number of emails the account skipped and the time of the last one,
-and, for an owned account, **Trusted senders**. Type an address or an `@domain` in the box and select **Add**, or press
-Enter; select the ✕ of an entry to remove it. Each change is saved at once. See
+and **Trusted senders**, which have no effect on a monitored account. Type an address or an `@domain` in the box and
+select **Add**, or press Enter; select the ✕ of an entry to remove it. Each change is saved at once. See
 [Blocked and trusted senders](email.md#blocked-and-trusted-senders).
 
 **Sending**, for an owned account, says whether the account can send and through which SMTP server, and holds the

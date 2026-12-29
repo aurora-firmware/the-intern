@@ -590,7 +590,7 @@ in four steps, and sets the notice address. Select an account to open its page, 
 | Tab        | What you do there |
 | ---------- | ----------------- |
 | Triage     | Switch a monitored account's triage on or off, choose the triage role, write the account's instructions, and edit the categories with their folders. |
-| Senders    | Block senders and see how many emails the account skipped; for an owned account, name the trusted senders. |
+| Senders    | Block senders and see how many emails the account skipped, and name the trusted senders. |
 | Sending    | An owned account only: see whether the account can send, and edit the allowlist. |
 | Connection | Change the servers, the login, the sign-in and the check interval; test the connection, sign in, and remove the account. |
 
