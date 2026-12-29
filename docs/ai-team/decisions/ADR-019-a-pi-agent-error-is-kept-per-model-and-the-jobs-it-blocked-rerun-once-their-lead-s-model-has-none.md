@@ -43,7 +43,8 @@ lead's current model.
    host has resumed, the daemon looks at each Blocked job with the mark and no hold. It resumes those whose lead's seat
    names a model that has no row, as `jobs.resume` does, with a note from the daemon. A lead whose seat has no model
    isn't on a working model, so its job stays Blocked until the seat gets one. The daemon's own seat change that gives
-   it one (ADR-014 decision 9) counts as a seat change here.
+   it one (ADR-014 decision 9) counts as a seat change here. It also looks right after a block for a model error,
+   because a team member can move the lead between the run's end and the block.
 6. **The check request.** It is one `completeSimple` call on the harness's current `Models`, outside pi-durable: no
    conversation, no entry, no worker thread, no retry, and a bound of 60 seconds. Its few tokens are not in the usage
    ledger.

@@ -227,9 +227,9 @@ exceptions in decision 4.
    - The facts are one row per model with an error, and the `model_error` mark of a job blocked for one. The block
      writes both in its one job store transaction. It pairs with the lead's park, which repair rule 2 repairs.
    - The only recovery resumes each Blocked job that has the mark, isn't held, and whose lead's seat names a model
-     that has no row. It runs after a row is removed, after a seat change, after a mail hold is released and at startup
-     step 7 after `host.resume()`. The note reaches the lead first with the request id `resume:<jobId>:<n>`, and the
-     job resumes after it, so repair rule 3 covers a crash in between.
+     that has no row. It runs after a row is removed, after a seat change, after a mail hold is released, after a block
+     for a model error and at startup step 7 after `host.resume()`. The note reaches the lead first with the request id
+     `resume:<jobId>:<n>`, and the job resumes after it, so repair rule 3 covers a crash in between.
    - Nothing else: no timer checks a model or a job, and no failed request is sent again.
 5. **A storage error ends the process.** When a storage error closes the harness, the daemon logs it, stops taking
    calls and exits non-zero within the 10-second stop bound, and the supervisor restarts it (S-002 REQ-004, REQ-007).

@@ -3413,6 +3413,8 @@ task.
   message and keeps `since`. It covers the front desk and invoked agents, which have no job to block.
 - It also records a compaction that fails on its own request, a team member's or a background one. Its model is the
   seat's. It ends no turn, so it blocks nothing. A run that fails at its compaction ends `model_error` as any other.
+- A `no_model` text names its model, and the row takes the model from it, never from the seat: a seat change can come
+  between the run's end and the reading.
 - A run that named an unknown model gets the `unknown_model` notice in its transcript (ADR-014 decision 9).
 - The turn-end rule skips a run end only when the generation had no model at all. A run that named an unknown model is
   a turn end, and report delivery handles it as any failed run.
@@ -3455,8 +3457,10 @@ at 60 seconds by `modelCheckTimeoutMs` in `DEFAULT_TIMINGS`.
 One function lists the Blocked jobs with `model_error` set and no hold, oldest block first. It resumes each one whose
 lead's seat names a model that has no row. It runs after rows are removed, after a seat change or a reset with a new
 seat, after a mail hold is released, and at step 7 after the host has resumed. A lead whose seat has no model keeps its
-job Blocked. The take-up that gives the seat a model is a seat change, so the function runs after it too. The jobs then
-take worker threads in arrival order as any other work. Jobs blocked before the upgrade have no mark and stay Blocked.
+job Blocked. The take-up that gives the seat a model is a seat change, so the function runs after it too. It also runs
+right after a block for a model error: a team member can move the lead between the run's end and the block, and the seat
+change then came too early to resume the job. The jobs then take worker threads in arrival order as any other work. Jobs
+blocked before the upgrade have no mark and stay Blocked.
 
 ### Status, pages and command line
 
