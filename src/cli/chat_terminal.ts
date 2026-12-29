@@ -17,13 +17,7 @@ import {
     placeNotices,
     rebuildNotices,
 } from "../client/desk_notices.ts";
-import {
-    assistantText,
-    createChatScreen,
-    partialAnswer,
-    requestFailures,
-    responseTimestamps,
-} from "./chat_screen.ts";
+import { assistantText, createChatScreen, partialAnswer, requestFailures, responseTimestamps } from "./chat_screen.ts";
 import type { CommandIo } from "./command_line.ts";
 import { EXIT_CODES } from "./command_line.ts";
 import { type AttributedEntryLike, createEntryTracker, followFeed, outageNoticeFor } from "./feed_follower.ts";

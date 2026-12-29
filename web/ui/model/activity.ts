@@ -120,6 +120,17 @@ export const collapseOutput = (text: string): { isCollapsed: boolean; shown: str
     return { isCollapsed: true, shown: clipToBytes(firstLines, PREVIEW_BYTES) };
 };
 
+// Terminal control sequences and control characters a provider's message may carry; newlines and tabs stay.
+// biome-ignore lint/suspicious/noControlCharactersInRegex: matching control characters is what this does
+const CONTROLS = /\u001b\[[0-?]*[ -/]*[@-~]|[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g;
+
+/** What a model message whose request failed reads as: the provider's error. Undefined for any other message. */
+export const requestFailure = (message: { stopReason?: unknown; errorMessage?: unknown }): string | undefined => {
+    if (message.stopReason !== "error") return undefined;
+    const reason = typeof message.errorMessage === "string" ? message.errorMessage.replace(CONTROLS, "").trim() : "";
+    return `The model request failed: ${reason || "no error message"}`;
+};
+
 /** "held until it continues" for an `intern.steer` record with no `content`; otherwise nothing. */
 export const heldNotice = (entry: ActivityEntry): string | undefined => {
     if (entry.kind !== STEER_KIND) {
