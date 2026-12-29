@@ -1,7 +1,7 @@
 ---
 id: S-011
 title: Reminders
-version: '0.3'
+version: '0.4'
 status: approved  # draft | review | approved | superseded | withdrawn
 created: '2026-12-18'
 author: planner
@@ -322,6 +322,12 @@ an email, or the email names no sender, the reminder SHALL go to the notice addr
 sent for it. Whenever the address falls back to the notice address, here or at a due time, the sending account stays
 the one the table names.
 
+When the account the email came through is an owned account whose trusted list (S-009 REQ-027) is non-empty and doesn't
+name the email's sender, a reminder the agent states that sender asked for SHALL go to the notice address instead,
+worked out as for the allowlist. An email saved from a monitored account counts as in a monitored account also after
+that account is removed: a reminder set from it then, whoever asked, SHALL go to the notice address from the notice
+account, never to the email's sender.
+
 The recipient kind SHALL be fixed when the reminder is set. The address and the sending account SHALL be worked out by
 the same rules when it is set and again at each due time, from the settings as they are then. So a changed notice
 address gets the reminders set before the change, and a removed owned account's reminders go from the notice account.
@@ -360,6 +366,27 @@ has become an owned account's, SHALL go to the notice address too.
   address
 
 **Verification:** test — a service test against the fake mail server under the test clock.
+
+#### AC-005.4 — A sender the trusted list doesn't name
+
+- **Given:** an owned account `intern` with `trusted = ["@example.com"]` and an allowlist that allows both
+  senders, a notice address `ops@example.com`, and triage jobs from `x@other.org` and from `ana@example.com`
+- **When:** each lead sets a reminder stating that the sender asked, and both come due
+- **Then:** the first goes to `ops@example.com` and the second to `ana@example.com`, and the fake server receives
+  nothing for `x@other.org`
+
+**Verification:** test — a service test against the fake mail server on the fake model under the test clock.
+
+#### AC-005.5 — An email of a removed monitored account
+
+- **Given:** a monitored account `support` with triage on, notice settings, and an open triage job of `support`
+  from `x@other.org`
+- **When:** a team member removes `support`, the job's lead sets a reminder from its email stating that the sender
+  asked, and the reminder comes due
+- **Then:** it goes to the notice address from the notice account, and the fake server receives nothing for
+  `x@other.org`
+
+**Verification:** test — a service test against the fake mail server on the fake model under the test clock.
 
 ### REQ-006 — What setting a reminder refuses
 
@@ -855,3 +882,4 @@ where the text of REQ-016 lives and how an agent learns the date, which facts re
 | 2026-12-19 | spec-truth reconciliation — FAIL | Re-run on v0.2 and T-717: D1 to D4 are corrected. REQ-009 and the manual place the lost connection too late: a due time ends once the email has begun to go to the server. REQ-009 is amended and the manual goes to a follow-up task. | none |
 | 2026-12-19 | v0.3. REQ-009 changed: a lost connection ends a due time as not sent once the email had begun to go to the server, however much of it arrived, in place of "after the email was handed over". No REQ or AC identifier added or retired, and no scope change. | Finding D5 of the second spec-truth reconciliation of 2026-12-19: the product is right, as REQ-019 states, and v0.2's wording put the moment too late. | T-718 (the manual's sentence) |
 | 2026-12-19 | spec-truth reconciliation — PASS | Re-run on v0.3 and T-718, limited to D5: REQ-009 and the manual now end a due time on a connection lost once the email has begun to go to the server, as built. D1 to D5 are closed. The same wording in Email's older texts is B-123. | none |
+| 2026-12-29 | v0.4. REQ-005 changed: a reminder that a sender the owned account's non-empty trusted list doesn't name asked for goes to the notice address; an email saved from a monitored account counts as such after the account's removal, and a reminder set from it then goes to the notice address. New AC-005.4 and AC-005.5. Cross-spec: S-009 v0.14. | Rulings of the product owner's delegate of 2026-12-19, for when CR-013 and S-011 meet; the trusted-list ruling confirmed by the product owner on 2026-12-29. | T-719 |

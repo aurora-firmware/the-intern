@@ -1,6 +1,6 @@
 ---
 title: Agent roles and conversations
-version: '0.27'
+version: '0.28'
 status: approved  # draft | review | approved | superseded
 created: '2026-10-15'
 author: planner
@@ -559,6 +559,16 @@ change"), `test/service/role_prompt_extension.test.ts`, `test/service/role_opera
 - **When:** the new version starts on it, and the front desk and both leads each take a turn
 - **Then:** the front desk is offered the reminder tools and current date, both leads are offered set reminder and
   current date, and the role, model, thinking level, workspace, enabled set and other tools of each seat are as before
+
+**Verification:** test — a service test that starts on seats stored without the new tools.
+
+#### AC-003.9 — CR-013's tools after an upgrade
+
+- **Given:** an instance whose seats were stored before the version that adds the mail settings tools and set
+  category, with a front desk and an open job that came by email
+- **When:** the new version starts on it, and the front desk and the job's lead each take a turn
+- **Then:** the front desk is offered the mail settings tools, the lead is offered set category, and the role,
+  model, thinking level, workspace, enabled set and other tools of each seat are as before
 
 **Verification:** test — a service test that starts on seats stored without the new tools.
 
@@ -2175,3 +2185,4 @@ answers:
 | 2026-12-18 | v0.26. Reminders (S-011). REQ-022 changed: the front-desk tools gain set, list, change and cancel reminders and current date; the mail tools stay refused. REQ-003 changed, with new AC-003.8: an open conversation is offered the tools of a new version that its agent would get if seated again with the same tool set; REQ-021 follows. REQ-002 changed: the `desk` role sets, lists, changes and cancels reminders when a team member asks. Definitions (Front-desk tools) and Interfaces (the front-desk tools table) follow. Also verified by S-011 AC-003.1, AC-004.2 and AC-016.2. No identifier retired. | Cross-spec amendment carried by S-011 Reminders, approved with it at Gate 1 on 2026-12-18 by the main session as the product owner's delegate. The product owner asked for reminders on 2026-12-18 and agreed the summary the same day. | S-011's tasks |
 | 2026-12-18 | v0.27. Per-account email triage instructions and a configurable triage (CR-013). Added: AC-022.8 (the mail settings tools act as the operations: a create, a change of the categories and the lists, a removal refused as a team member's is) and AC-022.9 (no tool takes a password or client secret or starts a sign-in; a call carrying one is refused and nothing reaches the secrets store). Changed: REQ-001 (`triage` is the default triage role of a mail account of either kind, S-009 REQ-001); REQ-002 (`triage` leads the triage job of an email in an owned account or a monitored account with triage on, follows the account's instructions, picks a category, and for a monitored account's job sorts, drafts and summarises with no handoff and no follow-up job; `desk` advises on and changes mail settings, never asks for a password or client secret, and says why before a team member offers one); AC-002.1 (`desk`'s text covers mail settings and the password rule); REQ-003 (removing a role is refused while a monitored account names it as its triage role or a category names it; AC-003.3 unchanged, S-009 AC-001.2 verifies it); REQ-012 (the origin records a monitored account's triage with the account and the sender; AC-012.2 unchanged in wording, its test gains the new job source); REQ-022 (a Mail settings bullet: the eight tools, each acting as its `mail.*` operation, no secret field, no sign-in; the mail tools stay refused). Definitions (Job source, origin; Front desk; Front-desk tools), Users and Journeys (the Team member and Front desk agent rows, journey 7), Exclusions ("Email to the front desk", "Work in the front desk"), Interfaces (the Mail settings group of the front-desk tools), Workflow and Assumptions and Dependencies (the S-007, S-009 and S-005 bullet) follow. No identifier retired. | CR-013, approved by the product owner on 2026-12-18: "The front desk gains mail settings tools: list accounts with their status; read an account with its instructions; create, change, test and remove accounts; read and set the notice settings." … "It never takes or sets a password or a client secret, and never starts a sign-in: none of its tools has a field for one." … "The rule never to ask for a password, and to say why before a team member offers one, is an instruction to the agent. It goes in the shipped `desk` instructions" … "It still gets no mail tools". | None: the product owner decided on 2026-12-18 that CR-013 is built from the amended specs, with no task files |
 | 2026-12-19 | spec-truth reconciliation — PASS | Reminders work (T-708, T-710, T-711, T-713, B-122) agrees with REQ-002, REQ-003, REQ-021 and REQ-022. | none |
+| 2026-12-29 | v0.28. New AC-003.9: REQ-003's rule for the tools a new version adds also covers CR-013's mail settings tools in the front desk and set category for the lead of a job that came by email. No requirement text changes. | Ruling of the product owner's delegate of 2026-12-19, for when CR-013 and S-011 meet. | T-719 |
