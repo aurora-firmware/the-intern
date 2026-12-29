@@ -50,6 +50,10 @@ kind, whose data names the sender and carries the text.
    and it is held like any other message while the lead is parked for reports. Any other input sent on someone's
    behalf gets its kind by amending this record.
 
+   **The daemon's resume** (amended 2026-12-29 for CR-014; until the product owner approves CR-014, as above). When the
+   daemon resumes a job blocked for a model error (ADR-019 decision 5), its note is an `intern.steer` follow-up with
+   the daemon as actor and the request id `resume:<jobId>:<n>`, as the note of `jobs.resume` is.
+
 ## Consequences
 
 - The sender and the message are one entry, so no crash splits them, and the transcript shows who sent each input.

@@ -221,6 +221,16 @@ exceptions in decision 4.
      place offers in the running version and its stored seat lacks. It changes nothing else of the seat.
    - Nothing else: a reminder starts no job, submits no input and changes no job. Another fact, another sender or
      another timer amends this decision first.
+
+   **Fifth bounded exception: model errors, and resuming the jobs they blocked** (amended 2026-12-29 for CR-014; until
+   the product owner approves CR-014, there are four exceptions and this one doesn't apply; ADR-019).
+   - The facts are one row per model with an error, and the `model_error` mark of a job blocked for one. The block
+     writes both in its one job store transaction. It pairs with the lead's park, which repair rule 2 repairs.
+   - The only recovery resumes each Blocked job that has the mark, isn't held, and whose lead's seat names no model
+     with a row. It runs after a row is removed, after a seat change and at startup step 7 after `host.resume()`. The
+     note reaches the lead first with the request id `resume:<jobId>:<n>`, and the job resumes after it, so repair
+     rule 3 covers a crash in between.
+   - Nothing else: no timer checks a model or a job, and no failed request is sent again.
 5. **A storage error ends the process.** When a storage error closes the harness, the daemon logs it, stops taking
    calls and exits non-zero within the 10-second stop bound, and the supervisor restarts it (S-002 REQ-004, REQ-007).
    An error from the daemon's own `commit()` or `mintId()`, and a failed job store write (S-004 REQ-020), are storage

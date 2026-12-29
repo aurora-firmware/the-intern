@@ -57,6 +57,10 @@ process and the one database file of ADR-001.
    hooks, which check it and write their release in the resume's transaction; the core then sets the job's mail
    account, and completes the job, blocks it again with the reason it had before the hold, or resumes it, as `then`
    says. The core stores and shows the hold and names no component.
+   **A hook on a model error** (amended 2026-12-29 for CR-014; until the product owner approves CR-014, there is none).
+   `CoreApi` gains `modelErrors.onStarted`. The core calls it in the transaction that adds a model's error row
+   (ADR-019 decision 8), with a `JobTransaction` and the error, and calls back after the commit. Email owes its
+   notice mail there. The hook can't refuse the write.
 3. **Each component owns its tables.** A component's tables are named `intern_<component>_*`, and its migrations and
    schema version are its own, kept in one row per component of a new table `intern_component_schema`.
    `intern_schema` keeps the core's version. Startup reads every component's version with the core's at step 4,
