@@ -163,7 +163,7 @@ describe("the jobs of a pi agent error that is cleared", () => {
         assert.equal(await notesOf(daemon, marker), 1);
     });
 
-    it("resume when they were still To do as the error blocked them, and act on the first input, ac_006_4", {
+    it("resume at a start that knows their model, also when still To do as it blocked them, ac_018_3", {
         timeout: TEST_TIMEOUT_MS,
     }, async () => {
         const env = await createHermeticEnv();
@@ -180,16 +180,14 @@ describe("the jobs of a pi agent error that is cleared", () => {
         assert.deepEqual(await modelsWithErrors(second), [FAUX_2]);
         second.signal("SIGTERM");
         await second.exited;
-        const daemon = await boot(env);
-        await assertStaysBlocked(daemon, job);
-        await setAnswers(daemon, FAUX_2, { isHeld: true });
+        // Every answer is held, so the lead's run can't end and block the job again before the test reads it.
+        const daemon = await boot(env, { script: "gated" });
 
-        await check(daemon);
-
+        await waitForJobStatus(async () => (await jobOf(daemon, job.id)).status, "in_progress");
         await assertResumed(daemon, job);
         const request = await until(
             "the lead's request",
-            async () => (await requestsOf(daemon)).find((r) => r.model === "faux-2" && r.lastUserText !== CHECK_TEXT),
+            async () => (await requestsOf(daemon)).find((r) => r.model === "faux-2"),
             { timeoutMs: WAIT_MS },
         );
         assert.match(request.firstUserText, /the job to start/);
