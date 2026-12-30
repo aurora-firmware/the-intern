@@ -711,8 +711,8 @@ async function sendAndWait(host: HarnessHost, id: string, content: string): Prom
 const untilNothingAwaited = (host: HarnessHost, id: string) =>
     until(`${id} to await no report`, async () => (await awaitingOf(host, id))?.length === 0, { timeoutMs: WAIT_MS });
 
-describe("the report of an invoked agent whose run failed", () => {
-    it("gives an idle invoker one report with the agent, the model and the cleaned message, and runs it (AC-019.6)", async () => {
+describe("the report of an invoked agent whose run failed (AC-019.6)", () => {
+    it("gives an idle invoker one report with the agent, the model and the cleaned message, and runs it", async () => {
         const fixture = await createFixture();
         const invokerId = await fixture.startInvoker();
         await fixture.startDelivery();
@@ -768,7 +768,7 @@ describe("the report of an invoked agent whose run failed", () => {
         });
     }
 
-    it("continues an invoker that waits for every report once, with the failure and the answer in arrival order", async () => {
+    it("continues an invoker that waits for every report once, with the failure and the answer in order", async () => {
         const fixture = await createFixture();
         const invokerId = await fixture.startInvoker();
         await fixture.startDelivery();
@@ -803,7 +803,7 @@ describe("the report of an invoked agent whose run failed", () => {
     });
 
     // A crash between the report's admission and the removal from `awaiting`, then an abort.
-    it("sends no second report when the agent is aborted after its failure report was admitted", async () => {
+    it("sends no second report when the agent is aborted after its failure was reported (AC-019.5)", async () => {
         const fixture = await createFixture();
         const invokerId = await fixture.startInvoker();
         fixture.failAnswerTo("job A");
@@ -826,7 +826,7 @@ describe("the report of an invoked agent whose run failed", () => {
     });
 });
 
-describe("an invoked agent whose seat has no model", () => {
+describe("an invoked agent whose seat has no model (REQ-027)", () => {
     it("sends no report while it waits for a model", async () => {
         const fixture = await createFixture();
         const invokerId = await fixture.startInvoker();
