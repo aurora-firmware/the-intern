@@ -257,7 +257,7 @@ export function createModelErrors(options: ModelErrorsOptions): ModelErrors {
                 kind,
                 message,
                 since,
-                // A lead that only waits for the model isn't seated on it, so its job was blocked by another one's error.
+                // A lead that only waits for the model isn't seated on it: another model's error blocked its job.
                 jobs: affected.flatMap(({ job, isLeadOfBlockedJob, model: seatModel }) =>
                     isLeadOfBlockedJob && job && seatModel === model ? [job] : [],
                 ),
