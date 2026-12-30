@@ -242,6 +242,14 @@ the conversations on the model, and what to do. To find the message of one faile
 - the service's log, which has one `ERROR model request failed` line for each failed run, with the conversation, the
   job, the model and the message. Anything that reads like a key is replaced by `[redacted]`.
 
+After you have fixed the cause, check the connection: open the [Status page](web_interface.md#does-anything-need-you)
+of the web interface and select **Check the connection**. The service sends one short request to each model that has an
+error and that something still uses, and removes the error of each model that answers. It also removes the error of a
+model that nothing uses any more. The error of an unknown model stays while something names the model. The jobs an error
+blocked then [rerun by themselves](jobs.md#when-a-job-reruns-by-itself). No timer checks the connection: the error of a
+failed request stays until a team member checks, even when the provider works again. The command line has no command
+for the check.
+
 A conversation keeps its model when pi agent's default model changes. To move it to another model, seat it again with
 `bob conversations seat <id> --role <role>`, adding `--model <provider/id>` for a model other than the role's.
 
