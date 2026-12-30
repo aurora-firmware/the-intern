@@ -221,13 +221,13 @@ const jobLink = (number: string) => h("a", { href: `#/jobs/${number}`, key: numb
 /** A conversation an error affects: the job's number or the front desk, its role and its id. */
 const affectedConversation = ({ conversationId, job, role }: ModelError["conversations"][number]) =>
     h(
-        "span",
+        "li",
         { key: conversationId },
         job === null
             ? h("a", { href: "#/desk" }, "front desk")
             : h(Fragment, null, jobLink(job), ", ", h("span", { "data-verbatim": "" }, role)),
-        " (",
-        h("code", null, conversationId),
+        " (conversation ",
+        h("span", { "data-verbatim": "" }, conversationId),
         ")",
     );
 
@@ -243,7 +243,13 @@ const ModelErrorCondition = ({ error }: { error: ModelError }) =>
             field("Message", "message", error.message, true),
             field("Since", "since", h("time", { dateTime: error.since }, timeText(error.since, new Date()))),
             field("Affected jobs", "jobs", commaList(error.jobs.map(jobLink))),
-            field("Affected conversations", "conversations", commaList(error.conversations.map(affectedConversation))),
+            field(
+                "Affected conversations",
+                "conversations",
+                error.conversations.length === 0
+                    ? "None"
+                    : h("ul", null, error.conversations.map(affectedConversation)),
+            ),
             field("What to do", "whatToDo", error.whatToDo),
         ),
     );

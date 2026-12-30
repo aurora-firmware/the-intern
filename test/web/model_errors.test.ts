@@ -144,7 +144,11 @@ describe("a pi agent error on the Status page", () => {
             await page.locator(`${CONDITION} [data-field="jobs"] a`).getAttribute("href"),
             `#/jobs/${job.number}`,
         );
-        assert.ok((await fact("conversations")).includes(job.leadConversation as string));
+        const conversations = await page.locator(`${CONDITION} [data-field="conversations"] li`).allTextContents();
+        assert.ok(
+            conversations.includes(`${job.number}, bob (conversation ${job.leadConversation})`),
+            conversations.join("; "),
+        );
         assert.equal(await fact("whatToDo"), error.whatToDo);
 
         await markLoaded(page);

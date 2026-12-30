@@ -253,6 +253,12 @@
     overflow-wrap: anywhere;
 }
 
+.status-model-error ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
 .status-model-error a {
     color: var(--color-dark-blue);
 }
@@ -268,7 +274,8 @@
 }
 
 .status-check-result p,
-.status-check-result ul {
+.status-check-result ul,
+.status-connection .refusal {
     margin: 0.5rem 0 0;
 }
 
