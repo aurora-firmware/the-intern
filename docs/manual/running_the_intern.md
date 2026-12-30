@@ -199,6 +199,13 @@ When the turn of a job's lead ends on a pi agent error and the lead has nothing 
 Blocked at once, with the model and the message as its reason. The lead gets no reminder. See
 [A Blocked job](jobs.md#a-blocked-job) for the cases that keep another reason.
 
+The error stays when later requests on the model succeed. A check of the connection clears it, the `models.check`
+operation: it sends one short request to each model in use that has an error, waits up to 60 seconds for the answer, and
+returns the models it cleared as `cleared` and the errors that stay as `kept`. The jobs the error blocked then rerun by
+themselves; [When a job reruns by itself](jobs.md#when-a-job-reruns-by-itself) gives the rules. The Intern makes no
+check on its own. Call the operation with `{}` as its input, in the way [Work with jobs over the local
+socket](jobs.md#work-with-jobs-over-the-local-socket) shows for the job operations.
+
 Run [`bob status`](commands.md#bob-status) to see each error: the model, the message, since when, the jobs it blocked,
 the conversations on the model, and what to do. To find the message of one failed request, look in any of these places:
 

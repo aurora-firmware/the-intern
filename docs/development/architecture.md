@@ -206,8 +206,9 @@ an error exit, and unfinished work resumes from its checkpoints.
   scheduling on (`Conversation.submit`), which the repair must leave off until `host.resume()`. So the hook submits
   nothing: it returns the first inputs rule 1 owes, the held messages rule 3 owes a lead (the job stays Blocked until
   they are delivered, so a crash before then applies the rule again) and the reminders the turn-end check owes, plus the
-  conversations rules 1 and 4 marked. The component's `afterResume` submits them in that order, then waits for the
-  marked conversations to end.
+  conversations rules 1 and 4 marked. The component's `afterResume` submits them in that order, waits for the
+  marked conversations to end, and then resumes the jobs whose pi agent error was cleared (Model errors and the jobs
+  they block (CR-014), Rerun).
 - **Job operations and tools.** The catalogue carries the `jobs.*` operations: `create`, `get`, `list`, `counts`,
   `changes.list`, `update`, `worklog.add`, `worklog.list`, `history.list`, `relate`, `unrelate`, `resume`,
   `complete`, `cancel` and `export`. `counts` and `changes.list` sit with the other reads in
@@ -375,9 +376,10 @@ small.
 | Observation feed | Publishes snapshots and deltas for the instance and for each conversation, never a replay; drops a subscriber that falls too far behind | The source for the command line's and the web interface's live views and for monitoring |
 | Status | Reports whether the daemon is starting, ready or stopping, its versions, start time, instance paths, worker threads in use and waiting, the default model (`defaultModel`, or `null`; CR-006), `noDefaultModel` while pi agent names no default model, and the pi agent errors (`modelErrors`; CR-014), with the fields the components add (see The component API) | A read operation and an instance-scope feed entry. The versions that last opened the database are kept in a daemon document, `intern.versions`, in that database, so a copy of the database carries them (S-002 REQ-020) |
 
-- **Start values for tests.** Three durations are values the daemon is started with: the reading period of the pi
-  agent folder (S-001 REQ-027), the stop bound (S-002 REQ-005) and the mail clients' connection timeout (S-009
-  AC-005.1). `DEFAULT_TIMINGS` in `src/daemon/constants.ts` holds them, and `bob serve` always uses it.
+- **Start values for tests.** Five durations are values the daemon is started with: the reading period of the pi
+  agent folder (S-001 REQ-027), the stop bound (S-002 REQ-005), the mail clients' connection timeout (S-009
+  AC-005.1), the idle limit of a sign-in (S-002 REQ-023) and the bound of a check's request (S-002 REQ-024).
+  `DEFAULT_TIMINGS` in `src/daemon/constants.ts` holds them, and `bob serve` always uses it.
   `DaemonOptions.timings` replaces some of them, and `CoreApi.timings` carries the values in effect to the
   components; no flag, environment variable or configuration key reaches them. A test starts the daemon with shorter
   ones, through `timings` of `startDaemon`, the mail rig or the schedule rig, so it waits for the outcome, not a
