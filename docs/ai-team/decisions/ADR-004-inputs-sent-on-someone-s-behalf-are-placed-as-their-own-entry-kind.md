@@ -32,11 +32,12 @@ kind, whose data names the sender and carries the text.
    - Both also carry `at` in their data, the time the host wrote the entry (ADR-015, amended 2026-11-28).
 3. **Request ids are the exactly-once key.** A steer keeps the caller's request id and a report carries
    `report:<invokedId>:<entryId>`; an "aborted" report is an `intern.report` with the id ADR-001 decision 4 fixes. A
-   job's inputs carry `resume:<jobId>:<n>` for `jobs.resume` and `reminder:<jobId>:<n>` for the reminder, where `n`
-   counts the job's blocks and resumes. A front-desk steering input carries `steer:<frontDeskId>:<toolCallId>` (S-001
-   REQ-022). An email that reaches a job's lead carries `mail:<savedId>`, where `savedId` is the email's row in the
-   intake record (ADR-001 decision 4, ADR-011), so the same email taken in again after a crash is placed once. A repeat
-   is placed once, which ADR-001 decision 4's redelivery and intake rely on.
+   job's inputs carry `resume:<jobId>:<n>` for `jobs.resume`, `rerun:<jobId>:<n>` for the daemon's resume (decision 5)
+   and `reminder:<jobId>:<n>` for the reminder, where `n` counts the job's blocks and resumes. A front-desk steering
+   input carries `steer:<frontDeskId>:<toolCallId>` (S-001 REQ-022). An email that reaches a job's lead carries
+   `mail:<savedId>`, where `savedId` is the email's row in the intake record (ADR-001 decision 4, ADR-011), so the same
+   email taken in again after a crash is placed once. A repeat is placed once, which ADR-001 decision 4's redelivery and
+   intake rely on.
 4. **Held messages keep their kind.** A held steer is delivered as `intern.steer` and a held report as `intern.report`,
    with its sender. The hold commit's own `intern.steer` record has no `content`, so the text shows once.
 5. **Other inputs stay `pi.user`.** A conversation's first input and an input submitted with `whenBusy: "reject"` stay
@@ -50,9 +51,10 @@ kind, whose data names the sender and carries the text.
    and it is held like any other message while the lead is parked for reports. Any other input sent on someone's
    behalf gets its kind by amending this record.
 
-   **The daemon's resume** (amended 2026-12-29 for CR-014; until the product owner approves CR-014, as above). When the
-   daemon resumes a job blocked for a model error (ADR-019 decision 5), its note is an `intern.steer` follow-up with
-   the daemon as actor and the request id `resume:<jobId>:<n>`, as the note of `jobs.resume` is.
+   **The daemon's resume** (amended 2026-12-29 for CR-014, approved 2026-12-30). When the daemon resumes a job blocked
+   for a model error (ADR-019 decision 5), its note is an `intern.steer` follow-up with the daemon as actor and the
+   request id `rerun:<jobId>:<n>`. The id is not the one of `jobs.resume`: both can arrive for the same block, and each
+   text must reach the lead.
 
 ## Consequences
 
