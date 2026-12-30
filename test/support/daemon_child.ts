@@ -486,9 +486,9 @@ function killingAtTaskFailure(storage: Storage): Storage {
             const value = Reflect.get(target, property, receiver);
             if (typeof value !== "function") return value;
             if (property !== "commit") return value.bind(target);
-            return async (writes: readonly StorageWrite[], context: unknown) => {
-                if (!endsTaskAsFailed(writes)) return value.call(target, writes, context);
-                await value.call(target, writes, context);
+            return async (batches: readonly (readonly StorageWrite[])[], ...rest: unknown[]) => {
+                if (!batches.some(endsTaskAsFailed)) return value.call(target, batches, ...rest);
+                await value.call(target, batches, ...rest);
                 process.kill(process.pid, "SIGKILL");
                 return new Promise<never>(() => undefined);
             };
