@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { PassThrough } from "node:stream";
+import { text } from "node:stream/consumers";
 import { afterEach, describe, it } from "node:test";
+import { runPipedChat } from "../../src/cli/chat_command.ts";
+import type { Client } from "../../src/client/client.ts";
 import { NOTICE_KIND } from "../../src/host/model_wait.ts";
 import type { DaemonStatus } from "../../src/service/status_operation.ts";
 import { type FakeModelServer, MODEL_ID, startFakeModelServer } from "../install/fake_model_server.ts";
@@ -248,6 +252,62 @@ describe("bob chat without a terminal when the front desk's model is unknown", (
             if (args.length === 0) assert.equal(result.stdout, "");
         });
     }
+});
+
+describe("a piped line that is not answered for want of a model while its notice stays out", () => {
+    const MODEL = "ghost/unknown";
+
+    /** Pipes one line to a service that settles it `no_model` and shows no notice; the seat's model is then `after`. */
+    async function pipeLine(after: string | null) {
+        let isSubmitted = false;
+        const answers: Record<string, () => unknown> = {
+            "desk.get": () => ({
+                conversationId: "desk-1",
+                seat: { role: "desk", model: isSubmitted ? after : MODEL },
+            }),
+            "conversations.entries": () => ({ entries: [] }),
+            "conversations.submit": () => {
+                isSubmitted = true;
+                return { submissionId: "s1" };
+            },
+            "submissions.wait": () => ({ state: "unanswered", reason: "no_model" }),
+            "daemon.status": () => ({ noDefaultModel: null, modelErrors: [] }),
+        };
+        const unused = () => {
+            throw new Error("this test subscribes to nothing");
+        };
+        const client: Client = {
+            invoke: async (name) => {
+                const answer = answers[name];
+                if (answer === undefined) throw new Error(`unexpected ${name}`);
+                return answer();
+            },
+            subscribe: unused,
+            subscribeConversations: unused,
+        };
+        const [stdin, stdout, stderr] = [new PassThrough(), new PassThrough(), new PassThrough()];
+        stdin.end("first\n");
+        const terminal = { isStdinTerminal: false, isStdoutTerminal: false };
+        const io = { stdin, stdout, stderr, env: {}, cwd: "/work", homeDir: "/home", ...terminal };
+        const status = await runPipedChat(client, io, false);
+        stdout.end();
+        stderr.end();
+        return { status, stdout: await text(stdout), stderr: await text(stderr) };
+    }
+
+    it("says on stderr that the unknown model left the line unanswered (S-001 AC-027.12)", async () => {
+        const result = await pipeLine(MODEL);
+
+        assert.deepEqual([result.status, result.stdout], [0, ""]);
+        assert.match(result.stderr, /^The Intern doesn't know the model ghost\/unknown.*not answered.*\n$/);
+    });
+
+    it("says on stderr that the line waits once the front desk has no model (S-001 AC-027.12)", async () => {
+        const result = await pipeLine(null);
+
+        assert.deepEqual([result.status, result.stdout], [0, ""]);
+        assert.match(result.stderr, /^There is no default model.*wait.*\n$/);
+    });
 });
 
 describe("bob chat without a terminal when the reader of its output goes away", () => {

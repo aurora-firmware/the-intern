@@ -21,6 +21,7 @@ import { conversationEntryLine } from "./feed_text.ts";
 import { noticeLines } from "./job_text.ts";
 import { writeError, writeJson, writeLine } from "./output.ts";
 import { patientClient } from "./patient_client.ts";
+import { flat } from "./terminal_text.ts";
 
 // The most a single submissions.wait lasts (S-002 REQ-012); an unsettled submission is waited on again.
 const WAIT_MS = 300_000;
@@ -81,20 +82,28 @@ async function waitUntilSettled(client: Client, submissionId: string): Promise<S
     }
 }
 
+const FALLBACK_NO_MODEL_NOTICE =
+    "There is no default model: pi agent's settings name none. The lines wait in the front desk and are answered once a model is available.";
+
+const unansweredText = (model: string): string =>
+    `The Intern doesn't know the model ${flat(model)}, so the message was not answered. ` +
+    "Move the front desk to another model and send the message again.";
+
 /**
- * Returns the notices of a line that ran on an unknown model. The daemon writes the notice just after it settles the
- * submission, so this waits for it, within a bound. A front desk that has no model by now waits instead of failing.
+ * Returns the text that says why a line got no answer for want of a model, never an empty one. The daemon writes its
+ * notice just after it settles the submission, so this waits for it, within a bound, and then says it itself. A front
+ * desk that has no model by now waits instead of failing.
  */
-async function noticesOfUnknownModel(client: Client, conversationId: string, mark: EntriesMark): Promise<Entry[]> {
-    for (let attempt = 0; attempt < NOTICE_ATTEMPTS; attempt++) {
+async function noModelTexts(client: Client, conversationId: string, mark: EntriesMark): Promise<string[]> {
+    for (let attempt = 1; ; attempt++) {
         const entries = await readSince(client, conversationId, mark, () => {});
         const notices = entries.filter(({ kind }) => kind === "intern.notice");
-        if (notices.length > 0) return notices;
-        const { seat } = (await client.invoke("desk.get")) as { seat?: { model: string | null } };
-        if (seat?.model === null) return [];
+        if (notices.length > 0) return notices.map((notice) => conversationEntryLine(notice) ?? "");
+        const { seat } = (await client.invoke("desk.get")) as { seat: { model: string | null; role: string } };
+        if (seat.model === null) return [(await noModelNotice(client, seat.role)) ?? FALLBACK_NO_MODEL_NOTICE];
+        if (attempt === NOTICE_ATTEMPTS) return [unansweredText(seat.model)];
         await pause(NOTICE_RETRY_MS, new AbortController().signal);
     }
-    return [];
 }
 
 /** Submits one line to the front desk and prints its answer; returns false when the service held the line. */
@@ -112,9 +121,7 @@ async function exchange(client: Client, io: CommandIo, conversationId: string, l
     }
     const { reason } = await waitUntilSettled(client, answer.submissionId);
     if (reason === "no_model") {
-        for (const notice of await noticesOfUnknownModel(client, conversationId, mark)) {
-            writeError(io, conversationEntryLine(notice) ?? "");
-        }
+        for (const line of await noModelTexts(client, conversationId, mark)) writeError(io, line);
     }
     const entries = await readSince(client, conversationId, mark, (page) => {
         if (json) writeJson(io, page);
@@ -129,9 +136,6 @@ async function exchange(client: Client, io: CommandIo, conversationId: string, l
     }
     return true;
 }
-
-const FALLBACK_NO_MODEL_NOTICE =
-    "There is no default model: pi agent's settings name none. The lines wait in the front desk and are answered once a model is available.";
 
 /** Submits every line without waiting for an answer: each waits in the front desk until a model is available. */
 async function submitWithoutModel(
