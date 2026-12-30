@@ -252,8 +252,9 @@ function resolveInvocationSeats(runtime: AgentsRuntime, agents: InvokedAgentArgu
 }
 
 // In pi-durable 1.12.0 `terminate` ends the run only when every call of the model turn asks for it, so the calls of the
-// turn are read from the live state, which holds one slot per call. The newest entries are no sound source: results of
-// unavailable calls are committed with the assistant entry and push it out of any fixed window.
+// turn are read from the live state, which holds one slot per call. The newest entries are no sound source: each
+// call's own task writes its result entry after the assistant entry, an unavailable call's included, so the results of
+// calls that end first push the assistant entry out of any fixed window.
 export async function countCallsOfRound(api: ToolExecutionApi, context: never): Promise<number> {
     const live = await api.snapshot(LiveDoc, api.conversationId, context);
     if (live?.tools === undefined) {
