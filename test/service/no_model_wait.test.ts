@@ -12,7 +12,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxAssistantMessage, type Models } from "@earendil-works/pi-ai";
 import { getApiProvider } from "@earendil-works/pi-ai/compat";
 import { createModels, createProvider } from "@earendil-works/pi-ai/models";
-import { AssistantEntry } from "@earendil-works/pi-durable";
+import { AssistantEntry, GenerationTask } from "@earendil-works/pi-durable";
 import { createClient } from "../../src/client/client.ts";
 import { nodeTransport } from "../../src/client/node_transport.ts";
 import { createLogger } from "../../src/daemon/logger.ts";
@@ -20,7 +20,7 @@ import { requireConversation, submitInput, waitForSubmission } from "../../src/h
 import { toConversationId } from "../../src/host/conversation_id.ts";
 import { type HarnessHost, type HostEntry, internalHarness, openHarnessHost } from "../../src/host/harness_host.ts";
 import { createInvokedConversations } from "../../src/host/invocation.ts";
-import { handleNoModelEnd, NOTICE_KIND } from "../../src/host/model_wait.ts";
+import { handleNoModelEnd, NOTICE_KIND, recoverWaiting } from "../../src/host/model_wait.ts";
 import { REPORT_KIND, startReportDelivery } from "../../src/host/reports.ts";
 import { changeSeat, createSeatedConversation, readConversationMeta, type SeatActor } from "../../src/host/seating.ts";
 import { localSocketPath } from "../../src/listeners/socket_path.ts";
@@ -133,6 +133,15 @@ const kindsOf = async (host: HarnessHost, id: string): Promise<string[]> =>
     (await entriesOf(host, id)).map((entry) => entry.kind);
 const noticesOf = async (host: HarnessHost, id: string) =>
     (await entriesOf(host, id)).filter((entry) => entry.kind === NOTICE_KIND);
+
+/** How many runs the conversation has had, finished or not. */
+const runCountOf = (host: HarnessHost, id: string): Promise<number> =>
+    internalHarness(host).commit(
+        async (tx) =>
+            (await tx.scanTasks({ conversationId: toConversationId(id), kind: GenerationTask.definition.name }, 100))
+                .items.length,
+        context,
+    );
 
 async function waitNoModel(host: HarnessHost, submissionId: string): Promise<void> {
     assert.deepEqual(await waitForSubmission(host, submissionId, WAIT_MS), { state: "unanswered", reason: "no_model" });
@@ -339,6 +348,46 @@ async function submitAt(client: Client, conversationId: string, content: string)
     assert.deepEqual(settled, { state: "unanswered", reason: "no_model" });
     return submissionId;
 }
+
+describe("the repair of a missing notice for a run that ended on an unknown model", () => {
+    it("writes the notice once, also at a later start, and starts no run, ac_027_12", async () => {
+        const { host, seat, send, modelName } = await fixture({ isDelivering: false });
+        const known = await seat(modelName);
+        await send(known, "answered");
+        await (await requireConversation(host, known)).waitForIdle(context);
+        const id = await seat("ghost/unknown");
+        await waitNoModel(host, await send(id, "lost"));
+        assert.deepEqual(await noticesOf(host, id), []);
+        const runs = await runCountOf(host, id);
+
+        await recoverWaiting(host);
+        await recoverWaiting(host);
+
+        const [notice, ...others] = await noticesOf(host, id);
+        const data = notice?.data as { notice: string; model?: string; text: string };
+        assert.deepEqual([data?.notice, data?.model, others], ["unknown_model", "ghost/unknown", []]);
+        assert.match(data.text, /not answered/);
+        assert.equal(await runCountOf(host, id), runs);
+        assert.equal((await readConversationMeta(host, id))?.waitingForModel, undefined);
+        assert.deepEqual(await noticesOf(host, known), []);
+    });
+
+    it("writes one for the newest run when only an earlier run has its notice, ac_027_12", async () => {
+        const { host, seat, send } = await fixture({ isDelivering: false });
+        const id = await seat("ghost/unknown");
+        await waitNoModel(host, await send(id, "noted"));
+        await handleNoModelEnd(host, id);
+        await waitNoModel(host, await send(id, "lost"));
+
+        await recoverWaiting(host);
+        await recoverWaiting(host);
+
+        assert.deepEqual(
+            (await kindsOf(host, id)).filter((kind) => kind === "pi.user" || kind === NOTICE_KIND),
+            ["pi.user", NOTICE_KIND, "pi.user", NOTICE_KIND],
+        );
+    });
+});
 
 describe("a daemon with no default model", () => {
     it("takes a front-desk message from the command line and one from the web interface with one notice between", async () => {
