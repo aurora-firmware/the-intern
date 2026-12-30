@@ -97,7 +97,7 @@ GitHub Actions, on the self-hosted Linux runner, with every job in the official 
 image from Docker Hub (Node, npm and git; the exact tag follows the Node version in use).
 
 **Which jobs run on which events, and on which supported platforms?**
-The jobs run on pull requests and on pushes to `dev-pi-durable` and `main`. Linux runs in continuous integration.
+The jobs run on pull requests and on pushes to `dev-pi-durable`, `main` and `release/` branches. Linux runs in continuous integration.
 macOS (Apple silicon) is checked by hand before a release. No API documentation is generated. The `Installation
 Cycle` job runs on the runner's host instead of a job container, because it starts a systemd container with Docker. A
 version tag runs the release workflow, which calls the same jobs (see Installation and service setup).

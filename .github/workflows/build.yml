@@ -1,7 +1,8 @@
 name: CI
 
 # A pull request from dev-pi-durable into main shows the checks of the push to
-# dev-pi-durable. Other branches trigger no checks. The pull_request event isn't used:
+# dev-pi-durable, and one from a release/ branch those of its own push. Other branches
+# trigger no checks. The pull_request event isn't used:
 # the repository's policy refuses it, which keeps a fork's code off the self-hosted runner.
 on:
   workflow_call:
