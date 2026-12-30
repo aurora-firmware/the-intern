@@ -371,7 +371,8 @@ describe("the Usage report in chrome", () => {
             "the desk's usage to grow",
             async () => {
                 const totals = totalsOf(await usageOf(daemon, desk));
-                return totals.input > before.input ? totals : undefined;
+                // Output, not input: the fake model counts a later turn's prompt as cache reads and writes.
+                return totals.output > before.output ? totals : undefined;
             },
             { timeoutMs: WAIT_MS, pollMs: POLL_MS },
         );
@@ -382,7 +383,7 @@ describe("the Usage report in chrome", () => {
         const summary = await textOf(row.locator("summary"));
         assert.ok(summary.includes(`${tokenText(after.input, locale)} in`), `the row shows ${summary}`);
         assert.ok(summary.includes(`${tokenText(after.output, locale)} out`), `the row shows ${summary}`);
-        t.assert.equal(summary.includes(`${tokenText(before.input, locale)} in`), false);
+        t.assert.equal(summary.includes(`${tokenText(before.output, locale)} out`), false);
     });
 
     it("lists a conversation by its name when it gets its first usage with no reload, AC-027.4", {

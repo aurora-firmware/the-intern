@@ -1161,7 +1161,10 @@ the database itself. After the supervisor restarts it, unfinished work resumes f
 After a kill at any point, including `kill -9` during a model request, a tool call, an admission decision or a service
 operation, the next start MUST:
 
-- resume every unfinished agent run
+- resume every unfinished agent run, except one whose same model request four crashes in a row cut off: that run ends
+  with the reason `interrupted`, and its input settles unanswered. The four are pi agent's default of 3 retries plus
+  one; pi agent's retry settings change the number, and with retries off the first crash ends the run. A stop that
+  isn't a crash never counts
 - keep every queued input, parked conversation and waiting run
 - leave every service operation that changes state either completed or not applied, never half-applied (S-001
   REQ-017); a job operation cut off part way is completed by S-004 REQ-018 at the next start, before any listener
@@ -1387,3 +1390,4 @@ The two design questions CR-002 left to its Feature Architecture are resolved:
 | 2026-12-18 | v0.28. Per-account email triage instructions and a configurable triage (CR-013). Changed: REQ-012 (a monitored account's triage is a job source that states its own origin details, the account and the sender; AC-012.5 unchanged). Definitions (Caller: Email's intake also starts a monitored account's triage job as a job source) and Interfaces, the service operation catalogue (the `mail.accounts.list`, `mail.accounts.get` row also returns the triage settings, the skip count and the instructions; new row `mail.accounts.folders`, read) follow. Unchanged, checked: REQ-014 and the feed in Interfaces name `mail_account_status` without its fields, which S-009's feed table gives. No identifier added or retired. | CR-013, approved by the product owner on 2026-12-18: "A monitored account's triage job is started by the team's standing request: switching triage on. Letter `E`; the origin names the account and the sender; it records no team member." | None: the product owner decided on 2026-12-18 that CR-013 is built from the amended specs, with no task files |
 | 2026-12-19 | spec-truth reconciliation — PASS | Reminders work (T-708 to T-710) agrees with REQ-002, REQ-012 and REQ-014. | none |
 | 2026-12-29 | spec-truth reconciliation — PASS | CR-013 (built outside the tracker, reviewed and fixed in T-719) agrees with REQ-012 (a monitored account's triage is a job source whose origin `mail_triage` names the account and the sender and no team member), Definitions (Caller) and the catalogue rows `mail.accounts.list`, `mail.accounts.get` and `mail.accounts.folders`; the range adds no other service operation; no drift | none |
+| 2026-12-30 | v0.28, same version, revised on `main` for release 0.27.0; v0.29 is CR-014's on `dev-pi-durable`. REQ-008 changed: a run whose same model request is cut off by four crashes in a row ends as `interrupted` in place of resuming again. No identifier added, changed or retired. | pi-durable 1.12.0 counts a crash during a model request as a failed attempt under its retry policy, and offers no setting to turn that off. Accepted by the product owner on 2026-12-30. | none |

@@ -295,24 +295,37 @@ describe("jobs.export", () => {
         assert.deepEqual(await namesStarting(started.env.root, ".busy"), []);
     });
 
-    it("fails as database in use when a transaction opens between the check and the copy", async () => {
+    it("copies only what was committed when a transaction opens between the check and the copy", async () => {
         const started = await start();
+        const database = hostDatabase(started.ctx.host);
+        await database.exec("CREATE TABLE intern_probe (name TEXT NOT NULL)");
         const finish = Promise.withResolvers<void>();
+        const opened = Promise.withResolvers<void>();
         let transaction: Promise<void> | undefined;
         const target = join(started.env.root, "raced.sqlite");
 
-        await assert.rejects(
-            backupDatabase(started.ctx.host, target, {
-                afterCheck: () => {
-                    transaction = hostDatabase(started.ctx.host).transaction(() => finish.promise);
-                },
-            }),
-            DatabaseInUseError,
-        );
-
+        const copying = backupDatabase(started.ctx.host, target, {
+            afterCheck: async () => {
+                transaction = database.transaction(async (tx) => {
+                    await tx.run("INSERT INTO intern_probe (name) VALUES (?)", "never committed");
+                    opened.resolve();
+                    await finish.promise;
+                    throw new Error("roll back");
+                });
+                transaction.catch(() => {});
+                await opened.promise;
+            },
+        });
+        await opened.promise;
+        await pause(150, "the copy waits for the open transaction, and nothing shows that it is waiting");
+        await assert.rejects(stat(target), { code: "ENOENT" });
         finish.resolve();
-        await transaction;
-        assert.deepEqual(await namesStarting(started.env.root, "raced"), []);
+        await assert.rejects(async () => transaction, /roll back/);
+        await copying;
+
+        const copy = await openHostDatabase(target);
+        assert.deepEqual(await copy.all("SELECT name FROM intern_probe"), []);
+        await copy.close();
         assert.deepEqual(await namesStarting(started.env.root, ".raced"), []);
     });
 

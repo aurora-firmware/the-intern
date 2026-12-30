@@ -90,6 +90,34 @@ for (const shell of SHELLS) {
         it("accepts a home that only contains node_modules in a name", () => {
             assert.equal(callCheck(shell.name, "check_home", "/home/my_node_modules_fan").status, 0);
         });
+
+        it("accepts a bundle whose Node.js starts", () => {
+            assert.equal(callCheck(shell.name, "check_runtime", process.execPath).status, 0);
+        });
+
+        const failures: [string, string, RegExp][] = [
+            [
+                "a missing libatomic, naming the package",
+                "node: error while loading shared libraries: libatomic.so.1: cannot open shared object file",
+                /install the package libatomic1/,
+            ],
+            ["any other failure, with its message", "Illegal instruction", /cannot run .*Illegal instruction/],
+        ];
+        for (const [label, message, reason] of failures) {
+            it(`refuses ${label}`, () => {
+                const folder = mkdtempSync(join(tmpdir(), "bob-install-node-"));
+                try {
+                    const node = join(folder, "node");
+                    writeFileSync(node, `#!/bin/sh\necho "${message}" >&2\nexit 127\n`);
+                    chmodSync(node, 0o755);
+                    const run = callCheck(shell.name, "check_runtime", node);
+                    assert.equal(run.status, 1);
+                    assert.match(run.stderr, reason);
+                } finally {
+                    rmSync(folder, { recursive: true, force: true });
+                }
+            });
+        }
     });
 }
 
@@ -208,6 +236,9 @@ describe("install script failures leave nothing behind", { skip: !hostIsSupporte
         const folder = join(root, "bundle", `the-intern-${VERSION}-linux-x64`);
         mkdirSync(join(folder, "bin"), { recursive: true });
         writeFileSync(join(folder, "bin", "bob"), "#!/bin/sh\n");
+        mkdirSync(join(folder, "node", "bin"), { recursive: true });
+        writeFileSync(join(folder, "node", "bin", "node"), "#!/bin/sh\n");
+        chmodSync(join(folder, "node", "bin", "node"), 0o755);
         const dir = join(releases, `${VERSION}`);
         const tar = spawnSync("tar", [
             "-czf",

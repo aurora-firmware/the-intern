@@ -529,7 +529,33 @@ Checked on 2026-10-30 through the changelogs of pi-durable, chord, pi-coding-age
   longer leaves orphan tool results. `grep` runs `rg --no-config`. Default Copilot, NVIDIA and Xiaomi models changed.
   The rest is TUI, Windows and codemode work that does not affect embedded use.
 
-### 7.3 History and templates
+### 7.3 1.4.0 → 1.12.0 (2026-12-25)
+
+Checked on 2026-12-30 through the changelogs of pi-durable, chord and pi-coding-agent, the installed type declarations
+and this repository's tests. pi-ai ships no changelog in its package, so its changes were seen only through
+pi-coding-agent's. Sections 1 to 6 still describe 1.4.0. Pin 1.12.0.
+
+- **SQLite migrates to schema version 3 on open (1.8.0) and cannot be rolled back.** Indexed strings are stored as
+  plain text, so hand-written queries say `kind = 'pi.tool'`. `pi.live`, `pi.tool` and `pi.generation` have newer
+  versions too, which an older Harness refuses.
+- **Commits.** `subscribeCommits(listener)` is `observeCommits({ advance, end })`, which returns `{ detach() }`. An
+  observer that throws is detached for good; before, it stayed subscribed. `observeCommits` in
+  `src/host/harness_host.ts` catches and logs, so a listener keeps hearing commits. Partial answers reach Storage, and
+  so these observers, up to a second late; watches show them at once.
+- **Conversation views.** `watch()` listeners get `{ kind, value, ops, retired }`, and `entries` is a window over the
+  newest 50 to 100 entries in ID order. A compaction no longer cuts the entries before it. `viewState()` and
+  `taskGraph()` are gone: use `snapshot()` and `watchTaskGraph()`.
+- **Run start without input.** `submit({ type: "continue" })`, or `admit(tx, ...)` in a commit, starts a run on the
+  context as it is. `src/host/model_wait.ts` uses it in place of its copy of `startRun` (ADR-014 Consequences).
+- **A crash during a model request counts as a failed attempt** under `settings.retry`. The request is sent again after
+  the backoff, not at once, and a run with no retry left ends `unanswered` with reason `interrupted`. A clean stop still
+  resends.
+- **Tagged shapes.** `onReport(report)` takes one value tagged by `kind`; `SessionEnd` has `kind` in place of `reason`;
+  a document change is `kind: "change"` or `"retire"`. A tool's `execute()` may return a `ToolPark`.
+- **TypeBox.** pi-ai no longer re-exports it, and pi validates tool arguments with `pi-schema`. TypeBox schemas are
+  still accepted, so the repository depends on `typebox` directly, at the version pi-coding-agent pins.
+
+### 7.4 History and templates
 
 The upstream demo targets 1.0.0 and durable-pi 1.0.3; both need these adjustments when used as templates. The demo is
 also a single process with a lock file; bob's daemon is the single owner instead.

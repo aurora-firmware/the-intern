@@ -489,7 +489,7 @@ export function runDaemon(options: DaemonOptions): RunningDaemon {
     function watchHostAfterReady(host: HarnessHost): void {
         host.closed.then(
             (end) => {
-                if (end.reason !== "failed") return;
+                if (end.kind !== "failed") return;
                 isHostClosedByStorageFailure = true;
                 return exitAfterFailure("storage failed; the daemon exits", end.error);
             },

@@ -1,7 +1,8 @@
 name: CI
 
 # A pull request from dev-pi-durable into main shows the checks of the push to
-# dev-pi-durable. Other branches trigger no checks. The pull_request event isn't used:
+# dev-pi-durable, and one from a release/ branch those of its own push. Other branches
+# trigger no checks. The pull_request event isn't used:
 # the repository's policy refuses it, which keeps a fork's code off the self-hosted runner.
 on:
   workflow_call:
@@ -9,6 +10,7 @@ on:
     branches:
       - dev-pi-durable
       - main
+      - "release/**"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref_name }}
@@ -18,7 +20,7 @@ permissions:
   contents: read
 
 # Each job keeps its name so required checks stay stable. Jobs run in the
-# official node:24.22.0-bookworm image as root, so files left in the shared runner
+# official node:26.15.1-bookworm image as root, so files left in the shared runner
 # workspace always have the same owner. The Installation Cycle job is the exception:
 # it starts the privileged systemd rig with Docker, so it runs on the runner's host
 # without a job container. The container jobs leave root-owned files in the shared
@@ -29,7 +31,7 @@ jobs:
     name: Format
     runs-on: self-hosted
     container:
-      image: node:24.22.0-bookworm
+      image: node:26.15.1-bookworm
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -44,7 +46,7 @@ jobs:
     name: Build
     runs-on: self-hosted
     container:
-      image: node:24.22.0-bookworm
+      image: node:26.15.1-bookworm
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -62,7 +64,7 @@ jobs:
     name: User Documentation
     runs-on: self-hosted
     container:
-      image: node:24.22.0-bookworm
+      image: node:26.15.1-bookworm
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -77,7 +79,7 @@ jobs:
     name: Tests
     runs-on: self-hosted
     container:
-      image: node:24.22.0-bookworm
+      image: node:26.15.1-bookworm
     # The runner sets HOME to /github/home, owned by node, and Firefox refuses to
     # start as root there. Every step uses /root, so the install and the tests
     # agree on where Playwright keeps its browsers.
@@ -119,7 +121,7 @@ jobs:
     steps:
       - name: Hand the workspace back to the runner's account
         run: >-
-          docker run --rm -v "$GITHUB_WORKSPACE:/w" node:24.22.0-bookworm
+          docker run --rm -v "$GITHUB_WORKSPACE:/w" node:26.15.1-bookworm
           chown -R "$(id -u):$(id -g)" /w
 
       - name: Checkout

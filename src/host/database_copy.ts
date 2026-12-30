@@ -43,7 +43,8 @@ export type BackupOptions = {
  * open transaction, which would otherwise put uncommitted pages in the copy. So the copy starts only when no
  * transaction is open, in a single step, and starts again after a short wait when one is. Commits that arrive during
  * the step wait for it; runs go on. A transaction that opens after the check but before the step makes SQLite refuse
- * the copy, and the call fails with `DatabaseInUseError`; the team member exports again.
+ * the step; the bundled Node retries it until the transaction ends, so the copy holds what that transaction committed.
+ * An older Node 26 rejects instead, and the call fails with `DatabaseInUseError`; the team member exports again.
  *
  * The wait is a poll because neither chord's `NodeSqliteDatabase` nor pi-durable offers a way to run work after the
  * queued commits: `runOperation` is protected and holds no barrier for async work, and `transaction()` is the only

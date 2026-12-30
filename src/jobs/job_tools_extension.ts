@@ -7,7 +7,6 @@
 import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
 import { isAbsolute, resolve } from "node:path";
-import { type Static, Type } from "@earendil-works/pi-ai";
 import {
     defineExtension,
     defineTool,
@@ -15,7 +14,9 @@ import {
     LiveDoc,
     type ToolExecutionApi,
     type ToolExecutionResult,
+    type ToolPark,
 } from "@earendil-works/pi-durable";
+import { type Static, Type } from "typebox";
 import { countCallsOfRound } from "../coordination/coordination_extension.ts";
 import type { HarnessHost } from "../host/harness_host.ts";
 import { ConversationClosedError, isConversationClosed } from "../host/job_section.ts";
@@ -415,10 +416,10 @@ const setCategoryTool = (options: JobToolsOptions) =>
     });
 
 // A job tool called in a conversation with no job is an error result for the agent and its run goes on.
-function refusingWithoutJob<T extends { name: string; execute: (...args: never[]) => Promise<ToolExecutionResult> }>(
-    tool: T,
-): T {
-    const execute = async (...args: never[]): Promise<ToolExecutionResult> => {
+function refusingWithoutJob<
+    T extends { name: string; execute: (...args: never[]) => Promise<ToolExecutionResult | ToolPark> },
+>(tool: T): T {
+    const execute = async (...args: never[]): Promise<ToolExecutionResult | ToolPark> => {
         try {
             return await tool.execute(...args);
         } catch (error) {
@@ -431,8 +432,10 @@ function refusingWithoutJob<T extends { name: string; execute: (...args: never[]
 
 // A job tool called from a closed conversation (S-001 REQ-026) is an error result before it acts, and changes no job.
 function refusingWhenClosed(options: JobToolsOptions) {
-    return <T extends { name: string; execute: (...args: never[]) => Promise<ToolExecutionResult> }>(tool: T): T => {
-        const execute = async (...args: never[]): Promise<ToolExecutionResult> => {
+    return <T extends { name: string; execute: (...args: never[]) => Promise<ToolExecutionResult | ToolPark> }>(
+        tool: T,
+    ): T => {
+        const execute = async (...args: never[]): Promise<ToolExecutionResult | ToolPark> => {
             const conversationId = String((args[1] as ToolExecutionApi).conversationId);
             if (await isConversationClosed(options.host(), conversationId)) {
                 const { message } = new ConversationClosedError(conversationId);

@@ -14,7 +14,7 @@ import {
     waitForSubmission,
 } from "../../src/host/conversation_control.ts";
 import { toConversationId } from "../../src/host/conversation_id.ts";
-import { type HarnessHost, internalHarness, openHarnessHost } from "../../src/host/harness_host.ts";
+import { type HarnessHost, internalHarness, observeCommits, openHarnessHost } from "../../src/host/harness_host.ts";
 import {
     type ConversationFrame,
     type InstanceEvent,
@@ -192,22 +192,18 @@ describe("watchConversation", () => {
         const conversationId = await host.createConversation({ agent: { model: agentModel } });
         const frames: ConversationFrame[] = [];
         let viewCommits = 0;
-        const unsubscribe = internalHarness(host).subscribeCommits((publication) => {
-            const isViewChange = publication.changes.some(
-                (change) =>
-                    (change.type === "entry" && String(change.value.conversationId) === conversationId) ||
-                    (change.type === "document" &&
-                        String(change.conversationId) === conversationId &&
-                        change.ops.length > 0),
-            );
-            if (isViewChange) viewCommits++;
-        });
+        // Counted at the view, not at storage: pi-durable shows a commit of a run's progress before it stores it.
+        const observation = await internalHarness(host).observeConversation(
+            Number(conversationId) as never,
+            { advance: () => viewCommits++, end: () => {} },
+            BACKGROUND_CONTEXT,
+        );
         const watch = await watchConversation(host, conversationId, (frame) => frames.push(frame));
 
         await sendAndSettle(host, conversationId, "count me");
         await deliveredUpToMarker(host, conversationId, frames);
         await watch.stop();
-        unsubscribe();
+        observation.detach();
 
         assert.equal(frames.length, viewCommits);
     });
@@ -260,6 +256,25 @@ describe("watchConversation", () => {
         const { host } = await openFixture();
 
         await assert.rejects(() => watchConversation(host, "999", () => {}), /does not exist/);
+    });
+});
+
+describe("observeCommits", () => {
+    it("goes on hearing commits after its listener throws", async () => {
+        const { host, agentModel } = await openFixture();
+        let calls = 0;
+        const stop = observeCommits(host, () => {
+            calls++;
+            throw new Error("listener failed");
+        });
+
+        await host.createConversation({ agent: { model: agentModel } });
+        await host.createConversation({ agent: { model: agentModel } });
+        await until("both commits", () => calls === 2);
+        stop();
+        await host.createConversation({ agent: { model: agentModel } });
+
+        assert.equal(calls, 2);
     });
 });
 

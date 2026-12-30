@@ -18,6 +18,21 @@ To check a bundle by hand, download it with its `.sha256` file and run `sha256su
 macOS on Apple silicon is released like Linux, but it isn't yet verified on a real Mac. Its behaviour is covered by
 unit tests only.
 
+## In 0.27.0
+
+The Intern now runs on pi 1.12.0 and Node 26.
+
+- **pi 1.12.0**, from 1.4.0, with its newer models, such as GPT-6.2 Sol and GPT-6.2 Astra. The bundle ships Node
+  26.15.1.
+- **The database can't go back.** The first start converts it, and 0.26.0 can't open it afterwards.
+  `bob upgrade` keeps a copy from before, and `bob rollback` returns to it without the work done since. If you run The
+  Intern another way, such as in a container, run `bob export <file>` first.
+- **Linux needs the library `libatomic`.** Many systems have it already. Before you install or upgrade, install the
+  package `libatomic1` on Debian and Ubuntu, or `libatomic` on Fedora and RHEL. The install script refuses without it.
+- **Repeated crashes.** When the service crashes four times in a row during the same model request, the run ends as
+  interrupted instead of starting again. An ordinary stop or restart still resumes every run.
+- **Exports wait.** An export that starts just as something is written waits for it, where it could fail before.
+
 ## In 0.26.0
 
 Reminders, triage settings for each mail account, and triage of a monitored account's mail.

@@ -59,8 +59,10 @@ exceptions in decision 4.
    in a stored arrival order (S-002 REQ-010). CPU-heavy work runs in child processes.
 4. **Durability belongs to the runtime.** Resume, exactly-once admission, queued input and checkpoints come from
    pi-durable. The daemon writes no retry loop, intake table or recovery of its own, except the four bounded
-   exceptions below. The host sets `settings.restartLimit` to `Infinity`, so every start resumes every unfinished task
-   (S-002 REQ-008); a finite limit needs S-002 amended first. It also sets `settings.afterFailedRun` to `"continue"`:
+   exceptions below. The host sets `settings.restartLimit` to `Infinity`, so no count of restarts
+   ends a task; a finite limit needs S-002 amended first. A crash during a model request still counts as a failed
+   attempt under pi-durable's retry policy, so four in a row on the same request end the run as `interrupted` (S-002
+   REQ-008; amended 2026-12-30 for pi-durable 1.12.0, accepted by the product owner). It also sets `settings.afterFailedRun` to `"continue"`:
    input queued during a run that fails, such as one that ends at a failed automatic compaction, is taken by the next
    run, as a follow-up is (S-001 Definitions, REQ-020), instead of waiting for another input under pi-durable's
    default `"keep"`. `"withdraw"` would drop that input unanswered.

@@ -3,8 +3,9 @@
  * one, as a team member does with `conversations.submit` and `conversations.abort`. A message is placed as an
  * `intern.steer` entry whose actor is the front desk's agent (ADR-004 decisions 2 and 3).
  */
-import { Type } from "@earendil-works/pi-ai";
+
 import { defineTool, type ToolExecutionApi } from "@earendil-works/pi-durable";
+import { Type } from "typebox";
 import { HostNotFoundError } from "../host/conversation_control.ts";
 import { abortWithAwaited } from "../host/invocation.ts";
 import { ConversationClosedError, JobHeldError } from "../host/job_section.ts";

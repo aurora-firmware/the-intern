@@ -8,7 +8,7 @@ import type { CommitChange, ConversationId, EntryRecord, JsonObject, TaskId } fr
 import type { Logger } from "../daemon/logger.ts";
 import { HostNotFoundError } from "./conversation_control.ts";
 import { parseConversationId, toConversationId } from "./conversation_id.ts";
-import { type HarnessHost, type HostEntry, internalHarness, toHostEntry } from "./harness_host.ts";
+import { type HarnessHost, type HostEntry, internalHarness, observeCommits, toHostEntry } from "./harness_host.ts";
 import {
     CONVERSATION_META_KIND,
     type ConversationMeta,
@@ -67,9 +67,8 @@ function seatAtAttachment(view: StructuralView): SeatSummary | undefined {
 
 /**
  * Follows what a watch has passed on: the newest entry id and the seat. `entriesAfterNewest` walks the view's entries
- * for entries whose id is above the newest passed on. It reads the whole view, because a compaction puts its entry
- * before the kept entries, which have lower ids, and it never looks for the newest id itself, because a compaction can
- * remove it.
+ * for entries whose id is above the newest passed on. The view is a window over
+ * the newest entries: old ones leave it, so the newest id itself is never looked for.
  */
 function createEntryTracker(attached: StructuralView) {
     let newestId = attached.entries.reduce<EntryRecord["id"] | undefined>(
@@ -138,7 +137,7 @@ async function trackCommits(host: HarnessHost, onEvent: (event: InstanceEvent) =
 
     // Subscribing before reading leaves no gap. Changes that arrive while reading are applied silently afterwards: the
     // read may or may not include them, and the last change of a task wins either way.
-    const unsubscribe = harness.subscribeCommits((publication) => {
+    const unsubscribe = observeCommits(host, (publication) => {
         if (isStopped) return;
         if (pendingChanges) pendingChanges.push(...publication.changes);
         else applyChanges(publication.changes, true);
@@ -187,8 +186,9 @@ export async function watchConversation(
     const tracker = createEntryTracker(watch.value);
     const snapshot = { newestEntryId: tracker.newestEntryId, ...toConversationView(watch.value) };
     let isStopped = false;
-    watch.start(async (view) => {
-        if (isStopped) return;
+    watch.start(async (call) => {
+        if (isStopped || call.kind !== "value") return;
+        const view = call.value;
         onFrame({ view: toConversationView(view), entries: tracker.entriesAfterNewest(view) });
     });
     return {
@@ -222,11 +222,11 @@ export async function watchConversationMeta(
     listener: (change: { conversationId: string; meta: ConversationMeta }) => void,
 ): Promise<{ stop(): void }> {
     let isStopped = false;
-    const unsubscribe = internalHarness(host).subscribeCommits((publication) => {
+    const unsubscribe = observeCommits(host, (publication) => {
         if (isStopped) return;
         for (const change of publication.changes) {
             if (change.type !== "document" || change.record.kind !== CONVERSATION_META_KIND) continue;
-            if (change.conversationId === undefined || change.value === null) continue;
+            if (change.kind !== "change" || change.conversationId === undefined || change.value === null) continue;
             const meta = change.value as unknown as ConversationMeta;
             if (meta.jobId === "") continue;
             listener({ conversationId: String(change.conversationId), meta });
@@ -249,7 +249,7 @@ const COMPACTION_TASK_KIND = "pi.compaction";
  */
 export function logCompactionFailures(host: HarnessHost, logger: Logger): { stop(): void } {
     let isStopped = false;
-    const unsubscribe = internalHarness(host).subscribeCommits((publication) => {
+    const unsubscribe = observeCommits(host, (publication) => {
         if (isStopped) return;
         for (const change of publication.changes) {
             if (change.type !== "task" || change.value.kind !== COMPACTION_TASK_KIND) continue;

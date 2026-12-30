@@ -11,8 +11,9 @@
  * Only the three reads declare `replay: "safe"`. The operations take no key, so a create, a change, a removal and a
  * set are wrapped in `settingsResultOnce`: a repeated call id acts once. A test changes nothing and is never repeated.
  */
-import { type TSchema, Type } from "@earendil-works/pi-ai";
+
 import { defineTool } from "@earendil-works/pi-durable";
+import { type TSchema, Type } from "typebox";
 import { settingsResultOnce } from "../host/idempotency.ts";
 import { acting, agentCaller, refusable } from "./desk_schedule_tools.ts";
 import type { DeskToolsOptions } from "./desk_tools_extension.ts";
