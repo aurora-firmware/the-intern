@@ -123,7 +123,7 @@ describe("the agents component at startup", () => {
         );
     });
 
-    it("stops at step 5 naming the role and the thinking level when its known model does not support the level, ac_002_2", async () => {
+    it("stops at step 5 naming the role and the level its known model does not support, ac_002_2", async () => {
         const env = await hermetic(
             () =>
                 '[roles.triage]\nmodel = "amazon-bedrock/amazon.nova-lite-v1:0"\nthinking_level = "unsupported-level"\n',

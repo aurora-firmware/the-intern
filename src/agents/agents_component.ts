@@ -224,7 +224,7 @@ export async function createAgentsComponent(options: {
             );
     };
 
-    // A seat change or a job's end can make the error of an unknown model outdated: while one exists, each reading looks.
+    // A seat change or a job's end can make an unknown model's error outdated: while one exists, each reading looks.
     const followReading = async (ctx: ServiceContext, hasChanged: boolean): Promise<void> => {
         if (!hasChanged && !(await ctx.modelErrors.hasUnknown())) return;
         await ctx.modelErrors.reconcile();

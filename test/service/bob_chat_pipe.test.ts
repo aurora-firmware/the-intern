@@ -205,7 +205,7 @@ describe("bob chat without a terminal when the front desk's model is unknown", (
         assert.match(result.stderr, /^The Intern doesn't know the model loopback\/not-there.*\n$/);
     });
 
-    it("names the default model it waits for once on stderr, prints nothing on stdout and exits 1 (AC-010.4)", async () => {
+    it("names the default model it waits for once on stderr only and exits 1 (AC-010.4)", async () => {
         const fixture = await noModelDaemon();
         await writeFile(
             join(fixture.env.piAgentDir, "settings.json"),
@@ -225,7 +225,7 @@ describe("bob chat without a terminal when the front desk's model is unknown", (
     });
 
     for (const args of [[], ["--json"]]) {
-        it(`prints a notice for each line its seat's model can't answer on stderr and exits 0, given [${args}] (S-001 AC-027.12)`, async () => {
+        it(`prints a notice on stderr for each unanswered line, given [${args}] (S-001 AC-027.12)`, async () => {
             const fixture = await noModelDaemon();
             const { conversationId } = (await fixture.daemon.invoke("desk.get", {})) as { conversationId: string };
             const model = `loopback/${MODEL_ID}`;

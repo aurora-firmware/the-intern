@@ -552,5 +552,11 @@ describe("createRoleCatalog", () => {
             assert.deepEqual([changed.model, changed.tools], ["p/missing", ["read", "bash"]]);
             assert.match(await fileText(), /model = "p\/missing"/);
         });
+
+        it("stays the role's model through a change that names it again, ac_022_4", async () => {
+            await configure(TRIAGE_UNKNOWN);
+            const changed = await catalog.change("triage", { model: "p/missing", tools: ["read"] });
+            assert.deepEqual([changed.model, changed.tools], ["p/missing", ["read"]]);
+        });
     });
 });

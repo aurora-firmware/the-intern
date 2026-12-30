@@ -253,7 +253,8 @@ export function createRoleCatalog(options: RoleCatalogOptions): RoleCatalog {
         async change(name, change, { instructions, instructionsVersion } = {}) {
             const role = requireRole(name);
             const { shipped: _shipped, changed: _changed, ...definition } = role;
-            checkNamedModel(name, change.model);
+            // A form sends back every setting it shows: naming the model the role has already is no change of it.
+            if (change.model !== definition.model) checkNamedModel(name, change.model);
             checkDefinition(applyRoleChange(definition, change));
             checkInstructions(name, instructions);
             await writeInstructions(name, instructions, instructionsVersion);

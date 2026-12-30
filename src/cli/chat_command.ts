@@ -2,8 +2,9 @@
  * `bob chat` (S-005 REQ-010). Without a terminal it reads lines from standard input, submits each to the front desk
  * in turn, waits for the submission to settle and prints the answer: no prompt, no history, no colour. A front desk
  * with no model has every line submitted without waiting, the notice once on standard error, and exit 1. A line that
- * isn't answered because the front desk's model is unknown has its notice on standard error. A daemon that goes away while it runs is waited for. The notices of the front desk's jobs that reach Blocked or Done while it runs
- * go to standard error. Imports the client library types only, never the daemon.
+ * isn't answered because the front desk's model is unknown has its notice on standard error. A daemon that goes away
+ * while it runs is waited for. The notices of the front desk's jobs that reach Blocked or Done while it runs go to
+ * standard error. Imports the client library types only, never the daemon.
  */
 import { randomUUID } from "node:crypto";
 import { createInterface } from "node:readline";

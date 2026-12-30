@@ -2410,10 +2410,10 @@ records the design, and ADR-001 decision 4 lists its fact and its release.
   role change. It lists open conversations whose seat model is `null`: waiting ones in `order`, then the rest. For each
   whose role has a model now (`modelOf` in the role catalog: its own, or pi agent's default when it names none) it
   commits an ordinary seat write (`changeSeat`) with the same role and workspace, that model, and the daemon as actor.
-  The seat keeps its thinking level when the model supports it, and gets the role's otherwise. The write resets the enabled
-  set to the role's defaults (S-008 REQ-006). Then it releases the waiting ones one at a time, starting the next once the
-  admission lists the previous one as active or waiting, or its run has ended, and last it runs the rerun of the jobs a
-  pi agent error blocked. A team member's `conversations.seat` or reset with a new seat that gives a waiting
+  The seat keeps its thinking level when the model supports it, and gets the role's otherwise. The write resets the
+  enabled set to the role's defaults (S-008 REQ-006). Then it releases the waiting ones one at a time, starting the next
+  once the admission lists the previous one as active or waiting, or its run has ended, and last it runs the rerun of
+  the jobs a pi agent error blocked. A team member's `conversations.seat` or reset with a new seat that gives a waiting
   conversation a model releases it after the seat commit.
 - **Abort and close.** An abort's commit and the closed-mark commit clear `waitingForModel`. The waiting input stays
   in the transcript, and its submission is already settled. After Ctrl-C, `bob chat` names each line it submitted that
@@ -3452,7 +3452,8 @@ task.
   registry. An override that names an unknown model is still refused.
 - `checkConfigured` no longer fails on an unknown model. It still fails on a thinking level that a known model doesn't
   support, and it checks no level against an unknown model.
-- A role change checks the model only when the change names it, so a role with an unknown model stays editable.
+- A role change checks the model only when the change names another one, so a role with an unknown model stays
+  editable, also in a form that sends every setting back.
 - One function lists the models in use, as ADR-019 decision 1 defines it. Reconciling and the check both read it.
 - Reconciling adds a row for each model in use that the registry doesn't hold, so an idle conversation seated on one
   shows before anyone writes to it. It removes each `unknown` row that no longer applies. It runs at startup step 7,
