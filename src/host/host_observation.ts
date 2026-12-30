@@ -278,7 +278,8 @@ export function logCompactionFailures(host: HarnessHost, logger: Logger): { stop
  * Records each pi agent error as it happens and logs the ones that end a run (S-002 REQ-018, REQ-024): a request that
  * failed for good, a compaction's own request included, and a run on a model the service's pi doesn't know. The log
  * line names the conversation, its job when it has one, the model and the message; a failed compaction has its own
- * line. A retried attempt is neither. Failures are handled one at a time in commit order, so the latest message stays.
+ * line. A failure whose model can't be read is logged with the model `unknown` and not recorded. A retried attempt is
+ * neither. Failures are handled one at a time in commit order, so the latest message stays.
  * Only commits after the call are heard, so a caller subscribes before the host resumes. `stop` hears no more and
  * settles once every failure heard is handled.
  */
@@ -295,16 +296,27 @@ export function watchModelFailures(
     const handle = async ({ conversationId, isRun, failureOn }: FailedTask): Promise<void> => {
         const fields: Record<string, string> = { conversation: conversationId };
         let seatModel: string | null = null;
+        let unread: unknown;
         try {
             const meta = await readConversationMeta(host, conversationId);
             seatModel = meta?.seat.model ?? null;
             if (meta?.jobId) fields.job = await jobNumber(meta.jobId);
-        } catch {
-            // The failure is logged all the same: the host or the job store may be closing.
+        } catch (error) {
+            // The host or the job store may be closing. The failure is logged all the same, below.
+            unread = error;
         }
         const failure = failureOn(seatModel);
+        const logged = failure ?? failureOn("unknown");
+        if (logged === undefined) return;
+        if (unread !== undefined) {
+            logger.error("could not read the conversation of a pi agent error", {
+                conversation: conversationId,
+                cause: unread instanceof Error ? unread.message : String(unread),
+            });
+        }
+        if (isRun) logger.error("model request failed", { ...fields, model: logged.model, error: logged.message });
+        // With no model to name there is no error to keep.
         if (failure === undefined) return;
-        if (isRun) logger.error("model request failed", { ...fields, model: failure.model, error: failure.message });
         await record(failure).catch((error: unknown) => {
             logger.error("could not record a pi agent error", {
                 model: failure.model,

@@ -10,7 +10,8 @@ import { getApiProvider } from "@earendil-works/pi-ai/compat";
 import { createModels, createProvider } from "@earendil-works/pi-ai/models";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { submitInput, waitForSubmission } from "../../src/host/conversation_control.ts";
-import { openHarnessHost } from "../../src/host/harness_host.ts";
+import { internalHarness, openHarnessHost } from "../../src/host/harness_host.ts";
+import { watchModelFailures } from "../../src/host/host_observation.ts";
 import { lastModelFailure } from "../../src/host/model_failure.ts";
 import { changeSeat, createSeatedConversation } from "../../src/host/seating.ts";
 import { whatToDo } from "../../src/models/model_error_text.ts";
@@ -82,6 +83,46 @@ const untilBlocked = (daemon: DaemonProcess, job: JobView) =>
 
 const numberOf = async (daemon: DaemonProcess, job: JobView) =>
     ((await jobOf(daemon, job.id)) as JobView & { number: string }).number;
+
+const actor = { kind: "daemon" } as const;
+
+async function openHost() {
+    const env = await createHermeticEnv();
+    const fake = createFakeModel((transcript) => (transcript.at(-1)?.text === "fail" ? { modelError: FIRST } : "fine"));
+    const { stream, streamSimple } = getApiProvider(fake.api) as NonNullable<ReturnType<typeof getApiProvider>>;
+    const models = createModels();
+    models.setProvider(
+        createProvider({
+            id: fake.getModel().provider,
+            auth: { apiKey: { name: "Fake", resolve: async () => ({ auth: {} }) } },
+            models: fake.models,
+            api: { stream, streamSimple },
+        }),
+    );
+    const host = await openHarnessHost({
+        databaseFile: join(env.root, "state.sqlite"),
+        models,
+        harnessSettings: {},
+        extensions: [],
+        defaultCwd: env.root,
+        logger: createLogger({ stream: { write: () => true } }),
+    });
+    deferCleanup(() => host.close());
+    host.resume();
+    const seatOn = (model: string) => ({ role: "bob", model, workspace: env.root, tools: [], skills: [] });
+    const seated = async (model: string): Promise<string> => {
+        const job = { jobId: "job-1", isLead: true, origin: { kind: "request", wayIn: "cli" }, depth: 0 } as const;
+        const created = { scope: "test", key: model, job, seat: seatOn(model), actor };
+        return (await createSeatedConversation(host, created)).conversationId;
+    };
+    const send = async (id: string, content: string) => {
+        const input = { content, requestId: content, busyMode: "followUp" } as const;
+        const { submissionId } = await submitInput(host, id, input);
+        await waitForSubmission(host, submissionId, WAIT_MS);
+    };
+    const move = (id: string, model: string) => changeSeat(host, id, { seat: seatOn(model), actor });
+    return { host, seated, send, move };
+}
 
 describe("a pi agent error in the status", () => {
     it("is absent before a failure, then names the model, message, time, job, lead and what to do, ac_003_5", {
@@ -244,48 +285,6 @@ describe("a pi agent error in the status", () => {
 });
 
 describe("lastModelFailure", () => {
-    const actor = { kind: "daemon" } as const;
-
-    async function openHost() {
-        const env = await createHermeticEnv();
-        const fake = createFakeModel((transcript) =>
-            transcript.at(-1)?.text === "fail" ? { modelError: FIRST } : "fine",
-        );
-        const { stream, streamSimple } = getApiProvider(fake.api) as NonNullable<ReturnType<typeof getApiProvider>>;
-        const models = createModels();
-        models.setProvider(
-            createProvider({
-                id: fake.getModel().provider,
-                auth: { apiKey: { name: "Fake", resolve: async () => ({ auth: {} }) } },
-                models: fake.models,
-                api: { stream, streamSimple },
-            }),
-        );
-        const host = await openHarnessHost({
-            databaseFile: join(env.root, "state.sqlite"),
-            models,
-            harnessSettings: {},
-            extensions: [],
-            defaultCwd: env.root,
-            logger: createLogger({ stream: { write: () => true } }),
-        });
-        deferCleanup(() => host.close());
-        host.resume();
-        const seatOn = (model: string) => ({ role: "bob", model, workspace: env.root, tools: [], skills: [] });
-        const seated = async (model: string): Promise<string> => {
-            const job = { jobId: "job-1", isLead: true, origin: { kind: "request", wayIn: "cli" }, depth: 0 } as const;
-            const created = { scope: "test", key: model, job, seat: seatOn(model), actor };
-            return (await createSeatedConversation(host, created)).conversationId;
-        };
-        const send = async (id: string, content: string) => {
-            const input = { content, requestId: content, busyMode: "followUp" } as const;
-            const { submissionId } = await submitInput(host, id, input);
-            await waitForSubmission(host, submissionId, WAIT_MS);
-        };
-        const move = (id: string, model: string) => changeSeat(host, id, { seat: seatOn(model), actor });
-        return { host, seated, send, move };
-    }
-
     it("names the model the run was on after the seat changed, for both kinds, ac_008_11", async () => {
         const { host, seated, send, move } = await openHost();
         const onKnown = await seated(FAKE_MODEL);
@@ -315,4 +314,57 @@ describe("lastModelFailure", () => {
 
         assert.equal(await lastModelFailure(host, id), undefined);
     });
+});
+
+describe("a failure whose conversation can't be read", () => {
+    // The failure of a request a compaction made: no entry names its model, so only the seat could.
+    const taskOf = (kind: string, conversationId: string) => ({
+        type: "task",
+        value: {
+            id: 7,
+            conversationId,
+            kind,
+            state: {
+                status: "terminal",
+                outcome: { status: "failed", error: { message: FIRST, detail: { reason: "model_error" } } },
+            },
+        },
+    });
+
+    for (const [kind, runLines] of [
+        ["pi.generation", 1],
+        ["pi.compaction", 0],
+    ] as const) {
+        it(`is logged with the read error and records nothing, for a failed ${kind}`, async () => {
+            const { host, seated } = await openHost();
+            const conversationId = await seated(FAKE_MODEL);
+            const harness = internalHarness(host);
+            let publish: (publication: { changes: unknown[] }) => void = () => undefined;
+            harness.subscribeCommits = ((listener: typeof publish) => {
+                publish = listener;
+                return () => undefined;
+            }) as unknown as typeof harness.subscribeCommits;
+            harness.snapshot = async () => {
+                throw new Error("the host is closing");
+            };
+            const lines: string[] = [];
+            const recorded: unknown[] = [];
+            const watch = watchModelFailures(host, {
+                logger: createLogger({ stream: { write: (chunk) => lines.push(String(chunk)) > 0 } }),
+                jobNumber: async () => "C-1",
+                record: async (failure) => void recorded.push(failure),
+            });
+
+            publish({ changes: [taskOf(kind, conversationId)] });
+            await watch.stop();
+
+            const failed = lines.filter((line) => line.includes("model request failed"));
+            assert.equal(failed.length, runLines, lines.join(""));
+            for (const line of failed) assert.match(line, /model=unknown .*no access to this model/);
+            const unread = lines.filter((line) => line.includes("could not read the conversation of a pi agent error"));
+            assert.equal(unread.length, 1, lines.join(""));
+            assert.match(unread[0] ?? "", new RegExp(`conversation=${conversationId} .*the host is closing`));
+            assert.deepEqual(recorded, []);
+        });
+    }
 });
