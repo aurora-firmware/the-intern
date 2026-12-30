@@ -370,7 +370,7 @@ small.
 | Admission | Counts worker threads, grants one to each ready agent run, holds the rest in arrival order, and keeps that order across restarts | Implements S-001 REQ-010. pi-durable has no concurrency cap of its own, so admission gates when runs start, including runs that resume after a restart. State kept in the daemon's admission document |
 | Service layer | The catalogue of read and control operations, their validation and their error outcomes | Called by listeners, job sources and agent tools alike |
 | Observation feed | Publishes snapshots and deltas for the instance and for each conversation, never a replay; drops a subscriber that falls too far behind | The source for the command line's and the web interface's live views and for monitoring |
-| Status | Reports whether the daemon is starting, ready or stopping, its versions, start time, instance paths, worker threads in use and waiting, the default model (`defaultModel`, or `null`; CR-006), and `noDefaultModel` while pi agent names no default model, with the fields the components add (see The component API) | A read operation and an instance-scope feed entry. The versions that last opened the database are kept in a daemon document, `intern.versions`, in that database, so a copy of the database carries them (S-002 REQ-020) |
+| Status | Reports whether the daemon is starting, ready or stopping, its versions, start time, instance paths, worker threads in use and waiting, the default model (`defaultModel`, or `null`; CR-006), `noDefaultModel` while pi agent names no default model, and the pi agent errors (`modelErrors`; CR-014), with the fields the components add (see The component API) | A read operation and an instance-scope feed entry. The versions that last opened the database are kept in a daemon document, `intern.versions`, in that database, so a copy of the database carries them (S-002 REQ-020) |
 
 - **Start values for tests.** Three durations are values the daemon is started with: the reading period of the pi
   agent folder (S-001 REQ-027), the stop bound (S-002 REQ-005) and the mail clients' connection timeout (S-009
@@ -2380,7 +2380,8 @@ records the design, and ADR-001 decision 4 lists its fact and its release.
   failed as before. If the seat model is `null`, it commits `waitingForModel` and an `intern.notice` entry in one
   commit, unless the fact is already set. A `no_model` end delivers no report. The turn-end rule
   (`src/jobs/turn_end_rule.ts`) hears run ends in a queue of its own, so the fact may not be committed yet when it
-  checks: it skips a run end whose newest generation failed `no_model`, and counts a set fact as something to wait for.
+  checks: it skips a run end whose newest generation failed `no_model` with no model named, and counts a set fact as
+  something to wait for. A run that named an unknown model is a turn end (Model errors and the jobs they block).
   A lead stopped by an abort is checked through `leadStopped`, not as a run end, so it still blocks. The fact is
   `{ order, compaction? }`: `order` is read in the fact's commit by a descending entry scan that stops at the newest
   `pi.assistant` or `intern.notice` entry: the smallest id among the entries passed that carry model messages (the first
