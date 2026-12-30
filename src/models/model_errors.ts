@@ -59,7 +59,10 @@ export type ModelErrors = {
     onStarted(hook: ModelErrorHook): () => void;
     /** Keeps the failure as its model's error. An error the model already has keeps its time and gets the message. */
     record(failure: ModelFailure): Promise<void>;
-    /** Adds the failure in the caller's transaction when its model has no error, as after a crash before `record`. */
+    /**
+     * Adds the failure in the transaction of a job's block when its model has no error, as after a crash before
+     * `record`.
+     */
     addMissing(tx: JobTransaction, failure: ModelFailure): Promise<void>;
     /** Every error, oldest first, with the jobs and conversations it affects now. */
     list(): Promise<ModelErrorStatus[]>;
@@ -79,9 +82,8 @@ export type ModelErrors = {
     check(): Promise<ModelCheckResult>;
     /**
      * Resumes each job that is Blocked for a pi agent error, and not held, whose lead is seated on a model without
-     * one, the longest Blocked first. It first calls back the hooks of the rows `addMissing` added. A job that can't
-     * be resumed is logged and stays Blocked. It never rejects, and resumes nothing until the Jobs component has
-     * given the function that resumes a job.
+     * one, the longest Blocked first. A job that can't be resumed is logged and stays Blocked. It never rejects, and
+     * does nothing until the Jobs component has given the function that resumes a job.
      */
     rerun(): Promise<void>;
     /**
@@ -180,8 +182,19 @@ export function createModelErrors(options: ModelErrorsOptions): ModelErrors {
     // The models on which a request of a conversation failed since the check's own request to them began.
     const failedSinceRequest = new Set<string>();
     const hooks = new Set<ModelErrorHook>();
-    // What the hooks gave to call back once the transaction that added their row has committed.
-    let toCallBack: (() => void)[] = [];
+    // What the hooks give to call back for the job block being written. Its status-write hook replaces the list in the
+    // block's transaction, and the job store calls `committed` only once that transaction has committed.
+    let blockCalls: (() => void)[] = [];
+    jobStore.onStatusChange(async ({ action }) => {
+        if (action !== "block") return undefined;
+        const calls: (() => void)[] = [];
+        return {
+            write: async () => {
+                blockCalls = calls;
+            },
+            committed: () => callBack(calls),
+        };
+    });
 
     // Every write of a row waits for the earlier ones, so a failure recorded after a removal is kept.
     const inQueue = <T>(work: () => Promise<T>): Promise<T> => {
@@ -190,23 +203,26 @@ export function createModelErrors(options: ModelErrorsOptions): ModelErrors {
         return result;
     };
 
-    function callBack(): void {
-        const calls = toCallBack;
-        toCallBack = [];
+    function callBack(calls: readonly (() => void)[]): void {
         for (const call of calls) call();
     }
 
-    /** Writes the failure's row with `sql`, and tells the hooks when the model had no error before. */
-    async function writeRow(tx: JobTransaction, sql: string, failure: ModelFailure): Promise<void> {
+    /**
+     * Writes the failure's row with `sql`, and tells the hooks when the model had no error before. It returns what
+     * they gave, to call back once the transaction has committed.
+     */
+    async function writeRow(tx: JobTransaction, sql: string, failure: ModelFailure): Promise<(() => void)[]> {
         const { model, kind, message } = failure;
         const isNew = (await tx.get("SELECT 1 FROM intern_model_errors WHERE model = ?", model)) === undefined;
         const since = new Date().toISOString();
         await tx.run(sql, model, kind, message, since);
-        if (!isNew) return;
+        const calls: (() => void)[] = [];
+        if (!isNew) return calls;
         for (const hook of hooks) {
             const call = await hook(tx, { model, kind, message, since });
-            if (call !== undefined) toCallBack.push(call);
+            if (call !== undefined) calls.push(call);
         }
+        return calls;
     }
 
     const readRows = () =>
@@ -218,8 +234,7 @@ export function createModelErrors(options: ModelErrorsOptions): ModelErrors {
 
     const write = (failure: ModelFailure): Promise<void> =>
         inQueue(async () => {
-            await jobStore.transaction((tx) => writeRow(tx, UPSERT_SQL, failure));
-            callBack();
+            callBack(await jobStore.transaction((tx) => writeRow(tx, UPSERT_SQL, failure)));
         });
 
     async function reconcileRows(): Promise<{ hasRemoved: boolean }> {
@@ -230,14 +245,16 @@ export function createModelErrors(options: ModelErrorsOptions): ModelErrors {
         const missing = [...inUse].filter((model) => isUnknown(model) && !listed.includes(model));
         const outdated = listed.filter((model) => !inUse.has(model) || !isUnknown(model));
         if (missing.length === 0 && outdated.length === 0) return { hasRemoved: false };
-        await jobStore.transaction(async (tx) => {
+        const calls = await jobStore.transaction(async (tx) => {
+            const added: (() => void)[] = [];
             for (const model of missing) {
                 const message = redactKeys(flat(`Model ${model} is not available`));
-                await writeRow(tx, UPSERT_SQL, { kind: "unknown", model, message });
+                added.push(...(await writeRow(tx, UPSERT_SQL, { kind: "unknown", model, message })));
             }
             await deleteRows(tx, outdated);
+            return added;
         });
-        callBack();
+        callBack(calls);
         return { hasRemoved: outdated.length > 0 };
     }
 
@@ -279,11 +296,7 @@ export function createModelErrors(options: ModelErrorsOptions): ModelErrors {
         }
     }
 
-    function rerun(): Promise<void> {
-        // The job write that called `addMissing` asks for a rerun once it has committed.
-        callBack();
-        return inQueue(rerunJobs).catch((error: unknown) => logRerunFailure(error));
-    }
+    const rerun = (): Promise<void> => inQueue(rerunJobs).catch((error: unknown) => logRerunFailure(error));
 
     async function list(): Promise<ModelErrorStatus[]> {
         const rows = await readRows();
@@ -383,7 +396,9 @@ export function createModelErrors(options: ModelErrorsOptions): ModelErrors {
             failedSinceRequest.add(failure.model);
             return write(failure);
         },
-        addMissing: (tx, failure) => writeRow(tx, `${INSERT_SQL} DO NOTHING`, failure),
+        async addMissing(tx, failure) {
+            blockCalls.push(...(await writeRow(tx, `${INSERT_SQL} DO NOTHING`, failure)));
+        },
         list,
         reconcile,
         hasUnknown: async () => (await readRows()).some(({ kind }) => kind === "unknown"),
