@@ -12,6 +12,7 @@ import type { InstanceDirs } from "../../daemon/state_layout.ts";
 import type { SteerInput } from "../../host/steering.ts";
 import type { ComponentSchema, JobStore } from "../../jobs/job_store.ts";
 import type { JobTurnEndHook } from "../../jobs/turn_end_rule.ts";
+import type { ModelErrors } from "../../models/model_errors.ts";
 import type { LeadPromptPart } from "../../prompt/role_prompt.ts";
 import type { RoleReferenceSource } from "../../roles/role_catalog.ts";
 import type { Seat, SeatOverrides } from "../../roles/role_model.ts";
@@ -90,6 +91,9 @@ export type CoreAgents = {
     addLeadPromptPart(part: LeadPromptPart): void;
 };
 
+/** The pi agent errors (ADR-019): the hook a component is told one starts by. */
+export type CoreModelErrors = Pick<ModelErrors, "onStarted">;
+
 /**
  * The file store, the only writer of instruction files (ADR-009 decision 5): a write may carry the version token of a
  * read and is then refused `conflict` when the file changed since, and each write tells the feed with `announce`.
@@ -122,6 +126,7 @@ export type CoreApi = {
     conversations: CoreConversations;
     roles: CoreRoles;
     agents: CoreAgents;
+    modelErrors: CoreModelErrors;
     files: CoreFiles;
     workspaces: CoreWorkspaces;
     /** The accounts layer of ADR-010, the core's since ADR-017 decision 6. */
@@ -183,5 +188,8 @@ export type ComponentShape<C> = {
 };
 
 export type ComponentDefinition = ComponentShape<CoreApi>;
+export type { ModelFailureKind } from "../../host/model_failure.ts";
+export { whatToDo } from "../../models/model_error_text.ts";
+export type { ModelErrorHook, ModelErrorStart } from "../../models/model_errors.ts";
 export type { LeadPromptInput } from "../../prompt/role_prompt.ts";
 export type { ComponentSchema, LeadPromptPart };
