@@ -12,7 +12,7 @@ import { readConversationMeta } from "../host/seating.ts";
 import { type SteerInput, steerConversation } from "../host/steering.ts";
 import { leadConversationOf } from "../service/job_operations.ts";
 import { allEntries, STORE_PAGE_SIZE } from "../service/job_record_operations.ts";
-import { blockJob, type JobActionDeps } from "./job_actions.ts";
+import { blockJob, type JobActionDeps, startJob } from "./job_actions.ts";
 import { blockResumeCount, reminderRequestId, turnEndDecision } from "./job_model.ts";
 import { type Job, JobNotFoundError, type JobStore } from "./job_store.ts";
 
@@ -86,7 +86,8 @@ export async function submitReminder(host: HarnessHost, reminder: PendingReminde
 
 /**
  * Judges the job once its lead has stopped, and blocks it when the rule says so. It acts only for a job that the job
- * store holds, that is In progress, and whose lead waits for nothing. A reminder is spent when pi-durable already holds
+ * store holds, that is In progress, and whose lead waits for nothing. A To do job is judged only when its lead's newest
+ * run ended on a pi agent error and no team member stopped the lead, and is started first. A reminder is spent when pi-durable already holds
  * a submission with its request id, which names the number of times the job has blocked or resumed. A caller that
  * already knows the job's lead conversation passes it, so the check does not look it up again. A turn that ended on a
  * pi agent error blocks the job with it, after a stop and a component's hold and before the reminder. Returns the
@@ -98,15 +99,22 @@ export async function evaluateTurnEnd(
     knownLeadId?: string,
 ): Promise<PendingReminder | undefined> {
     const { ctx } = deps;
-    const job = await ctx.jobStore.getJob(jobId).catch((error: unknown) => {
+    let job = await ctx.jobStore.getJob(jobId).catch((error: unknown) => {
         if (error instanceof JobNotFoundError) return undefined;
         throw error;
     });
-    if (job === undefined || job.status !== "in_progress") return undefined;
+    if (job === undefined || (job.status !== "to_do" && job.status !== "in_progress")) return undefined;
     const leadId = knownLeadId ?? (await leadConversationOf(ctx.host, job.id));
     if (leadId === undefined || (await isLeadWaiting(deps, job.id, leadId))) return undefined;
 
     const isStopped = await isLeadStopped(ctx.host, leadId);
+    const modelError = await lastModelFailure(ctx.host, leadId);
+    if (job.status === "to_do") {
+        // A run on an unknown model ends before it takes a worker thread, which is what starts a job.
+        if (isStopped || modelError === undefined) return undefined;
+        job = await startJob(deps, job.id);
+        await deps.options.afterWrite?.("job-started", job.id);
+    }
     if (!isStopped) {
         const line = await heldLine(ctx.jobStore, job);
         if (line !== undefined) {
@@ -121,7 +129,6 @@ export async function evaluateTurnEnd(
         ctx.jobStore.listHistory(job.id, { limit: STORE_PAGE_SIZE, ...(cursor && { cursor }) }),
     );
     const requestId = reminderRequestId(job.id, blockResumeCount(history));
-    const modelError = await lastModelFailure(ctx.host, leadId);
     const decision = turnEndDecision({
         definitionOfDone: job.definitionOfDone,
         isReminderSpent: await hasSubmissionWithRequestId(ctx.host, leadId, requestId),

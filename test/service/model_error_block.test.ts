@@ -6,8 +6,13 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { describe, it } from "node:test";
-import { changeSeat, readConversationMeta } from "../../src/host/seating.ts";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { toConversationId } from "../../src/host/conversation_id.ts";
+import { internalHarness } from "../../src/host/harness_host.ts";
+import type { ConversationMeta } from "../../src/host/seating.ts";
+import { changeSeat, conversationMetaDoc, readConversationMeta } from "../../src/host/seating.ts";
 import { REMINDER_TEXT } from "../../src/jobs/turn_end_rule.ts";
+import { leadConversationOf } from "../../src/service/job_operations.ts";
 import type { DaemonStatus } from "../../src/service/status_operation.ts";
 import { deferCleanup } from "../support/cleanup.ts";
 import {
@@ -56,11 +61,12 @@ const INVOKE_HELD: FakeReply = {
     },
 };
 
-async function boot(env: HermeticEnv, holdAtTurnEnd?: string): Promise<DaemonProcess> {
+async function boot(env: HermeticEnv, holdAtTurnEnd?: string, workerThreads?: number): Promise<DaemonProcess> {
     const daemon = startDaemon({
         hermetic: env,
         script: "steps",
         ...(holdAtTurnEnd !== undefined && { holdAtTurnEnd }),
+        ...(workerThreads !== undefined && { workerThreads }),
     });
     await daemon.ready;
     return daemon;
@@ -265,5 +271,70 @@ describe("a lead's run that ends before the resume it caused is written", () => 
         await started.untilBlockedAgain();
 
         assert.equal(await started.reason(), "no definition of done");
+    });
+});
+
+describe("a To do job whose lead's first run ends on a pi agent error", () => {
+    const UNKNOWN_MODEL = "gone/model-g";
+    const TEXT = "start me";
+
+    /** A daemon in which each new lead is seated on an unknown model before it gets its first input. */
+    async function startOnUnknownModel(atTurnEnd?: (leadId: string) => Promise<void>) {
+        const started = await startInProcess({});
+        const { host, jobStore } = started.ctx;
+        const seat = { ...started.leadSeat(), model: UNKNOWN_MODEL };
+        started.hooks.onWrite = async (point, jobId) => {
+            if (point !== "lead-created" && point !== "turn-ended") return;
+            const leadId = (await leadConversationOf(host, jobId)) as string;
+            if (point === "lead-created") await changeSeat(host, leadId, { seat, actor: { kind: "daemon" } });
+            else await atTurnEnd?.(leadId);
+        };
+        const newStatuses = async (jobId: string) => (await started.statusChanges(jobId)).map((entry) => entry.new);
+        const jobOfId = (jobId: string) => jobStore.getJob(jobId);
+        return { ...started, newStatuses, jobOfId };
+    }
+
+    it("is started and then blocked with a component's hold, ac_008_12", { timeout: TEST_TIMEOUT_MS }, async () => {
+        const started = await startOnUnknownModel();
+        started.ctx.jobs.onTurnEnd(async () => ({ line: HOLD_LINE }));
+
+        const job = await started.createJob(TEXT);
+        await until("the block", async () => (await started.status(job.id)) === "blocked", { timeoutMs: WAIT_MS });
+
+        assert.equal((await started.jobOfId(job.id)).blockedReason, HOLD_LINE);
+        assert.deepEqual((await started.newStatuses(job.id)).slice(-2), ["in_progress", "blocked"]);
+    });
+
+    it("stays To do when its lead holds a live stop mark", { timeout: TEST_TIMEOUT_MS }, async () => {
+        const started = await startOnUnknownModel(async (leadId) => {
+            const { host } = started.ctx;
+            const newest = await host.readNewestEntryId(leadId);
+            await internalHarness(host).commit(async (tx) => {
+                const meta = (await tx.doc(conversationMetaDoc, toConversationId(leadId))) as ConversationMeta;
+                meta.stopped = newest as string;
+            }, BACKGROUND_CONTEXT);
+        });
+
+        const job = await started.createJob(TEXT);
+        // The rule judges one stop at a time, so once a second job was judged the first one's check is done.
+        await started.barrier();
+
+        assert.equal(await started.status(job.id), "to_do");
+        assert.ok(!(await started.newStatuses(job.id)).includes("in_progress"));
+    });
+
+    it("stays To do when a team member stops the lead before its first run", { timeout: TEST_TIMEOUT_MS }, async () => {
+        const daemon = await boot(await createHermeticEnv(), undefined, 1);
+        const running = await createJob(daemon, HELD_INPUT);
+        await untilJobIs(daemon, running, "in_progress");
+        const job = await createJob(daemon, stepsInput(FAILURE));
+        await untilStatus(daemon, job.leadConversation as string, "waiting for a worker thread");
+
+        await daemon.invoke("conversations.abort", { conversationId: job.leadConversation });
+        daemon.releaseRuns();
+        await untilJobIs(daemon, running, "blocked");
+
+        assert.equal((await jobOf(daemon, job.id)).status, "to_do");
+        assert.deepEqual(await errorsOf(daemon), []);
     });
 });

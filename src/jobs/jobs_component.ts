@@ -37,6 +37,7 @@ export type WritePoint =
     | "conversations-closed"
     | "lead-input"
     | "turn-ended"
+    | "job-started"
     | "lead-stop-marked";
 
 export type JobsComponentOptions = {

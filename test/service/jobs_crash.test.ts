@@ -4,12 +4,20 @@
  * after `ready` see the state the repair left, since startup repairs jobs before the daemon is ready.
  */
 import assert from "node:assert/strict";
+import { readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { describe, it } from "node:test";
 import { resolveInstanceDirs } from "../../src/daemon/state_layout.ts";
 import { openHostDatabase } from "../../src/host/harness_host.ts";
 import { REMINDER_TEXT } from "../../src/jobs/turn_end_rule.ts";
 import type { DaemonStatus } from "../../src/service/status_operation.ts";
-import { type DaemonProcess, MODEL_ERROR_MESSAGE } from "../support/daemon_process.ts";
+import {
+    type DaemonProcess,
+    MODEL_ERROR_MESSAGE,
+    removeSecondModel,
+    SECOND_MODEL,
+    writeSecondModel,
+} from "../support/daemon_process.ts";
 import type { HermeticEnv } from "../support/hermetic_env.ts";
 import {
     assertBlockedAsStopped,
@@ -520,6 +528,91 @@ describe("kill -9 as a lead's turn ends on a pi agent error", () => {
 
         await assertBlockedWithError(env, job);
     });
+});
+
+describe("a To do job whose lead's model is gone at the next start", () => {
+    const MESSAGE = `Model ${SECOND_MODEL} is not available`;
+
+    /** A To do job whose lead got no input yet, on its role's model, which the next daemon doesn't know. */
+    async function killedBeforeFirstRun(env: HermeticEnv): Promise<void> {
+        const configFile = join(env.configDir, "config.toml");
+        const config = await readFile(configFile, "utf8");
+        await writeSecondModel(env);
+        await writeFile(configFile, `${config}\n[roles.bob]\nmodel = "${SECOND_MODEL}"\n`);
+        const first = start(env, "echo", "lead-created", true);
+        await first.ready;
+        await first.invoke("jobs.create", { text: "the job to start" }).catch(() => undefined);
+        await untilKilled(first);
+        await writeFile(configFile, config);
+        await removeSecondModel(env);
+    }
+
+    async function onlyJob(daemon: DaemonProcess): Promise<JobView> {
+        const { jobs } = (await daemon.invoke("jobs.list", {})) as { jobs: JobView[] };
+        assert.equal(jobs.length, 1);
+        return jobOf(daemon, (jobs[0] as JobView).id);
+    }
+
+    /** The daemon wrote the job's start and then its block with the error, once each, and sent no reminder. */
+    async function assertStartedAndBlocked(daemon: DaemonProcess, job: JobView): Promise<void> {
+        const stored = (await jobOf(daemon, job.id)) as JobView & { number: string };
+        assert.deepEqual(
+            [stored.status, stored.blockedReason],
+            ["blocked", `pi agent error on ${SECOND_MODEL}: ${MESSAGE}`],
+        );
+        const changes = (await historyOf(daemon, job.id)).filter((entry) => entry.field === "status");
+        assert.deepEqual(
+            changes.map((entry) => [entry.new, entry.author]).filter(([status]) => status !== "to_do"),
+            [
+                ["in_progress", DAEMON_AUTHOR],
+                ["blocked", DAEMON_AUTHOR],
+            ],
+        );
+        const leadId = job.leadConversation as string;
+        assert.equal(await steersWith(daemon, leadId, REMINDER_TEXT), 0, "no reminder was submitted");
+        const { modelErrors } = (await daemon.invoke("daemon.status", {})) as DaemonStatus;
+        assert.deepEqual(
+            modelErrors.map(({ model, kind, message, jobs }) => ({ model, kind, message, jobs })),
+            [{ model: SECOND_MODEL, kind: "unknown", message: MESSAGE, jobs: [stored.number] }],
+        );
+    }
+
+    it("is started and then blocked with the error when the lead's first run ends, ac_008_11", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async () => {
+        const env = await hermetic();
+        await killedBeforeFirstRun(env);
+
+        const second = start(env, "echo", undefined, true);
+        await second.ready;
+        const job = await onlyJob(second);
+        await untilStatus(second, job.leadConversation as string, "parked");
+
+        await assertStartedAndBlocked(second, job);
+    });
+
+    for (const [when, crashAt] of [
+        ["before its start", "turn-ended"],
+        ["between its start and its block", "job-started"],
+        ["right after its block", "job-blocked"],
+    ] as const) {
+        it(`is Blocked with the error at the start after a kill ${when}, ac_008_13`, {
+            timeout: TEST_TIMEOUT_MS,
+        }, async () => {
+            const env = await hermetic();
+            await killedBeforeFirstRun(env);
+            const second = start(env, "echo", crashAt, true);
+            second.ready.catch(() => undefined);
+            await untilKilled(second);
+
+            const third = start(env, "echo", undefined, true);
+            await third.ready;
+
+            const job = await onlyJob(third);
+            await assertStartedAndBlocked(third, job);
+            assert.equal((await listingOf(third, job.leadConversation as string)).status, "parked");
+        });
+    }
 });
 
 describe("kill -9 after a team member's abort stopped a lead, before the turn-end rule ran", () => {
