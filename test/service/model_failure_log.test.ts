@@ -5,6 +5,7 @@
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { RERUNS_BY_ITSELF } from "../../src/jobs/job_actions.ts";
 import {
     CONTROL_ERROR_MESSAGE,
     type DaemonProcess,
@@ -97,7 +98,7 @@ describe("a model request that fails", () => {
         const lines = await failureLines(daemon, 2);
         await waitForJobStatus(statusOf(id), "blocked");
         const job = await jobOf(daemon, id);
-        assert.equal(job.blockedReason, `pi agent error on faux/faux-1: ${MODEL_ERROR_MESSAGE}`);
+        assert.equal(job.blockedReason, `pi agent error on faux/faux-1: ${MODEL_ERROR_MESSAGE} ${RERUNS_BY_ITSELF}`);
         assert.equal(lines.length, 2, daemon.stderr());
         for (const line of lines) {
             assertLine(line, job.leadConversation ?? "");

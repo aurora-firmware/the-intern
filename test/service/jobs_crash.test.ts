@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 import { resolveInstanceDirs } from "../../src/daemon/state_layout.ts";
 import { openHostDatabase } from "../../src/host/harness_host.ts";
+import { RERUN_NOTE, RERUNS_BY_ITSELF } from "../../src/jobs/job_actions.ts";
 import { REMINDER_TEXT } from "../../src/jobs/turn_end_rule.ts";
 import type { DaemonStatus } from "../../src/service/status_operation.ts";
 import {
@@ -16,6 +17,7 @@ import {
     MODEL_ERROR_MESSAGE,
     removeSecondModel,
     SECOND_MODEL,
+    stepsInput,
     writeSecondModel,
 } from "../support/daemon_process.ts";
 import type { HermeticEnv } from "../support/hermetic_env.ts";
@@ -475,7 +477,7 @@ describe("kill -9 as a lead's turn ends with its job In progress", () => {
 });
 
 describe("kill -9 as a lead's turn ends on a pi agent error", () => {
-    const REASON_OF_ERROR = `pi agent error on faux/faux-1: ${MODEL_ERROR_MESSAGE}`;
+    const REASON_OF_ERROR = `pi agent error on faux/faux-1: ${MODEL_ERROR_MESSAGE} ${RERUNS_BY_ITSELF}`;
 
     async function removeErrorRow(env: HermeticEnv): Promise<void> {
         const db = await openHostDatabase(
@@ -530,6 +532,42 @@ describe("kill -9 as a lead's turn ends on a pi agent error", () => {
     });
 });
 
+describe("kill -9 while the daemon resumes the jobs of a cleared pi agent error", () => {
+    for (const [when, crashAt] of [
+        ["after the error is cleared and before a resume", "model-error-cleared"],
+        ["after a job's note and before its resume", "rerun-noted"],
+    ] as const) {
+        it(`finds each job In progress with one note at the start after a kill ${when}, req_006`, {
+            timeout: TEST_TIMEOUT_MS,
+        }, async () => {
+            const env = await hermetic();
+            const first = start(env, "steps", crashAt, true);
+            await first.ready;
+            const failing = stepsInput({ modelError: MODEL_ERROR_MESSAGE });
+            const created = [await createJob(first, failing), await createJob(first, failing)];
+            for (const job of created) await untilStatus(first, job.leadConversation as string, "parked");
+            await first.invoke("models.check", {}).catch(() => undefined);
+            await untilKilled(first);
+
+            const second = start(env, "gated", undefined, true);
+            await second.ready;
+
+            for (const job of created) {
+                const stored = await jobOf(second, job.id);
+                assert.deepEqual([stored.status, stored.blockedReason], ["in_progress", undefined]);
+            }
+            const { modelErrors } = (await second.invoke("daemon.status", {})) as DaemonStatus;
+            assert.deepEqual(modelErrors, []);
+            second.releaseRuns();
+            // The end of each lead's run blocks its job again, so everything the start submitted was delivered.
+            for (const job of created) {
+                await untilStatus(second, job.leadConversation as string, "parked");
+                assert.equal(await steersWith(second, job.leadConversation as string, RERUN_NOTE), 1);
+            }
+        });
+    }
+});
+
 describe("a To do job whose lead's model is gone at the next start", () => {
     const MESSAGE = `Model ${SECOND_MODEL} is not available`;
 
@@ -558,7 +596,7 @@ describe("a To do job whose lead's model is gone at the next start", () => {
         const stored = (await jobOf(daemon, job.id)) as JobView & { number: string };
         assert.deepEqual(
             [stored.status, stored.blockedReason],
-            ["blocked", `pi agent error on ${SECOND_MODEL}: ${MESSAGE}`],
+            ["blocked", `pi agent error on ${SECOND_MODEL}: ${MESSAGE} ${RERUNS_BY_ITSELF}`],
         );
         const changes = (await historyOf(daemon, job.id)).filter((entry) => entry.field === "status");
         assert.deepEqual(

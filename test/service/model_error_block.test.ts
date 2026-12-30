@@ -46,7 +46,8 @@ import { until } from "../support/wait.ts";
 const FAKE_MODEL = "faux/faux-1";
 const WAIT_MS = scaled(30_000);
 const MESSAGE = "the account has no access to this model";
-const ERROR_REASON = `pi agent error on ${FAKE_MODEL}: ${MESSAGE}`;
+const RERUNS_BY_ITSELF = "(the job reruns by itself once the error clears)";
+const ERROR_REASON = `pi agent error on ${FAKE_MODEL}: ${MESSAGE} ${RERUNS_BY_ITSELF}`;
 const HOLD_LINE = "the mail the job owes is held";
 const FAILURE: FakeReply = { modelError: MESSAGE };
 const DEFINE: FakeReply = { toolCall: { name: "update_job", arguments: { definitionOfDone: "the report is filed" } } };
@@ -137,7 +138,7 @@ describe("a lead's turn that ends on a pi agent error", () => {
 
         await second.invoke("conversations.submit", { conversationId: lead, content: "go on", requestId: "go-on" });
         const message = `Model ${SECOND_MODEL} is not available`;
-        const reason = `pi agent error on ${SECOND_MODEL}: ${message}`;
+        const reason = `pi agent error on ${SECOND_MODEL}: ${message} ${RERUNS_BY_ITSELF}`;
         const blocks = async () => (await historyOf(second, job.id)).filter((entry) => entry.new === "blocked").length;
         await until("the block after the input", async () => (await blocks()) === 2, { timeoutMs: WAIT_MS });
 
@@ -260,7 +261,7 @@ describe("a lead's run that ends before the resume it caused is written", () => 
             await started.untilBlockedAgain();
 
             const message = `Model ${UNKNOWN_MODEL} is not available`;
-            assert.equal(await started.reason(), `pi agent error on ${UNKNOWN_MODEL}: ${message}`);
+            assert.equal(await started.reason(), `pi agent error on ${UNKNOWN_MODEL}: ${message} ${RERUNS_BY_ITSELF}`);
         });
     }
 

@@ -14,6 +14,7 @@ import { internalHarness, openHarnessHost } from "../../src/host/harness_host.ts
 import { watchModelFailures } from "../../src/host/host_observation.ts";
 import { lastModelFailure } from "../../src/host/model_failure.ts";
 import { changeSeat, createSeatedConversation } from "../../src/host/seating.ts";
+import { RERUNS_BY_ITSELF } from "../../src/jobs/job_actions.ts";
 import { whatToDo } from "../../src/models/model_error_text.ts";
 import type { DaemonStatus } from "../../src/service/status_operation.ts";
 import { deferCleanup } from "../support/cleanup.ts";
@@ -197,7 +198,10 @@ describe("a pi agent error in the status", () => {
         await untilBlocked(daemon, job);
 
         assert.equal((await errorsOf(daemon))[0]?.message, SAFE_TO_SHOW);
-        assert.equal((await jobOf(daemon, job.id)).blockedReason, `pi agent error on ${FAKE_MODEL}: ${SAFE_TO_SHOW}`);
+        assert.equal(
+            (await jobOf(daemon, job.id)).blockedReason,
+            `pi agent error on ${FAKE_MODEL}: ${SAFE_TO_SHOW} ${RERUNS_BY_ITSELF}`,
+        );
     });
 
     it("lists the jobs and conversations seated on the model now, ac_024_3", { timeout: TEST_TIMEOUT_MS }, async () => {

@@ -275,6 +275,11 @@ export type JobStore = {
     listJobs(filter: JobListFilter): Promise<{ jobs: Job[]; cursor?: string }>;
     /** Every job that isn't Done, oldest first. */
     listOpenJobs(): Promise<OpenJob[]>;
+    /**
+     * The ids of the jobs the daemon may run again once their lead's model has no pi agent error: Blocked for such an
+     * error and not held for a removed mail account. The job that has been Blocked the longest comes first.
+     */
+    listJobsToRerun(): Promise<string[]>;
     /** The number of jobs in each status, 0 for a status no job has (S-004 REQ-024). */
     countJobs(): Promise<Record<JobStatus, number>>;
     /** The changes across jobs, newest first, equal times newest written first (S-004 REQ-024). */
@@ -857,6 +862,14 @@ async function listOpenJobsIn(executor: HostSqlExecutor): Promise<OpenJob[]> {
         number: formatNumber(row.letter, row.n),
         isBlockedForModelError: row.model_error === 1,
     }));
+}
+
+async function listJobsToRerunIn(executor: HostSqlExecutor): Promise<string[]> {
+    const rows = await executor.all<{ id: string }>(
+        `SELECT id FROM intern_jobs WHERE status = 'blocked' AND model_error = 1 AND hold IS NULL
+         ORDER BY (SELECT MAX(at) FROM intern_history WHERE job = intern_jobs.id AND field = 'status'), id`,
+    );
+    return rows.map(({ id }) => id);
 }
 
 async function countJobsIn(executor: HostSqlExecutor): Promise<Record<JobStatus, number>> {
@@ -1561,6 +1574,7 @@ export function createJobStore(db: HostDatabase, options: JobStoreOptions = {}):
         },
         listJobs: (filter) => listJobsIn(db, filter),
         listOpenJobs: () => listOpenJobsIn(db),
+        listJobsToRerun: () => listJobsToRerunIn(db),
         countJobs: () => countJobsIn(db),
         listChanges: (page) => listChangesIn(db, page),
         async leadStartOf(ref) {

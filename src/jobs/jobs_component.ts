@@ -15,7 +15,7 @@ import { jobExportOperation } from "../service/job_export_operation.ts";
 import { createJob, createJobOperation } from "../service/job_operations.ts";
 import { jobRecordOperations } from "../service/job_record_operations.ts";
 import type { Operation } from "../service/operations.ts";
-import { onJobResumed, resumeAfterLeadInput, startJob } from "./job_actions.ts";
+import { onJobResumed, rerunJob, resumeAfterLeadInput, startJob } from "./job_actions.ts";
 import {
     deliverPendingHeld,
     type PendingFirstInput,
@@ -38,7 +38,9 @@ export type WritePoint =
     | "lead-input"
     | "turn-ended"
     | "job-started"
-    | "lead-stop-marked";
+    | "lead-stop-marked"
+    | "model-error-cleared"
+    | "rerun-noted";
 
 export type JobsComponentOptions = {
     agents: AgentsComponent;
@@ -168,8 +170,13 @@ export async function createJobsComponent(options: JobsComponentOptions): Promis
                 remindersOwed = [];
                 await waitForMarkedConversations(ctx.host, markedByRepair);
                 markedByRepair = [];
+                // From here on a job Blocked for a pi agent error resumes once its lead's model has none. The first
+                // call finishes what a stop left undone, before a listener opens (S-004 REQ-006).
+                ctx.modelErrors.setJobResume((jobId, leadId) => rerunJob({ ctx, options }, jobId, leadId));
+                await ctx.modelErrors.rerun();
             },
             async stop() {
+                context?.modelErrors.setJobResume(undefined);
                 stopJobStatusCheck?.();
                 stopJobStatusCheck = undefined;
                 stopJobHoldCheck?.();

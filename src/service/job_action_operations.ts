@@ -102,7 +102,11 @@ export function jobActionOperations(options: JobsComponentOptions) {
             // Release first, input after: a held lead takes no input, and a hook may refuse the account.
             if (job.hold !== undefined && input.mailAccount !== undefined) {
                 const released = await refusingHook(releaseJob({ ctx, options }, job.id, input.mailAccount, author));
-                if (job.hold.then !== "resume") return released;
+                if (job.hold.then !== "resume") {
+                    // A job the hold kept from its rerun resumes now when its model has no pi agent error.
+                    await ctx.modelErrors.rerun();
+                    return ctx.jobStore.getJob(released.id);
+                }
             }
             const leadId = await leadConversationOf(ctx.host, job.id);
             if (leadId !== undefined) {

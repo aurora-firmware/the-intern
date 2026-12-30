@@ -6,6 +6,7 @@
  */
 import { flat } from "../cli/terminal_text.ts";
 import type { ServiceContext } from "../daemon/daemon.ts";
+import type { Logger } from "../daemon/logger.ts";
 import { redactKeys } from "../daemon/redact_keys.ts";
 import type { HarnessHost, Models } from "../host/harness_host.ts";
 import type { ModelFailure, ModelFailureKind } from "../host/model_failure.ts";
@@ -13,6 +14,7 @@ import { type ConversationMeta, readConversationMeta } from "../host/seating.ts"
 import type { JobTransaction } from "../jobs/job_hooks.ts";
 import type { JobStore, OpenJob } from "../jobs/job_store.ts";
 import { rolesSection } from "../roles/roles_section.ts";
+import { leadConversationOf } from "../service/job_operations.ts";
 import { ServiceError } from "../service/operations.ts";
 import { whatToDo } from "./model_error_text.ts";
 import type { HarnessSettingsMapping } from "./settings_mapping.ts";
@@ -45,16 +47,26 @@ export type ModelErrors = {
     addMissing(tx: JobTransaction, failure: ModelFailure): Promise<void>;
     /** Every error, oldest first, with the jobs and conversations it affects now. */
     list(): Promise<ModelErrorStatus[]>;
-    /** Removes the errors of the models. */
+    /** Removes the errors of the models, then runs `rerun`. */
     remove(models: readonly string[]): Promise<void>;
     /**
      * Checks the connection of each model with an error: one request to a model in use that the service's pi knows. It
      * removes the error of a model that answers or is not in use. A call while a check runs gets that check's result.
      */
     check(): Promise<ModelCheckResult>;
+    /**
+     * Resumes each job that is Blocked for a pi agent error, and not held, whose lead is seated on a model without
+     * one, the longest Blocked first. A job that can't be resumed is logged and stays Blocked. It never rejects, and
+     * does nothing until the Jobs component has given the function that resumes a job.
+     */
+    rerun(): Promise<void>;
+    /** Sets the function `rerun` resumes a job with, by the ids of the job and its lead; undefined takes it away. */
+    setJobResume(resume: JobResume | undefined): void;
     /** Ends the requests of a running check, which then fails `unavailable`, and settles once every write is done. */
     stop(): Promise<void>;
 };
+
+export type JobResume = (jobId: string, leadId: string) => Promise<void>;
 
 export type ModelErrorsOptions = {
     host: HarnessHost;
@@ -67,6 +79,7 @@ export type ModelErrorsOptions = {
     modelsInUse: () => Promise<ReadonlySet<string>>;
     /** How long a check waits for a model's answer. */
     checkTimeoutMs: number;
+    logger: Logger;
 };
 
 type ErrorRow = Pick<ModelErrorStatus, "model" | "kind" | "message" | "since">;
@@ -125,6 +138,7 @@ export function createModelErrors(options: ModelErrorsOptions): ModelErrors {
     const stopping = new AbortController();
     let queue: Promise<unknown> = Promise.resolve();
     let running: Promise<ModelCheckResult> | undefined;
+    let resumeJob: JobResume | undefined;
     // The models on which a request of a conversation failed since the check's own request to them began.
     const failedSinceRequest = new Set<string>();
 
@@ -155,6 +169,32 @@ export function createModelErrors(options: ModelErrorsOptions): ModelErrors {
             for (const model of models) await tx.run("DELETE FROM intern_model_errors WHERE model = ?", model);
         });
     }
+
+    const logRerunFailure = (error: unknown, job?: string) =>
+        options.logger.error("could not run a job again after its pi agent error", {
+            ...(job !== undefined && { job }),
+            cause: error instanceof Error ? error.message : String(error),
+        });
+
+    async function rerunJobs(): Promise<void> {
+        if (resumeJob === undefined) return;
+        const jobs = await jobStore.listJobsToRerun();
+        if (jobs.length === 0) return;
+        const failing = new Set((await readRows()).map(({ model }) => model));
+        for (const job of jobs) {
+            // Read for each job: the daemon may stop, and a seat may change, while an earlier job is resumed.
+            if (resumeJob === undefined || stopping.signal.aborted) return;
+            try {
+                const leadId = await leadConversationOf(host, job);
+                const model = leadId && (await readConversationMeta(host, leadId))?.seat.model;
+                if (leadId && model && !failing.has(model)) await resumeJob(job, leadId);
+            } catch (error) {
+                logRerunFailure(error, job);
+            }
+        }
+    }
+
+    const rerun = (): Promise<void> => inQueue(rerunJobs).catch((error: unknown) => logRerunFailure(error));
 
     async function list(): Promise<ModelErrorStatus[]> {
         const rows = await readRows();
@@ -217,11 +257,14 @@ export function createModelErrors(options: ModelErrorsOptions): ModelErrors {
                 return false;
             }
         }
-        return inQueue(async () => {
+        const isRemoved = await inQueue(async () => {
             if (isInUse && failedSinceRequest.has(reference)) return false;
             await removeRows([reference]);
             return true;
         });
+        // A model that is slow to answer holds back no job of another model.
+        if (isRemoved) await rerun();
+        return isRemoved;
     }
 
     async function runCheck(): Promise<ModelCheckResult> {
@@ -242,7 +285,14 @@ export function createModelErrors(options: ModelErrorsOptions): ModelErrors {
         },
         addMissing: (tx, failure) => tx.run(`${INSERT_SQL} DO NOTHING`, ...insertValues(failure)),
         list,
-        remove: (models) => inQueue(() => removeRows(models)),
+        async remove(models) {
+            await inQueue(() => removeRows(models));
+            await rerun();
+        },
+        rerun,
+        setJobResume(resume) {
+            resumeJob = resume;
+        },
         check() {
             running ??= runCheck().finally(() => {
                 running = undefined;

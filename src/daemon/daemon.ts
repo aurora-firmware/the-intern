@@ -383,6 +383,7 @@ export function runDaemon(options: DaemonOptions): RunningDaemon {
             readFolder: () => models.readNow(),
             modelsInUse: () => modelsInUse(context),
             checkTimeoutMs: timings.modelCheckTimeoutMs,
+            logger,
         });
         modelErrors = errors;
         const failureWatch = watchModelFailures(host, {

@@ -13,15 +13,21 @@ import {
     parkConversation,
     unparkConversation,
 } from "../host/invocation.ts";
+import { ConversationClosedError, JobHeldError } from "../host/job_section.ts";
 import type { ModelFailure } from "../host/model_failure.ts";
 import { readConversationMeta } from "../host/seating.ts";
+import { steerConversation } from "../host/steering.ts";
 import { leadConversationOf } from "../service/job_operations.ts";
-import type { JobAuthor } from "./job_model.ts";
+import { allEntries, STORE_PAGE_SIZE } from "../service/job_record_operations.ts";
+import { blockResumeCount, type JobAuthor, resumeRequestId } from "./job_model.ts";
 import { type Job, JobNotFoundError } from "./job_store.ts";
 import type { JobsComponentOptions } from "./jobs_component.ts";
 
 /** The request id prefix of the input that `jobs.resume` writes together with the resume. */
 export const RESUME_REQUEST_PREFIX = "resume:";
+
+/** Closes the Blocked reason of a pi agent error (S-004 AC-008.10). */
+export const RERUNS_BY_ITSELF = "(the job reruns by itself once the error clears)";
 
 export type JobActionDeps = { ctx: ServiceContext; options: JobsComponentOptions };
 
@@ -50,7 +56,8 @@ async function activeInvocationOf(ctx: ServiceContext, jobId: string): Promise<s
  * Blocks the job with the reason, then parks its lead conversation to wait for an answer. The question text, the block
  * tool's mail text, goes to the job store's status-change hooks, which may refuse the block or write with it. A
  * `hold` is the daemon's held block at a lead's turn end: the line is the reason. A `modelError` is the pi agent error
- * the daemon blocks the job for: the job's mark and the error, when it is missing, are written with the block.
+ * the daemon blocks the job for: the job's mark and the error, when it is missing, are written with the block, and
+ * the job resumes at once when its lead has moved to a model without an error since its run failed.
  */
 export async function blockJob(
     deps: JobActionDeps,
@@ -71,7 +78,7 @@ export async function blockJob(
         job.id,
         "block",
         {
-            blockedReason: reason,
+            blockedReason: modelError === undefined ? reason : `${reason} ${RERUNS_BY_ITSELF}`,
             ...(activeInvocation !== undefined && { activeInvocation }),
             ...(blockedAfterEntry !== null && { blockedAfterEntry }),
             ...(questionText !== undefined && { questionText }),
@@ -91,6 +98,8 @@ export async function blockJob(
         await unparkConversation(ctx.host, leadId);
         notifyJobResumed(ctx.host, job.id);
     } else if (await hasQueuedUserInput(ctx.host, leadId)) await resumeForQueuedInput(deps, job.id, leadId);
+    // Not awaited: the rerun hands the job back to the turn-end rule, whose queue waits for this block.
+    if (modelError !== undefined) void ctx.modelErrors.rerun();
     return blocked;
 }
 
@@ -130,6 +139,39 @@ export async function resumeJob(deps: JobActionDeps, jobId: string, author: JobA
     const job = await writeResume(deps, jobId, author);
     notifyJobResumed(deps.ctx.host, job.id);
     return job;
+}
+
+/** What the lead receives when the daemon resumes its job after a pi agent error. */
+export const RERUN_NOTE =
+    "The daemon resumed the job because its model has no pi agent error now. Carry on with the job.";
+
+/**
+ * Resumes a job Blocked for a pi agent error whose lead's model has none now, with the daemon as author (S-004
+ * REQ-006). The note reaches the lead before the resume is written, as for `jobs.resume`: a crash in between leaves
+ * a Blocked job whose lead has input, which the startup repair resumes, and the request id makes a repeated note no
+ * second one (ADR-001 decision 4, fifth bounded exception).
+ */
+export async function rerunJob(deps: JobActionDeps, jobId: string, leadId: string): Promise<void> {
+    const { ctx, options } = deps;
+    await options.afterWrite?.("model-error-cleared", jobId);
+    if ((await ctx.jobStore.getJob(jobId)).status !== "blocked") return;
+    const history = await allEntries((cursor) =>
+        ctx.jobStore.listHistory(jobId, { limit: STORE_PAGE_SIZE, ...(cursor && { cursor }) }),
+    );
+    try {
+        await steerConversation(ctx.host, leadId, {
+            content: RERUN_NOTE,
+            mode: "followUp",
+            actor: { kind: "daemon" },
+            requestId: resumeRequestId(jobId, blockResumeCount(history)),
+        });
+    } catch (error) {
+        // The job was cancelled or held since: it no longer resumes by itself.
+        if (error instanceof ConversationClosedError || error instanceof JobHeldError) return;
+        throw error;
+    }
+    await options.afterWrite?.("rerun-noted", jobId);
+    await resumeJob(deps, jobId, { kind: "daemon" });
 }
 
 async function writeResume(deps: JobActionDeps, jobId: string, author: JobAuthor): Promise<Job> {
