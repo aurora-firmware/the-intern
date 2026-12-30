@@ -28,21 +28,30 @@ import { createLocalSocketComponent } from "../../src/listeners/local_socket.ts"
 import { createNetworkListenerComponent, type NetworkListenerComponent } from "../../src/listeners/network_listener.ts";
 import { networkSection } from "../../src/listeners/network_section.ts";
 import { createMailComponent, type MailComponentOptions, type MailWritePoint } from "../../src/mail/mail_component.ts";
+import { CHECK_TEXT } from "../../src/models/model_errors.ts";
 import type { InternModels } from "../../src/models/model_runtime.ts";
 import { createRemindersComponent } from "../../src/reminders/reminders_component.ts";
 import { createSchedulesComponent } from "../../src/schedules/schedules_component.ts";
 import { createJob, type JobView } from "../../src/service/job_operations.ts";
 import { type Caller, defineOperation, ServiceError, type ServiceErrorCode } from "../../src/service/operations.ts";
 import {
+    type AnswerSwitch,
     CONTROL_ERROR_MESSAGE,
     HELD_INPUT,
     MODEL_ERROR_MESSAGE,
+    type ModelRequestRecord,
     NETWORK_STATE_OPERATION,
     RESUME_MARKER,
     type StartDaemonOptions,
     SUMMARY_ERROR_MESSAGE,
 } from "./daemon_process.ts";
-import { createFakeModel, type FakeReply, type FakeTranscript } from "./fake_model.ts";
+import {
+    createFakeModel,
+    type FakeReply,
+    type FakeRequest,
+    type FakeTranscript,
+    untilOrAborted,
+} from "./fake_model.ts";
 import { createFakeSignInProviders } from "./fake_sign_in_provider.ts";
 import { HELPER_ROLE } from "./helper_role.ts";
 import { withoutPartText } from "./part_text.ts";
@@ -628,9 +637,38 @@ function cancelJobsThenKillOperation(jobs: { options: JobsComponentOptions }) {
     });
 }
 
-/** Lists the model requests the daemon received, each with the first user message and the daemon phase it started in. */
-function modelRequestsOperation(requests: { firstUserText: string; phase: string }[]) {
-    return defineOperation<ServiceContext, Record<string, never>, { firstUserText: string; phase: string }[]>({
+/** The answers a test switches with `test.setAnswers` (`AnswerSwitch`), for each model and kind of request. */
+function createAnswerSwitches() {
+    type Entry = { answers: AnswerSwitch; replaced: PromiseWithResolvers<void> };
+    const switches = new Map<string, Entry>();
+    const keyOf = ({ model, requests }: Pick<AnswerSwitch, "model" | "requests">) => `${requests} of ${model}`;
+    const operation = defineOperation<ServiceContext, AnswerSwitch, Record<string, never>>({
+        name: "test.setAnswers",
+        kind: "control",
+        parse: (raw) => raw as AnswerSwitch,
+        async run(_ctx, answers) {
+            const earlier = switches.get(keyOf(answers));
+            switches.set(keyOf(answers), { answers, replaced: Promise.withResolvers<void>() });
+            earlier?.replaced.resolve();
+            return {};
+        },
+    });
+    async function override(transcript: FakeTranscript, request: FakeRequest): Promise<FakeReply | undefined> {
+        const requests = lastUserText(transcript) === CHECK_TEXT ? "checks" : "conversations";
+        const key = keyOf({ model: request.model, requests });
+        let entry = switches.get(key);
+        while (entry?.answers.isHeld && !request.signal?.aborted) {
+            await untilOrAborted(entry.replaced.promise, request.signal);
+            entry = switches.get(key);
+        }
+        return entry?.answers.error === undefined ? undefined : { modelError: entry.answers.error };
+    }
+    return { operation, override };
+}
+
+/** Lists the model requests the daemon received, in the order they started. */
+function modelRequestsOperation(requests: ModelRequestRecord[]) {
+    return defineOperation<ServiceContext, Record<string, never>, ModelRequestRecord[]>({
         name: "test.modelRequests",
         kind: "read",
         parse: (raw) => raw as Record<string, never>,
@@ -788,7 +826,14 @@ async function main(): Promise<void> {
 
     const runGate = Promise.withResolvers<void>();
     const isGated = gatedAnswers(switches);
-    const modelRequests: { firstUserText: string; phase: string }[] = [];
+    const modelRequests: ModelRequestRecord[] = [];
+    const recordRequest = (model: string, first: string, last: string): ModelRequestRecord => {
+        const phase = currentPhase();
+        const record = { model, firstUserText: first, lastUserText: last, phase, isAborted: false };
+        modelRequests.push(record);
+        return record;
+    };
+    const answerSwitches = createAnswerSwitches();
     const operationsReceived = new Map<string, number>();
     let currentPhase: () => string = () => "none";
     const fake = switches.realModels
@@ -796,11 +841,14 @@ async function main(): Promise<void> {
         : createFakeModel((transcript) => replyFor(switches.script ?? "echo", transcript), {
               ...(process.env[PRICED_MODEL_ENV] === "1" && { cost: FAKE_MODEL_PRICE }),
               delayMs: (transcript) => delayFor(switches, transcript),
-              onRequest: (transcript) =>
-                  modelRequests.push({
-                      firstUserText: transcript.find((turn) => turn.role === "user")?.text ?? "",
-                      phase: currentPhase(),
-                  }),
+              ...(switches.moreModels && { moreModels: switches.moreModels }),
+              override: (transcript, request) => {
+                  const record = recordRequest(request.model, firstUserText(transcript), lastUserText(transcript));
+                  request.signal?.addEventListener("abort", () => {
+                      record.isAborted = true;
+                  });
+                  return answerSwitches.override(transcript, request);
+              },
               ...(isGated && { gate: runGate.promise, isGated }),
               ...(switches.script === "streaming-gated" && { streamGate: runGate.promise }),
           });
@@ -868,7 +916,7 @@ async function main(): Promise<void> {
             // First, so its hook runs in the tick that resumes the host, before any model request can start.
             {
                 name: "mark-resume",
-                afterResume: async () => void modelRequests.push({ firstUserText: RESUME_MARKER, phase: "starting" }),
+                afterResume: async () => void recordRequest("", RESUME_MARKER, RESUME_MARKER),
             },
             agents.component,
             // Before the Jobs component, so the kill lands before its `afterResume` delivers anything.
@@ -892,6 +940,7 @@ async function main(): Promise<void> {
             createJobCancelledBeforeLeadOperation(jobs),
             cancelJobsThenKillOperation(jobs),
             modelRequestsOperation(modelRequests),
+            answerSwitches.operation,
             operationsReceivedOperation(operationsReceived),
             waitingOperation(),
             submissionStateOperation(),

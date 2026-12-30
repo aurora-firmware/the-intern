@@ -1,14 +1,24 @@
 /**
  * The pi agent errors (S-002 REQ-024, ADR-019): one row of `intern_model_errors` for each model that can't be used,
- * kept across restarts. This module owns the rows. The jobs and conversations an error affects are not stored: they
- * are read from the seats when the errors are listed, so a lead that was moved counts for the model it has now.
+ * kept across restarts. This module owns the rows and the check of the connection, which removes them. The jobs and
+ * conversations an error affects are not stored: they are read from the seats when the errors are listed, so a lead
+ * that was moved counts for the model it has now.
  */
-import type { HarnessHost } from "../host/harness_host.ts";
+import { flat } from "../cli/terminal_text.ts";
+import type { ServiceContext } from "../daemon/daemon.ts";
+import { redactKeys } from "../daemon/redact_keys.ts";
+import type { HarnessHost, Models } from "../host/harness_host.ts";
 import type { ModelFailure, ModelFailureKind } from "../host/model_failure.ts";
 import { type ConversationMeta, readConversationMeta } from "../host/seating.ts";
 import type { JobTransaction } from "../jobs/job_hooks.ts";
 import type { JobStore, OpenJob } from "../jobs/job_store.ts";
+import { rolesSection } from "../roles/roles_section.ts";
+import { ServiceError } from "../service/operations.ts";
 import { whatToDo } from "./model_error_text.ts";
+import type { HarnessSettingsMapping } from "./settings_mapping.ts";
+
+/** The one user message of a check's request. */
+export const CHECK_TEXT = "This is a connection check. Reply with OK.";
 
 /** A conversation on the model of an error. `job` is the short number, or null for the front desk. */
 export type AffectedConversation = { conversationId: string; job: string | null; role: string };
@@ -25,6 +35,9 @@ export type ModelErrorStatus = {
     whatToDo: string;
 };
 
+/** The models whose error a check cleared, and the errors that stay. */
+export type ModelCheckResult = { cleared: string[]; kept: ModelErrorStatus[] };
+
 export type ModelErrors = {
     /** Keeps the failure as its model's error. An error the model already has keeps its time and gets the message. */
     record(failure: ModelFailure): Promise<void>;
@@ -32,6 +45,28 @@ export type ModelErrors = {
     addMissing(tx: JobTransaction, failure: ModelFailure): Promise<void>;
     /** Every error, oldest first, with the jobs and conversations it affects now. */
     list(): Promise<ModelErrorStatus[]>;
+    /** Removes the errors of the models. */
+    remove(models: readonly string[]): Promise<void>;
+    /**
+     * Checks the connection of each model with an error: one request to a model in use that the service's pi knows. It
+     * removes the error of a model that answers or is not in use. A call while a check runs gets that check's result.
+     */
+    check(): Promise<ModelCheckResult>;
+    /** Ends the requests of a running check, which then fails `unavailable`, and settles once every write is done. */
+    stop(): Promise<void>;
+};
+
+export type ModelErrorsOptions = {
+    host: HarnessHost;
+    jobStore: JobStore;
+    /** The models the harness sends its requests to. */
+    models: () => Models;
+    streamSettings: HarnessSettingsMapping["stream"];
+    /** Reads the pi agent folder now. */
+    readFolder: () => Promise<void>;
+    modelsInUse: () => Promise<ReadonlySet<string>>;
+    /** How long a check waits for a model's answer. */
+    checkTimeoutMs: number;
 };
 
 type ErrorRow = Pick<ModelErrorStatus, "model" | "kind" | "message" | "since">;
@@ -57,46 +92,167 @@ function seatedConversation(
     return { conversationId, job: job?.number ?? null, role, model, isLeadOfBlockedJob };
 }
 
-export function createModelErrors(options: { host: HarnessHost; jobStore: JobStore }): ModelErrors {
-    const { host, jobStore } = options;
-
-    async function seatedConversations(): Promise<SeatedConversation[]> {
-        const openJobs = new Map((await jobStore.listOpenJobs()).map((job) => [job.id, job]));
-        const seated: SeatedConversation[] = [];
-        for (const { id } of await host.listConversations()) {
-            const conversation = seatedConversation(id, await readConversationMeta(host, id), openJobs);
-            if (conversation !== undefined) seated.push(conversation);
-        }
-        return seated;
+/** The front desk and the conversations of open jobs, with the model of each one's seat. */
+async function seatedConversations(host: HarnessHost, jobStore: JobStore): Promise<SeatedConversation[]> {
+    const openJobs = new Map((await jobStore.listOpenJobs()).map((job) => [job.id, job]));
+    const seated: SeatedConversation[] = [];
+    for (const { id } of await host.listConversations()) {
+        const conversation = seatedConversation(id, await readConversationMeta(host, id), openJobs);
+        if (conversation !== undefined) seated.push(conversation);
     }
+    return seated;
+}
 
-    return {
-        record: (failure) =>
+/**
+ * The models in use (ADR-019 decision 1): pi agent's default, each role's own model, and the model of the seat of the
+ * front desk and of each conversation of an open job.
+ */
+export async function modelsInUse(ctx: ServiceContext): Promise<Set<string>> {
+    const { teamRoles, shippedChanges } = ctx.config.current(rolesSection);
+    const roles = [...Object.values(teamRoles), ...Object.values(shippedChanges)];
+    const seated = await seatedConversations(ctx.host, ctx.jobStore);
+    const models = [ctx.models.defaultChoice()?.model, ...[...roles, ...seated].map(({ model }) => model)];
+    return new Set(models.filter((model) => model != null));
+}
+
+function findModel(models: Models, reference: string) {
+    const separator = reference.indexOf("/");
+    return models.getModel(reference.slice(0, separator), reference.slice(separator + 1));
+}
+
+export function createModelErrors(options: ModelErrorsOptions): ModelErrors {
+    const { host, jobStore, checkTimeoutMs } = options;
+    const stopping = new AbortController();
+    let queue: Promise<unknown> = Promise.resolve();
+    let running: Promise<ModelCheckResult> | undefined;
+    // The models on which a request of a conversation failed since the check's own request to them began.
+    const failedSinceRequest = new Set<string>();
+
+    // Every write of a row waits for the earlier ones, so a failure recorded after a removal is kept.
+    const inQueue = <T>(work: () => Promise<T>): Promise<T> => {
+        const result = queue.then(work);
+        queue = result.catch(() => undefined);
+        return result;
+    };
+
+    const readRows = () =>
+        jobStore.read((tx) =>
+            tx.all<ErrorRow>("SELECT model, kind, message, since FROM intern_model_errors ORDER BY since, model"),
+        );
+
+    const write = (failure: ModelFailure): Promise<void> =>
+        inQueue(() =>
             jobStore.transaction((tx) =>
                 tx.run(
                     `${INSERT_SQL} DO UPDATE SET kind = excluded.kind, message = excluded.message`,
                     ...insertValues(failure),
                 ),
             ),
+        );
+
+    async function removeRows(models: readonly string[]): Promise<void> {
+        await jobStore.transaction(async (tx) => {
+            for (const model of models) await tx.run("DELETE FROM intern_model_errors WHERE model = ?", model);
+        });
+    }
+
+    async function list(): Promise<ModelErrorStatus[]> {
+        const rows = await readRows();
+        if (rows.length === 0) return [];
+        const seated = await seatedConversations(host, jobStore);
+        return rows.map(({ model, kind, message, since }) => {
+            const affected = seated.filter((conversation) => conversation.model === model);
+            return {
+                model,
+                kind,
+                message,
+                since,
+                jobs: affected.flatMap(({ job, isLeadOfBlockedJob }) => (isLeadOfBlockedJob && job ? [job] : [])),
+                conversations: affected.map(({ conversationId, job, role }) => ({ conversationId, job, role })),
+                whatToDo: whatToDo(kind),
+            };
+        });
+    }
+
+    /**
+     * Sends one request to the model, outside pi-durable and with no retry, and returns why it failed, or undefined
+     * when the model answered. A provider that ignores the abort is not waited for.
+     */
+    async function requestFailure(model: NonNullable<ReturnType<typeof findModel>>): Promise<string | undefined> {
+        const failIfStopping = () => {
+            if (stopping.signal.aborted) throw new ServiceError("unavailable", "The daemon is stopping");
+        };
+        failIfStopping();
+        const timeout = AbortSignal.timeout(checkTimeoutMs);
+        const signal = AbortSignal.any([timeout, stopping.signal]);
+        const aborted = new Promise<undefined>((resolve) => {
+            signal.addEventListener("abort", () => resolve(undefined), { once: true });
+        });
+        const context = { messages: [{ role: "user" as const, content: CHECK_TEXT, timestamp: Date.now() }] };
+        const request = options
+            .models()
+            .completeSimple(model, context, { ...options.streamSettings, maxRetries: 0, signal })
+            .catch((error: unknown) => ({
+                stopReason: "error" as const,
+                errorMessage: error instanceof Error ? error.message : String(error),
+            }));
+        const answer = await Promise.race([request, aborted]);
+        failIfStopping();
+        if (answer === undefined || timeout.aborted) {
+            return `The model gave no answer within ${checkTimeoutMs / 1000} seconds`;
+        }
+        if (answer.stopReason !== "error" && answer.stopReason !== "aborted") return undefined;
+        return redactKeys(flat(answer.errorMessage ?? "")) || "no error message";
+    }
+
+    /** Checks one model with an error, and returns whether its error was removed. */
+    async function clears(reference: string, isInUse: boolean): Promise<boolean> {
+        if (isInUse) {
+            const model = findModel(options.models(), reference);
+            if (model === undefined) return false;
+            failedSinceRequest.delete(reference);
+            const message = await requestFailure(model);
+            if (message !== undefined) {
+                await write({ kind: "failed", model: reference, message });
+                return false;
+            }
+        }
+        return inQueue(async () => {
+            if (isInUse && failedSinceRequest.has(reference)) return false;
+            await removeRows([reference]);
+            return true;
+        });
+    }
+
+    async function runCheck(): Promise<ModelCheckResult> {
+        await options.readFolder();
+        const checked = (await readRows()).map(({ model }) => model);
+        if (checked.length === 0) return { cleared: [], kept: [] };
+        const inUse = await options.modelsInUse();
+        const outcomes = await Promise.all(checked.map((model) => clears(model, inUse.has(model))));
+        const cleared = checked.filter((_, index) => outcomes[index]);
+        const kept = (await list()).filter(({ model }) => checked.includes(model) && !cleared.includes(model));
+        return { cleared, kept };
+    }
+
+    return {
+        record(failure) {
+            failedSinceRequest.add(failure.model);
+            return write(failure);
+        },
         addMissing: (tx, failure) => tx.run(`${INSERT_SQL} DO NOTHING`, ...insertValues(failure)),
-        async list() {
-            const rows = await jobStore.read((tx) =>
-                tx.all<ErrorRow>("SELECT model, kind, message, since FROM intern_model_errors ORDER BY since, model"),
-            );
-            if (rows.length === 0) return [];
-            const seated = await seatedConversations();
-            return rows.map(({ model, kind, message, since }) => {
-                const affected = seated.filter((conversation) => conversation.model === model);
-                return {
-                    model,
-                    kind,
-                    message,
-                    since,
-                    jobs: affected.flatMap(({ job, isLeadOfBlockedJob }) => (isLeadOfBlockedJob && job ? [job] : [])),
-                    conversations: affected.map(({ conversationId, job, role }) => ({ conversationId, job, role })),
-                    whatToDo: whatToDo(kind),
-                };
+        list,
+        remove: (models) => inQueue(() => removeRows(models)),
+        check() {
+            running ??= runCheck().finally(() => {
+                running = undefined;
             });
+            return running;
+        },
+        async stop() {
+            stopping.abort();
+            await running?.catch(() => undefined);
+            await queue;
         },
     };
 }

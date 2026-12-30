@@ -34,12 +34,13 @@ import {
     type JobStore,
     migrateJobStore,
 } from "../jobs/job_store.ts";
-import { createModelErrors, type ModelErrors } from "../models/model_errors.ts";
+import { createModelErrors, type ModelErrors, modelsInUse } from "../models/model_errors.ts";
 import { createModelRuntime, type InternModels, resolvePiAgentFolder } from "../models/model_runtime.ts";
 import { createSignIn, type SignIn } from "../models/signin.ts";
 import { conversationControlOperations } from "../service/conversation_control_operations.ts";
 import { conversationReadOperations } from "../service/conversation_read_operations.ts";
 import { feedOperations } from "../service/feed_operations.ts";
+import { modelErrorOperations } from "../service/model_error_operations.ts";
 import { modelSignInOperations } from "../service/model_signin_operations.ts";
 import { type Catalogue, createCatalogue, type DaemonPhase, type Operation } from "../service/operations.ts";
 import { runtimeReadOperations } from "../service/runtime_read_operations.ts";
@@ -254,6 +255,7 @@ export function runDaemon(options: DaemonOptions): RunningDaemon {
             ...conversationReadOperations,
             ...runtimeReadOperations,
             ...modelSignInOperations,
+            ...modelErrorOperations,
             ...conversationControlOperations,
             ...feedOperations,
             ...(options.operations ?? []),
@@ -345,9 +347,10 @@ export function runDaemon(options: DaemonOptions): RunningDaemon {
         const signIn = createSignIn({ models, idleMs: timings.signInIdleMs, logger });
         undoStack.push(() => signIn.stop());
         const gate = createAdmissionGate();
+        const harnessModels = options.prepareModels?.(models) ?? (() => models.current());
         const host = await openHarnessHost({
             databaseFile: dirs.databaseFile,
-            models: options.prepareModels?.(models) ?? (() => models.current()),
+            models: harnessModels,
             harnessSettings: models.harnessSettings,
             extensions: [gate.extension, ...components.flatMap(extensionsOf)],
             optInExtensions: components.flatMap((component) => component.optInExtensions ?? []),
@@ -372,7 +375,15 @@ export function runDaemon(options: DaemonOptions): RunningDaemon {
             onWriteFailure: (error) => void exitAfterFailure("job store write failed; the daemon exits", error),
         });
         // Subscribed here, before the host resumes, so a run resumed at startup is heard.
-        const errors = createModelErrors({ host, jobStore });
+        const errors = createModelErrors({
+            host,
+            jobStore,
+            models: () => (typeof harnessModels === "function" ? harnessModels() : harnessModels),
+            streamSettings: models.harnessSettings.stream,
+            readFolder: () => models.readNow(),
+            modelsInUse: () => modelsInUse(context),
+            checkTimeoutMs: timings.modelCheckTimeoutMs,
+        });
         modelErrors = errors;
         const failureWatch = watchModelFailures(host, {
             logger,
@@ -383,6 +394,7 @@ export function runDaemon(options: DaemonOptions): RunningDaemon {
             // The status is answered while the daemon stops, when the database may be closed.
             modelErrors = undefined;
             await failureWatch.stop();
+            await errors.stop();
         });
         return { models, signIn, host, gateAdmission, jobStore, errors };
     }

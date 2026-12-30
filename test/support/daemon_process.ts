@@ -95,6 +95,27 @@ export const stepsInput = (...steps: FakeReply[]): string => JSON.stringify({ st
 /** An input of the `steps` script whose answer waits until the test calls `releaseRuns()`. */
 export const HELD_INPUT = "hold this answer";
 
+/**
+ * How the fake model `model` answers from now on, as `test.setAnswers` takes it: with the provider message `error`, or
+ * not at all while `isHeld`. Without either, the script answers. A later call for the same requests replaces it, and a
+ * held request then gets the new answer. `requests` limits it to the requests of `models.check` or to all the others.
+ */
+export type AnswerSwitch = {
+    model: string;
+    requests: "checks" | "conversations";
+    error?: string;
+    isHeld?: boolean;
+};
+
+/** A model request as `test.modelRequests` lists it. `isAborted` turns true once its signal ends it. */
+export type ModelRequestRecord = {
+    model: string;
+    firstUserText: string;
+    lastUserText: string;
+    phase: string;
+    isAborted: boolean;
+};
+
 /** The provider message a compaction summary request of the `steps` script fails with. */
 export const SUMMARY_ERROR_MESSAGE = "the summary request was refused";
 
@@ -153,6 +174,8 @@ export type StartDaemonOptions = {
     hermetic: HermeticEnv;
     workerThreads?: number;
     script?: FakeScript;
+    /** The ids of models the fake provider `faux` serves beside `faux-1`. */
+    moreModels?: string[];
     /**
      * How long a slow answer of the `slow`, `handoff-clean`, `invoke-parked`, `invoke-parked-slow-lead` and
      * `desk-steer` scripts is held back.
