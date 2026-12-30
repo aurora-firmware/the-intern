@@ -101,7 +101,8 @@ const jobsHistories = async (rig: MailRig): Promise<string[]> => {
     const { jobs } = await invoke<{ jobs: Job[] }>(rig, "jobs.list", {});
     const fields: string[] = [];
     for (const job of jobs) {
-        const { entries } = await invoke<{ entries: { field: string }[] }>(rig, "jobs.history", { job: job.id });
+        const input = { job: job.id, limit: 200 };
+        const { entries } = await invoke<{ entries: { field: string }[] }>(rig, "jobs.history.list", input);
         fields.push(...entries.map((entry) => entry.field));
     }
     return fields;
@@ -128,7 +129,7 @@ describe("the email of a pi agent error", { timeout: TEST_TIMEOUT_MS }, () => {
         const [mail] = await untilReceived(rig, 1);
         assert.deepEqual(await read(mail), email);
 
-        for (const job of [first, second]) await invoke(rig, "jobs.cancel", { job: job.id, reason: "not needed" });
+        for (const job of [first, second]) await invoke(rig, "jobs.cancel", { job: job.id, justification: "not needed" });
         await clearErrors(rig);
         await failAtTheDesk(rig, THIRD);
         await untilError(rig, THIRD);
@@ -191,7 +192,7 @@ describe("the email of a pi agent error", { timeout: TEST_TIMEOUT_MS }, () => {
         assert.ok(!(await jobsHistories(rig)).includes("mail"));
 
         // A second error's email is sent after anything the first one left to send.
-        await invoke(rig, "jobs.cancel", { job: job.id, reason: "not needed" });
+        await invoke(rig, "jobs.cancel", { job: job.id, justification: "not needed" });
         await clearErrors(rig);
         await failAtTheDesk(rig, THIRD);
         await untilLogged(rig, refused, 2);

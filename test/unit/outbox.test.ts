@@ -214,7 +214,7 @@ describe("a result reply too large to store", { timeout: TEST_TIMEOUT_MS }, () =
 const STARTED = { model: "openai/gpt-x", kind: "failed", message: "no access", since: "2026-11-04T10:00:00.000Z" } as const;
 
 /** The hook Email registers, run in one job store transaction, with the notice settings given. */
-async function startError(notice: MailNotice | undefined) {
+async function startError(notice: MailNotice | undefined, refuseAfterChangeTo?: string) {
     const env = await createHermeticEnv();
     const db = await openHostDatabase(join(env.dataDir, "bob.sqlite"));
     deferCleanup(() => db.close());
@@ -225,6 +225,19 @@ async function startError(notice: MailNotice | undefined) {
     const hook = modelErrorMail({ accounts: () => [work], notice: () => notice, committed: () => wakes++ });
     const committed = await jobStore.transaction((tx) => hook(tx, STARTED));
     committed?.();
+    if (refuseAfterChangeTo !== undefined) {
+        const outbox = createOutbox({
+            jobStore,
+            accounts: () => [work],
+            notice: () => ({ to: refuseAfterChangeTo, from: "work" }),
+            credential: async () => assert.fail("nothing is sent"),
+            isReady: () => false,
+            fail: () => assert.fail("nothing fails"),
+            logger: quietLogger,
+        });
+        const [row] = await readMail(jobStore, (tx) => tx.rowsInState("owed"));
+        await outbox.record(row as OutboxRow, work, { kind: "refused", answer: "550 no such user" });
+    }
     return { rows: await readMail(jobStore, (tx) => tx.rowsInState("owed")), wakes };
 }
 
@@ -247,6 +260,12 @@ describe("the email a pi agent error owes", () => {
             },
         );
         assert.equal(wakes, 1);
+    });
+
+    it("owes no refused-mail notice, also after the notice address changed, ac_022_4", async () => {
+        const { rows } = await startError(NOTICE, "new-ops@example.com");
+
+        assert.deepEqual(rows, []);
     });
 
     it("is none while no notice address is set, ac_013_3", async () => {

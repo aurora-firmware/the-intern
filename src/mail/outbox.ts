@@ -487,6 +487,14 @@ const REFERENCE_PATTERN = /<[^<>\s]+>/g;
 const referencesOf = (references: string | null): string[] | undefined =>
     references?.match(REFERENCE_PATTERN) ?? undefined;
 
+const MODEL_ERROR_KEY = "model-error:";
+
+/**
+ * Whether the row is the email of a pi agent error. It belongs to no job, so what becomes of a refused or uncertain
+ * sending is only logged, and no other email is owed about it (S-009 REQ-022).
+ */
+export const isModelErrorMail = (row: OutboxRow): boolean => row.key.startsWith(MODEL_ERROR_KEY);
+
 type NoticeSettings = Pick<OutboxDeps, "accounts" | "notice">;
 
 /**
@@ -523,7 +531,7 @@ async function oweNotice(
  */
 export function modelErrorMail(settings: NoticeSettings & { committed(): void }): ModelErrorHook {
     return async (tx, error) => {
-        const key = `model-error:${error.model}:${error.since}`;
+        const key = `${MODEL_ERROR_KEY}${error.model}:${error.since}`;
         const isOwed = await oweNotice(mailTxOf(tx), settings, null, modelErrorNotice(error), key);
         return isOwed ? settings.committed : undefined;
     };
@@ -634,7 +642,7 @@ export function createOutbox(deps: OutboxDeps): Outbox {
             ...refused.reason,
         };
         await tx.addMailHistory(row.job, entry, DAEMON_AUTHOR);
-        if (wentToNotice(row)) return;
+        if (wentToNotice(row) || isModelErrorMail(row)) return;
         const text = refusedNotice({
             account: account.name,
             recipients: refused.addresses,
@@ -642,6 +650,17 @@ export function createOutbox(deps: OutboxDeps): Outbox {
             ...refused.reason,
         });
         await oweNotice(tx, deps, row.job, text, `refused:${row.id}`);
+    }
+
+    // The log line that stands for the history entry of a pi agent error's email, which has no job.
+    function logModelErrorMail(row: OutboxRow, outcome: SmtpOutcome): void {
+        if (!isModelErrorMail(row)) return;
+        const fields = { account: row.account ?? "", subject: row.subject ?? "" };
+        if (outcome.kind === "refused") {
+            logger.error("pi agent error email refused by the mail server", { ...fields, answer: outcome.answer });
+        } else if (outcome.kind === "unknown") {
+            logger.error("pi agent error email may not have gone out", fields);
+        }
     }
 
     async function record(row: OutboxRow, account: MailAccount, outcome: SmtpOutcome): Promise<void> {
@@ -677,6 +696,7 @@ export function createOutbox(deps: OutboxDeps): Outbox {
                 });
             });
         }
+        logModelErrorMail(row, outcome);
     }
 
     // Sends the bytes of a row that is `sending`. An outcome of `not_taken` puts the row back to `owed`.
