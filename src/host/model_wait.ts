@@ -15,7 +15,7 @@ import {
 import { toConversationId } from "./conversation_id.ts";
 import { type HarnessHost, internalHarness } from "./harness_host.ts";
 import { inOpenConversation, isConversationClosed } from "./job_section.ts";
-import { noModelEndOf } from "./model_failure.ts";
+import { lastModelFailure, noModelEndOf } from "./model_failure.ts";
 import { type ConversationMeta, conversationMetaDoc, readConversationMeta } from "./seating.ts";
 
 const context = BACKGROUND_CONTEXT;
@@ -149,10 +149,9 @@ export async function isWaitingForModel(
 }
 
 // Says in the transcript that the run's message was not answered. Each such run end gets its own notice.
-async function noteUnanswered(host: HarnessHost, conversationId: string, model: string): Promise<void> {
-    const id = toConversationId(conversationId);
+async function appendUnanswered(tx: Tx, conversationId: string, model: string): Promise<void> {
     const data: NoticeRecord = { notice: "unknown_model", model, text: unansweredText(model), at: Date.now() };
-    await internalHarness(host).commit((tx) => tx.appendEntry(noticeEntry, id, { data }), context);
+    await tx.appendEntry(noticeEntry, toConversationId(conversationId), { data });
 }
 
 /**
@@ -169,7 +168,8 @@ export async function handleNoModelEnd(host: HarnessHost, conversationId: string
     if (meta === undefined) return true;
     if (meta.seat.model !== null) {
         if (end.model !== null) {
-            await noteUnanswered(host, conversationId, end.model);
+            const { model } = end;
+            await internalHarness(host).commit((tx) => appendUnanswered(tx, conversationId, model), context);
             return false;
         }
         await startRunWithoutInput(host, conversationId);
@@ -245,14 +245,43 @@ async function recoverIfWorkWaits(tx: Tx, host: HarnessHost, conversationId: str
     await markWaiting(tx, conversationId, undefined, undefined, host);
 }
 
+// Whether the conversation has a notice newer than the run: an entry's id and a task's id count in one sequence.
+async function hasNoticeAfter(tx: Tx, conversationId: string, runId: string): Promise<boolean> {
+    const query = { conversationId: toConversationId(conversationId), order: "descending" } as const;
+    let cursor: Cursor | undefined;
+    do {
+        const page = await tx.scanEntries(query, ENTRY_SCAN_PAGE_SIZE, cursor);
+        for (const entry of page.items) {
+            if (Number(entry.id) <= Number(runId)) return false;
+            if (entry.kind === NOTICE_KIND) return true;
+        }
+        cursor = page.next;
+    } while (cursor !== undefined);
+    return false;
+}
+
+// Writes the notice of the newest run when that run ended on an unknown model and has none. It starts no run.
+async function recoverUnanswered(host: HarnessHost, conversationId: string): Promise<void> {
+    if (((await readConversationMeta(host, conversationId))?.seat.model ?? null) === null) return;
+    const failure = await lastModelFailure(host, conversationId);
+    if (failure?.kind !== "unknown") return;
+    await internalHarness(host).commit(async (tx) => {
+        if (await hasNoticeAfter(tx, conversationId, failure.runId)) return;
+        await appendUnanswered(tx, conversationId, failure.model);
+    }, context);
+}
+
 /**
- * Repairs the crash between pi-durable's `no_model` commit and the commit of the fact (ADR-014 decision 7): each open
- * conversation with no model, no fact and an input or a handoff's tool result after its newest assistant entry gets
- * the fact and its notice, one commit each. It is a repair of startup step 7, so it runs before work resumes.
+ * Repairs the crash between pi-durable's `no_model` commit and the commit of what follows it (ADR-014 decision 7), for
+ * each open conversation, one commit each. One with no model, no fact and an input or a handoff's tool result after its
+ * newest assistant entry gets the fact and its notice. One whose seat names a model, and whose newest run ended on an
+ * unknown model with no notice after it, gets the notice that the message was not answered. It is a repair of startup
+ * step 7, so it runs before work resumes.
  */
 export async function recoverWaiting(host: HarnessHost): Promise<void> {
     for (const { id } of await host.listConversations()) {
         if (await isConversationClosed(host, id)) continue;
         await internalHarness(host).commit((tx) => recoverIfWorkWaits(tx, host, id), context);
+        await recoverUnanswered(host, id);
     }
 }
