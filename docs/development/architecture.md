@@ -832,8 +832,9 @@ That is one HTTP request per conversation the instance has ever had, each buildi
 - **The conditions** are decided by a pure function in `web/ui/model/health.ts`, from the `daemon.status` answer and
   the accounts: blocking for a phase other than `ready`, a `null` `defaultModel`, each pi agent error (CR-014), and
   each owned account `failing` or `needs_sign_in`; a warning for each monitored account `failing` or `needs_sign_in`;
-  nothing for `connecting` or for no account. Each mail condition names the account and links to `#/mail`. The no-default-model condition carries the
-  sign-in steps (below). Unit tests in `test/unit/` cover every row of that classification.
+  nothing for `connecting` or for no account. Each mail condition names the account and links to `#/mail`. The
+  no-default-model condition carries the sign-in steps (below). Unit tests in `test/unit/` cover every row of that
+  classification.
 
 **The Usage report** (`web/ui/pages/usage.ts`, address `/ui/#/usage`, a route in `web/ui/model/routes.ts` with no
 sidebar link) reads:

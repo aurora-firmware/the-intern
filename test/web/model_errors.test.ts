@@ -209,7 +209,7 @@ describe("the check of the connection on the Status page", () => {
         assert.equal(await isStillLoaded(page), true);
     });
 
-    it("says that nothing needed checking, and shows why a check failed and offers it again (AC-4)", {
+    it("says that nothing needed checking, and shows why a check failed and offers it again (REQ-011)", {
         timeout: TEST_TIMEOUT_MS,
     }, async (t) => {
         const { port } = await startRig();

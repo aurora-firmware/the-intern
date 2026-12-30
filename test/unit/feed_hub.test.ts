@@ -305,7 +305,7 @@ describe("createFeedHub no default model", () => {
         assert.deepEqual(statuses(b.messages), [NOTICE, null]);
     });
 
-    it("tells_every_tab_the_pi_agent_errors_of_each_healthy_status_check_and_none_when_they_cleared_ac_001_4", async () => {
+    it("tells_every_tab_the_pi_agent_errors_of_each_healthy_status_check_and_none_once_cleared_ac_001_4", async () => {
         const { timers, status, tab } = setup();
         const [a, b] = [tab(), tab()];
         a.send({ type: "instance" });

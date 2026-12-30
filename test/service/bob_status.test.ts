@@ -128,7 +128,7 @@ describe("bob status with a pi agent error", () => {
 });
 
 describe("bob status with what to do about a pi agent error", () => {
-    it("prints the check on the Status page for a failed request, and a known model for an unknown one, req_024", async () => {
+    it("prints the Status page check for a failed request and a known model for an unknown one, req_024", async () => {
         const env = await createHermeticEnv();
         const unknown = { defaultProvider: "faux", defaultModel: "not-there" };
         await writeFile(join(env.piAgentDir, "settings.json"), JSON.stringify(unknown));

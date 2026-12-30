@@ -20,7 +20,7 @@ export type FeedConnection = {
     onConnection(listener: (isConnected: boolean) => void): void;
     /** The listener hears the current notice at once, and each change after, from the worker's status checks. */
     onNoDefaultModel(listener: (notice: NoDefaultModelNotice | null) => void): void;
-    /** The listener hears the current pi agent errors at once, and each change after, from the worker's status checks. */
+    /** The listener hears the current pi agent errors at once, and each change after, from the status checks. */
     onModelErrors(listener: (errors: readonly ModelError[]) => void): void;
     /** The listener hears the current instance view at once when the worker has sent one, and each change after. */
     onInstanceView(listener: (view: InstanceView) => void): void;

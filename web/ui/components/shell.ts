@@ -104,7 +104,10 @@ export type ShellProps = {
     children?: ComponentChildren;
 };
 
-/** The frame every page sits in, as two siblings of the flex body: the Dark Blue sidebar with the white logo, the page links and the Status entry's red light, and the content area. */
+/**
+ * The frame every page sits in, as two siblings of the flex body: the Dark Blue sidebar with the white logo, the page
+ * links and the Status entry's red light, and the content area.
+ */
 export const shell = ({ active, children }: ShellProps) =>
     h(
         Fragment,
