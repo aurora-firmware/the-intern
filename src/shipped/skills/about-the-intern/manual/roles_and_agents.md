@@ -82,7 +82,9 @@ Every agent, the front desk included, is also offered the `skill` tool, whatever
 text of a skill the agent has enabled. You don't list it. See [The `skill` tool](skills_and_instructions.md#the-skill-tool).
 
 The service refuses to start, and names the role and the key, when a table has a key it doesn't know, a value of the
-wrong type, a tool it doesn't ship, a model or thinking level it can't resolve, or a workspace that isn't registered.
+wrong type, a tool it doesn't ship, a thinking level the role's model doesn't support, or a workspace that isn't
+registered. A model it doesn't know doesn't stop it: the role then has no model and its work waits, as
+[Unknown models](running_the_intern.md#unknown-models) describes.
 
 An example that creates a role and changes `bob`'s model:
 

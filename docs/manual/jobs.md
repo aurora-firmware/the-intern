@@ -152,7 +152,7 @@ These jobs don't rerun by themselves:
 
 - a job that is Blocked for another reason, such as a question of its lead, even when its lead is on the same model;
 - a job that is held for a removed mail account, until you release it;
-- a job whose lead has no model;
+- a job whose lead has no model, until its role has one: the lead then gets that model and the job resumes;
 - a job that was Blocked before you upgraded to the version that keeps pi agent errors.
 
 You can still answer a job Blocked for a pi agent error, which resumes it at once. The front desk doesn't run again by
@@ -173,7 +173,9 @@ the job stays To do with an idle lead and no reminder. The Job page offers no St
 offers Cancel; a message to the lead starts it once a worker thread is free, and the job goes In progress.
 
 A lead with no model of its own also waits while pi's settings name no default model, and its job stays To do until a
-model is available. See [Models and signing in](running_the_intern.md#models-and-signing-in).
+model is available. See [Models and signing in](running_the_intern.md#models-and-signing-in). So does a lead whose
+role's model is [one The Intern doesn't know](running_the_intern.md#unknown-models), with a notice that
+names the model.
 
 ## The resolution
 

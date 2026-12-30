@@ -71,7 +71,7 @@ A data command stops quietly, with exit 0, when the program that reads its outpu
 | Exit code | Meaning |
 | --- | --- |
 | 0 | The command succeeded. |
-| 1 | The service refused or failed. Standard error holds its error code and message, as `conflict: <message>`. `bob chat` without a terminal also exits 1, with the no-default-model notice, when the front desk has no model. |
+| 1 | The service refused or failed. Standard error holds its error code and message, as `conflict: <message>`. `bob chat` without a terminal also exits 1, with the no-model notice, when the front desk has no model. |
 | 2 | A usage error: an unknown command or option, a missing or extra argument, or a reserved group. Standard error holds the usage of the group concerned, except for a reserved group, which prints one line saying the group isn't available yet. |
 | 3 | The daemon can't be reached. |
 
@@ -115,8 +115,9 @@ waiting. With `--json` it prints the answer of `daemon.status`.
 For each [pi agent error](running_the_intern.md#when-a-model-request-fails) it also prints the model, the message, since
 when, the affected jobs, the affected conversations and what to do. The affected jobs are the ones Blocked for a pi
 agent error whose lead is on the model now. The affected conversations are the front desk and the conversations of open
-jobs that are on it now. The `--json` answer holds the errors as `modelErrors`, an empty list when there is none. The
-exit status is 0 with or without an error.
+jobs that are on it now, or that wait because it is their role's model and The Intern doesn't know it. The `--json`
+answer holds the errors as `modelErrors`, an empty list when there is none. The exit status is 0 with or without an
+error.
 
 While pi's settings name no default model, the text ends with the daemon's notice. With The Intern's own pi agent
 folder it names [`bob models signin`](#bob-models-signin-provider); with an external folder it says the folder is
@@ -180,6 +181,10 @@ size of each attached file. Nothing a notice shows reaches the front desk's hist
     waits, and the chat shows the `notice: <text>` entry the front desk's history holds. The front desk answers the
     waiting lines once a model is available, in the same chat; send nothing again. Ctrl-C names each line still
     unanswered as dropped.
+  - When the front desk waits because its model is
+    [one The Intern doesn't know](running_the_intern.md#unknown-models), the chat does the same, and
+    both notices name that model. When the front desk is seated with a model that became unknown, a line isn't
+    answered, and the notice says so: move the front desk to another model and send the line again.
 - **Without a terminal**, such as `echo "what's blocked?" | bob chat`, or with its output redirected, such as
   `bob chat > answers.txt`, it shows no prompt, history or colour. It sends each line of standard input in turn, waits
   for the answer, prints it and exits 0 at the end of input. For a model request that failed it prints `model request
@@ -189,7 +194,10 @@ size of each attached file. Nothing a notice shows reaches the front desk's hist
   before the command started, or for one you created yourself, and it rebuilds none at start. While pi's settings
   name no default model and the `desk` role has no `model` of its own, it submits every line without waiting for
   answers, prints the no-default-model notice once on standard error, prints nothing on standard output and exits 1.
-  The lines wait in the front desk and are answered once a model is available; send nothing again.
+  The lines wait in the front desk and are answered once a model is available; send nothing again. It does the same
+  when the front desk waits for a model The Intern doesn't know, and the notice names that model. When the front desk
+  is seated with a model that became unknown, no line is answered: it prints the notice for each line on standard
+  error and exits 0 at the end of input.
 
 Option: the switch `--reset` empties the front desk's next context before chatting (see
 [Start with an empty context](front_desk.md#start-with-an-empty-context)).
