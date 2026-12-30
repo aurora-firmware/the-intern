@@ -104,10 +104,23 @@ export async function endedWithNoModel(host: HarnessHost, conversationId: string
 }
 
 /**
- * Handles the end of a run in the run-end queue (ADR-014 decision 2). Returns `true` when the conversation's run ended
- * with `no_model`, which delivers no report. A seat that has a model now continues at once, and a run whose agent named
- * a model the registry doesn't resolve stays failed. A seat with no model sets the waiting fact and the notice in one
- * commit, unless the fact is set.
+ * Whether the conversation's newest finished run found no model and left it waiting for one: its agent had no model at
+ * all, or named an unknown one and its seat has no model now.
+ */
+export async function isWaitingForModel(
+    host: HarnessHost,
+    conversationId: string,
+    seatModel: string | null,
+): Promise<boolean> {
+    const end = await noModelEndOf(host, conversationId);
+    return end !== undefined && (end.model === null || seatModel === null);
+}
+
+/**
+ * Handles the end of a run in the run-end queue (ADR-014 decision 2). Returns `true` when the run ended with `no_model`
+ * and delivers no report. A seat that has a model now continues at once after a run whose agent had none. A run whose
+ * agent named a model the registry doesn't resolve stays failed and returns `false`. A seat with no model sets the
+ * waiting fact and the notice in one commit, unless the fact is set.
  */
 export async function handleNoModelEnd(host: HarnessHost, conversationId: string): Promise<boolean> {
     const end = await noModelEndOf(host, conversationId);
@@ -115,7 +128,8 @@ export async function handleNoModelEnd(host: HarnessHost, conversationId: string
     const meta = await readConversationMeta(host, conversationId);
     if (meta === undefined) return true;
     if (meta.seat.model !== null) {
-        if (end.model === null) await startRunWithoutInput(host, conversationId);
+        if (end.model !== null) return false;
+        await startRunWithoutInput(host, conversationId);
         return true;
     }
     await internalHarness(host).commit((tx) => markWaiting(tx, conversationId), context);

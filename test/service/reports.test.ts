@@ -9,10 +9,13 @@ import type { ConversationId } from "@earendil-works/pi-durable";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { hasQueuedInput, submitInput, waitForSubmission } from "../../src/host/conversation_control.ts";
 import { type HarnessHost, internalHarness, openHarnessHost } from "../../src/host/harness_host.ts";
+import { watchInstance } from "../../src/host/host_observation.ts";
 import { createInvokedConversations, parkConversation } from "../../src/host/invocation.ts";
 import { inJobSection, setJobStatusCheck, setQueueHook } from "../../src/host/job_section.ts";
 import { REPORT_KIND, type ReportRecord, startReportDelivery } from "../../src/host/reports.ts";
 import {
+    changeSeat,
+    conversationMetaDoc,
     createSeatedConversation,
     type ParkedState,
     readConversationMeta,
@@ -26,6 +29,8 @@ import { scaled } from "../support/time_scale.ts";
 import { until } from "../support/wait.ts";
 
 const EARLIER_INPUT = "the earlier input";
+const REFUSED = "the model is not supported";
+const UNKNOWN_MODEL = "faux/model-gone";
 const WAIT_MS = scaled(10_000);
 const logger = createLogger({ stream: { write: () => true } });
 const deliveries: { stop(): void }[] = [];
@@ -66,6 +71,8 @@ type Fixture = {
     invoke(invokingId: string, prompts: string[], parked?: ParkedState): Promise<string[]>;
     invokerRequests(): Message[][];
     holdAnswerTo(prompt: string): () => void;
+    /** Every request whose newest user text is `prompt` fails with this provider message. */
+    failAnswerTo(prompt: string, message?: string): void;
     reopenHost(): Promise<HarnessHost>;
     startDelivery(host?: HarnessHost): Promise<void>;
     deliveredUpToMarker(): Promise<void>;
@@ -77,12 +84,15 @@ async function createFixture(): Promise<Fixture> {
     deferCleanup(() => fake.unregister());
     const requests: Message[][] = [];
     const holds = new Map<string, Promise<void>>();
+    const failures = new Map<string, string>();
     const answer = async (context: { messages: Message[] }) => {
         fake.appendResponses([answer]);
         requests.push([...context.messages]);
         const lastUser = context.messages.filter((message) => message.role === "user").at(-1);
         const prompt = lastUser === undefined ? "" : textOf(lastUser);
         await holds.get(prompt);
+        const errorMessage = failures.get(prompt);
+        if (errorMessage !== undefined) return fauxAssistantMessage("", { stopReason: "error", errorMessage });
         return fauxAssistantMessage(prompt.startsWith("job") ? reportOf(prompt) : "invoker answer");
     };
     fake.setResponses([answer]);
@@ -152,6 +162,9 @@ async function createFixture(): Promise<Fixture> {
             holds.set(prompt, new Promise<void>((resolve) => (release = resolve)));
             releaseHeldAnswers.push(() => release());
             return release;
+        },
+        failAnswerTo(prompt, message = REFUSED) {
+            failures.set(prompt, message);
         },
         async reopenHost() {
             await host.close();
@@ -667,4 +680,193 @@ describe("report entries", () => {
 
         await assertPlacedAsReportEntry(fixture.host, invokerId, invokedId, "job A");
     });
+});
+
+const modelErrorReport = (invokedId: string, model: string, message: string): string =>
+    `Conversation ${invokedId} (developer) failed on a model error.\nModel: ${model}\nError: ${message}`;
+
+/** The texts of the reports the conversation's transcript holds, in order. */
+const reportTextsOf = async (host: HarnessHost, id: string): Promise<string[]> =>
+    (await rawEntriesOf(host, id))
+        .filter((entry) => entry.kind === REPORT_KIND)
+        .map((entry) => (entry.data as ReportRecord).content);
+
+/** Invokes one agent from `invokingId`, on a seat that names `model`. */
+async function invokeOn(fixture: Fixture, invokingId: string, model: string | null): Promise<string> {
+    const [invokedId] = await createInvokedConversations(fixture.host, {
+        invokingId,
+        callId: `call-on-${model}`,
+        agents: [{ seat: { ...fixture.seat, model }, contextMode: "clean", jobPrompt: "job A" }],
+        actor: fixture.actor,
+    });
+    return invokedId as string;
+}
+
+async function sendAndWait(host: HarnessHost, id: string, content: string): Promise<void> {
+    const { submissionId } = await submitInput(host, id, { content, requestId: content, busyMode: "followUp" });
+    await waitForSubmission(host, submissionId, WAIT_MS);
+    await untilRunEnded(host, id);
+}
+
+const untilNothingAwaited = (host: HarnessHost, id: string) =>
+    until(`${id} to await no report`, async () => (await awaitingOf(host, id))?.length === 0, { timeoutMs: WAIT_MS });
+
+describe("the report of an invoked agent whose run failed", () => {
+    it("gives an idle invoker one report with the agent, the model and the cleaned message, and runs it (AC-019.6)", async () => {
+        const fixture = await createFixture();
+        const invokerId = await fixture.startInvoker();
+        await fixture.startDelivery();
+        fixture.failAnswerTo("job A", "refused\u001b[31m for\nkey sk-abcdef123456");
+        const requestsBefore = fixture.invokerRequests().length;
+
+        const [invokedId] = (await fixture.invoke(invokerId, ["job A"])) as [string];
+        await untilNothingAwaited(fixture.host, invokerId);
+        await fixture.deliveredUpToMarker();
+        await untilIdleAndEmpty(fixture.host, invokerId);
+
+        const model = fixture.seat.model as string;
+        assert.deepEqual(await reportTextsOf(fixture.host, invokerId), [
+            modelErrorReport(invokedId, model, "refused for key [redacted]"),
+        ]);
+        assert.equal(fixture.invokerRequests().length, requestsBefore + 1, "the invoker ran once on the report");
+    });
+
+    it("reports the error and not the answer of an earlier run", async () => {
+        const fixture = await createFixture();
+        const invokerId = await fixture.startInvoker();
+        const [invokedId] = (await fixture.invoke(invokerId, ["job A"])) as [string];
+        await untilRunEnded(fixture.host, invokedId);
+        fixture.failAnswerTo("and now");
+        await sendAndWait(fixture.host, invokedId, "and now");
+
+        await fixture.startDelivery();
+        await untilNothingAwaited(fixture.host, invokerId);
+
+        assert.deepEqual(await reportTextsOf(fixture.host, invokerId), [
+            modelErrorReport(invokedId, fixture.seat.model as string, REFUSED),
+        ]);
+    });
+
+    for (const [when, isStartedFirst] of [
+        ["as its run ends", true],
+        ["at the next start", false],
+    ] as const) {
+        it(`reports a seat that names a model the service's pi doesn't know ${when}`, async () => {
+            const fixture = await createFixture();
+            const invokerId = await fixture.startInvoker();
+            if (isStartedFirst) await fixture.startDelivery();
+            const invokedId = await invokeOn(fixture, invokerId, UNKNOWN_MODEL);
+            if (!isStartedFirst) {
+                await untilRunEnded(fixture.host, invokedId);
+                await fixture.startDelivery();
+            }
+            await untilNothingAwaited(fixture.host, invokerId);
+
+            assert.deepEqual(await reportTextsOf(fixture.host, invokerId), [
+                modelErrorReport(invokedId, UNKNOWN_MODEL, `Model ${UNKNOWN_MODEL} is not available`),
+            ]);
+        });
+    }
+
+    it("continues an invoker that waits for every report once, with the failure and the answer in arrival order", async () => {
+        const fixture = await createFixture();
+        const invokerId = await fixture.startInvoker();
+        await fixture.startDelivery();
+        fixture.failAnswerTo("job A");
+        const releaseB = fixture.holdAnswerTo("job B");
+        const parked: ParkedState = { waitingFor: "reports", continueOn: "all" };
+        const [idA] = (await fixture.invoke(invokerId, ["job A", "job B"], parked)) as [string, string];
+        await parkConversation(fixture.host, invokerId, parked);
+        const requestsBefore = fixture.invokerRequests().length;
+        let runs = 0;
+        const watch = await watchInstance(fixture.host, (event) => {
+            if (event.type === "run_finished" && event.conversationId === invokerId) runs += 1;
+        });
+        deferCleanup(() => watch.stop());
+        await until("the first report", async () => (await awaitingOf(fixture.host, invokerId))?.length === 1, {
+            timeoutMs: WAIT_MS,
+        });
+        await fixture.deliveredUpToMarker();
+        await untilIdleAndEmpty(fixture.host, invokerId);
+        assert.equal(fixture.invokerRequests().length, requestsBefore, "no run before the last report");
+        releaseB();
+        await untilNothingAwaited(fixture.host, invokerId);
+        await fixture.deliveredUpToMarker();
+        await untilIdleAndEmpty(fixture.host, invokerId);
+        await until("the invoker's run to be heard", () => runs > 0, { timeoutMs: WAIT_MS });
+
+        assert.deepEqual(await reportTextsOf(fixture.host, invokerId), [
+            modelErrorReport(idA, fixture.seat.model as string, REFUSED),
+            reportOf("job B"),
+        ]);
+        assert.equal(runs, 1, "the invoker continued once");
+    });
+
+    // A crash between the report's admission and the removal from `awaiting`, then an abort.
+    it("sends no second report when the agent is aborted after its failure report was admitted", async () => {
+        const fixture = await createFixture();
+        const invokerId = await fixture.startInvoker();
+        fixture.failAnswerTo("job A");
+        const [invokedId] = (await fixture.invoke(invokerId, ["job A"])) as [string];
+        await fixture.startDelivery();
+        await untilNothingAwaited(fixture.host, invokerId);
+        for (const delivery of deliveries.splice(0)) delivery.stop();
+        await internalHarness(fixture.host).commit(async (tx) => {
+            const invoker = await tx.doc(conversationMetaDoc, Number(invokerId) as ConversationId);
+            invoker?.awaiting.push(invokedId);
+            const invoked = await tx.doc(conversationMetaDoc, Number(invokedId) as ConversationId);
+            if (invoked) invoked.aborted = true;
+        }, BACKGROUND_CONTEXT);
+
+        await fixture.startDelivery();
+        await untilNothingAwaited(fixture.host, invokerId);
+        await untilIdleAndEmpty(fixture.host, invokerId);
+
+        assert.equal((await reportTextsOf(fixture.host, invokerId)).length, 1);
+    });
+});
+
+describe("an invoked agent whose seat has no model", () => {
+    it("sends no report while it waits for a model", async () => {
+        const fixture = await createFixture();
+        const invokerId = await fixture.startInvoker();
+        await fixture.startDelivery();
+
+        const invokedId = await invokeOn(fixture, invokerId, null);
+        await until(
+            "the agent to wait for a model",
+            async () => (await readConversationMeta(fixture.host, invokedId))?.waitingForModel !== undefined,
+            { timeoutMs: WAIT_MS },
+        );
+        await fixture.deliveredUpToMarker();
+
+        assert.deepEqual(await awaitingOf(fixture.host, invokerId), [invokedId]);
+        assert.deepEqual(await reportTextsOf(fixture.host, invokerId), []);
+    });
+
+    for (const [name, model] of [
+        ["no model", null],
+        ["an unknown model", UNKNOWN_MODEL],
+    ] as const) {
+        it(`sends none at the next start either, after a run on ${name} and an earlier answer`, async () => {
+            const fixture = await createFixture();
+            const invokerId = await fixture.startInvoker();
+            const [invokedId] = (await fixture.invoke(invokerId, ["job A"])) as [string];
+            await untilRunEnded(fixture.host, invokedId);
+            const reseat = (seatModel: string | null) =>
+                changeSeat(fixture.host, invokedId, {
+                    seat: { ...fixture.seat, model: seatModel },
+                    actor: fixture.actor,
+                });
+            await reseat(model);
+            await sendAndWait(fixture.host, invokedId, "and now");
+            await reseat(null);
+
+            await fixture.startDelivery();
+            await fixture.deliveredUpToMarker();
+
+            assert.deepEqual(await awaitingOf(fixture.host, invokerId), [invokedId]);
+            assert.deepEqual(await reportTextsOf(fixture.host, invokerId), []);
+        });
+    }
 });
