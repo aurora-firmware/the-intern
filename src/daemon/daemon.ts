@@ -113,7 +113,10 @@ export type DaemonOptions = CoreParts & {
     timings?: Partial<Timings>;
     /** Test-only: replaces the timer of the stop bound, so a test chooses when the bound passes. */
     startStopBound?: StopBoundTimer;
-    /** Test-only: replaces the models handed to the harness, to use the fake model. */
+    /**
+     * Test-only: replaces the models handed to the harness, to use the fake model. Called again after a reading of the
+     * pi agent folder that opened a new pi `ModelRuntime`.
+     */
     prepareModels?: (models: InternModels) => Models;
     /** Test-only: replaces the SQLite storage, to make it fail. */
     openStorage?: (database: SqliteDatabase) => Promise<Storage>;
@@ -347,7 +350,12 @@ export function runDaemon(options: DaemonOptions): RunningDaemon {
         const signIn = createSignIn({ models, idleMs: timings.signInIdleMs, logger });
         undoStack.push(() => signIn.stop());
         const gate = createAdmissionGate();
-        const harnessModels = options.prepareModels?.(models) ?? (() => models.current());
+        let prepared = options.prepareModels?.(models);
+        // Registered before any component's listener, so those find the fake model in the new registry.
+        models.onReading(({ hasChanged }) => {
+            if (hasChanged) prepared = options.prepareModels?.(models);
+        });
+        const harnessModels = () => prepared ?? models.current();
         const host = await openHarnessHost({
             databaseFile: dirs.databaseFile,
             models: harnessModels,
@@ -378,7 +386,7 @@ export function runDaemon(options: DaemonOptions): RunningDaemon {
         const errors = createModelErrors({
             host,
             jobStore,
-            models: () => (typeof harnessModels === "function" ? harnessModels() : harnessModels),
+            models: harnessModels,
             streamSettings: models.harnessSettings.stream,
             readFolder: () => models.readNow(),
             modelsInUse: () => modelsInUse(context),

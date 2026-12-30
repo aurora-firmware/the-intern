@@ -69,7 +69,7 @@ export async function createAgentsComponent(options: {
     let host: HarnessHost | undefined;
     let reportDelivery: { stop(): void } | undefined;
     let service: ServiceContext | undefined;
-    let removeDefaultListener: (() => void) | undefined;
+    let removeReadingListener: (() => void) | undefined;
     let takeUps: Promise<void> = Promise.resolve();
 
     const requireRuntime = (): AgentsRuntime => {
@@ -264,7 +264,8 @@ export async function createAgentsComponent(options: {
             await skills.component.start?.(ctx);
             reportDelivery = await startReportDelivery(ctx.host, { logger: options.logger });
             service = ctx;
-            removeDefaultListener = ctx.models.onDefaultAppeared(() => {
+            removeReadingListener = ctx.models.onReading(({ hasChanged }) => {
+                if (!hasChanged) return;
                 agents.takeUpDefaultModel().catch((error) =>
                     options.logger.error("taking up the default model failed", {
                         cause: error instanceof Error ? error.message : String(error),
@@ -273,8 +274,8 @@ export async function createAgentsComponent(options: {
             });
         },
         async stop() {
-            removeDefaultListener?.();
-            removeDefaultListener = undefined;
+            removeReadingListener?.();
+            removeReadingListener = undefined;
             service = undefined;
             reportDelivery?.stop();
             reportDelivery = undefined;
