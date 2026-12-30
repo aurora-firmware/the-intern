@@ -409,9 +409,8 @@ const echoLastLine = (transcript: readonly { role: string; text: string }[]) =>
     `echo: ${transcript.findLast((message) => message.role === "user")?.text}`;
 
 /**
- * A daemon whose isolated pi agent folder names no default model, so the front desk has none. The fake model is
- * registered in the daemon's first model runtime only and a changed folder opens a new one, so the model that answers
- * after the change is the folder's own `models.json` model on a loopback server.
+ * A daemon whose isolated pi agent folder names no default model, so the front desk has none. The model that answers
+ * once a default is named is the folder's own `models.json` model on a loopback server.
  */
 async function noModelDaemon(): Promise<Fixture> {
     const env = await createHermeticEnv();
@@ -486,6 +485,28 @@ describe("bob chat on a terminal when the front desk has no model", { skip }, ()
         await untilNoticeEntry(fixture.daemon);
 
         await session.waitFor("output", "notice: There is no default model");
+        session.write(CTRL_D);
+        assert.equal(await exitStatus(session), 0, session.stderr());
+    });
+
+    it("names the unknown model it waits for when it opens and in the feed's notice (AC-009.4)", async () => {
+        const fixture = await noModelDaemon();
+        const unknown = JSON.stringify({ defaultProvider: "loopback", defaultModel: "not-there" });
+        await writeFile(join(fixture.env.piAgentDir, "settings.json"), unknown);
+        await until(
+            "the pi agent error",
+            async () => ((await fixture.daemon.invoke("daemon.status", {})) as DaemonStatus).modelErrors.length === 1,
+            { timeoutMs: WAIT_MS },
+        );
+        const session = chat(fixture);
+        await session.waitFor("stderr", "The Intern doesn't know the model loopback/not-there");
+        await session.waitFor("output", PROMPT);
+
+        session.write(`${FIRST}\r`);
+
+        await session.waitFor("output", "notice: The Intern doesn't know the model loopback/not-there");
+        await writeFile(join(fixture.env.piAgentDir, "settings.json"), LOOPBACK_DEFAULT);
+        await session.waitFor("output", `echo: ${FIRST}`);
         session.write(CTRL_D);
         assert.equal(await exitStatus(session), 0, session.stderr());
     });

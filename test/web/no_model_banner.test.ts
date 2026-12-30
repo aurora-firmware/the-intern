@@ -30,8 +30,7 @@ const PAGES = ["#/", "#/desk", "#/roles", "#/workspaces", "#/schedules", "#/mail
 
 type Rig = { env: HermeticEnv; daemon: DaemonProcess; port: number };
 
-// The fake model registers in the daemon's first model runtime only, so the default the test names is a model the
-// pi agent folder defines in `models.json`, on a loopback server.
+// The default the test names is a model the pi agent folder defines in `models.json`, on a loopback server.
 async function startNoModelDaemon(): Promise<Rig> {
     const env = await createHermeticEnv();
     const server = await startFakeModelServer(() => "ok");

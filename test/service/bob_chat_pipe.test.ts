@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { writeFile } from "node:fs/promises";
+import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
 import { NOTICE_KIND } from "../../src/host/model_wait.ts";
@@ -33,14 +33,14 @@ async function readyDaemon(): Promise<Fixture> {
 const LOOPBACK_DEFAULT = JSON.stringify({ defaultProvider: "loopback", defaultModel: MODEL_ID });
 const servers: FakeModelServer[] = [];
 
-// The fake model is registered in the daemon's first model runtime only, and a changed pi agent folder opens a new
-// one, so the model that answers after the change is the folder's own `models.json` model on a loopback server.
+// The model that answers is the folder's own `models.json` model on a loopback server, so a test can take it away.
 const echoLastLine = (transcript: readonly { role: string; text: string }[]) =>
     `echo: ${transcript.findLast((message) => message.role === "user")?.text}`;
 
 /** A daemon whose isolated pi agent folder names no default model, so the front desk has none. */
-async function noModelDaemon(): Promise<Fixture> {
+async function noModelDaemon(configToml = ""): Promise<Fixture> {
     const env = await createHermeticEnv();
+    await writeFile(join(env.configDir, "config.toml"), configToml);
     const server = await startFakeModelServer(echoLastLine);
     servers.push(server);
     const models = {
@@ -190,6 +190,64 @@ describe("bob chat without a terminal when the front desk has no model", () => {
         assert.deepEqual(later, []);
         assert.equal((await deskEntries(daemon)).filter((entry) => entry.kind === STEER_KIND).length, 2);
     });
+});
+
+describe("bob chat without a terminal when the front desk's model is unknown", () => {
+    const UNKNOWN_MODEL = "loopback/not-there";
+    const [defaultProvider, defaultModel] = UNKNOWN_MODEL.split("/");
+
+    it("names the desk role's own model it waits for, and not the missing default (AC-010.4)", async () => {
+        const fixture = await noModelDaemon(`[roles.desk]\nmodel = "${UNKNOWN_MODEL}"\n`);
+
+        const result = await chat(fixture, [], "first\n");
+
+        assert.equal(result.status, 1, result.stderr);
+        assert.match(result.stderr, /^The Intern doesn't know the model loopback\/not-there.*\n$/);
+    });
+
+    it("names the default model it waits for once on stderr, prints nothing on stdout and exits 1 (AC-010.4)", async () => {
+        const fixture = await noModelDaemon();
+        await writeFile(
+            join(fixture.env.piAgentDir, "settings.json"),
+            JSON.stringify({ defaultProvider, defaultModel }),
+        );
+        await untilState(
+            async () => ((await fixture.daemon.invoke("daemon.status", {})) as DaemonStatus).modelErrors.length === 1,
+            "the pi agent error",
+        );
+
+        const result = await chat(fixture, [], "first\nsecond\n");
+
+        assert.equal(result.status, 1, result.stderr);
+        assert.equal(result.stdout, "");
+        assert.equal(result.stderr.split(UNKNOWN_MODEL).length - 1, 1, result.stderr);
+        assert.match(result.stderr, /^The Intern doesn't know the model loopback\/not-there.*\n$/);
+    });
+
+    for (const args of [[], ["--json"]]) {
+        it(`prints a notice for each line its seat's model can't answer on stderr and exits 0, given [${args}] (S-001 AC-027.12)`, async () => {
+            const fixture = await noModelDaemon();
+            const { conversationId } = (await fixture.daemon.invoke("desk.get", {})) as { conversationId: string };
+            const model = `loopback/${MODEL_ID}`;
+            await fixture.daemon.invoke("conversations.seat", { conversationId, role: "desk", model });
+            await rm(join(fixture.env.piAgentDir, "models.json"));
+            await untilState(
+                async () =>
+                    ((await fixture.daemon.invoke("daemon.status", {})) as DaemonStatus).modelErrors.length === 1,
+                "the pi agent error",
+            );
+
+            const result = await chat(fixture, args, "first\nsecond\n");
+
+            assert.equal(result.status, 0, result.stderr);
+            const notices = result.stderr.trimEnd().split("\n");
+            assert.equal(notices.length, 2, result.stderr);
+            for (const notice of notices) {
+                assert.match(notice, /^notice: The Intern doesn't know the model loopback\/plain-model.*not answered/);
+            }
+            if (args.length === 0) assert.equal(result.stdout, "");
+        });
+    }
 });
 
 describe("bob chat without a terminal when the reader of its output goes away", () => {

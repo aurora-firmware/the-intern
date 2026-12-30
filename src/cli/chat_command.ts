@@ -1,8 +1,8 @@
 /**
  * `bob chat` (S-005 REQ-010). Without a terminal it reads lines from standard input, submits each to the front desk
  * in turn, waits for the submission to settle and prints the answer: no prompt, no history, no colour. A front desk
- * with no model has every line submitted without waiting, the notice once on standard error, and exit 1. A daemon that
- * goes away while it runs is waited for. The notices of the front desk's jobs that reach Blocked or Done while it runs
+ * with no model has every line submitted without waiting, the notice once on standard error, and exit 1. A line that
+ * isn't answered because the front desk's model is unknown has its notice on standard error. A daemon that goes away while it runs is waited for. The notices of the front desk's jobs that reach Blocked or Done while it runs
  * go to standard error. Imports the client library types only, never the daemon.
  */
 import { randomUUID } from "node:crypto";
@@ -11,11 +11,12 @@ import { type Client, createClient } from "../client/client.ts";
 import { createNoticeWatcher } from "../client/desk_notices.ts";
 import { nodeTransport } from "../client/node_transport.ts";
 import { assistantText, requestFailures } from "./chat_screen.ts";
-import { runTerminalChat } from "./chat_terminal.ts";
+import { noModelNotice, runTerminalChat } from "./chat_terminal.ts";
 import type { CommandIo, CommandSpec } from "./command_line.ts";
 import { EXIT_CODES } from "./command_line.ts";
 import { socketPathFor, withClient } from "./connection.ts";
-import { followFeed } from "./feed_follower.ts";
+import { followFeed, pause } from "./feed_follower.ts";
+import { conversationEntryLine } from "./feed_text.ts";
 import { noticeLines } from "./job_text.ts";
 import { writeError, writeJson, writeLine } from "./output.ts";
 import { patientClient } from "./patient_client.ts";
@@ -23,6 +24,8 @@ import { patientClient } from "./patient_client.ts";
 // The most a single submissions.wait lasts (S-002 REQ-012); an unsettled submission is waited on again.
 const WAIT_MS = 300_000;
 const ENTRY_PAGE_SIZE = 500;
+const NOTICE_RETRY_MS = 200;
+const NOTICE_ATTEMPTS = 25;
 
 type Entry = { kind: string; data: unknown };
 type EntryPage = { entries: Entry[]; next?: string };
@@ -68,13 +71,29 @@ async function readSince(
     return entries.slice(mark.skip);
 }
 
-async function waitUntilSettled(client: Client, submissionId: string): Promise<void> {
+type Settlement = { state: string; reason?: string };
+
+async function waitUntilSettled(client: Client, submissionId: string): Promise<Settlement> {
     for (;;) {
-        const { state } = (await client.invoke("submissions.wait", { submissionId, timeoutMs: WAIT_MS })) as {
-            state: string;
-        };
-        if (state === "done" || state === "unanswered") return;
+        const answer = (await client.invoke("submissions.wait", { submissionId, timeoutMs: WAIT_MS })) as Settlement;
+        if (answer.state === "done" || answer.state === "unanswered") return answer;
     }
+}
+
+/**
+ * Returns the notices of a line that ran on an unknown model. The daemon writes the notice just after it settles the
+ * submission, so this waits for it, within a bound. A front desk that has no model by now waits instead of failing.
+ */
+async function noticesOfUnknownModel(client: Client, conversationId: string, mark: EntriesMark): Promise<Entry[]> {
+    for (let attempt = 0; attempt < NOTICE_ATTEMPTS; attempt++) {
+        const entries = await readSince(client, conversationId, mark, () => {});
+        const notices = entries.filter(({ kind }) => kind === "intern.notice");
+        if (notices.length > 0) return notices;
+        const { seat } = (await client.invoke("desk.get")) as { seat?: { model: string | null } };
+        if (seat?.model === null) return [];
+        await pause(NOTICE_RETRY_MS, new AbortController().signal);
+    }
+    return [];
 }
 
 /** Submits one line to the front desk and prints its answer; returns false when the service held the line. */
@@ -90,7 +109,12 @@ async function exchange(client: Client, io: CommandIo, conversationId: string, l
         writeError(io, `The front desk held the line until it continues: ${line}`);
         return false;
     }
-    await waitUntilSettled(client, answer.submissionId);
+    const { reason } = await waitUntilSettled(client, answer.submissionId);
+    if (reason === "no_model") {
+        for (const notice of await noticesOfUnknownModel(client, conversationId, mark)) {
+            writeError(io, conversationEntryLine(notice) ?? "");
+        }
+    }
     const entries = await readSince(client, conversationId, mark, (page) => {
         if (json) writeJson(io, page);
     });
@@ -108,14 +132,12 @@ async function exchange(client: Client, io: CommandIo, conversationId: string, l
 const FALLBACK_NO_MODEL_NOTICE =
     "There is no default model: pi agent's settings name none. The lines wait in the front desk and are answered once a model is available.";
 
-/** The notice the daemon reports for a missing default model, or a fixed text when it reports none. */
-async function noModelNotice(client: Client): Promise<string> {
-    const status = (await client.invoke("daemon.status")) as { noDefaultModel: { message: string } | null };
-    return status.noDefaultModel?.message ?? FALLBACK_NO_MODEL_NOTICE;
-}
-
 /** Submits every line without waiting for an answer: each waits in the front desk until a model is available. */
-async function submitWithoutModel(client: Client, io: CommandIo, conversationId: string): Promise<number> {
+async function submitWithoutModel(
+    client: Client,
+    io: CommandIo,
+    { conversationId, role }: { conversationId: string; role: string },
+): Promise<number> {
     const lines = createInterface({ input: io.stdin, crlfDelay: Number.POSITIVE_INFINITY });
     for await (const line of lines) {
         if (line.trim() === "") continue;
@@ -126,7 +148,7 @@ async function submitWithoutModel(client: Client, io: CommandIo, conversationId:
             busyMode: "followUp",
         });
     }
-    writeError(io, await noModelNotice(client));
+    writeError(io, (await noModelNotice(client, role)) ?? FALLBACK_NO_MODEL_NOTICE);
     return EXIT_CODES.refused;
 }
 
@@ -181,10 +203,10 @@ export async function runPipedChat(
     const patient = patientClient(client, { onNotice: (text) => writeError(io, text), isAbsentFatalAtStart: true });
     const { conversationId, seat } = (await patient.invoke("desk.get")) as {
         conversationId: string;
-        seat?: { model: string | null };
+        seat?: { model: string | null; role: string };
     };
     if (reset) await patient.invoke("conversations.reset", { conversationId });
-    if (seat?.model === null) return submitWithoutModel(patient, io, conversationId);
+    if (seat?.model === null) return submitWithoutModel(patient, io, { conversationId, role: seat.role });
     const stopNotices = connect === undefined ? () => {} : await followNotices(connect, patient, io);
     try {
         const lines = createInterface({ input: io.stdin, crlfDelay: Number.POSITIVE_INFINITY });
