@@ -6,7 +6,8 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Timings } from "../../src/daemon/constants.ts";
-import { type DaemonProcess, startDaemon } from "./daemon_process.ts";
+import type { MailWritePoint } from "../../src/mail/mail_component.ts";
+import { type DaemonProcess, type FakeScript, startDaemon } from "./daemon_process.ts";
 import { type FakeMailServer, startFakeMailServer, TEST_CA_FILE } from "./fake_mail_server.ts";
 import { FAKE_OAUTH_CLIENT_SECRET, type FakeOAuthProvider, startFakeOAuthProvider } from "./fake_oauth_provider.ts";
 import { createHermeticEnv, type HermeticEnv } from "./hermetic_env.ts";
@@ -42,6 +43,14 @@ export type MailRigOptions = {
     clockStart?: Date;
     /** Durations the daemon is started with in place of the built-in ones, at each start. */
     timings?: Partial<Timings>;
+    /** The `[mail]` section: the notice address and the account that sends the notices. None by default. */
+    notice?: { to: string; from: string };
+    /** The script of the fake model, such as `steps`, whose inputs say which requests fail. */
+    script?: FakeScript;
+    /** The model pi agent's settings name before the first start, in place of the fake model, as `provider/id`. */
+    defaultModel?: string;
+    /** The first daemon process kills itself with `SIGKILL` at this write point of the mail component. */
+    mailCrashAt?: MailWritePoint;
 };
 
 type JobRecord = { id: string; status: string; [field: string]: unknown };
@@ -116,17 +125,29 @@ export async function startMailRig(options: MailRigOptions): Promise<MailRig> {
     for (const account of options.accounts) {
         if (account.microsoftApp) await writeClientSecret(env, account.name);
     }
+    const { notice, defaultModel, mailCrashAt } = options;
+    const noticeToml = notice
+        ? `[mail]\nnotice_to = ${JSON.stringify(notice.to)}\nnotice_from = ${JSON.stringify(notice.from)}\n`
+        : "";
     await writeFile(
         join(env.configDir, "config.toml"),
-        options.accounts.map((account) => accountToml(account, server)).join("\n"),
+        [noticeToml, ...options.accounts.map((account) => accountToml(account, server))].join("\n"),
     );
+    if (defaultModel !== undefined) {
+        const [defaultProvider, id] = defaultModel.split("/");
+        const settings = JSON.stringify({ defaultProvider, defaultModel: id });
+        await writeFile(join(env.piAgentDir, "settings.json"), settings);
+    }
 
     const launch = async (): Promise<void> => {
+        const isFirst = current === undefined;
         current = startDaemon({
             hermetic: { ...env, env: { ...env.env, NODE_EXTRA_CA_CERTS: TEST_CA_FILE } },
             mailClock: (options.clockStart ?? new Date(DEFAULT_CLOCK_START)).toISOString(),
             oauthEndpoints: oauth.endpoints,
             ...(options.timings && { timings: options.timings }),
+            ...(options.script && { script: options.script }),
+            ...(isFirst && mailCrashAt !== undefined && { mailCrashAt }),
         });
         await current.ready;
     };
