@@ -3418,9 +3418,12 @@ task.
 - A run that named an unknown model gets the `unknown_model` notice in its transcript (ADR-014 decision 9).
 - The turn-end rule skips a run end only when the generation had no model at all. A run that named an unknown model is
   a turn end, and report delivery handles it as any failed run.
-- The rule keeps its order: the lead still waits for something, the stop mark, a component's hold, then the model
-  error, then the definition of done and the reminder. So a lead that still awaits an invoked agent isn't blocked until
-  it has nothing left to wait for, and S-004 REQ-005's guard holds. The startup check applies the same order.
+- The rule keeps its order: the lead still waits for something, the stop mark, a component's hold, then the model error,
+  then the definition of done and the reminder. So a lead that still awaits an invoked agent isn't blocked until it has
+  nothing left to wait for, and S-004 REQ-005's guard holds. The startup check applies the same order.
+- A run on an unknown model ends before the admission hook, so a new job's lead can fail while its job is still To do.
+  The turn-end rule and the startup check then write `start` and go on in the same order. A stop mark leaves the job To
+  do, and so does a lead that waits for a model.
 - The listener usually writes the row before the job blocks, so the block's transaction adds it only when a crash came
   between the two.
 - `blockJob` takes the model and the message. The Blocked reason names both and says that the job reruns by itself.

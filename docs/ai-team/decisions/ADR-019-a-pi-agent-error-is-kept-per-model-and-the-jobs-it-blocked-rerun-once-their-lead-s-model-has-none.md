@@ -32,9 +32,11 @@ lead's current model.
    control sequences removed and credentials redacted, and since when. The affected jobs and conversations are not
    stored. They are read when the status is read, from the seats, so a job whose lead was moved counts for the model
    its lead has now.
-3. **The block.** At a lead's turn end, after a live stop mark and a component's hold and before S-004 REQ-008's rule,
-   a run that ended with a model error blocks the job. The block and the job's `model_error` mark, a flag that names no
-   model, are one transaction, which also adds the row if it is missing.
+3. **The block.** At a lead's turn end, after a live stop mark and a component's hold and before S-004 REQ-008's rule, a
+   run that ended with a model error blocks the job. The block and the job's `model_error` mark, a flag that names no
+   model, are one transaction, which also adds the row if it is missing. A To do job, whose lead's run ended before it
+   took a worker thread, is started first and then blocked. These are two writes. The startup check judges To do jobs
+   for a model error too, so a crash before or between them loses nothing.
 4. **Clearing.** Only two things remove a row. A team member's check removes it when one small request on the model
    succeeds, or when the model is no longer in use. An `unknown` row also goes at a reading of the pi agent folder or
    a role change that finds the registry holds the model or the model is no longer in use. That reading repeats every
