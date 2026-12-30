@@ -18,6 +18,28 @@ To check a bundle by hand, download it with its `.sha256` file and run `sha256su
 macOS on Apple silicon is released like Linux, but it isn't yet verified on a real Mac. Its behaviour is covered by
 unit tests only.
 
+## In 0.28.0
+
+A model that can't be used no longer stops work without telling anyone.
+
+- **Errors you can see.** When a request to a model fails, for example because the sign-in ended or the usage limit was
+  reached, every web page shows a red light on **Status**. The Status page and `bob status` give the model, the
+  provider's message, since when, the affected jobs and conversations, and what to do.
+- **One email when it starts.** The notice address, if you set one, gets an email each time an error starts.
+- **Check the connection.** After you fix the cause, press this button on the Status page. No timer does it for you.
+- **Blocked jobs rerun.** A job blocked by such an error says so, and reruns by itself once the error clears. A message
+  to the front desk that failed isn't answered later: send it again.
+- **An unknown model no longer stops the service.** It starts, shows the error, and holds that model's work until you
+  choose a model it knows.
+- **Fixed: long attachment names.** An email with an attachment whose name is longer than 255 bytes stopped the mail
+  intake, and as a reply to a job it could stop the service from starting. The saved copy now gets a shorter name.
+- **Fixed: the Usage report.** Its link back to Status no longer covers the heading.
+- **The database can't go back.** The first start converts it, and 0.27.0 can't open it afterwards. `bob upgrade` keeps
+  a copy from before. If you run The Intern another way, such as in a container, run `bob export <file>` first.
+
+If you edited `instructions/job-lifecycle/lead.md`, the upgrade keeps your text. Copy what you want to keep, then run
+`bob instructions restore job-lifecycle` to get the paragraph about jobs that rerun.
+
 ## In 0.27.0
 
 The Intern now runs on pi 1.12.0 and Node 26.
