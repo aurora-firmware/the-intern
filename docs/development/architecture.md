@@ -185,8 +185,10 @@ an error exit, and unfinished work resumes from its checkpoints.
   startup and leaves the file unchanged (see Schema ownership and versions). It then calls `migrateJobStore`, builds the
   job store and binds it to the service context. Step 7 restores admission, then runs each component's `repair` hook,
   then `host.resume()` resumes work. The jobs component's hook (`src/jobs/job_repair.ts`, `repairJobs`) applies the four
-  repair rules of S-004 REQ-018 to each job, writes each repair to the job's history, and then runs the turn-end check
-  for In progress jobs. These rules are the only recovery the daemon applies to jobs (ADR-001 decision 4). The hook
+  repair rules of S-004 REQ-018 to each job, writes each repair to the job's history, and then runs the turn-end check.
+  The check judges each In progress job whose lead is idle and waits for nothing. It also judges such a To do job when
+  its lead's newest run ended on a pi agent error and no team member stopped the lead (see Model errors and the jobs
+  they block (CR-014)). These rules are the only recovery the daemon applies to jobs (ADR-001 decision 4). The hook
   lists the conversations and reads their `intern.conversation` documents once, before the rules, and finds each job's
   lead and whether any of its conversations runs, parks or awaits in that index. A Done job with nothing active costs no
   conversation read, so startup does not slow down with every job the instance has run. Rule 1 also covers a start cut
@@ -194,17 +196,18 @@ an error exit, and unfinished work resumes from its checkpoints.
   `lead:<jobId>`), with the `"lead-created"` write point between them. For a To do job whose lead is known, rule 1 reads
   whether that lead holds a submission with that request id (`hasSubmissionWithRequestId`), and owes the input when it
   doesn't. That read is made only for To do jobs with a known lead, so it adds nothing for a job in any other status.
-  Rules 2 and 3 and the turn-end check read the lead of each Blocked or In progress job in their own way. Rule 3 reads
-  the lead's transcript newest first, back to the entry the block recorded in the job's internal `blockedAfterEntry`, as
-  `readLastAnswer` in `src/host/reports.ts` does. An input entry is a `pi.user` entry, the steer record or an ADR-004
-  kind. The read decides whether the rule applies and rebuilds no job field; `blockedAfterEntry` isn't returned by
-  `jobs.get` or recorded in the history. Rule 4 applies to a Done job with a conversation that isn't closed, or that is
-  closed but still runs, has a running compaction or has queued input: it closes the job's conversations and marks them
-  for abort (`markJobConversationsForAbort`). Submitting input turns scheduling on (`Conversation.submit`), which the
-  repair must leave off until `host.resume()`. So the hook submits nothing: it returns the first inputs rule 1 owes, the
-  held messages rule 3 owes a lead (the job stays Blocked until they are delivered, so a crash before then applies the
-  rule again) and the reminders the turn-end check owes, plus the conversations rules 1 and 4 marked. The component's
-  `afterResume` submits them in that order, then waits for the marked conversations to end.
+  Rules 2 and 3 read the lead of each Blocked job in their own way, and the turn-end check the lead of each To do or
+  In progress job. Rule 3 reads the lead's transcript newest first, back to the entry the block recorded in the job's
+  internal `blockedAfterEntry`, as `readLastAnswer` in `src/host/reports.ts` does. An input entry is a `pi.user` entry,
+  the steer record or an ADR-004 kind. The read decides whether the rule applies and rebuilds no job field;
+  `blockedAfterEntry` isn't returned by `jobs.get` or recorded in the history. Rule 4 applies to a Done job with a
+  conversation that isn't closed, or that is closed but still runs, has a running compaction or has queued input: it
+  closes the job's conversations and marks them for abort (`markJobConversationsForAbort`). Submitting input turns
+  scheduling on (`Conversation.submit`), which the repair must leave off until `host.resume()`. So the hook submits
+  nothing: it returns the first inputs rule 1 owes, the held messages rule 3 owes a lead (the job stays Blocked until
+  they are delivered, so a crash before then applies the rule again) and the reminders the turn-end check owes, plus the
+  conversations rules 1 and 4 marked. The component's `afterResume` submits them in that order, then waits for the
+  marked conversations to end.
 - **Job operations and tools.** The catalogue carries the `jobs.*` operations: `create`, `get`, `list`, `counts`,
   `changes.list`, `update`, `worklog.add`, `worklog.list`, `history.list`, `relate`, `unrelate`, `resume`,
   `complete`, `cancel` and `export`. `counts` and `changes.list` sit with the other reads in
@@ -697,9 +700,11 @@ ADR-001 decision 4 states the rule. It's built at these points.
   for a job with no mark. For an abort that set a mark, `abortWithAwaited` calls a listener registered with
   `onLeadStopped(host, listener)` in `src/host/invocation.ts`, in the manner of `onInputSubmitted`, once its last abort
   has ended. The jobs component passes that to the rule's one serial queue. All three pass the `turn-ended` write point,
-  so the crash tests of S-004 AC-008.6 use it.
+  so the crash tests of S-004 AC-008.6 use it. A resume of a job is a fourth cause: the lead's run may have ended while
+  the job was still Blocked, so `onJobResumed` in `src/jobs/job_actions.ts` hands the job to the same queue once the
+  resume is written.
 - **At startup.** `evaluateTurnEnd` runs in the turn-end check as today and reads the mark itself, so there's no new
-  rule and no new read for a job that isn't In progress with an idle lead.
+  rule. It reads the mark only for a To do or In progress job whose lead is idle and waits for nothing.
 
 ### The overview and readable activity (CR-003)
 

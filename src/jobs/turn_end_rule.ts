@@ -1,7 +1,8 @@
 /**
  * The turn-end rule (S-004 REQ-008): when a lead's turn ends with its job In progress and nothing left to wait for,
- * the daemon either reminds the lead once or blocks the job, at once when the turn ended on a pi agent error. The
- * daemon is the actor of the reminder and the author of the block (S-001 v0.7 REQ-007).
+ * the daemon either reminds the lead once or blocks the job, at once when the turn ended on a pi agent error. A To do
+ * job whose lead's run ended on a pi agent error is started first, then judged the same way. The daemon is the actor of
+ * the reminder and the author of the start and the block (S-001 v0.7 REQ-007).
  */
 import { hasQueuedUserInput, hasSubmissionWithRequestId, isStopMarkLive } from "../host/conversation_control.ts";
 import type { HarnessHost } from "../host/harness_host.ts";
