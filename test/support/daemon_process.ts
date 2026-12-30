@@ -4,6 +4,7 @@
  * from the test process.
  */
 import { fork } from "node:child_process";
+import { rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import type { ProviderEndpoints } from "../../src/accounts/providers.ts";
@@ -15,6 +16,7 @@ import type { ReminderWritePoint } from "../../src/reminders/reminders_component
 import { ServiceError, type ServiceErrorCode } from "../../src/service/operations.ts";
 import type { DaemonStatus } from "../../src/service/status_operation.ts";
 import { deferCleanup } from "./cleanup.ts";
+import type { FakeReply } from "./fake_model.ts";
 import type { HermeticEnv } from "./hermetic_env.ts";
 import { guardProcess } from "./process_guard.ts";
 import { scaled } from "./time_scale.ts";
@@ -35,6 +37,10 @@ export const SHORT_READ_PERIOD_MS = 200;
  * agent's answer is slow. `invoke-parked`: a lead's first answer is a parked invoke of two `helper` agents with the job
  * prompts `job A` and `job B`; the invoked agents' answers are slow. `invoke-parked-slow-lead`: as `invoke-parked`, but
  * the invoked agents answer at once and the lead's answer to each report is slow, so a kill lands while a report is being delivered.
+ * `invoke-parked-failing-agent`: as `invoke-parked`, but the requests of the agent on `job A` fail with
+ * `MODEL_ERROR_MESSAGE`, and only the answer of the agent on `job B` is slow.
+ * `model-error`: every model request fails with `MODEL_ERROR_MESSAGE`.
+ * `model-error-controls`: every model request fails with `CONTROL_ERROR_MESSAGE`.
  * `gated`: every answer waits until the test calls `releaseRuns()`, so a run lasts exactly as long as the test wants.
  * `streaming-gated`: every answer streams its first piece of text and then waits until the test calls `releaseRuns()`,
  * so a partial answer is committed while the turn is still running.
@@ -53,6 +59,10 @@ export const SHORT_READ_PERIOD_MS = 200;
  * `desk-create-job`: an input `create job <text>` makes the answering agent call `create_job` with that text.
  * `desk-set-reminder`: an input `set reminder <JSON arguments>` makes the answering agent call `set_reminder` with
  * them, and `set email reminder <JSON arguments>`, to a job's agent, `set_email_reminder`.
+ * `steps`: an input made by `stepsInput` is answered by its steps, one for each model request, so a test decides in the
+ * input what the agent does and which provider message a request fails with. The input `HELD_INPUT`, which a step may
+ * give an invoked agent, waits until the test calls `releaseRuns()`, and a compaction summary request fails with
+ * `SUMMARY_ERROR_MESSAGE`.
  * All of the others answer anything else with an echo.
  */
 export type FakeScript =
@@ -62,6 +72,7 @@ export type FakeScript =
     | "handoff-clean"
     | "invoke-parked"
     | "invoke-parked-slow-lead"
+    | "invoke-parked-failing-agent"
     | "invoke-nested"
     | "invoke-and-complete"
     | "gated"
@@ -73,7 +84,59 @@ export type FakeScript =
     | "long-output-failing-summary"
     | "desk-create-job"
     | "desk-set-reminder"
-    | "mail-request-complete";
+    | "mail-request-complete"
+    | "model-error"
+    | "model-error-controls"
+    | "steps";
+
+/** An input of the `steps` script: the agent's answer to each model request that follows it, in order. */
+export const stepsInput = (...steps: FakeReply[]): string => JSON.stringify({ steps });
+
+/** An input of the `steps` script whose answer waits until the test calls `releaseRuns()`. */
+export const HELD_INPUT = "hold this answer";
+
+/**
+ * How the fake model `model` answers from now on, as `test.setAnswers` takes it: with the provider message `error`, or
+ * not at all while `isHeld`. Without either, the script answers. A later call for the same requests replaces it, and a
+ * held request then gets the new answer. `requests` limits it to the requests of `models.check` or to all the others.
+ */
+export type AnswerSwitch = {
+    model: string;
+    requests: "checks" | "conversations";
+    error?: string;
+    isHeld?: boolean;
+};
+
+/** A model request as `test.modelRequests` lists it. `isAborted` turns true once its signal ends it. */
+export type ModelRequestRecord = {
+    model: string;
+    firstUserText: string;
+    lastUserText: string;
+    phase: string;
+    isAborted: boolean;
+};
+
+/** The provider message a compaction summary request of the `steps` script fails with. */
+export const SUMMARY_ERROR_MESSAGE = "the summary request was refused";
+
+/** The provider message every model request of the `model-error` script fails with. */
+export const MODEL_ERROR_MESSAGE = "The 'faux-1' model is not supported when using this account.";
+
+/** A provider message that carries a colour sequence, a C1 control, a reordering character and a line break. */
+export const CONTROL_ERROR_MESSAGE = "bad\u001b[31mred\u001b[0m \u009b2J \u202eon\nsecond line";
+
+/** A model the pi agent folder's own `models.json` adds beside the fake one. Nothing answers for it by default. */
+export const SECOND_MODEL = "second/model-two";
+
+/** Adds `SECOND_MODEL` to the pi agent folder, so a seat can name it until `removeSecondModel` takes it away. */
+export async function writeSecondModel(env: HermeticEnv, baseUrl = "http://127.0.0.1:1"): Promise<void> {
+    const [provider, id] = SECOND_MODEL.split("/") as [string, string];
+    const models = [{ id, reasoning: false }];
+    const config = { baseUrl, api: "openai-completions", apiKey: "not-a-real-key", models };
+    await writeFile(join(env.piAgentDir, "models.json"), JSON.stringify({ providers: { [provider]: config } }));
+}
+
+export const removeSecondModel = (env: HermeticEnv): Promise<void> => rm(join(env.piAgentDir, "models.json"));
 
 /** Recorded among the child's model requests at the point the host resumes, so a test can tell which came before. */
 export const RESUME_MARKER = "<host resumed>";
@@ -111,6 +174,8 @@ export type StartDaemonOptions = {
     hermetic: HermeticEnv;
     workerThreads?: number;
     script?: FakeScript;
+    /** The ids of models the fake provider `faux` serves beside `faux-1`. */
+    moreModels?: string[];
     /**
      * How long a slow answer of the `slow`, `handoff-clean`, `invoke-parked`, `invoke-parked-slow-lead` and
      * `desk-steer` scripts is held back.
@@ -126,6 +191,8 @@ export type StartDaemonOptions = {
     model?: string;
     checkModel?: string;
     holdStart?: boolean;
+    /** A component holds each job at its lead's turn end with this line, as Email does for a removed account. */
+    holdAtTurnEnd?: string;
     /** `false` applies no turn-end rule to leads (`true` by default), for tests about conversations, not jobs. */
     turnEndRule?: boolean;
     /** The child kills itself with `SIGKILL` the first time the Jobs component reaches this write point. */
@@ -151,6 +218,11 @@ export type StartDaemonOptions = {
      * that already had one (a handoff or a seat change), and never lets the work after the kill run.
      */
     killAtSeatChange?: "before" | "after";
+    /**
+     * The child kills itself with `SIGKILL` just after the first storage commit that ends a task as failed, such as a
+     * run on a model error, so nothing has acted on the failure.
+     */
+    killAtTaskFailure?: boolean;
     /**
      * Adds the network listener, with a `[network]` section on the loopback address written to the instance's
      * `config.toml` before the daemon starts. It listens on a free port, which `networkPort()` gives.

@@ -329,7 +329,7 @@ const completeJobTool = (options: JobToolsOptions) =>
             const { jobId, conversationId, isLead, author } = await seatOf(options, api);
             if (!isLead) return leadOnly("complete_job", "complete");
             // pi-durable ends a run only when every call of the model turn asks, so the model turn is read from the
-            // live state, not from the newest entries, which `countCallsOfRound` scans only in part.
+            // live state, not from the newest entries, for the reason `countCallsOfRound` gives.
             const live = await api.snapshot(LiveDoc, api.conversationId, context as never);
             if (live?.tools?.length !== 1) {
                 return textResult("complete_job was refused: it must be the only tool call of its turn.", true);

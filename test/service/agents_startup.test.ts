@@ -123,19 +123,7 @@ describe("the agents component at startup", () => {
         );
     });
 
-    it("stops at step 5 naming the role and the model when a role names a model that does not resolve", async () => {
-        const env = await hermetic(() => '[roles.bob]\nmodel = "nowhere/missing-model"\n');
-        const serving = serve(env);
-
-        const status = await serving.exit;
-
-        assert.notEqual(status, 0);
-        assert.match(serving.stderr(), /startup failed step=5/);
-        assert.match(serving.stderr(), /bob/);
-        assert.match(serving.stderr(), /nowhere\/missing-model/);
-    });
-
-    it("stops at step 5 naming the role and the thinking level when the model does not support the level", async () => {
+    it("stops at step 5 naming the role and the level its known model does not support, ac_002_2", async () => {
         const env = await hermetic(
             () =>
                 '[roles.triage]\nmodel = "amazon-bedrock/amazon.nova-lite-v1:0"\nthinking_level = "unsupported-level"\n',

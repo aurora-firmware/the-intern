@@ -13,7 +13,9 @@ import {
     formatSignInStart,
     formatTestResult,
 } from "../../src/cli/mail_text.ts";
+import { modelErrorNotice } from "../../src/mail/mail_model.ts";
 import type { MailAccountDetail } from "../../src/mail/mail_operations.ts";
+import { whatToDo } from "../../src/models/model_error_text.ts";
 
 const ESC = String.fromCharCode(27);
 const CHECKED_AT = "2026-11-04T10:00:00.000Z";
@@ -254,4 +256,23 @@ describe("the notice settings", () => {
     it("prints_none_for_an_unset_notice", () => {
         assert.equal(formatNotices({}), "To: (none)\nFrom: (none)");
     });
+});
+
+describe("the pi agent error email", () => {
+    const since = "2026-11-04T10:00:00.000Z";
+
+    for (const kind of ["failed", "unknown"] as const) {
+        it(`holds the model, the message, since when and what to do for a ${kind} model, ac_013_3`, () => {
+            const notice = modelErrorNotice({ model: "openai/gpt-x", kind, message: "You hit your limit.", since });
+
+            assert.deepEqual(notice, {
+                subject: "pi agent error on openai/gpt-x",
+                text: [
+                    `The Intern can't use the model openai/gpt-x since ${since}.`,
+                    "Error: You hit your limit.",
+                    whatToDo(kind),
+                ].join("\n"),
+            });
+        });
+    }
 });

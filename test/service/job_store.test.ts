@@ -6,6 +6,7 @@ import { openHostDatabase } from "../../src/host/harness_host.ts";
 import {
     checkJobSchemaVersion,
     createJobStore,
+    JOB_MIGRATIONS,
     JOB_SCHEMA_VERSION,
     type JobChange,
     JobNotFoundError,
@@ -113,6 +114,7 @@ describe("job store migration 2", () => {
                     answer_text: _g,
                     hold: _h,
                     mail_category: _i,
+                    model_error: _j,
                     ...rest
                 }) => ({ ...rest }),
             ),
@@ -228,8 +230,8 @@ describe("scoped idempotency", () => {
 });
 
 describe("job store schedule runs", () => {
-    it("is at schema version 12", () => {
-        assert.equal(JOB_SCHEMA_VERSION, 12);
+    it("is at schema version 13", () => {
+        assert.equal(JOB_SCHEMA_VERSION, 13);
     });
 
     it("orders the local-offset runs and UTC skips of a version 4 file by instant after migrating", async () => {
@@ -484,6 +486,89 @@ describe("blockedAfterEntry", () => {
             plain.changes.map((c) => c.type),
         );
         assert.ok(!JSON.stringify(recorded.changes).includes('9"'));
+    });
+});
+
+describe("the mark of a job blocked for a pi agent error", () => {
+    const DAEMON = { kind: "daemon" } as const;
+    const noRow = async () => undefined;
+
+    async function openStarted() {
+        const { db, store } = await openMigrated();
+        const { job } = await store.insertJob(newJob("C"));
+        await store.applyAction(job.id, "start", {}, DAEMON);
+        const isMarked = async () =>
+            (await store.listOpenJobs()).find((open) => open.id === job.id)?.isBlockedForModelError;
+        const block = (blockedReason: string, modelErrorWrite?: typeof noRow) =>
+            store.applyAction(job.id, "block", { blockedReason, ...(modelErrorWrite && { modelErrorWrite }) }, DAEMON);
+        return { db, store, job, isMarked, block };
+    }
+
+    it("is set by the block with the error and cleared by the resume, and a block with a question sets none", async () => {
+        const { store, job, isMarked, block } = await openStarted();
+        assert.equal(await isMarked(), false);
+
+        await block("the model failed", noRow);
+        assert.equal(await isMarked(), true);
+
+        await store.applyAction(job.id, "resume", {}, DAEMON);
+        assert.equal(await isMarked(), false);
+
+        await block("which build?");
+        assert.equal(await isMarked(), false);
+    });
+
+    it("is cleared by a cancel, and no Done job is listed as open", async () => {
+        const { db, store, job, block } = await openStarted();
+        await block("the model failed", noRow);
+
+        await store.applyAction(job.id, "cancel", { justification: "no longer needed" }, DAEMON);
+
+        assert.deepEqual(await store.listOpenJobs(), []);
+        const row = await db.get<{ model_error: number }>("SELECT model_error FROM intern_jobs WHERE id = ?", job.id);
+        assert.equal(row?.model_error, 0);
+    });
+
+    it("commits with the row the block writes, or neither does", async () => {
+        const { db, store, job, isMarked, block } = await openStarted();
+        const insert =
+            "INSERT INTO intern_model_errors (model, kind, message, since) VALUES ('m/a', 'failed', 'x', 't')";
+        const failingWrite = async (tx: { run(sql: string): Promise<void> }) => {
+            await tx.run(insert);
+            throw new Error("the row is refused");
+        };
+
+        await assert.rejects(block("the model failed", failingWrite as unknown as typeof noRow), /the row is refused/);
+
+        assert.equal((await store.getJob(job.id)).status, "in_progress");
+        assert.equal(await isMarked(), false);
+        assert.deepEqual(await db.all("SELECT * FROM intern_model_errors"), []);
+    });
+
+    it("is no part of the job a read gives", async () => {
+        const { store, job, block } = await openStarted();
+        const blocked = await block("the model failed", noRow);
+        const { updatedAt: _u, ...read } = await store.getJob(job.id);
+        const { updatedAt: _b, ...given } = blocked;
+        assert.deepEqual(read, given);
+        assert.equal(JSON.stringify(read).toLowerCase().includes("modelerror"), false);
+    });
+
+    it("is not set on a job that was Blocked in a version 12 file, which has no error", async () => {
+        const db = await openDb();
+        for (const migration of JOB_MIGRATIONS.slice(0, 12)) await db.exec(migration);
+        await db.run("INSERT INTO intern_schema (id, version) VALUES (1, 12)");
+        await db.run(`INSERT INTO intern_jobs (id, letter, n, title, description, definition_of_done, status,
+            blocked_reason, request_text, origin, lead_start, created_at, updated_at)
+            VALUES ('old', 'C', 1, 't', 'd', '', 'blocked', 'why', 'r', '{}', '{}', 'c', 'u')`);
+
+        await migrateJobStore(db, COMPONENT_SCHEMAS);
+
+        assert.equal(await readJobSchemaVersion(db), 13);
+        const store = createJobStore(db);
+        assert.deepEqual(await store.listOpenJobs(), [{ id: "old", number: "C-1", isBlockedForModelError: false }]);
+        assert.equal((await store.getJob("old")).blockedReason, "why");
+        assert.deepEqual(await db.all("SELECT * FROM intern_model_errors"), []);
     });
 });
 

@@ -3,7 +3,7 @@
    on White alone, so a tinted tile writes its labels in Dark Blue (REQ-020). */
 
 .page-back {
-    margin: 0 0 -0.5rem;
+    margin: 0 0 0.5rem;
 }
 
 .page-intro {
@@ -224,6 +224,63 @@
     border: 1px solid var(--color-medium-gray);
     border-radius: 4px;
     background: var(--color-white);
+}
+
+/* A pi agent error: its facts as a term list under its model */
+
+.status-model-error h4 {
+    margin: 0 0 0.5rem;
+    font-size: 1rem;
+}
+
+.status-model-error dl {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: 0.25rem 1rem;
+    margin: 0;
+}
+
+.status-model-error dl > div {
+    display: contents;
+}
+
+.status-model-error dt {
+    font-weight: 600;
+}
+
+.status-model-error dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+
+.status-model-error ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.status-model-error a {
+    color: var(--color-dark-blue);
+}
+
+/* The check of the connection: its button, and what the latest check said */
+
+.status-connection {
+    margin-top: 0.875rem;
+}
+
+.status-check-result {
+    overflow-wrap: anywhere;
+}
+
+.status-check-result p,
+.status-check-result ul,
+.status-connection .refusal {
+    margin: 0.5rem 0 0;
+}
+
+.status-check-result ul {
+    padding-left: 1.25rem;
 }
 
 /* Versions and folders, folded inside the health card */
@@ -665,7 +722,8 @@
         height: 3rem;
     }
 
-    .status-checks {
+    .status-checks,
+    .status-model-error dl {
         grid-template-columns: minmax(0, 1fr);
     }
 

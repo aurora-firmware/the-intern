@@ -9,6 +9,7 @@ import {
     type EntriesRead,
     heldNotice,
     mergeEntries,
+    requestFailure,
     seatRole,
     sinceReset,
     toolOutcome,
@@ -37,6 +38,31 @@ const fakeConversation = (count: number) => {
     };
     return { reads, readPage };
 };
+
+describe("requestFailure", () => {
+    it("reads the provider's error of a failed request, its lines kept and no control sequence", () => {
+        const message = {
+            stopReason: "error",
+            errorMessage: "\u001b[31mnot supported\u001b[0m\nby this account\u0007",
+        };
+        assert.equal(requestFailure(message), "The model request failed: not supported\nby this account");
+    });
+
+    it("strips what the command line strips: string sequences, other escapes and reordering characters", () => {
+        const errorMessage =
+            "\u001b]8;;http://x.example\u0007link\u001b]8;;\u0007 \u001b(Ba\u061cb\u200ec\u200fd \u001b[3";
+
+        assert.equal(requestFailure({ stopReason: "error", errorMessage }), "The model request failed: link abcd");
+    });
+
+    it("says so when the provider gave no message", () => {
+        assert.equal(requestFailure({ stopReason: "error" }), "The model request failed: no error message");
+    });
+
+    it("gives nothing for a message whose request did not fail", () => {
+        assert.equal(requestFailure({ stopReason: "aborted", errorMessage: "stopped" }), undefined);
+    });
+});
 
 describe("sinceReset", () => {
     it("gives every entry when there is no reset", () => {

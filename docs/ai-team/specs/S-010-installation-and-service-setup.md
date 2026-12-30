@@ -1,7 +1,7 @@
 ---
 id: S-010
 title: Installation and service setup
-version: '0.6'
+version: '0.7'
 status: approved  # draft | review | approved | superseded
 created: '2026-11-22'
 author: planner
@@ -795,7 +795,7 @@ No setting is added to `config.toml`.
   send mail it still owed that the newer version already sent. Product owner decision of 2026-11-22: rollback warns
   about it (REQ-009), and S-009 REQ-021 and REQ-022 are clarified to hold within one database's history.
 - **Dependencies:** GitHub Releases and Actions on the public repository; the self-hosted CI runner (S-000, Continuous
-  integration); the official Node 24 builds for linux-x64 and darwin-arm64.
+  integration); the official Node 26 builds for linux-x64 and darwin-arm64.
 - **Cross-spec amendments carried by this branch**, for approval at Gate 1 with this spec. S-000's platform list and
   S-002 REQ-004 and Success Criteria 4 need no change: they already expect both platforms, with each measured by hand.
   - **S-000 v0.10:** Command line, Boundary, gains a third exception, the installation commands, which manage the
@@ -866,3 +866,4 @@ No setting is added to `config.toml`.
 | 2026-12-04 | spec-truth reconciliation — PASS | S-010 v0.5 checked after the reconciliation of 2026-11-27 against c6cef6c1 (release tags `X.Y.Z` with no `v`, recorded as v0.5 by this reconciliation), B-077 (test support only) and B-078 (the ready wait keeps the last startup report that has a reason, REQ-004 and AC-004.3; ADR-013 decision 6 unchanged); no drift. Success Criteria 5 still pending until a Mac is available | none |
 | 2026-12-13 | v0.6. Signing in to model providers through The Intern (CR-010). Changed: REQ-004 (the notice of `bob service install` points at The Intern's sign-in; the registration fixes the pi agent folder by S-002 REQ-021's rule: `PI_CODING_AGENT_DIR` from the environment of `bob service install`, else `<state dir>/pi-agent/`), AC-004.4 (`piAgentDirOwn` `false` with the variable set; `<state dir>/pi-agent/` and `true` with it unset) and AC-004.5 (an own folder with no credential; the notice points at The Intern's sign-in); Interfaces (the `piAgentDir` row and the new `piAgentDirOwn` field of `bob service status --json`; the `bob service install` row's notice; the installer's next step: `bob service install`, then signing in through The Intern); Workflow; REQ-010 and AC-010.2 (`bob uninstall` never touches an external folder; the own folder is kept or removed with the state directory); Definitions (Pre-upgrade copy), Exclusions ("Copying the secrets store", "Setting up the pi login and accounts"), REQ-006, REQ-007 and REQ-009 (the own folder named beside the secrets store); REQ-016 (the manual covers The Intern's sign-in in place of pi's `/login` and `/model`, which folder the service uses, and how to use an external one, with a link to pi's documentation); Assumptions (an external folder only); Implementation Order phase 6. No identifier added or retired. | CR-010, approved by the product owner on 2026-12-13: "we should sign in through the intern. We give the option to use an existing pi installation credentials, but the-intern shall not explain how to login there." and "the-intern does not modify the existing pi folder. It shall keep its own pi folder if it needs to. … The authentication of pi is kept internally but giving the option for the user to use an existing pi folder external to the-intern." No migration: "don't write anything in the code to migrate a previous version instance. … We only notify what the user shall expect to be broken in the release." | CR-010's tasks |
 | 2026-12-30 | v0.6, same version, revised on `main` for release 0.27.0. Assumptions, The machine: Linux needs the system library `libatomic`, which the official Node 26 build links and Node 24 did not; the install script refuses, naming the package, when the bundle's Node.js can't start. No identifier added, changed or retired. | Installation cycle of release 0.27.0, which failed on a Debian without the library. | none |
+| 2026-12-30 | v0.7. Assumptions and Dependencies: releases are built on the official Node 26 builds. States facts about the pinned versions; no required behaviour changes. No identifier added, changed or retired. | T-727: release 0.27.0 (pi 1.12.0, Node 26) merged; the Architect checked each statement against the installed versions. | none |

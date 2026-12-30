@@ -1,7 +1,7 @@
 ---
 id: S-003
 title: Control endpoint
-version: '0.10'
+version: '0.11'
 status: approved  # draft | review | approved | superseded
 created: '2026-11-01'
 author: planner
@@ -863,7 +863,7 @@ export route's free-space margin (REQ-016).
   value.
 - **ADR-001** keeps pi-durable behind the host; **ADR-002** settles that no listener authenticates and that reach
   decides who is a team member. Both are accepted.
-- **Node 24's built-in HTTP support** serves HTTP on a Unix socket and on TCP, and supports Server-Sent Events by
+- **Node's built-in HTTP support** serves HTTP on a Unix socket and on TCP, and supports Server-Sent Events by
   streaming a response; browsers support `fetch` and event streams. The listeners add no dependency for this. ADR-006
   adds the dependencies for serving and drawing the web interface files.
 - **Platform socket path limits** (about 104 bytes on macOS, 108 on Linux). The default runtime directories fit; long
@@ -928,3 +928,4 @@ None affect the specified behaviour. CR-004's Feature Architecture fixed the ans
 | 2026-12-01 | v0.10. A job's answer (CR-004). Interfaces, the routes Contract: a new answer file route on the network listener, whose path names a job and one file of its answer and is fixed in Feature Architecture. New REQ-017 with AC-017.1 and AC-017.2: the route sends the kept copy of one answer file as a file attachment under the file's name, read through S-004's answer file read, in the way `GET /export` serves the database; an unknown job or file gets `404 not_found`, startup and shutdown `503 unavailable`, and the local socket `404`; each download is logged; no workspace file is served. REQ-009 changed: the browser's own downloads of `GET /export` and of the answer file route are the calls outside the client library. REQ-010 changed: a running answer file download ends as REQ-017 states. Exclusions (New service operations), Consumed, Workflow, Success Criterion 1 (to REQ-017), Implementation Order (phase 8) and Open Questions (the route's path, for Feature Architecture) follow. No identifier retired. | CR-004, approved by the product owner on 2026-12-01: option B of the Architect's escalation, the answer's files kept in the job record and downloaded from the pages; the Architect's consistency review (corrections C18, C21). | CR-004's tasks |
 | 2026-12-01 | v0.10, same version, revised on the planning branch with CR-004's Feature Architecture (ADR-016). The routes Contract, REQ-017, Workflow and Open Questions: the answer file route is `GET /jobs/<job>/answer/<n>`, `<n>` the file's position from 1, and an `<n>` that isn't a whole number from 1 gets `404 not_found`; it calls S-004's `jobs.answer.read`. REQ-003, the stream contract under the routes table, AC-003.1, AC-003.3 and Success Criterion 2: `jobs.answer.read`, whose result is a stream, is refused at `POST /operations/jobs.answer.read` with `invalid_input` naming its route, as `feed.subscribe` is. Exclusions and Consumed name it. No identifier added or retired. | CR-004 Feature Architecture, ADR-016, Spec finding 3, 2026-12-01. | CR-004's tasks |
 | 2026-12-04 | spec-truth reconciliation — PASS | S-003 v0.10 checked after CR-004's reconciliation against edc1069c: the listener's flush grace keeps its 1 s default and only a test replaces it; no spec statement affected; no drift | none |
+| 2026-12-30 | v0.11. Assumptions and Dependencies: the built-in HTTP support is Node's, not Node 24's. States facts about the pinned versions; no required behaviour changes. No identifier added, changed or retired. | T-727: release 0.27.0 (pi 1.12.0, Node 26) merged; the Architect checked each statement against the installed versions. | none |

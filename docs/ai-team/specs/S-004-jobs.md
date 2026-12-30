@@ -1,7 +1,7 @@
 ---
 id: S-004
 title: Jobs
-version: '0.28'
+version: '0.32'
 status: approved  # draft | review | approved | superseded
 created: '2026-11-02'
 author: planner
@@ -36,7 +36,7 @@ source, origin, front desk, way in, caller, service operation, observation feed)
 | Origin letter | One letter naming where a job came from: `C` command line, `W` web interface, `E` email, `S` schedule, `A` agent. |
 | Request | The text a job was created with, exactly as received, and everything known about where it came from (REQ-003). |
 | Definition of done | A clear deliverable, action or end state that decides whether the job is done. Goal, needs, plan and analysis belong in the description. |
-| Blocked reason | Why no agent works on the job: it lacks missing information, a decision, or access the service account doesn't have, or a team member stopped its lead (REQ-008). Set when the job blocks, cleared when it resumes. |
+| Blocked reason | Why no agent works on the job: it lacks missing information, a decision, or access the service account doesn't have, a team member stopped its lead, or its lead's turn ended on a pi agent error (REQ-008; S-002 REQ-024). Set when the job blocks, cleared when it resumes. |
 | Resolution | How a Done job ended: `completed` or `cancelled`, with a short justification. |
 | Answer | The text a job's lead writes for the person who asked for the job, apart from the justification, which is written for the team and shows that the definition of done was met. It may attach files, each kept as a copy in the job record (REQ-025). A cancelled job has none. Not the input a team member gives a Blocked job's lead, which resumes it (REQ-006). |
 | Action | One of the five named moves of a job's status: start, block, resume, complete, cancel (REQ-005). |
@@ -84,6 +84,9 @@ Journeys, in priority order:
 8. **Ask the front desk.** A team member asks the front desk for work from the command line or the web interface; it
    creates a `C` or `W` job that names the front desk in its origin details, whose lead takes it as usual, and it
    lists and reads jobs to answer what is going on. Delivered by REQ-021, REQ-022.
+9. **A job goes on once its model works again.** A lead's turn ends on a pi agent error and the job is Blocked with that
+   error; once the lead's model has no error, the job reruns with no action by a team member. Delivered by REQ-005,
+   REQ-006, REQ-008, REQ-018.
 
 ## Exclusions
 
@@ -173,7 +176,8 @@ entry has `old` null and `new` naming what happened to one email, as `{ "mail": 
 - `sent`: an email sent from the job, by the daemon or through the send tool (S-009 REQ-009, REQ-014, REQ-015)
 - `held_back`: an email the allowlist held back; the entry also names the recipients that weren't allowed (S-009
   REQ-012)
-- `may_not_have_gone_out`: an email whose sending began before a crash and is not sent again (S-009 REQ-022)
+- `may_not_have_gone_out`: an email whose sending began and of which it is unknown whether it went out; it is not sent
+  again (S-009 REQ-022)
 - `refused`: an email the mail server permanently refused; the entry also carries the server's message, and its `new`
   says "refused by the server" (S-009 REQ-022). A result reply too large for the daemon to store, over 1,000,000,000
   bytes, is a `refused` entry too: the daemon refuses it, never sends it, and the entry carries the daemon's reason in
@@ -186,9 +190,10 @@ entry has `old` null and `new` naming what happened to one email, as `{ "mail": 
 
 **Contract** (author of a worklog or history entry): an agent, with its conversation and seated role; a team member,
 with the way in and the observed details of REQ-003; or the daemon, for automatic changes (start, a resume on input to
-the lead, the reminder rule and its blocks, a cancel after a refused start, repair, a hold for a removed account (a held
-completion, a hold at a lead's turn end, the account line a removal adds), and every `mail` entry but an email an
-agent sent through the send tool, whose author is that agent). A held question's block is the lead's (S-009 REQ-003).
+the lead, the reminder rule and its blocks, a block for a pi agent error and the rerun that resumes it, a cancel after a
+refused start, repair, a hold for a removed account (a held completion, a hold at a lead's turn end, the account line a
+removal adds), and every `mail` entry but an email an agent sent through the send tool, whose author is that agent). A
+held question's block is the lead's (S-009 REQ-003).
 
 ### Exposed: job operations
 
@@ -306,7 +311,7 @@ jobs.create → role and overrides checked                                      
   (crash after the lead is created, before its first input → repair rule 1)                REQ-018
   ↓
 Lead's seat has no model → the lead waits for a model; still To do, no block, no reminder   REQ-023
-  → a default model appears → the lead runs                                                S-001 REQ-027
+  → its role has a model → the lead runs                                                   S-001 REQ-027
   ↓
 Waits for a worker thread if all are busy; still To do                                      REQ-005
   ↓
@@ -327,7 +332,11 @@ Team member's abort names the lead of an In progress job                        
   (idle lead → nothing changes; job already Blocked → keeps its reason)
 Team member's abort names the lead of a To do job                                          REQ-008
   → the job stays To do, no history entry → input to its lead starts it; cancel ends it
-Lead's turn ends with the job neither Blocked nor Done                                     REQ-008
+Lead's turn ends on a pi agent error, with nothing left to wait for                        REQ-008
+  → a To do job is started first
+  → no reminder → Blocked with the error, whatever the definition of done holds
+  → the lead's current model has no pi agent error → the daemon resumes the job            REQ-006
+Lead's turn ends otherwise with the job neither Blocked nor Done                           REQ-008
   → reminder once → ends again → Blocked "the lead stopped without completing or blocking"
   → no definition of done → Blocked "no definition of done"
   ↓
@@ -347,6 +356,7 @@ Done → no field, worklog or action change; relate and unrelate still allowed  
 
 Crash in the middle of a job change → startup repair, before listeners open                REQ-018
 Startup, after repair: the reminder rule for each idle In progress job                     REQ-008, REQ-018
+Startup, once work has resumed: the rerun of jobs whose lead's model has no error now      REQ-006, REQ-018
 Export while running → consistent copy; import into a stopped instance only                REQ-016, REQ-017
 ```
 
@@ -503,9 +513,9 @@ A job's status SHALL be one of To do, In progress, Blocked and Done, and SHALL c
 
 | Action | From → to | Who | Guard | Side effect |
 |---|---|---|---|---|
-| start | To do → In progress | the daemon | — | written when the lead conversation's first run takes a worker thread, before its first model request; a run that resumes after a crash with the job still To do writes it then |
-| block | In progress → Blocked | the lead agent; the daemon, under the reminder rule (REQ-008), and when mail is held for a removed account (S-009 REQ-003) | Blocked reason not empty; no invoked conversation of the job still running or awaited | parks the lead conversation (REQ-006) |
-| resume | Blocked → In progress | the daemon, on any input to the lead conversation of a job that isn't held; a team member, through `jobs.resume`, which for a held job must name `mailAccount` | — | clears the Blocked reason; the lead continues (REQ-006) |
+| start | To do → In progress | the daemon | — | written when the lead conversation's first run takes a worker thread, before its first model request; a run that resumes after a crash with the job still To do writes it then; also written when a run of a To do job's lead ends on a pi agent error, so that the job can block (REQ-008) |
+| block | In progress → Blocked | the lead agent; the daemon, under the reminder rule and for a pi agent error (REQ-008), and when mail is held for a removed account (S-009 REQ-003) | Blocked reason not empty; no invoked conversation of the job still running or awaited | parks the lead conversation (REQ-006) |
+| resume | Blocked → In progress | the daemon, on any input to the lead conversation of a job that isn't held, and by itself for a job blocked for a pi agent error once its lead's current model has none (REQ-006); a team member, through `jobs.resume`, which for a held job must name `mailAccount` | — | clears the Blocked reason; the lead continues (REQ-006) |
 | complete | In progress → Done | the lead agent, or a team member through `jobs.complete` | definition of done not empty; justification not empty; when the lead uses the tool, an answer not empty, each file it attaches readable, and the only tool call of its model turn | resolution `completed` and the answer recorded (REQ-025); aborts the job's remaining conversations, and, when the lead completes through its tool, ends its own run at that call, and closes every conversation of the job (REQ-007); a completion whose result reply is held, or of a job that holds mail (S-009 REQ-003), ends as a block by the daemon, with the block's guard: while an invoked conversation runs or is awaited, the complete tool returns an error result as AC-006.3 states, and `jobs.complete` is refused `invalid_input`; otherwise the tool ends the lead's run, the lead parks, and the answer and justification are kept; the job completes once the held mail is sent |
 | cancel | To do, In progress or Blocked → Done | anyone through `jobs.cancel` | justification not empty | resolution `cancelled`, with no answer; aborts and closes every conversation of the job (REQ-007) |
 
@@ -605,6 +615,17 @@ and a `text`, it is refused `invalid_input` unless the hold's `then` is `resume`
 isn't held is refused `invalid_input`. Once a team member names an account, a job whose hold's `then` is `block` SHALL
 stay Blocked with the reason it had before the hold.
 
+A job blocked for a pi agent error (REQ-008) SHALL rerun, with no action by a team member, once its lead's current model
+has no pi agent error: when the error clears (S-002 REQ-024), or when a team member moves the lead to a working model
+(product owner, 2026-12-30, CR-014). The daemon resumes the job as any input does, with a note to the lead that says the
+daemon resumed the job because its model has no pi agent error. The history names the daemon as the author. These rules
+apply:
+
+- A job blocked for any other reason, or held for a removed account, stays Blocked.
+- A rerun that fails again on a pi agent error blocks the job again.
+- Other conditions that need a team member, such as a failing mail account, don't hold the rerun back.
+- A job blocked before the upgrade to the version that adds this rule isn't rerun.
+
 #### AC-006.1 — Blocked holds no worker thread
 
 - **Given:** one worker thread and job `E-3` whose lead blocks it with "which system and what failure?"
@@ -629,6 +650,43 @@ stay Blocked with the reason it had before the hold.
 - **Then:** the block tool returns an error result naming the running invocation, and the job stays In progress
 
 **Verification:** test — a service test on the fake model.
+
+#### AC-006.4 — A job reruns once the error clears
+
+- **Given:** two jobs blocked for a pi agent error on one model, a third job blocked by its lead with a question and
+  seated on the same model, and a failing mail account
+- **When:** the error clears
+- **Then:** the first two jobs go In progress with no Blocked reason, each lead gets one note that says why the daemon
+  resumed the job and runs on it, and the history names the daemon as the author; the third job stays Blocked with its
+  question
+
+**Verification:** test — a service test on the fake model.
+
+#### AC-006.5 — A job reruns once its lead has a working model
+
+- **Given:** two jobs blocked for a pi agent error on one model
+- **When:** a team member reseats the first job's lead on a model with no pi agent error
+- **Then:** the first job goes In progress and its lead runs on the new model, with no other action; the second stays
+  Blocked, and the error stays
+
+**Verification:** test — a service test on the fake model.
+
+#### AC-006.6 — A rerun that fails again
+
+- **Given:** a job blocked for a pi agent error that has just cleared
+- **When:** the job reruns and its lead's request ends in a model error again
+- **Then:** the job is Blocked with the new error, and doesn't rerun until that error clears
+
+**Verification:** test — a service test on the fake model.
+
+#### AC-006.7 — A held job doesn't rerun
+
+- **Given:** a job blocked for a pi agent error whose mail account is then removed while it owes mail, so the job is
+  held
+- **When:** the error clears
+- **Then:** the job stays Blocked and held, and its lead gets no note
+
+**Verification:** test — a service test on the fake model and the fake mail server.
 
 ### REQ-007 — Creating, completing and cancelling
 
@@ -745,6 +803,16 @@ nothing. An abort of a lead whose job is already Blocked leaves the job Blocked 
 job's lead, which is still waiting to start, SHALL leave the job To do with no block, no reminder and no history entry;
 input to its lead then starts the job (REQ-005), and `jobs.cancel` ends it.
 
+When a lead's turn ends on a pi agent error (S-002 REQ-024) with its job To do or In progress and nothing left to wait
+for, the daemon SHALL block the job with no reminder, whatever the definition of done holds (product owner, 2026-12-30,
+CR-014). A To do job is started first (REQ-005), so its history holds the start and then the block, both with the daemon
+as the author. A To do job whose lead a team member stopped stays To do. The turn ends on one when the turn's request
+ended in a model error after pi-durable's own retries, or when the lead's seat names an unknown model. The Blocked
+reason names the error, with the model and the message, and says that the job reruns by itself once the error clears
+(REQ-006). A team member's stop and mail held for a removed account keep their own reasons. An invoked agent that fails
+on a pi agent error reports it to the agent that invoked it (S-001 REQ-019), and the job isn't blocked for it. A lead
+that waits for a model isn't at a turn's end (REQ-023).
+
 Otherwise, when a lead's turn ends with its job In progress and nothing left to wait for (no input queued, no invoked
 conversation running or awaited), the daemon SHALL:
 
@@ -762,12 +830,13 @@ resumes, so the next stop gets one again. An answer resumes a job blocked after 
 reaches the lead after the abort and before this rule runs leaves it something to wait for, so the job doesn't block.
 Whether a lead's reminder is spent, and whether a team member's abort stopped it, SHALL survive a restart. At startup,
 after the repair rules of REQ-018, the daemon SHALL check this rule for each In progress job whose lead is idle and
-waits for nothing. This is the same rule applied to saved state, not a repair rule.
+waits for nothing, and its pi agent error part for each such To do job. This is the same rule applied to saved state,
+not a repair rule.
 
 #### AC-008.1 — No definition of done blocks
 
-- **Given:** a lead whose fake model ends its turn without writing a definition of done
-- **When:** the turn ends
+- **Given:** a lead whose fake model answers and ends its turn without writing a definition of done
+- **When:** the turn ends, not on a pi agent error
 - **Then:** the job is Blocked with "no definition of done" and the daemon as the author in the history
 
 **Verification:** test — a service test on the fake model.
@@ -775,7 +844,7 @@ waits for nothing. This is the same rule applied to saved state, not a repair ru
 #### AC-008.2 — One reminder, then Blocked
 
 - **Given:** a job with a definition of done whose lead's fake model ends two turns without completing or blocking
-- **When:** each turn ends
+- **When:** each turn ends, not on a pi agent error
 - **Then:** after the first the lead gets one reminder; after the second the job is Blocked with "the lead stopped
   without completing or blocking"
 
@@ -853,6 +922,46 @@ waits for nothing. This is the same rule applied to saved state, not a repair ru
   system prompt holds no lead's duty section, the daemon logs a diagnostic, and the lead runs
 
 **Verification:** test — a service test on the fake model.
+
+#### AC-008.10 — A failed request blocks the job with the error
+
+- **Given:** a job whose lead's model requests end in a model error, once with an empty definition of done and once with
+  one written
+- **When:** the lead's turn ends
+- **Then:** in both cases the job is Blocked with no reminder sent, the Blocked reason names the model and the message
+  and says that the job reruns by itself once the error clears, and the history names the daemon as the author
+
+**Verification:** test — a service test on the fake model.
+
+#### AC-008.11 — A lead seated on an unknown model
+
+- **Given:** a job whose lead is seated on a model that the service's pi no longer knows after a restart; in a second
+  case the job is still To do, because the service's pi stopped knowing the model before the lead's first run
+- **When:** a team member submits input to the lead; in the second case the lead's first run ends
+- **Then:** no model request is made, and the job is Blocked with a reason that names the unknown model and says that
+  the job reruns by itself once the error clears; in the second case the history holds the start and then the block
+
+**Verification:** test — a service test on the fake model, restarting the daemon with a changed `models.json`.
+
+#### AC-008.12 — What keeps its own rule
+
+- **Given:** leads whose turn ends on a pi agent error: one that a team member's abort named before the turn ended, one
+  whose job holds mail for a removed account, and one that still awaits an invoked agent
+- **When:** each turn ends
+- **Then:** the first job is Blocked with "stopped by a team member", the second with the hold, and the third stays In
+  progress
+
+**Verification:** test — unit tests of the turn-end decision, and a service test on the fake model for the awaited
+agent.
+
+#### AC-008.13 — A crash before the block
+
+- **Given:** a daemon killed after a lead's turn ended on a pi agent error and before the job was blocked
+- **When:** it starts again
+- **Then:** before listeners answer calls other than `daemon.status`, the job is Blocked with the error, no reminder was
+  submitted, and `daemon.status` reports the error
+
+**Verification:** test — a service test on the fake model, killing the daemon at that point.
 
 ### REQ-009 — Related jobs
 
@@ -1217,12 +1326,13 @@ is not a job conversation (S-001 REQ-025).
 
 A job whose lead conversation is waiting for a model (S-001 REQ-027) SHALL be neither blocked nor failed for it, and
 no action SHALL be taken for want of a model (product owner, 2026-11-24, CR-002; the points below that the Planner
-derived were confirmed in CR-002's settled details of the same day). Its status shows only what its actions have
-done:
+derived were confirmed in CR-002's settled details of the same day). This holds too when the lead waits because its
+role's model, or the default model, is an unknown model (CR-014). A lead whose seat names an unknown model doesn't wait:
+its job blocks as REQ-008 states. The job's status shows only what its actions have done:
 
 - `jobs.create` creates the job as usual, whatever the job source, and SHALL NOT refuse or cancel it because its lead's
-  seat has no model (S-001 REQ-012). The job stays To do, because start is written only when the lead's first run takes
-  a worker thread (REQ-005).
+  seat has no model (S-001 REQ-012). The job stays To do, because a lead that waits for a model takes no worker thread
+  and ends no turn, so start isn't written (REQ-005).
 - A job that was already In progress stays In progress while its lead waits.
 - Input waiting for a model counts as queued input wherever this spec reads queued input: in REQ-008's reminder rule,
   at a turn's end and at startup, so the rule neither reminds the lead nor blocks the job while the input waits, and in
@@ -1255,6 +1365,16 @@ runs.
   gains no entry, and the input still waits
 
 **Verification:** test — a service test on the fake model, restarting the daemon with the pi agent folder unchanged.
+
+#### AC-023.3 — A lead whose role's model is unknown
+
+- **Given:** a configuration that names an unknown model for a team role, and pi agent settings that name the fake model
+  as the default
+- **When:** a team member creates a job with that role, and later changes the role's model to the fake model
+- **Then:** the job is To do with no Blocked reason and no action in its history while its lead waits; after the change
+  the job goes In progress and its lead runs on the first input
+
+**Verification:** test — a service test on the fake model.
 
 ### REQ-024 — Counts and recent changes across jobs
 
@@ -1398,18 +1518,23 @@ Rule 3 SHALL NOT resume a held job (S-009 REQ-003): no input reaches its lead wh
 unfinished run of a held job's lead SHALL be aborted before work resumes, as rule 4 aborts a Done job's conversations;
 no run reaches a held lead (CR-011).
 
-Rule 3 is applied before rule 2. After the repair rules, the daemon checks REQ-008's rule for each
-In progress job whose lead is idle and waits for nothing; this is REQ-008 applied to saved state, not a repair rule. A
-reminder this check owes is submitted at the same point as a rule's input.
+Rule 3 is applied before rule 2. After the repair rules, the daemon checks REQ-008's rule for each In progress job whose
+lead is idle and waits for nothing, and its pi agent error part for each such To do job; this is REQ-008 applied to
+saved state, not a repair rule. A reminder this check owes is submitted at the same point as a rule's input.
+
+Once work has resumed, and before any listener answers a call other than `daemon.status`, the daemon SHALL also rerun
+each job blocked for a pi agent error whose lead's current model has none (REQ-006). A crash or a stop between the end
+of the error and the rerun therefore loses no rerun. This is REQ-006 applied to saved state, not a repair rule, and
+writes no `repair` entry (CR-014).
 
 Mail follows these rules too (ADR-001 decision 4, amended with S-009). They are not repair rules: they change no job's
 fields, status or conversations, only its history.
 
 - **Owed mail** (S-009 REQ-022). A blocked question or result reply SHALL be recorded as owed in the same change as the
-  block or complete that causes it, so a crash between the two leaves neither. After a restart, owed mail whose
-  sending never began SHALL be sent. Each email SHALL go out at most once: when a crash leaves it unknown whether an
-  email that began sending went out, the daemon SHALL NOT send it again and SHALL write a `may_not_have_gone_out` entry
-  to the job's history.
+  block or complete that causes it, so a crash between the two leaves neither. After a restart, owed mail whose sending
+  never began SHALL be sent. Each email SHALL go out at most once: when it is unknown whether an email that began
+  sending went out, after a crash or a lost connection (S-009 REQ-022), the daemon SHALL NOT send it again and SHALL
+  write a `may_not_have_gone_out` entry to the job's history.
 - **The intake record** (S-009 REQ-021). The daemon SHALL record which emails of an owned inbox it has taken in, with
   the job or the input to a job's lead each one became, so that whatever crash, restart, outage or sign-in pause cuts
   intake short, each email after the account's starting point becomes exactly one triage job or one input, and none
@@ -1445,6 +1570,15 @@ the abort of a held lead's run.
 
 **Verification:** test — a deterministic service test, injecting the crash between the creation of the lead
 conversation and the submission of its first input.
+
+#### AC-018.3 — A rerun at startup
+
+- **Given:** a job blocked for a pi agent error on an unknown model, and a stopped daemon
+- **When:** the service's pi comes to know the model and the daemon starts
+- **Then:** the error is gone, the job goes In progress with one note to its lead and the daemon as the author, and the
+  history holds no `repair` entry for it
+
+**Verification:** test — a service test on the fake model, restarting the daemon with a changed `models.json`.
 
 ### REQ-019 — Reference timings
 
@@ -1488,12 +1622,13 @@ setting changes the statuses, the actions or the letters.
   decision 4 gains a second bounded exception: ordered job writes and the four repair rules of REQ-018. The amendment is
   accepted. The product owner approved this spec at Gate 1 on 2026-11-02, before the architecture consistency review
   that raised the amendment.
-- **pi-durable shares its SQLite file.** Confirmed in the pinned pi-durable 1.4.0: its SQLite storage opens on a
+- **pi-durable shares its SQLite file.** Confirmed in the pinned pi-durable 1.12.0: its SQLite storage opens on a
   database the host can open itself and names its own tables, so other tables can live in the same file; its commits
   run in their own transactions, which is why job writes are ordered and repaired instead of joined.
-- **A run ends at a model turn only if every call asks.** Confirmed in the pinned pi-durable 1.4.0: `control.terminate`
+- **A run ends at a model turn only if every call asks.** Confirmed in the pinned pi-durable 1.12.0: `control.terminate`
   ends a run only when every call of the model turn asks for it, including calls answered without a task, which is why
-  the complete tool must be alone. An upgrade that changes this needs a review of REQ-007.
+  the complete tool must be alone. An extension's `afterTools` task can also end the run; The Intern has none. An
+  upgrade that changes this needs a review of REQ-007.
 - **ADR-004, amended with this spec.** Decision 5 gains entry kinds for the text of `jobs.resume`, the default resume
   note and the reminder (REQ-006, REQ-008), each carrying its actor. ADR-004 is amended.
 - **S-000 amendment.** The job record keeps its own format in tables of its own, which each version migrates forward;
@@ -1522,7 +1657,7 @@ setting changes the statuses, the actions or the letters.
   state their entry and fire time. S-009 (Email) passes the account, the message ID and the sender it observes, saves
   each email for its job, and sends the mail a job owes; until it is built, tests and the live checks stand in for that
   job source.
-- **Node's SQLite.** The daemon's Node 24 SQLite support provides the online backup that REQ-016 uses.
+- **Node's SQLite.** Node's built-in SQLite support provides the online backup that REQ-016 uses.
 - **CR-004's other specs.** S-009 sends the answer as the result reply; S-005 and S-006 show it and the front desk's
   notices; S-003 adds the answer file route; S-002 lists `jobs.answer.read`; S-008's job-lifecycle instructions'
   `lead.md` keeps internals out of answers.
@@ -1561,6 +1696,7 @@ setting changes the statuses, the actions or the letters.
 | 7 | A job whose lead waits for a model: no refusal, no action and no reminder for want of a model (CR-002) | Phase 6, S-001 phase 8 |
 | 8 | `jobs.counts` and `jobs.changes.list` across all jobs, for the web interface's overview (CR-003) | Phase 7 |
 | 9 | The answer: its field and migration, the complete tool's answer and attached files with their kept copies, `jobs.complete`'s answer, `jobs.get`, the "job done" delta, `jobs.answer.read`, `jobs.list`'s `frontDesk` filter, and export and import (CR-004) | Phase 8 |
+| 10 | A pi agent error blocks the job with the error, and the job reruns once its lead's model has none (CR-014) | Phase 9, S-002 phase 9 |
 
 ## Open Questions
 
@@ -1616,3 +1752,8 @@ None. CR-004's Feature Architecture (ADR-016) resolved both of its questions:
 | 2026-12-19 | spec-truth reconciliation — PASS | Reminders work (T-710, T-711) agrees with REQ-013, REQ-016 and REQ-017. | none |
 | 2026-12-29 | spec-truth reconciliation — FAIL | CR-013 and T-719 agree with REQ-002 (letter `E`), REQ-003, REQ-011, REQ-014 (AC-014.3), REQ-015, REQ-021 (AC-021.2, fixed in T-719) and the mark request and set category rows of REQ-013 (AC-013.5); the set reminder and current date rows fall short: the lead of a monitored account's triage job whose role names no `mail` is offered neither; follow-up task under CR-013 | none |
 | 2026-12-29 | spec-truth reconciliation — PASS | Re-run limited to the set reminder and current date rows of REQ-013: T-720 makes the lead of a monitored account's triage job (origin mail_triage) whose role names no mail be offered both tools, for new seats and stored ones, while an agent it invokes and a command-line lead whose role names no mail are offered neither; the FAIL of 2026-12-29 is closed | none |
+| 2026-12-30 | v0.29. A pi agent error turns the status red, and the jobs it blocked rerun when it clears (CR-014). Added: AC-006.4 to AC-006.7 (the rerun once the error clears, once the lead has a working model, one that fails again, and a held job), AC-008.10 to AC-008.13 (the block with the error, an unknown model, what keeps its own rule, a crash before the block), AC-018.3 (a rerun at startup), AC-023.3 (a lead whose role's model is unknown), journey 9 and Implementation Order phase 10. Changed: Definitions (Blocked reason), Interfaces (the author contract), Workflow, REQ-005 (the block and resume rows), REQ-006, REQ-008, AC-008.1 and AC-008.2 (the turn doesn't end on a pi agent error), REQ-018 and REQ-023. Retired: none. | CR-014, approved by the product owner on 2026-12-30: "When a lead's turn ends on a pi agent error and nothing is left to wait for, the daemon blocks the job with no reminder. This comes before the 'no definition of done' rule. The Blocked reason names the error and says that the job reruns by itself once the error clears." and "A job blocked this way reruns, with no action by a team member, once its lead's current model has no pi agent error". | tasks of CR-014 |
+| 2026-12-30 | v0.29, same version, revised before any of it was built. REQ-006: the note of a rerun says that the daemon resumed the job because its model has no pi agent error, which also holds when a team member moved the lead. No identifier added, changed or retired. | Gate 2 of CR-014's plan, finding F5. | tasks of CR-014 |
+| 2026-12-30 | v0.30. A To do job whose lead's run ends on a pi agent error is started and then blocked, instead of staying To do with no agent working on it. Changed: Workflow, REQ-005 (the start row), REQ-008 (the pi agent error paragraph and the startup check), REQ-018 (the check after the repair rules), REQ-023 (why a waiting lead's job isn't started) and AC-008.11 (a second case). Added or retired: none. | T-721's review, and CR-014, "Blocked jobs": "When a lead's turn ends on a pi agent error and nothing is left to wait for, the daemon blocks the job with no reminder." CR-014 makes no exception for a To do job. | T-721, T-723 |
+| 2026-12-30 | v0.31. Interfaces (may_not_have_gone_out) and REQ-018 (Owed mail): a lost connection can leave it unknown whether an email went out, as a crash does (S-009 v0.16). No behaviour changes. No identifier added or retired. | Spec-truth reconciliation of CR-014 and B-123. | none |
+| 2026-12-30 | v0.32. Assumptions and Dependencies: the shared SQLite file and the end of a run are confirmed in pi-durable 1.12.0, where an extension's `afterTools` task can also end a run, and The Intern has none; the online backup is Node's built-in SQLite support. States facts about the pinned versions; no required behaviour changes. No identifier added, changed or retired. | T-727: release 0.27.0 (pi 1.12.0, Node 26) merged; the Architect checked each statement against the installed versions. | none |

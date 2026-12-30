@@ -69,7 +69,8 @@ describe("an earlier version's removed-account mail", () => {
         const earlier = await openHostDatabase(path);
         await earlier.transaction(async (tx) => {
             await tx.exec(
-                "DROP INDEX intern_jobs_by_mail_category; ALTER TABLE intern_jobs DROP COLUMN mail_category; " +
+                "DROP TABLE intern_model_errors; ALTER TABLE intern_jobs DROP COLUMN model_error; " +
+                    "DROP INDEX intern_jobs_by_mail_category; ALTER TABLE intern_jobs DROP COLUMN mail_category; " +
                     "ALTER TABLE intern_jobs DROP COLUMN hold; DROP TABLE intern_mail_removed_jobs; " +
                     "DROP TABLE intern_mail_account_kind; DROP TABLE intern_mail_skips; " +
                     "ALTER TABLE intern_mail_messages DROP COLUMN account_kind;",

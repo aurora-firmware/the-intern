@@ -1,7 +1,7 @@
 ---
 id: S-007
 title: Schedules
-version: '0.12'
+version: '0.13'
 status: approved  # draft | review | approved | superseded
 created: '2026-11-07'
 author: planner
@@ -425,8 +425,10 @@ A fire SHALL create no job and record a skipped fire when any of these holds:
   file.
 - the job is refused, for example because the entry's model is no longer available. The reason names the refusal.
 - the seat has no model: the entry names none, and neither its role nor pi agent's settings do (REQ-004; S-001
-  REQ-003). The reason is "no model" (product owner, 2026-11-24, CR-002). An entry that names its own model fires as
-  before.
+  REQ-003). The reason is "no model" (product owner, 2026-11-24, CR-002). A role whose own model is an unknown model,
+  or a role that names none while pi agent's default is an unknown model, has no model either (S-001 REQ-003), so the
+  fire of an entry that names no model is skipped the same way (product owner, 2026-12-30, CR-014). An entry that names
+  its own model fires as before.
 
 A fire skipped for "no model" is not made up once a model is available: the entry's next due time fires as usual
 (REQ-007).
@@ -485,6 +487,16 @@ run and the creation of the job SHALL happen as one step, so two starts of one e
 - **Then:** at 02:00 the first entry creates no job, uses no job number, and its run history shows a skipped fire with
   the reason "no model", published as the schedule fire skipped delta; the second creates its job; after the change no
   job is created for the skipped 02:00, and the next due time creates one job
+
+**Verification:** test — `test/service/schedule_fires.test.ts`.
+
+#### AC-006.7 — A role whose model is unknown
+
+- **Given:** pi agent settings that name the fake model as the default, and an entry that names no model and whose role
+  is configured with an unknown model
+- **When:** its due time arrives
+- **Then:** no job is created, no job number is used, nothing runs on the default model, and the run history shows a
+  skipped fire with the reason "no model"
 
 **Verification:** test — `test/service/schedule_fires.test.ts`.
 
@@ -885,3 +897,4 @@ None. Feature Architecture settled the scheduling library question (`docs/develo
 | 2026-12-15 | spec-truth reconciliation — PASS | S-007 v0.11 checked after B-107 (the entry's name is its main text on the Schedules page, within REQ-001 and REQ-012) and B-110 (the skill copy of the Schedules manual page matches it again, S-008 REQ-017); no drift | none |
 | 2026-12-18 | v0.12. Per-account email triage instructions and a configurable triage (CR-013). Changed: REQ-014 (mail in a monitored account starts nothing unless a team member switched its triage on; then each new email starts a triage job by the team's standing request, as a schedule entry's fires do, not by an event; AC-014.1 to AC-014.3 unchanged). Exclusions ("Triggers and any event-started job" says the same of a monitored account's triage) and Assumptions and Dependencies (the S-009 bullet) follow. Unchanged, checked: Alternatives Considered, "Keep triggers with two kinds, job done and mail arriving": a standing request the team made is not a trigger. No identifier added or retired. | CR-013, approved by the product owner on 2026-12-18: "The team's standing request starts the job: a team member asked for it by switching triage on, as a team member asks for scheduled runs by adding a schedule entry." | None: the product owner decided on 2026-12-18 that CR-013 is built from the amended specs, with no task files |
 | 2026-12-29 | spec-truth reconciliation — PASS | CR-013 (reviewed in T-719) agrees with REQ-014 and Exclusions: a monitored account's mail starts a triage job only while its triage switch is on, as the team's standing request through a job source, and the range adds no trigger origin or word; no drift | none |
+| 2026-12-30 | v0.13. A fire whose role's model is unknown (CR-014). Added: AC-006.7. Changed: REQ-006 (a role whose own model is unknown, or an unknown default model, counts as no model). AC-006.4, an entry whose own model has gone, is unchanged. Retired: none. | CR-014, approved by the product owner on 2026-12-30: "A schedule treats such a role as one with no model." | tasks of CR-014 |

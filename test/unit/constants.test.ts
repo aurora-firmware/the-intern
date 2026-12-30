@@ -37,6 +37,7 @@ describe("built-in daemon constants", () => {
             stopBoundMs: 10_000,
             mailConnectionTimeoutMs: 30_000,
             signInIdleMs: 600_000,
+            modelCheckTimeoutMs: 60_000,
         });
     });
 

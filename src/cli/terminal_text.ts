@@ -40,6 +40,17 @@ export function block(text: string): string {
 }
 
 /**
+ * What a model message whose request failed reads as, on one line: the provider's error. Undefined for any other
+ * message.
+ */
+export function requestFailure(message: unknown): string | undefined {
+    const { stopReason, errorMessage } = message as { stopReason?: unknown; errorMessage?: unknown };
+    if (stopReason !== "error") return undefined;
+    const reason = typeof errorMessage === "string" ? flat(errorMessage) : "";
+    return `model request failed: ${reason || "no error message"}`;
+}
+
+/**
  * Multi-line data inside a line of output: its lines kept, each after the first indented, so no line of data starts at
  * the margin where a status line starts.
  */

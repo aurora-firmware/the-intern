@@ -21,6 +21,7 @@ import {
     type EntriesRead,
     heldNotice,
     mergeEntries,
+    requestFailure,
     seatRole,
     sinceReset,
     skillChangeWords,
@@ -36,7 +37,14 @@ export type FeedState = { busy: boolean; live: unknown };
 export type Controls = (conversationId: string, state: FeedState, entries: readonly ActivityEntry[]) => ComponentChild;
 
 type Part = { type?: string; text?: string; id?: string; name?: string; arguments?: unknown };
-type Message = { content?: unknown; toolName?: string; toolCallId?: string; isError?: boolean };
+type Message = {
+    content?: unknown;
+    toolName?: string;
+    toolCallId?: string;
+    isError?: boolean;
+    stopReason?: string;
+    errorMessage?: string;
+};
 type Delta = {
     type: string;
     conversationId?: string;
@@ -321,6 +329,8 @@ const boxesWithoutTime = (entry: ActivityEntry, tools: ToolIndex): Box[] => {
                       ? [h(ToolCall, { part, tools })]
                       : [],
             );
+            const failures = messages.flatMap((message) => requestFailure(message) ?? []);
+            body.push(...failures.map((failure) => h("p", { class: "error", "data-verbatim": "" }, failure)));
             return body.length === 0 ? [] : [{ kind: "assistant", label: "Answer", body, shape: "message" }];
         }
         case "pi.tool-result": {

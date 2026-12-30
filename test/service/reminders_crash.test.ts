@@ -38,7 +38,13 @@ type Instance = { env: HermeticEnv; server: FakeMailServer };
 async function startChild(env: HermeticEnv, switches: Partial<StartDaemonOptions>): Promise<DaemonProcess> {
     // The child writes its own fake model as the default, unless the file is there.
     await rm(join(env.piAgentDir, "settings.json"), { force: true });
-    const child = startDaemon({ hermetic: env, mailClock: at(8, 59, 30).toISOString(), ...switches });
+    const child = startDaemon({
+        hermetic: env,
+        mailClock: at(8, 59, 30).toISOString(),
+        // The rig seated the front desk on this model. Without it the child mails a pi agent error (S-009 REQ-013).
+        moreModels: ["model-one"],
+        ...switches,
+    });
     await child.ready;
     await until(
         "the account intern to be ready",
@@ -115,6 +121,7 @@ describe("kill -9 around the email of a reminder (AC-019.2)", () => {
         assert.deepEqual([atFirst.last.to, atFirst.last.from], [NOTICE, INTERN]);
         assert.deepEqual(await rig.reminder(1), atFirst);
         assert.equal(server.received().length, 1);
+        assert.ok(server.received()[0]?.raw.toString().includes(REMINDER.text), "the one email is the reminder's");
     });
 
     scenario("shows as sent, to where it went, an email whose outcome only Email had recorded", async () => {

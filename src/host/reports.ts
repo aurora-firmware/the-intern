@@ -1,9 +1,10 @@
 /**
  * Report delivery (S-001 REQ-019, REQ-017): when an invoked agent's run ends while it isn't parked and awaits no
- * report, its part is done, and its last answer becomes new input to the invoking conversation. A running invoker gets
- * it as a follow-up, an idle or parked one is continued. The request id `report:<invokedId>:<entryId>` makes a repeat
- * harmless, and an invoked id stays in the invoker's `awaiting` until its report is delivered, so a restart redelivers
- * what a crash cut off.
+ * report, its part is done, and its last answer becomes new input to the invoking conversation, or the error of a run
+ * that failed on a model. A running invoker gets it as a follow-up, an idle or parked one is continued. The request id
+ * `report:<invokedId>:<entryId>`, or `report:<invokedId>:<runId>` for a failed run, makes a repeat harmless, and an
+ * invoked id stays in the invoker's `awaiting` until its report is delivered, so a restart redelivers what a crash cut
+ * off.
  */
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { AssistantMessage, Message } from "@earendil-works/pi-ai";
@@ -15,7 +16,8 @@ import { type HarnessHost, internalHarness } from "./harness_host.ts";
 import { watchConversationMeta, watchInstance } from "./host_observation.ts";
 import { continueParked } from "./invocation.ts";
 import { ConversationClosedError, inOpenConversation, isConversationClosed } from "./job_section.ts";
-import { handleNoModelEnd } from "./model_wait.ts";
+import { lastModelFailure } from "./model_failure.ts";
+import { handleNoModelEnd, isWaitingForModel } from "./model_wait.ts";
 import { type ConversationMeta, conversationMetaDoc, readConversationMeta, type SeatActor } from "./seating.ts";
 
 const context = BACKGROUND_CONTEXT;
@@ -59,15 +61,30 @@ async function readLastAnswer(host: HarnessHost, invokedId: string): Promise<Las
     return undefined;
 }
 
-// An aborted conversation reports that it was aborted. With a last answer the request id is the ordinary report's, so
-// a report admitted just before the abort is not delivered a second time.
-function abortedReport(invokedId: string, role: string, answer: LastAnswer | undefined): Report {
+// A run on an unknown model adds no assistant entry, so the report of a failed run is named by the run.
+async function readFailureReport(host: HarnessHost, invokedId: string, role: string): Promise<Report | undefined> {
+    const failure = await lastModelFailure(host, invokedId);
+    if (failure === undefined) return undefined;
+    const content = [
+        `Conversation ${invokedId} (${role}) failed on a model error.`,
+        `Model: ${failure.model}`,
+        `Error: ${failure.message}`,
+    ].join("\n");
+    return { content, requestId: `report:${invokedId}:${failure.runId}` };
+}
+
+// An aborted conversation reports that it was aborted. The request id is that of the report it would otherwise send,
+// when it has one, so a report admitted just before the abort is not delivered a second time.
+function abortedReport(
+    invokedId: string,
+    role: string,
+    answer: LastAnswer | undefined,
+    failed: Report | undefined,
+): Report {
     const sentence = `Conversation ${invokedId} (${role}) was aborted.`;
-    if (answer === undefined) return { content: sentence, requestId: `report:${invokedId}:aborted` };
-    return {
-        content: `${sentence}\n\nIts last answer:\n${answer.text}`,
-        requestId: `report:${invokedId}:${answer.entryId}`,
-    };
+    const content = answer === undefined ? sentence : `${sentence}\n\nIts last answer:\n${answer.text}`;
+    const answered = answer === undefined ? "aborted" : answer.entryId;
+    return { content, requestId: failed?.requestId ?? `report:${invokedId}:${answered}` };
 }
 
 async function readReport(
@@ -75,8 +92,14 @@ async function readReport(
     invoked: ConversationMeta,
     invokedId: string,
 ): Promise<Report | undefined> {
+    const failed = await readFailureReport(host, invokedId, invoked.seat.role);
+    if (invoked.aborted) {
+        return abortedReport(invokedId, invoked.seat.role, await readLastAnswer(host, invokedId), failed);
+    }
+    // An agent that waits for a model has not finished its part (ADR-014).
+    if (await isWaitingForModel(host, invokedId, invoked.seat.model)) return undefined;
+    if (failed !== undefined) return failed;
     const answer = await readLastAnswer(host, invokedId);
-    if (invoked.aborted) return abortedReport(invokedId, invoked.seat.role, answer);
     if (answer === undefined) return undefined;
     return { content: answer.text, requestId: `report:${invokedId}:${answer.entryId}` };
 }
@@ -166,7 +189,8 @@ export async function startReportDelivery(host: HarnessHost, options: { logger: 
         queue = queue.then(async () => {
             if (isStopped) return;
             try {
-                // A run that ended with no_model is not the end of an agent's work: it sends no report (ADR-014).
+                // A run that left its agent waiting for a model is not the end of its work: it sends no report
+                // (ADR-014). A run that named an unknown model is.
                 if (isRunEnd && (await handleNoModelEnd(host, invokedId))) return;
                 await deliver(host, invokedId);
             } catch (error) {

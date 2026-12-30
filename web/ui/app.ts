@@ -1,9 +1,10 @@
 import { h, render } from "preact";
 import { ConnectionBanner, isConnected } from "./components/connection_banner.ts";
 import { noDefaultModel } from "./components/no_model_banner.ts";
-import { instanceView, shell } from "./components/shell.ts";
+import { instanceView, modelErrors, shell } from "./components/shell.ts";
 import { connectFeed, type FeedConnection } from "./feed_connection.ts";
 import type { NoDefaultModelNotice } from "./feed_hub.ts";
+import type { ModelError } from "./model/health.ts";
 import type { InstanceView } from "./model/instance_view.ts";
 import { parseRoute, type Route } from "./model/routes.ts";
 import { BoardPage } from "./pages/board.ts";
@@ -43,9 +44,9 @@ const PAGE_HEADINGS: Record<PageName, string> = {
 };
 
 /** The pages reached from another page, with the link back to it. */
-const BACK_LINKS: Partial<Record<PageName, { href: string; label: string; className?: string }>> = {
+const BACK_LINKS: Partial<Record<PageName, { href: string; label: string }>> = {
     usage: { href: "#/status", label: "Status" },
-    reminders: { href: "#/desk", label: "Front desk", className: "reminders-back" },
+    reminders: { href: "#/desk", label: "Front desk" },
 };
 
 const showRoute = (route: Route) => {
@@ -62,7 +63,7 @@ const showRoute = (route: Route) => {
             ? null
             : h(
                   "p",
-                  { class: `page-back ${backLink.className ?? ""}`.trim() },
+                  { class: "page-back" },
                   h("a", { href: backLink.href }, h("span", { "aria-hidden": "true" }, "← "), backLink.label),
               ),
         // The Board and the Job page draw their own heading row: the Board's holds the search, the Job page's the job.
@@ -84,6 +85,7 @@ const showRoute = (route: Route) => {
 let connected = true;
 let notice: NoDefaultModelNotice | null = null;
 let view: InstanceView | undefined;
+let errors: readonly ModelError[] = [];
 /** `undefined` while the tab connects, `null` when it could not. */
 let feed: FeedConnection | null | undefined;
 
@@ -102,7 +104,11 @@ const renderCurrentRoute = () => {
             h(
                 noDefaultModel.Provider,
                 { value: notice },
-                h(instanceView.Provider, { value: view }, showRoute(parseRoute(window.location.hash))),
+                h(
+                    modelErrors.Provider,
+                    { value: errors },
+                    h(instanceView.Provider, { value: view }, showRoute(parseRoute(window.location.hash))),
+                ),
             ),
         ),
         document.body,
@@ -121,6 +127,10 @@ connectFeed().then(
         connection.onConnection(setConnected);
         connection.onNoDefaultModel((value) => {
             notice = value;
+            renderCurrentRoute();
+        });
+        connection.onModelErrors((value) => {
+            errors = value;
             renderCurrentRoute();
         });
         connection.onInstanceView((value) => {

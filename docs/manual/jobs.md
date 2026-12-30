@@ -63,9 +63,9 @@ A job has one of four statuses and moves between them only through five actions.
 
 | Action   | Moves the job                          | Who does it                                                                   |
 | -------- | -------------------------------------- | ----------------------------------------------------------------------------- |
-| start    | To do to In progress                   | The Intern, when the lead's first run gets a worker thread.                   |
-| block    | In progress to Blocked                 | The lead agent only. It needs a Blocked reason.                               |
-| resume   | Blocked to In progress                 | The Intern, on any message to the lead, such as `bob jobs answer` or the Job page's answer. |
+| start    | To do to In progress                   | The Intern, when the lead's first run gets a worker thread, or to block a To do job for a pi agent error. |
+| block    | In progress to Blocked                 | The lead agent, or The Intern in the cases under [A Blocked job](#a-blocked-job). It needs a Blocked reason. |
+| resume   | Blocked to In progress                 | The Intern, on any message to the lead, such as `bob jobs answer` or the Job page's answer, or by itself after a pi agent error. |
 | complete | In progress to Done, `completed`       | The lead agent, or you with `bob jobs complete` or the Job page. It needs a definition of done and a justification; the lead also gives an answer. |
 | cancel   | To do, In progress or Blocked to Done, `cancelled` | You, with `bob jobs cancel` or the Job page. It needs a justification. |
 
@@ -106,8 +106,9 @@ job isn't Done.
 ## A Blocked job
 
 The lead blocks a job when it lacks information, a decision or access the service account doesn't have. The Blocked
-reason says what is missing. A Blocked job holds no worker thread, and its lead is parked. Only the lead blocks a job,
-so Blocked never means a pause that you asked for. The lead can't block while an agent it invoked still runs.
+reason says what is missing. A Blocked job holds no worker thread, and its lead is parked. The Intern blocks jobs too,
+in the cases below. You can't block a job yourself, so Blocked never means a pause that you asked for. The lead can't
+block while an agent it invoked still runs.
 
 To answer, send the lead a message. Any message that reaches the lead of a Blocked job resumes the job: it becomes In
 progress, the Blocked reason is cleared, and the lead continues with your message as its input. The old reason stays in
@@ -116,14 +117,51 @@ the front desk, or with the `jobs.resume` operation shown below. A repeat of a m
 the same `requestId`, reaches the lead no second time, so it doesn't resume the job. Use a new `requestId` for a new
 answer.
 
-The Intern blocks a job on the lead's behalf in two cases, with the daemon as author in the history:
+The Intern blocks a job on the lead's behalf in these cases, with the daemon as author in the history:
 
-- A lead's turn ends with the job In progress and nothing left to wait for, and the job has no definition of done. The
-  reason is "no definition of done".
+- A lead's turn ends on a [pi agent error](running_the_intern.md#when-a-model-request-fails) with the job In progress
+  and nothing left to wait for. The job becomes Blocked at once, with no reminder, whether or not it has a definition of
+  done. The reason names the model and the error's message, for example "pi agent error on openai-codex/gpt-5.5: You
+  have hit your ChatGPT usage limit (the job reruns by itself once the error clears)". A stop you made, or mail the job
+  holds for a removed account, keeps its own reason. A job that is still To do is started first and then blocked, for
+  example when its lead is on a model The Intern no longer knows. If you stopped the lead of a To do job, the job stays
+  To do.
+- A lead's turn ends otherwise with the job In progress and nothing left to wait for, and the job has no definition of
+  done. The reason is "no definition of done".
 - A lead's turn ends the same way twice: the lead first gets one reminder to continue, block or complete, and when it
   stops again the reason is "the lead stopped without completing or blocking".
 
-A stop you make is the exception to that reminder. When you stop the lead of an In progress job (with
+### When a job reruns by itself
+
+A job that is Blocked for a pi agent error resumes without an answer once the model its lead is on has no error. The
+lead gets a note that the daemon resumed the job, and the history names the daemon as author. This happens when:
+
+- The error is cleared. A failed request's error is cleared only by a check of the connection, the `models.check`
+  operation. It sends one short request to each model in use that has an error and that The Intern knows, and clears the
+  error of a model that answers. An unknown model gets no request. The check also clears the error of a model that is no
+  longer in use: no conversation of an open job, front desk, role or default names it. A later request that succeeds on
+  the model clears nothing.
+- You move the lead to a model without an error, with `bob conversations seat <id> --role <role> --model <provider/id>`.
+  Only the jobs you move resume, and the error stays.
+- You release a job that was also [held for a removed mail account](#answer-a-held-job), and its lead's model has no
+  error by then.
+
+If the lead's next turn fails too, the job becomes Blocked again with the new error and waits for that one to clear. If
+the service stops before every job has resumed, the next start resumes the rest.
+
+These jobs don't rerun by themselves:
+
+- a job that is Blocked for another reason, such as a question of its lead, even when its lead is on the same model;
+- a job that is held for a removed mail account, until you release it;
+- a job whose lead has no model, until its role has one: the lead then gets that model and the job resumes;
+- a job that was Blocked before you upgraded to the version that keeps pi agent errors.
+
+You can still answer a job Blocked for a pi agent error, which resumes it at once. The front desk doesn't run again by
+itself either: send it your message again.
+
+### When you stop a lead
+
+A stop you make is the exception to the reminder. When you stop the lead of an In progress job (with
 `bob conversations stop <id>`, or through the front desk's stop tool) while it runs, has input queued or waits for
 agents it invoked, the lead gets no reminder. Once the stop and the aborts that follow it have ended, The Intern blocks
 the job with the reason "stopped by a team member", with the daemon as author in the history. This holds whatever the
@@ -136,7 +174,9 @@ the job stays To do with an idle lead and no reminder. The Job page offers no St
 offers Cancel; a message to the lead starts it once a worker thread is free, and the job goes In progress.
 
 A lead with no model of its own also waits while pi's settings name no default model, and its job stays To do until a
-model is available. See [Models and signing in](running_the_intern.md#models-and-signing-in).
+model is available. See [Models and signing in](running_the_intern.md#models-and-signing-in). So does a lead whose
+role's model is [one The Intern doesn't know](running_the_intern.md#unknown-models), with a notice that
+names the model.
 
 ## The resolution
 
@@ -242,7 +282,9 @@ Each job has two records. You read both with `jobs.get`, or page them with `jobs
   - `received`: an email that reached the job.
   - `sent`: an email sent from the job, by The Intern or by an agent.
   - `held_back`: an email the allowlist held back. The entry names the recipients that weren't allowed.
-  - `may_not_have_gone_out`: an email whose sending began when the service stopped. It is not sent again.
+  - `may_not_have_gone_out`: an email that was being sent when the service crashed, or stopped before the send had
+    finished, or whose connection to the mail server broke or timed out without an answer after the email had begun to
+    go to the server, even if the server got only part of it. It is not sent again.
   - `refused`: an email the mail server permanently refused, with the server's message. A result reply too large for
     The Intern to store is refused by The Intern instead, never sent, and its entry says "refused by The Intern: too
     large to store".
@@ -419,9 +461,10 @@ and the run that called them goes on. Release the job by naming an owned account
 - With `jobs.resume`, give `job` and `mailAccount`, and `text` when the job goes on.
 
 The held mail goes out from the account you named, and the job goes on as it was held to do: a job whose lead
-completed it becomes Done, a job whose lead blocked it stays Blocked with the lead's reason, and a job that was in
-progress continues with your text. A text sent to a job whose release doesn't continue the lead is refused as
-`invalid_input`. Adding the removed account again doesn't release a job. You can also cancel a held job.
+completed it becomes Done, a job whose lead blocked it stays Blocked with the lead's reason, a job that was Blocked for
+a pi agent error stays so until its lead's model has no error, and a job that was in progress continues with your text.
+A text sent to a job whose release doesn't continue the lead is refused as `invalid_input`. Adding the removed account
+again doesn't release a job. You can also cancel a held job.
 
 A reply by email to a held job's thread reaches no lead. It becomes a new triage job related to the held job, as a
 reply to a Done job does.
@@ -497,7 +540,7 @@ checks.
 - **No reopening.** A Done job stays Done, and its conversations stay closed. More work is a new job.
 - **No sub-jobs and no dependencies between jobs.** Related is the only link. To split work, the lead invokes
   other agents.
-- **No blocking by a team member.** Only the lead blocks a job.
+- **No blocking by a team member.** Only the lead and The Intern block a job.
 - **No permissions per field or per person.** Anyone who reaches The Intern can change any editable field.
 - **No syncing with outside ticket trackers.**
 - **No deleting of jobs and no clean-up of old ones.** Every job is kept.

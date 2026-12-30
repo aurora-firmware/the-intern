@@ -5,7 +5,7 @@
  */
 import type { SeatActor, SeatRecord, SeatSummary } from "../host/seating.ts";
 import type { ConversationListing, InvocationTree } from "../service/conversation_read_operations.ts";
-import { flat } from "./terminal_text.ts";
+import { flat, requestFailure } from "./terminal_text.ts";
 
 type TranscriptEntry = { id: string; kind: string; data: unknown; seat?: SeatSummary };
 
@@ -53,10 +53,13 @@ function contentText(content: unknown): string {
         .join(" ");
 }
 
-// The model messages an entry carries, whose texts make up what the entry says.
+// The model messages an entry carries, whose texts make up what the entry says, and the error of a failed request. The
+// error has a length bound of its own, so a long text never cuts it off.
 function messageText(data: unknown): string {
     if (!Array.isArray(data)) return "";
-    return oneLine(data.map((message) => contentText((message as { content?: unknown }).content)).join(" "));
+    const text = oneLine(data.map((message) => contentText((message as { content?: unknown }).content)).join(" "));
+    const failures = data.flatMap((message) => requestFailure(message) ?? []).map(oneLine);
+    return [text, ...failures].filter((part) => part !== "").join("; ");
 }
 
 function seatRecordText(record: SeatRecord): string {

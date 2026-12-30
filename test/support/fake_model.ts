@@ -22,7 +22,17 @@ import { startTimer } from "./wait.ts";
 
 export type FakeTranscript = readonly { role: "user" | "assistant" | "toolResult"; text: string }[];
 
-export type FakeReply = string | { toolCall: { name: string; arguments: Record<string, unknown> } };
+export type FakeReply =
+    | string
+    | { toolCall: { name: string; arguments: Record<string, unknown> } }
+    /** The request fails with this provider message. */
+    | { modelError: string };
+
+/** How many model requests can start in the same tick. */
+const PARALLEL_REQUESTS = 64;
+
+/** The model a request goes to, and the signal that aborts it. */
+export type FakeRequest = { model: string; signal: AbortSignal | undefined };
 
 /** Starts a timer that calls `callback` after `ms`, and returns the function that stops it. */
 export type FakeTimer = (callback: () => void, ms: number) => () => void;
@@ -33,8 +43,15 @@ export type FakeModelOptions = {
     delayMs?: (transcript: FakeTranscript) => number;
     /** Starts the timer that holds an answer back for `delayMs`; a test passes its own to see if and when it is set. */
     timer?: FakeTimer;
+    /** The ids of models the provider serves beside `faux-1`. Not with `cost`. */
+    moreModels?: readonly string[];
     /** Called with the transcript of each model request as it starts, before any delay or gate. */
     onRequest?: (transcript: FakeTranscript) => void;
+    /**
+     * Asked for each model request as it starts, before any delay or gate. An answer it gives, once it settles, is the
+     * request's answer, with no delay and no gate; without one, `reply` answers.
+     */
+    override?: (transcript: FakeTranscript, request: FakeRequest) => Promise<FakeReply | undefined>;
     /**
      * Called with the system text of each model request as it starts: the content of its system messages and their
      * prompt sections, in order. `sessionId` is the pi-durable provider session id of the requesting conversation.
@@ -115,7 +132,8 @@ function waitUnlessAborted(delayMs: number, signal: AbortSignal | undefined, tim
     });
 }
 
-function untilOrAborted(gate: Promise<void>, signal: AbortSignal | undefined): Promise<void> {
+/** Settles once the gate does, or the request is aborted. */
+export function untilOrAborted(gate: Promise<void>, signal: AbortSignal | undefined): Promise<void> {
     if (signal?.aborted) return Promise.resolve();
     return new Promise((resolve) => {
         const finish = (): void => {
@@ -137,6 +155,9 @@ function toolCallIdFor(transcript: FakeTranscript, toolCall: { name: string; arg
 
 function messageFor(reply: FakeReply, transcript: FakeTranscript) {
     if (typeof reply === "string") return fauxAssistantMessage(reply);
+    if ("modelError" in reply) {
+        return fauxAssistantMessage("", { stopReason: "error", errorMessage: reply.modelError });
+    }
     const { name, arguments: toolArguments } = reply.toolCall;
     const id = toolCallIdFor(transcript, reply.toolCall);
     return fauxAssistantMessage([fauxToolCall(name, toolArguments as JsonObject, { id })], { stopReason: "toolUse" });
@@ -256,6 +277,9 @@ export function createFakeModel(
     options: FakeModelOptions = {},
 ): FauxProviderRegistration {
     const registration = registerFauxProvider({
+        ...(options.moreModels
+            ? { models: ["faux-1", ...options.moreModels].map((id) => ({ id, name: "Faux Model" })) }
+            : {}),
         ...(options.tokenSize ? { tokenSize: options.tokenSize } : {}),
         ...(options.cost
             ? {
@@ -264,18 +288,21 @@ export function createFakeModel(
               }
             : {}),
     });
-    const answerFromTranscript: FauxResponseFactory = async (context, streamOptions) => {
+    const answerFromTranscript: FauxResponseFactory = async (context, streamOptions, _state, model) => {
         registration.appendResponses([answerFromTranscript]);
         const transcript = toFakeTranscript(context);
         options.onRequest?.(transcript);
         options.onSystemPrompt?.(systemTextOf(context), streamOptions?.sessionId);
         options.onSections?.(sectionsInForce(context), streamOptions?.sessionId);
+        const override = await options.override?.(transcript, { model: model.id, signal: streamOptions?.signal });
+        if (override !== undefined) return messageFor(override, transcript);
         await waitUnlessAborted(options.delayMs?.(transcript) ?? 0, streamOptions?.signal, options.timer ?? realTimer);
         if (options.gate && (options.isGated?.(transcript) ?? true))
             await untilOrAborted(options.gate, streamOptions?.signal);
         return messageFor(reply(transcript), transcript);
     };
-    registration.setResponses([answerFromTranscript]);
+    // Requests that start in the same tick each take a response before the first one puts its own back.
+    registration.setResponses(Array.from({ length: PARALLEL_REQUESTS }, () => answerFromTranscript));
     const unregisterLayers: (() => void)[] = [];
     if (options.cost) unregisterLayers.push(priceStreams(registration, options.cost));
     if (options.streamGate !== undefined)

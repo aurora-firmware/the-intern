@@ -1,11 +1,12 @@
 /**
- * The `daemon.status` operation (S-002 Status, REQ-003, REQ-011, REQ-020): the daemon's phase, versions, instance
- * directories and worker-thread capacity, and the fields the components add, such as Email's `mailAccounts`. It is
- * allowed in every phase so it can report `starting` until ready.
+ * The `daemon.status` operation (S-002 Status, REQ-003, REQ-011, REQ-020, REQ-024): the daemon's phase, versions,
+ * instance directories, worker-thread capacity and pi agent errors, and the fields the components add, such as Email's
+ * `mailAccounts`. It is allowed in every phase so it can report `starting` until ready.
  */
 import type { AdmissionSnapshot } from "../admission/admission.ts";
 import type { InstanceDirs } from "../daemon/state_layout.ts";
 import type { Versions } from "../host/versions.ts";
+import type { ModelErrorStatus } from "../models/model_errors.ts";
 import type { ModelChoice } from "../models/model_runtime.ts";
 import { type DaemonPhase, defineOperation } from "./operations.ts";
 
@@ -21,6 +22,8 @@ export type StatusSources = {
     noDefaultModel?(): { piAgentDir: string; own: boolean } | null;
     /** The model pi agent's settings name as the default, with its thinking level; `null` while they name none. */
     defaultModel?(): ModelChoice | null;
+    /** The pi agent errors; none until the database opens. */
+    modelErrors?(): Promise<ModelErrorStatus[]>;
 };
 
 export type NoDefaultModelStatus = { piAgentDir: string; own: boolean; message: string };
@@ -36,6 +39,7 @@ export type DaemonStatus = {
     workerThreads: { count: number; inUse: number; waiting: { conversationId: string; position: number }[] };
     noDefaultModel: NoDefaultModelStatus | null;
     defaultModel: ModelChoice | null;
+    modelErrors: ModelErrorStatus[];
 } & { readonly [componentField: string]: unknown };
 
 export const statusOperation = defineOperation<{ status: StatusSources }, Record<string, never>, DaemonStatus>({
@@ -59,6 +63,7 @@ export const statusOperation = defineOperation<{ status: StatusSources }, Record
             ...componentFields(status.components?.() ?? {}),
             noDefaultModel: noDefaultModelStatusOf(status.noDefaultModel?.() ?? null),
             defaultModel: status.defaultModel?.() ?? null,
+            modelErrors: (await status.modelErrors?.()) ?? [],
         };
     },
 });
@@ -71,6 +76,7 @@ const DAEMON_FIELDS = new Set([
     "workerThreads",
     "noDefaultModel",
     "defaultModel",
+    "modelErrors",
 ]);
 
 function componentFields(fields: Record<string, unknown>): Record<string, unknown> {

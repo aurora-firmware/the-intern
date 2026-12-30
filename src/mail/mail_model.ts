@@ -1,3 +1,4 @@
+import { type ModelErrorStart, whatToDo } from "../core/api/component.ts";
 import type { JobStatus } from "../core/api/jobs.ts";
 
 export type MailKind = "owned" | "monitored";
@@ -493,6 +494,12 @@ export const refusedNotice = (refused: {
             : `Reason: ${refused.daemonReason}`,
         "It will not be tried again.",
     ].join("\n"),
+});
+
+/** The one email a pi agent error owes the notice address as it starts (S-009 REQ-013, REQ-016). */
+export const modelErrorNotice = ({ model, kind, message, since }: ModelErrorStart): MailNoticeText => ({
+    subject: `pi agent error on ${model}`,
+    text: [`The Intern can't use the model ${model} since ${since}.`, `Error: ${message}`, whatToDo(kind)].join("\n"),
 });
 
 export type HeldMail = { kind: "result" | "question" | "email"; recipients: readonly string[] };

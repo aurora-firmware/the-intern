@@ -22,6 +22,9 @@ import { type HarnessSettingsMapping, mapPiSettings } from "./settings_mapping.t
 export type ModelChoice = { model: string; thinkingLevel?: string };
 export type ModelChoiceCheck = { ok: true } | { ok: false; reason: string };
 
+/** `hasChanged` is true when the folder's files differ from the reading before. */
+export type ReadingListener = (reading: { hasChanged: boolean }) => void;
+
 export type InternModels = {
     /** The current pi `ModelRuntime`: a new one replaces it when the folder's files change. */
     readonly models: ModelRuntime;
@@ -33,8 +36,11 @@ export type InternModels = {
     defaultChoice(): ModelChoice | undefined;
     /** True while the settings name no default model. */
     noDefaultModel(): boolean;
-    /** Calls `listener` once each time the settings come to name a default model; returns the way to remove it. */
-    onDefaultAppeared(listener: () => void): () => void;
+    /**
+     * Calls `listener` after every reading of the folder that succeeded, once its result is in place; returns the way
+     * to remove it.
+     */
+    onReading(listener: ReadingListener): () => void;
     /** The pi agent folder in use. */
     readonly folder: PiAgentFolder;
     /** Reads the folder now; resolves once its own reading is done, after any reading already running. */
@@ -181,31 +187,34 @@ export async function createModelRuntime(options: ModelRuntimeOptions): Promise<
     let runtime = await openRuntime(folder, providers);
     let state = await readFolder(folder.path);
     const harnessSettings = mapPiSettings(state.settings);
-    const listeners = new Set<() => void>();
+    const listeners = new Set<ReadingListener>();
     let isClosed = false;
 
     const reportError = (error: unknown) => onReadError?.(error instanceof Error ? error : new Error(String(error)));
 
-    async function reread(): Promise<void> {
-        if (isClosed) return;
-        let next: FolderState;
-        let nextRuntime: ModelRuntime;
+    /** Reads the folder and takes over what changed. Returns undefined for a reading that failed or came too late. */
+    async function readOnce(): Promise<{ hasChanged: boolean } | undefined> {
         try {
-            next = await readFolder(folder.path);
-            if (next.stamp === state.stamp) return;
-            nextRuntime = await openRuntime(folder, providers);
+            const next = await readFolder(folder.path);
+            const hasChanged = next.stamp !== state.stamp;
+            const nextRuntime = hasChanged ? await openRuntime(folder, providers) : runtime;
+            if (isClosed) return undefined;
+            runtime = nextRuntime;
+            state = next;
+            return { hasChanged };
         } catch (error) {
             reportError(error);
-            return;
+            return undefined;
         }
+    }
+
+    async function reread(): Promise<void> {
         if (isClosed) return;
-        const hadDefault = readDefaultChoice(state.settings) !== undefined;
-        runtime = nextRuntime;
-        state = next;
-        if (hadDefault || readDefaultChoice(state.settings) === undefined) return;
+        const reading = await readOnce();
+        if (reading === undefined) return;
         for (const listener of [...listeners]) {
             try {
-                listener();
+                listener(reading);
             } catch (error) {
                 reportError(error);
             }
@@ -235,7 +244,7 @@ export async function createModelRuntime(options: ModelRuntimeOptions): Promise<
         checkModelChoice: (choice) => checkChoice(runtime, choice),
         defaultChoice: () => readDefaultChoice(state.settings),
         noDefaultModel: () => readDefaultChoice(state.settings) === undefined,
-        onDefaultAppeared: (listener) => {
+        onReading: (listener) => {
             listeners.add(listener);
             return () => listeners.delete(listener);
         },

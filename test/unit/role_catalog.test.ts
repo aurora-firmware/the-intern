@@ -12,7 +12,7 @@ import type { RoleDefinition } from "../../src/roles/role_model.ts";
 import { rolesSection, workspacesSection } from "../../src/roles/roles_section.ts";
 import { createFileStore, type FileStore } from "../../src/skills/file_store.ts";
 import { prepareInternalFolder, roleInstructionPath } from "../../src/skills/internal_folder.ts";
-import { createWorkspaceRegistry } from "../../src/workspaces/workspace_registry.ts";
+import { createWorkspaceRegistry, type WorkspaceRegistry } from "../../src/workspaces/workspace_registry.ts";
 
 const SHIPPED: RoleDefinition[] = [
     { name: "bob", tools: ["read", "bash"], skills: [] },
@@ -70,6 +70,51 @@ describe("createRoleCatalog", () => {
         throw new assert.AssertionError({ message: "expected the call to be refused" });
     };
 
+    /** Makes the catalog on the configuration file as it is now, and returns its workspace registry. */
+    const openCatalog = async (): Promise<WorkspaceRegistry> => {
+        const sections = [rolesSection, workspacesSection];
+        const plainConfig = createConfigStore(file, sections, await loadConfig(file, sections));
+        const config: ConfigStore = {
+            ...plainConfig,
+            change: (section, value) => {
+                if (section.name === "roles") events.push("table");
+                return plainConfig.change(section, value);
+            },
+        };
+        const account = { uid: process.getuid?.() ?? 0 };
+        // The registry asks the catalog for default-workspace users, so the catalog is bound after both exist.
+        const workspaces = createWorkspaceRegistry({
+            config,
+            dataDir,
+            account,
+            defaultWorkspaceUsers: (path) => catalog.defaultWorkspaceUsers(path),
+        });
+        catalog = createRoleCatalog({
+            config,
+            shipped: SHIPPED,
+            workspaces,
+            dataDir,
+            instructionPath: instructionFile,
+            fileStore: store,
+            shippedRoot,
+            models: {
+                checkModelChoice: (choice) => {
+                    if (choice.model !== "p/m" && choice.model !== "p/default") {
+                        return { ok: false, reason: `unknown model ${choice.model}` };
+                    }
+                    const levels = [...KNOWN_LEVELS, "medium"];
+                    if (choice.thinkingLevel !== undefined && !levels.includes(choice.thinkingLevel)) {
+                        return { ok: false, reason: `unsupported level ${choice.thinkingLevel}` };
+                    }
+                    return { ok: true };
+                },
+                defaultChoice: () => defaultChoice,
+            },
+        });
+        catalog.addReferenceSource({ name: "schedules", referrersOf: (role) => referrers[role] ?? [] });
+        return workspaces;
+    };
+
     beforeEach(async () => {
         root = await mkdtemp(join(tmpdir(), "role-catalog-"));
         file = join(root, "config.toml");
@@ -102,48 +147,9 @@ describe("createRoleCatalog", () => {
         await mkdir(registeredFolder, { mode: 0o700 });
         referrers = {};
         defaultChoice = { model: "p/default", thinkingLevel: "medium" };
-        const sections = [rolesSection, workspacesSection];
-        const plainConfig = createConfigStore(file, sections, await loadConfig(file, sections));
-        const config: ConfigStore = {
-            ...plainConfig,
-            change: (section, value) => {
-                if (section.name === "roles") events.push("table");
-                return plainConfig.change(section, value);
-            },
-        };
-        const account = { uid: process.getuid?.() ?? 0 };
-        // The registry asks the catalog for default-workspace users, so the catalog is bound after both exist.
-        const workspaces = createWorkspaceRegistry({
-            config,
-            dataDir,
-            account,
-            defaultWorkspaceUsers: (path) => catalog.defaultWorkspaceUsers(path),
-        });
+        const workspaces = await openCatalog();
         await workspaces.register(registeredFolder);
-        catalog = createRoleCatalog({
-            config,
-            shipped: SHIPPED,
-            workspaces,
-            dataDir,
-            instructionPath: instructionFile,
-            fileStore: store,
-            shippedRoot,
-            models: {
-                checkModelChoice: (choice) => {
-                    if (choice.model !== "p/m" && choice.model !== "p/default") {
-                        return { ok: false, reason: `unknown model ${choice.model}` };
-                    }
-                    const levels = [...KNOWN_LEVELS, "medium"];
-                    if (choice.thinkingLevel !== undefined && !levels.includes(choice.thinkingLevel)) {
-                        return { ok: false, reason: `unsupported level ${choice.thinkingLevel}` };
-                    }
-                    return { ok: true };
-                },
-                defaultChoice: () => defaultChoice,
-            },
-        });
         initialText = await fileText();
-        catalog.addReferenceSource({ name: "schedules", referrersOf: (role) => referrers[role] ?? [] });
     });
 
     afterEach(async () => {
@@ -486,25 +492,71 @@ describe("createRoleCatalog", () => {
         assert.deepEqual(catalog.defaultWorkspaceUsers(join(root, "other")), []);
     });
 
-    it("refuses a configured role whose model or thinking level the model check refuses at startup", async () => {
-        catalog.checkConfigured();
-        await createReviewer({ model: "p/m", thinkingLevel: "low" });
-        catalog.checkConfigured();
-        defaultChoice = undefined;
-        const strict = createRoleCatalog({
-            config: createConfigStore(
-                file,
-                [rolesSection, workspacesSection],
-                await loadConfig(file, [rolesSection, workspacesSection]),
-            ),
-            shipped: SHIPPED,
-            workspaces: { isRegistered: () => true } as never,
-            dataDir,
-            instructionPath: instructionFile,
-            fileStore: store,
-            models: { checkModelChoice: () => ({ ok: false, reason: "gone" }), defaultChoice: () => undefined },
+    describe("a model the service's pi doesn't know", () => {
+        /** Writes the role's table by hand, as a team member can, and reads the configuration again. */
+        const configure = async (table: string): Promise<void> => {
+            await writeFile(file, `[workspaces]\nregistered = ["${registeredFolder}"]\n\n${table}`);
+            await openCatalog();
+        };
+        const TRIAGE_UNKNOWN = '[roles.triage]\nmodel = "p/missing"\n';
+
+        it("passes the startup check as a role's own model and as the default, with any level, ac_002_4", async () => {
+            await configure(`${TRIAGE_UNKNOWN}thinking_level = "extreme"\n`);
+            catalog.checkConfigured();
+            defaultChoice = { model: "p/unknown", thinkingLevel: "extreme" };
+            catalog.checkConfigured();
         });
-        const error = refusal(() => strict.checkConfigured());
-        assert.deepEqual([error.kind, error.role, error.field, error.value], ["invalid", "reviewer", "model", "p/m"]);
+
+        it("fails the startup check for a level the role's known model doesn't support, ac_002_2", async () => {
+            await configure('[roles.triage]\nmodel = "p/m"\nthinking_level = "extreme"\n');
+            const error = refusal(() => catalog.checkConfigured());
+            assert.deepEqual([error.role, error.field, error.value], ["triage", "thinkingLevel", "extreme"]);
+        });
+
+        it("gives a role that names it no model, and never the default's model or level, req_003", async () => {
+            await configure(TRIAGE_UNKNOWN);
+            const seat = catalog.seatFor("triage");
+            assert.deepEqual([seat.model, seat.thinkingLevel], [null, undefined]);
+            assert.equal(catalog.seatFor("bob").model, "p/default");
+        });
+
+        it("gives a role with no model of its own none while it is the default, req_003", () => {
+            defaultChoice = { model: "p/unknown", thinkingLevel: "high" };
+            const seat = catalog.seatFor("bob");
+            assert.deepEqual([seat.model, seat.thinkingLevel], [null, undefined]);
+        });
+
+        it("doesn't stop an override that names a known model, req_003", async () => {
+            await configure(TRIAGE_UNKNOWN);
+            assert.equal(catalog.seatFor("triage", { model: "p/m" }).model, "p/m");
+        });
+
+        it("is named by the role's model, and a known one is the role's choice, req_003", async () => {
+            await configure(TRIAGE_UNKNOWN);
+            assert.deepEqual(catalog.modelOf("triage"), { unknownModel: "p/missing" });
+            assert.deepEqual(catalog.modelOf("bob"), { choice: { model: "p/default", thinkingLevel: "medium" } });
+            defaultChoice = undefined;
+            assert.deepEqual(catalog.modelOf("bob"), {});
+        });
+
+        it("is refused in a change that names it, which changes nothing, ac_022_4", async () => {
+            const error = await refusalOf(() => catalog.change("bob", { model: "p/missing", tools: ["read"] }));
+            assert.deepEqual([error.kind, error.field, error.value], ["invalid", "model", "p/missing"]);
+            assert.equal(error.message, 'Role "bob" model "p/missing": unknown model p/missing');
+            assert.equal(await fileText(), initialText);
+        });
+
+        it("stays the role's model through a change that names no model, ac_022_4", async () => {
+            await configure(TRIAGE_UNKNOWN);
+            const changed = await catalog.change("triage", { tools: ["read", "bash"], thinkingLevel: "low" });
+            assert.deepEqual([changed.model, changed.tools], ["p/missing", ["read", "bash"]]);
+            assert.match(await fileText(), /model = "p\/missing"/);
+        });
+
+        it("stays the role's model through a change that names it again, ac_022_4", async () => {
+            await configure(TRIAGE_UNKNOWN);
+            const changed = await catalog.change("triage", { model: "p/missing", tools: ["read"] });
+            assert.deepEqual([changed.model, changed.tools], ["p/missing", ["read"]]);
+        });
     });
 });

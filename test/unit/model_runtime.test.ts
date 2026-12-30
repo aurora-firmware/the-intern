@@ -249,19 +249,49 @@ describe("model runtime re-read", () => {
         assert.equal(models.defaultChoice(), undefined);
     });
 
-    it("notices_a_default_that_appears_and_calls_each_listener_once", async () => {
+    it("notices_a_default_that_appears_and_tells_each_listener_which_reading_changed_something_req_027", async () => {
         const models = await open();
-        let first = 0;
-        let second = 0;
-        models.onDefaultAppeared(() => first++);
-        models.onDefaultAppeared(() => second++);
+        const first: boolean[] = [];
+        const second: boolean[] = [];
+        models.onReading(({ hasChanged }) => first.push(hasChanged));
+        models.onReading(({ hasChanged }) => second.push(hasChanged));
         await writeSettings(SETTINGS_JSON);
         assert.equal(models.noDefaultModel(), true, "nothing is read before the timer fires");
         await timer.fire();
         assert.equal(models.noDefaultModel(), false);
         assert.deepEqual(models.defaultChoice(), { model: "fixture/thinking-model", thinkingLevel: "high" });
         await timer.fire();
-        assert.deepEqual([first, second], [1, 1]);
+        assert.deepEqual(
+            [first, second],
+            [
+                [true, false],
+                [true, false],
+            ],
+        );
+    });
+
+    it("tells_a_listener_of_a_reading_after_its_state_is_in_place_req_027", async () => {
+        const models = await open();
+        const seen: unknown[] = [];
+        models.onReading(() => seen.push(models.defaultChoice()?.model));
+        await writeSettings(SETTINGS_JSON);
+        await timer.fire();
+        assert.deepEqual(seen, ["fixture/thinking-model"]);
+    });
+
+    it("goes_on_to_the_next_listener_and_reports_when_one_throws_req_027", async () => {
+        const models = await open();
+        let calls = 0;
+        models.onReading(() => {
+            throw new Error("a listener failed");
+        });
+        models.onReading(() => calls++);
+        await timer.fire();
+        assert.equal(calls, 1);
+        assert.deepEqual(
+            errors.map(({ message }) => message),
+            ["a listener failed"],
+        );
     });
 
     it("counts_a_named_default_the_registry_does_not_resolve", async () => {
@@ -274,7 +304,7 @@ describe("model runtime re-read", () => {
     it("stops_calling_a_listener_that_was_removed", async () => {
         const models = await open();
         let calls = 0;
-        const remove = models.onDefaultAppeared(() => calls++);
+        const remove = models.onReading(() => calls++);
         remove();
         await writeSettings(SETTINGS_JSON);
         await timer.fire();
@@ -324,8 +354,11 @@ describe("model runtime re-read", () => {
     it("keeps_the_state_and_reports_when_the_settings_cannot_be_read", async () => {
         await writeSettings(SETTINGS_JSON);
         const models = await open();
+        let calls = 0;
+        models.onReading(() => calls++);
         await writeFile(join(hermetic.piAgentDir, "settings.json"), "{not json");
         await timer.fire();
+        assert.equal(calls, 0, "a reading that failed tells no listener");
         assert.equal(models.noDefaultModel(), false);
         assert.equal(errors.length, 1);
         assert.ok(errors[0]?.message.includes("not valid JSON"));
@@ -344,7 +377,7 @@ describe("model runtime re-read", () => {
     it("stops_the_timer_on_close_and_reads_nothing_afterwards", async () => {
         const models = await open();
         let calls = 0;
-        models.onDefaultAppeared(() => calls++);
+        models.onReading(() => calls++);
         await models.close();
         assert.equal(timer.stopped, true);
         await writeSettings(SETTINGS_JSON);
@@ -392,30 +425,30 @@ describe("model runtime reading period (S-001 AC-027.8)", () => {
 
     it("notices_nothing_while_the_timer_has_moved_by_less_than_10_seconds_and_the_default_model_at_10", async () => {
         const models = await open();
-        let appeared = 0;
-        models.onDefaultAppeared(() => appeared++);
+        let changes = 0;
+        models.onReading(({ hasChanged }) => hasChanged && changes++);
         await writeSettings(SETTINGS_JSON);
 
         await timer.advance(PERIOD_MS - 1);
         assert.equal(models.noDefaultModel(), true, "nothing is noticed before the 10 seconds");
-        assert.equal(appeared, 0);
+        assert.equal(changes, 0);
 
         await timer.advance(1);
         assert.equal(models.noDefaultModel(), false, "the default model is noticed at 10 seconds");
         assert.deepEqual(models.defaultChoice(), { model: "fixture/thinking-model", thinkingLevel: "high" });
-        assert.equal(appeared, 1);
+        assert.equal(changes, 1);
     });
 
     it("reads_a_folder_that_has_not_changed_each_period_and_changes_nothing", async () => {
         const models = await open();
         const before = models.current();
-        let appeared = 0;
-        models.onDefaultAppeared(() => appeared++);
+        let changes = 0;
+        models.onReading(({ hasChanged }) => hasChanged && changes++);
 
         await timer.advance(3 * PERIOD_MS);
         assert.equal(models.current(), before, "an unchanged folder opens no new registry");
         assert.equal(models.noDefaultModel(), true);
-        assert.equal(appeared, 0);
+        assert.equal(changes, 0);
 
         // The change made after the third reading is noticed at the fourth, not before.
         await writeSettings(SETTINGS_JSON);
@@ -423,7 +456,7 @@ describe("model runtime reading period (S-001 AC-027.8)", () => {
         assert.equal(models.noDefaultModel(), true);
         await timer.advance(1);
         assert.equal(models.noDefaultModel(), false);
-        assert.equal(appeared, 1);
+        assert.equal(changes, 1);
     });
 
     it("reads_the_folder_once_each_period", async () => {

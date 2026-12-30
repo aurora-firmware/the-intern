@@ -32,11 +32,12 @@ kind, whose data names the sender and carries the text.
    - Both also carry `at` in their data, the time the host wrote the entry (ADR-015, amended 2026-11-28).
 3. **Request ids are the exactly-once key.** A steer keeps the caller's request id and a report carries
    `report:<invokedId>:<entryId>`; an "aborted" report is an `intern.report` with the id ADR-001 decision 4 fixes. A
-   job's inputs carry `resume:<jobId>:<n>` for `jobs.resume` and `reminder:<jobId>:<n>` for the reminder, where `n`
-   counts the job's blocks and resumes. A front-desk steering input carries `steer:<frontDeskId>:<toolCallId>` (S-001
-   REQ-022). An email that reaches a job's lead carries `mail:<savedId>`, where `savedId` is the email's row in the
-   intake record (ADR-001 decision 4, ADR-011), so the same email taken in again after a crash is placed once. A repeat
-   is placed once, which ADR-001 decision 4's redelivery and intake rely on.
+   job's inputs carry `resume:<jobId>:<n>` for `jobs.resume`, `rerun:<jobId>:<n>` for the daemon's resume (decision 5)
+   and `reminder:<jobId>:<n>` for the reminder, where `n` counts the job's blocks and resumes. A front-desk steering
+   input carries `steer:<frontDeskId>:<toolCallId>` (S-001 REQ-022). An email that reaches a job's lead carries
+   `mail:<savedId>`, where `savedId` is the email's row in the intake record (ADR-001 decision 4, ADR-011), so the same
+   email taken in again after a crash is placed once. A repeat is placed once, which ADR-001 decision 4's redelivery and
+   intake rely on.
 4. **Held messages keep their kind.** A held steer is delivered as `intern.steer` and a held report as `intern.report`,
    with its sender. The hold commit's own `intern.steer` record has no `content`, so the text shows once.
 5. **Other inputs stay `pi.user`.** A conversation's first input and an input submitted with `whenBusy: "reject"` stay
@@ -50,19 +51,26 @@ kind, whose data names the sender and carries the text.
    and it is held like any other message while the lead is parked for reports. Any other input sent on someone's
    behalf gets its kind by amending this record.
 
+   **The daemon's resume** (amended 2026-12-29 for CR-014, approved 2026-12-30). When the daemon resumes a job blocked
+   for a model error (ADR-019 decision 5), its note is an `intern.steer` follow-up with the daemon as actor and the
+   request id `rerun:<jobId>:<n>`. The id is not the one of `jobs.resume`: both can arrive for the same block, and each
+   text must reach the lead.
+
 ## Consequences
 
 - The sender and the message are one entry, so no crash splits them, and the transcript shows who sent each input.
 - Admission stays exactly-once, because the request id, not the kind, decides it.
 - Readers of input entries accept the-intern's kinds as well as `pi.user`, and each read chooses between the entry's
   data and the model's message (`toHostEntry` in `src/host/harness_host.ts`, `readContext`).
-- The host depends on `InputEntry` and on kinds not starting with `pi.`, which each pi-durable upgrade rechecks.
+- The host depends on `InputEntry`, and keeps its kinds clear of pi-durable's `pi.` prefix, which each pi-durable
+  upgrade rechecks.
 
 ## Alternatives Considered
 
 - **A `write` record, then the input:** rejected because a crash between the two commits leaves a record without its
   message (S-001 REQ-017).
-- **The record in the-intern's own commit:** rejected because submission admission can't run there, and ADR-003's copy
-  of its busy path has no request-id idempotency.
+- **The record in the-intern's own commit:** rejected because submission admission couldn't run there, and ADR-003's
+  copy of its busy path has no request-id idempotency. pi-durable 1.12.0 can admit a submission in a host commit
+  (`Conversation.admit`, noted 2026-12-30); one entry stays the simpler form.
 - **Plain `pi.user`, with the sender kept elsewhere:** rejected because the transcript wouldn't show who steered
   (S-001 REQ-020).

@@ -29,8 +29,10 @@ through `conversations.entries`.
    leaves the delta.
 3. **New entries come from ids, not from `ops`.** Entry ids only grow. `watchConversation` keeps the highest id it has
    passed on and maps only the view's entries above it, in id order; at attachment that is the highest id in the view.
-   A compaction puts its entry before kept entries, so the whole view is scanned. Clients treat entries as an
-   append-only list (S-002 AC-012.4).
+   The view is pi-durable's window over the newest entries, in id order: it starts with at most 50, and once it holds
+   more than 100 the oldest leave. A compaction's entry comes last, after the entries it keeps (amended 2026-12-30 for
+   pi-durable 1.12.0; before, the view was the active context, with a compaction's entry first). Clients treat entries
+   as an append-only list (S-002 AC-012.4).
 4. **The seat on a delta's entries** comes from the latest seat record in the view at attachment, else the
    `intern.conversation` document, and moves with each new seat record.
 5. **The instance feed doesn't change.**
@@ -40,7 +42,7 @@ through `conversations.entries`.
 
 - A delta's size follows from what it adds and the partial answer being written, so S-006 AC-019.3 holds by
   construction, and a snapshot costs the same for any conversation.
-- The daemon still compares each entry id of the active view once per frame and subscriber, which sends nothing more.
+- The daemon compares each entry id of the window, at most 100, once per frame and subscriber, which sends nothing more.
 - `bob chat` and `bob jobs follow` text output doesn't change. Their `--json` lines change fields but remain the feed's
   values unchanged (S-005 REQ-003); a script that read `view.entries` or `ops` must change.
 - A streamed partial answer is still resent whole in `view.live` with each delta.

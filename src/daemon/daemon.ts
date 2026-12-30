@@ -24,7 +24,7 @@ import {
     type SqliteDatabase,
     type Storage,
 } from "../host/harness_host.ts";
-import { logCompactionFailures } from "../host/host_observation.ts";
+import { logCompactionFailures, watchModelFailures } from "../host/host_observation.ts";
 import { componentToolsExtension } from "../host/intern_tools.ts";
 import { recordOpenedVersions, runningVersions } from "../host/versions.ts";
 import {
@@ -34,11 +34,13 @@ import {
     type JobStore,
     migrateJobStore,
 } from "../jobs/job_store.ts";
+import { createModelErrors, type ModelErrors, modelsInUse } from "../models/model_errors.ts";
 import { createModelRuntime, type InternModels, resolvePiAgentFolder } from "../models/model_runtime.ts";
 import { createSignIn, type SignIn } from "../models/signin.ts";
 import { conversationControlOperations } from "../service/conversation_control_operations.ts";
 import { conversationReadOperations } from "../service/conversation_read_operations.ts";
 import { feedOperations } from "../service/feed_operations.ts";
+import { modelErrorOperations } from "../service/model_error_operations.ts";
 import { modelSignInOperations } from "../service/model_signin_operations.ts";
 import { type Catalogue, createCatalogue, type DaemonPhase, type Operation } from "../service/operations.ts";
 import { runtimeReadOperations } from "../service/runtime_read_operations.ts";
@@ -70,6 +72,7 @@ export type ServiceContext = CoreApi & {
     host: HarnessHost;
     admission: Admission;
     models: InternModels;
+    modelErrors: ModelErrors;
     signIn: SignIn;
     feed: ObservationFeed;
     instanceFeed: InstanceFeed;
@@ -110,7 +113,10 @@ export type DaemonOptions = CoreParts & {
     timings?: Partial<Timings>;
     /** Test-only: replaces the timer of the stop bound, so a test chooses when the bound passes. */
     startStopBound?: StopBoundTimer;
-    /** Test-only: replaces the models handed to the harness, to use the fake model. */
+    /**
+     * Test-only: replaces the models handed to the harness, to use the fake model. Called again after a reading of the
+     * pi agent folder that opened a new pi `ModelRuntime`.
+     */
     prepareModels?: (models: InternModels) => Models;
     /** Test-only: replaces the SQLite storage, to make it fail. */
     openStorage?: (database: SqliteDatabase) => Promise<Storage>;
@@ -223,6 +229,7 @@ export function runDaemon(options: DaemonOptions): RunningDaemon {
     let phase: DaemonPhase = "starting";
     let admission: Admission | undefined;
     let modelRuntime: InternModels | undefined;
+    let modelErrors: ModelErrors | undefined;
     let isHostClosedByStorageFailure = false;
     const serviceLabel = options.env.BOB_SERVICE_LABEL || null;
     let furthestStep = 0;
@@ -240,6 +247,7 @@ export function runDaemon(options: DaemonOptions): RunningDaemon {
         components: () => Object.assign({}, ...components.map((component) => component.status?.() ?? {})),
         noDefaultModel: () => (modelRuntime?.noDefaultModel() ? { piAgentDir: folder.path, own: folder.isOwn } : null),
         defaultModel: () => modelRuntime?.defaultChoice() ?? null,
+        modelErrors: async () => modelErrors?.list() ?? [],
     };
     // The operations are rejected by phase until ready, so the context is complete by the time any of them runs.
     const context = { status, dirs, logger, timings, accounts } as ServiceContext;
@@ -250,6 +258,7 @@ export function runDaemon(options: DaemonOptions): RunningDaemon {
             ...conversationReadOperations,
             ...runtimeReadOperations,
             ...modelSignInOperations,
+            ...modelErrorOperations,
             ...conversationControlOperations,
             ...feedOperations,
             ...(options.operations ?? []),
@@ -328,6 +337,7 @@ export function runDaemon(options: DaemonOptions): RunningDaemon {
         host: HarnessHost;
         gateAdmission: Admission;
         jobStore: JobStore;
+        errors: ModelErrors;
     }> {
         const models = await createModelRuntime({
             folder,
@@ -340,9 +350,15 @@ export function runDaemon(options: DaemonOptions): RunningDaemon {
         const signIn = createSignIn({ models, idleMs: timings.signInIdleMs, logger });
         undoStack.push(() => signIn.stop());
         const gate = createAdmissionGate();
+        let prepared = options.prepareModels?.(models);
+        // Registered before any component's listener, so those find the fake model in the new registry.
+        models.onReading(({ hasChanged }) => {
+            if (hasChanged) prepared = options.prepareModels?.(models);
+        });
+        const harnessModels = () => prepared ?? models.current();
         const host = await openHarnessHost({
             databaseFile: dirs.databaseFile,
-            models: options.prepareModels?.(models) ?? (() => models.current()),
+            models: harnessModels,
             harnessSettings: models.harnessSettings,
             extensions: [gate.extension, ...components.flatMap(extensionsOf)],
             optInExtensions: components.flatMap((component) => component.optInExtensions ?? []),
@@ -366,7 +382,30 @@ export function runDaemon(options: DaemonOptions): RunningDaemon {
         const jobStore = createJobStore(options.wrapJobDatabase?.(jobDatabase) ?? jobDatabase, {
             onWriteFailure: (error) => void exitAfterFailure("job store write failed; the daemon exits", error),
         });
-        return { models, signIn, host, gateAdmission, jobStore };
+        // Subscribed here, before the host resumes, so a run resumed at startup is heard.
+        const errors = createModelErrors({
+            host,
+            jobStore,
+            models: harnessModels,
+            streamSettings: models.harnessSettings.stream,
+            readFolder: () => models.readNow(),
+            modelsInUse: () => modelsInUse(context),
+            checkTimeoutMs: timings.modelCheckTimeoutMs,
+            logger,
+        });
+        modelErrors = errors;
+        const failureWatch = watchModelFailures(host, {
+            logger,
+            jobNumber: async (jobId) => (await jobStore.getJob(jobId)).number,
+            record: errors.record,
+        });
+        undoStack.push(async () => {
+            // The status is answered while the daemon stops, when the database may be closed.
+            modelErrors = undefined;
+            await failureWatch.stop();
+            await errors.stop();
+        });
+        return { models, signIn, host, gateAdmission, jobStore, errors };
     }
 
     async function runComponents(hook: "checkModels" | "ensureWorkspaces" | "repair" | "afterResume"): Promise<void> {
@@ -421,6 +460,7 @@ export function runDaemon(options: DaemonOptions): RunningDaemon {
                 host: runtime.host,
                 admission: runtime.gateAdmission,
                 models: runtime.models,
+                modelErrors: runtime.errors,
                 signIn: runtime.signIn,
                 jobStore: runtime.jobStore,
                 config: store,

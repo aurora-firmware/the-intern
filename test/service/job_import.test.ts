@@ -276,6 +276,8 @@ describe("the import step", () => {
     it("migrates an imported version 2 file to the current version at its next start, with its jobs intact", async () => {
         const { file, jobs } = await exportedFile();
         const older = new DatabaseSync(file);
+        older.exec("DROP TABLE intern_model_errors");
+        older.exec("ALTER TABLE intern_jobs DROP COLUMN model_error");
         older.exec("DROP INDEX intern_jobs_by_mail_category");
         older.exec("ALTER TABLE intern_jobs DROP COLUMN mail_category");
         older.exec("ALTER TABLE intern_jobs DROP COLUMN hold");

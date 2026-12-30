@@ -164,6 +164,13 @@ export function roleOperations(component: AgentsComponent) {
         );
     };
 
+    // A role's model may have become known, or gone out of use. The waiting work follows in the background, since a
+    // release can wait for a compaction.
+    const followRoleModels = async ({ modelErrors }: ServiceContext): Promise<void> => {
+        await modelErrors.reconcile();
+        component.takeUpModels();
+    };
+
     const listOperation = defineOperation<ServiceContext, Record<string, never>, { roles: ListedRole[] }>({
         name: "roles.list",
         kind: "read",
@@ -204,7 +211,7 @@ export function roleOperations(component: AgentsComponent) {
         name: "roles.change",
         kind: "control",
         parse: parseChange,
-        run: (_ctx, { name, change, instructions, instructionsVersion }) =>
+        run: (ctx, { name, change, instructions, instructionsVersion }) =>
             mappingRefusals(async () => {
                 // An unknown role is left to the catalog, which refuses it not_found.
                 const existing = catalog().get(name);
@@ -217,6 +224,7 @@ export function roleOperations(component: AgentsComponent) {
                     );
                 }
                 const changed = await catalog().change(name, change, { instructions, instructionsVersion });
+                await followRoleModels(ctx);
                 return { role: await withInstructions(changed) };
             }),
     });
@@ -225,8 +233,12 @@ export function roleOperations(component: AgentsComponent) {
         name: "roles.restore",
         kind: "control",
         parse: parseName,
-        run: (_ctx, { name }) =>
-            mappingRefusals(async () => ({ role: await withInstructions(await catalog().restore(name)) })),
+        run: (ctx, { name }) =>
+            mappingRefusals(async () => {
+                const restored = await catalog().restore(name);
+                await followRoleModels(ctx);
+                return { role: await withInstructions(restored) };
+            }),
     });
 
     const removeOperation = defineOperation<ServiceContext, NameInput, Record<string, never>>({
@@ -237,6 +249,7 @@ export function roleOperations(component: AgentsComponent) {
             mappingRefusals(async () => {
                 await refuseWhileSeated(ctx, name, caller);
                 await catalog().remove(name);
+                await followRoleModels(ctx);
                 return {};
             }),
     });

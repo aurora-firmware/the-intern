@@ -16,13 +16,16 @@ export const MAIL_CONNECTION_TIMEOUT_MS = 30_000;
 /** How long a sign-in to a model provider waits with no step and no answer before it ends cancelled (S-002 REQ-023). */
 export const SIGN_IN_IDLE_MS = 600_000;
 
+/** How long the check of the connection waits for a model's answer (S-002 REQ-024, ADR-019 decision 6). */
+export const MODEL_CHECK_TIMEOUT_MS = 60_000;
+
 /** Longest a submission wait operation blocks: 5 minutes. */
 export const MAX_SUBMISSION_WAIT_MS = 300_000;
 
 /**
  * The durations the daemon is started with. `bob serve` always starts it with `DEFAULT_TIMINGS`; only a test starts it
  * with shorter ones, so that it waits for an outcome instead of a length of time (S-001 AC-027.8, S-002 AC-005.3,
- * S-009 AC-005.1).
+ * S-009 AC-005.1, S-002 AC-024.5).
  */
 export type Timings = {
     /** The reading period of the pi agent folder. */
@@ -33,6 +36,8 @@ export type Timings = {
     readonly mailConnectionTimeoutMs: number;
     /** The idle limit of a sign-in session. */
     readonly signInIdleMs: number;
+    /** The bound of a request of `models.check`. */
+    readonly modelCheckTimeoutMs: number;
 };
 
 export const DEFAULT_TIMINGS: Timings = {
@@ -40,4 +45,5 @@ export const DEFAULT_TIMINGS: Timings = {
     stopBoundMs: STOP_BOUND_MS,
     mailConnectionTimeoutMs: MAIL_CONNECTION_TIMEOUT_MS,
     signInIdleMs: SIGN_IN_IDLE_MS,
+    modelCheckTimeoutMs: MODEL_CHECK_TIMEOUT_MS,
 };

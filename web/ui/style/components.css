@@ -86,6 +86,12 @@ main {
     color: var(--color-orange);
 }
 
+/* The red light of a pi agent error, beside the Status link's words */
+
+.sidebar-light {
+    margin-left: 0.625rem;
+}
+
 /* Text for screen readers only */
 
 .visually-hidden {

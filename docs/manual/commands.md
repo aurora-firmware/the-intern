@@ -71,7 +71,7 @@ A data command stops quietly, with exit 0, when the program that reads its outpu
 | Exit code | Meaning |
 | --- | --- |
 | 0 | The command succeeded. |
-| 1 | The service refused or failed. Standard error holds its error code and message, as `conflict: <message>`. `bob chat` without a terminal also exits 1, with the no-default-model notice, when the front desk has no model. |
+| 1 | The service refused or failed. Standard error holds its error code and message, as `conflict: <message>`. `bob chat` without a terminal also exits 1, with the no-model notice, when the front desk has no model. |
 | 2 | A usage error: an unknown command or option, a missing or extra argument, or a reserved group. Standard error holds the usage of the group concerned, except for a reserved group, which prints one line saying the group isn't available yet. |
 | 3 | The daemon can't be reached. |
 
@@ -112,6 +112,13 @@ switch `--verbose`, which writes debug lines to standard error.
 Print the daemon's status: its phase, versions, start time, instance directories and worker threads in use and
 waiting. With `--json` it prints the answer of `daemon.status`.
 
+For each [pi agent error](running_the_intern.md#when-a-model-request-fails) it also prints the model, the message, since
+when, the affected jobs, the affected conversations and what to do. The affected jobs are the ones Blocked for a pi
+agent error whose lead is on the model now. The affected conversations are the front desk and the conversations of open
+jobs that are on it now, or that wait because it is their role's model and The Intern doesn't know it. The `--json`
+answer holds the errors as `modelErrors`, an empty list when there is none. The exit status is 0 with or without an
+error.
+
 While pi's settings name no default model, the text ends with the daemon's notice. With The Intern's own pi agent
 folder it names [`bob models signin`](#bob-models-signin-provider); with an external folder it says the folder is
 managed with pi. The line is gone once a model is named, with no restart. The `--json` answer holds the
@@ -146,14 +153,12 @@ then each delta.
 
 ### `bob chat`
 
-Talk to the front desk. [The front desk and `bob chat`](front_desk.md) says what the front desk does; its behaviour
-here depends on where your input comes from. Both ways print a notice for each job the front desk created and each
-scheduled run it started that is Blocked or Done;
-[Notices of the jobs it created](front_desk.md#notices-of-the-jobs-it-created) says which jobs get one. A run's
-notice reads as any notice, with its short number `S-n`. A Blocked notice reads `C-3 blocked: <reason>`, one for
-every block. A Done notice reads `C-3 completed` or
-`C-3 cancelled`, then, when the job has an answer, an `Answer:` line and a `File:` line with the original path and
-size of each attached file. Nothing a notice shows reaches the front desk's history.
+Talk to the front desk. [The front desk and `bob chat`](front_desk.md) says what the front desk does; its behaviour here
+depends on where your input comes from. Both ways print a notice when a job the front desk created, or a scheduled run
+it started, is Blocked or Done; see [Notices of the jobs it created](front_desk.md#notices-of-the-jobs-it-created). A
+run's notice reads as any notice, with its short number `S-n`. A Blocked notice reads `C-3 blocked: <reason>`, one for
+every block. A Done notice reads `C-3 completed` or `C-3 cancelled`, then, when the job has an answer, an `Answer:` line
+and a `File:` line with the original path and size of each attached file.
 
 - **On a terminal**, it shows the last lines of the front desk's history and a prompt, with the notices in their
   place by time. New notices print above the prompt while the chat is open. A line you type while the front desk is
@@ -174,15 +179,23 @@ size of each attached file. Nothing a notice shows reaches the front desk's hist
     waits, and the chat shows the `notice: <text>` entry the front desk's history holds. The front desk answers the
     waiting lines once a model is available, in the same chat; send nothing again. Ctrl-C names each line still
     unanswered as dropped.
+  - It does the same when the front desk waits for
+    [a model The Intern doesn't know](running_the_intern.md#unknown-models), and both notices name that model. A front
+    desk seated with a model that became unknown answers no line, and the notice says so: move it to another model and
+    send the line again.
 - **Without a terminal**, such as `echo "what's blocked?" | bob chat`, or with its output redirected, such as
   `bob chat > answers.txt`, it shows no prompt, history or colour. It sends each line of standard input in turn, waits
-  for the answer, prints it and exits 0 at the end of input. If the daemon goes away after the start, it prints a
-  notice on standard error, waits for the daemon and goes on. It writes the notices on standard error, in the lines a
-  terminal shows, so standard output keeps only the front desk's answers. It prints none for a job that was Done
-  before the command started, or for one you created yourself, and it rebuilds none at start. While pi's settings
-  name no default model and the `desk` role has no `model` of its own, it submits every line without waiting for
-  answers, prints the no-default-model notice once on standard error, prints nothing on standard output and exits 1.
-  The lines wait in the front desk and are answered once a model is available; send nothing again.
+  for the answer, prints it and exits 0 at the end of input. For a model request that failed it prints
+  `model request failed: <provider's message>` on standard error; on a terminal the same line appears in the chat. If
+  the daemon goes away after the start, it prints a notice on standard error, waits for the daemon and goes on. It
+  writes the notices on standard error, so standard output keeps only the front desk's answers. While pi's settings name
+  no default model and the `desk` role has no `model` of its own, it submits every line without waiting for answers,
+  prints the no-default-model notice once on standard error, prints nothing on standard output and exits 1. The lines
+  wait in the front desk and are answered once a model is available; send nothing again. It does the same when the front
+  desk waits for a model The Intern doesn't know, and the notice names that model. When the front desk is seated with a
+  model that became unknown, no line is answered: it prints the notice for each line on standard error and exits 0 at
+  the end of input. If no notice comes within a few seconds, it says instead that the front desk had no model it could
+  use for the line. Look in the front desk before you send that line again: it may wait there or have an answer.
 
 Option: the switch `--reset` empties the front desk's next context before chatting (see
 [Start with an empty context](front_desk.md#start-with-an-empty-context)).
@@ -274,22 +287,21 @@ has that short number or ID (`not_found`).
 Without `--mail-account`, the text is required: leave it out and the command prints the usage and exits 2. A job held
 for a removed mail account refuses the text with `conflict` and exit 1.
 
-`--mail-account <name>` answers a job held for a removed mail account (see
-[Answer a held job](jobs.md#answer-a-held-job)). Name an owned mail account: the job's held mail goes out from it,
-and the job resumes. The text is optional with it: give one only when the job's lead continues after the release,
-or the service refuses it with `invalid_input`. It prints `<number> resumed`; with `--json` it prints the job.
+`--mail-account <name>` releases a job held for a removed mail account to the owned account you name (see [Answer a held
+job](jobs.md#answer-a-held-job)). Give text only when the job's lead continues after the release, or the service refuses
+it with `invalid_input`. It prints `<number> resumed`; with `--json` it prints the job.
 
 ### `bob jobs follow <job>`
 
 Print the job's current status, then its status changes, edits and worklog entries, and the activity of each of its
-conversations. A line of a conversation starts with the conversation's ID in brackets. It prints each notice entry in
-a conversation as `notice: <text>`, such as the no-model notice while the conversation waits for a model. It exits 0
-when the job is Done, after printing its resolution and its answer, or when you press Ctrl-C. A job that is already
-Done prints its resolution and its answer and exits 0. The answer is printed as in `bob jobs show`; a job with no
-answer, such as a cancelled job, prints none. If the daemon restarts, it prints a notice on standard error and goes on,
-and it prints the entries the job's conversations wrote while the daemon was away. Worklog entries, edits and status
-changes made meanwhile are not replayed, so they are not printed afterwards; a job that was completed meanwhile prints
-its resolution and its answer and exits. If a feed lags, it goes on without a notice.
+conversations. A line of a conversation starts with the conversation's ID in brackets. It prints each notice entry in a
+conversation as `notice: <text>`, such as the no-model notice while the conversation waits for a model, and a model
+request that failed as `model request failed: <provider's message>`. It exits 0 when the job is Done, after printing its
+resolution and its answer, or when you press Ctrl-C. A job that is already Done prints its resolution and its answer and
+exits 0. The answer is printed as in `bob jobs show`; a job with no answer, such as a cancelled job, prints none. If the
+daemon restarts, it prints a notice on standard error and goes on, and it prints the entries the job's conversations
+wrote while the daemon was away. Worklog entries, edits and status changes made meanwhile are not replayed; a job that
+was completed meanwhile prints its resolution and its answer and exits. If a feed lags, it goes on without a notice.
 
 With `--json` it prints the job first. A job that is already Done ends there. Otherwise it goes on with the snapshot
 and each delta of the instance feed that concern the job, and the snapshot and each delta of the feed of each of its
@@ -311,7 +323,8 @@ conversations of this job.
 ### `bob conversations show <id>`
 
 Show the conversation, its transcript with seat records and who sent each input, and the conversations it invoked,
-each under its invoker, to any depth. With `--json` it prints the keyed object (see [JSON output](#json-output)).
+each under its invoker, to any depth. A model request that failed reads `model request failed: <provider's message>`
+in the transcript. With `--json` it prints the keyed object (see [JSON output](#json-output)).
 
 ### `bob conversations send <id> <text>`
 
@@ -400,8 +413,7 @@ reason, when the daemon uses an external folder, which you manage with pi.
 ### `bob models providers`
 
 List the providers pi offers, with the folder in use, whether it is The Intern's own or external, and the default model.
-Each provider line shows its id, its name, its sign-in methods (`oauth` or `api key`) and whether it is signed in. With
-`--json` it prints the service's answer.
+Each provider line shows its id, its name, its sign-in methods (`oauth` or `api key`) and whether it is signed in.
 
 ### `bob models signin <provider>`
 
@@ -453,16 +465,14 @@ the command is a usage error and exits 2. It prints `Default model set to <provi
 | `bob schedules remove <name>` | Remove an entry. |
 | `bob schedules run <name>` | Start a scheduled run of the entry now. |
 
-`show` prints the entry's values and next due time, then its recent runs, newest first: each run with its short
-number, fire time, whether it was run on demand, status and resolution, and each skipped fire with its reason. With
-`--json` it prints the keyed object (see [JSON output](#json-output)). An unknown name exits 1 with the service's
-reason.
+`show` prints the entry's values and next due time, then its recent runs and skipped fires, newest first, as [Read the
+run history](schedules.md#read-the-run-history) describes. With `--json` it prints the keyed object (see [JSON
+output](#json-output)). An unknown name exits 1 with the service's reason.
 
 `create`, `change` and `remove` print one line, such as `nightly created`. With `--json`, `create` and `change` print an
-object with the entry under `schedule`. `run` prints one line, such as `nightly started as S-4`; with `--json` it
-prints the new job. It starts the entry's scheduled run at once, takes no key, and records the way in `command line` in
-the job's origin. The service refuses it, with exit 1, when the entry has an open scheduled run (`busy`), or its model
-or workspace has gone (`invalid_input`).
+object with the entry under `schedule`. `run` prints one line, such as `nightly started as S-4`; with `--json` it prints
+the new job. It takes no key and records the way in `command line` in the job's origin. [Run now](schedules.md#run-now)
+says when the service refuses it, with exit 1.
 
 `bob schedules create` and `bob schedules change` take these options. `create` needs `--cron` and `--request`. `change`
 sends only the options you give. The service checks every value, and a refusal exits 1.
@@ -499,7 +509,7 @@ with the time, or `recurring` with the cron expression), `Next due:`, `State:`, 
 then `Email:` with the subject, sender and date, `Message-ID:` and `Mail account:` of the original email, as far as the
 email has them. `Last:` names the due time, when it ended, the addresses, and for a reminder not sent, the reason.
 
-`list` takes these options, and `--json` prints the service's answer unchanged:
+`list` takes these options:
 
 | Option | Meaning |
 | --- | --- |
@@ -702,18 +712,16 @@ prints the skill as `list` does. With `--json` it prints that skill. A name that
 | `bob instructions list` | List the instruction files of a role or a conversation. |
 | `bob instructions restore <name>` | Restore the common prompt, a shipped role's instructions or the job-lifecycle instructions to the installed version. |
 
-`list` takes exactly one of `--role <value>` and `--conversation <value>`, as `bob skills list` does. It prints one
-line per file, in the order the prompt reads them, with its kind (`common`, `role`, `job-lifecycle` or `workspace`),
-its path and the marks `shipped`, `edited` and `missing`. For a conversation that leads a job it lists `lead.md`, of
-kind `job-lifecycle`, after the role's file. For a role, or a conversation that doesn't lead a job, it lists no
-job-lifecycle file. With `--json` it prints an object with `files`, each with `kind`, `path`,
-`shipped`, `edited` and `missing`.
+`list` takes exactly one of `--role <value>` and `--conversation <value>`, as `bob skills list` does. It prints one line
+per file, in the order the prompt reads them, with its kind (`common`, `role`, `job-lifecycle` or `workspace`), its path
+and the marks `shipped`, `edited` and `missing`. It lists a job-lifecycle file only for a conversation that leads a job:
+`lead.md`, after the role's file. With `--json` it prints an object with `files`, each with `kind`, `path`, `shipped`,
+`edited` and `missing`.
 
-`restore` copies the installed version back, as in `bob instructions restore common` or
-`bob instructions restore reviewer`, and prints one line per restored file, as `list` does. With
-`bob instructions restore job-lifecycle` it restores both job-lifecycle files, `lead.md` and `part.md`, and prints two
-lines; the other names print one. With `--json` it prints an object with `files`, the restored files, each as `list`
-gives it. A name that is none of `common`, `job-lifecycle` or a shipped role exits 1.
+`restore` copies the installed version back, as in `bob instructions restore reviewer`, and prints one line per restored
+file, as `list` does: two for `job-lifecycle`, which restores `lead.md` and `part.md`, and one for any other name. With
+`--json` it prints an object with `files`, the restored files, each as `list` gives it. A name that is none of `common`,
+`job-lifecycle` or a shipped role exits 1.
 
 ## Install, upgrade and remove
 
@@ -734,9 +742,9 @@ those of your shell. Notices, questions and errors go to standard error. Each ta
 | `bob uninstall [--yes] [--remove-data]` | Remove the service, the program and the `bob` link. The data stays by default. | 0. 1 on failure. |
 
 `bob service install` and `bob service remove` take only `--help`. For `bob upgrade` and `bob rollback`, the switch
-`--yes` skips the question before they stop the service; without a terminal and without `--yes`, `bob rollback`
-refuses. `bob uninstall` asks whether to keep the instance's data, and keeps it by default. Its switch `--yes` doesn't
-ask and keeps the data unless you give `--remove-data`, which removes the instance's directories without asking.
+`--yes` skips the question before they stop the service; without a terminal and without `--yes`, `bob rollback` refuses.
+`bob uninstall` asks whether to keep the instance's data. `--yes` doesn't ask and keeps it, unless you give
+`--remove-data`, which removes the instance's directories without asking (see [Uninstall](installing.md#uninstall)).
 
 `bob service status --json` prints one JSON object:
 

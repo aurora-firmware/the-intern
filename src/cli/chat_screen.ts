@@ -14,7 +14,7 @@
  */
 import { clearLine, clearScreenDown, cursorTo, moveCursor } from "node:readline";
 import type { Writable } from "node:stream";
-import { block } from "./terminal_text.ts";
+import { block, requestFailure } from "./terminal_text.ts";
 import { lastRow } from "./text_rows.ts";
 
 type MessageLike = { content?: unknown; timestamp?: unknown };
@@ -49,6 +49,12 @@ function textBlocks(message: MessageLike): string[] {
 export function assistantText(entry: { data?: unknown; [field: string]: unknown }): string {
     const messages = Array.isArray(entry.data) ? (entry.data as MessageLike[]) : [];
     return block(messages.flatMap(textBlocks).join("\n"));
+}
+
+/** The errors of the model requests an assistant entry records as failed, each on one line. */
+export function requestFailures(entry: { data?: unknown; [field: string]: unknown }): string[] {
+    const messages = Array.isArray(entry.data) ? (entry.data as MessageLike[]) : [];
+    return messages.flatMap((message) => requestFailure(message) ?? []);
 }
 
 /** The ids of the responses an assistant entry holds: the timestamps of its messages. */

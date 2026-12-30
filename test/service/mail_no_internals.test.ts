@@ -50,9 +50,12 @@ const MAIL_QUESTION = "Which server do you mean?";
 const CLI_QUESTION = "Which environment should the fix go to?";
 const RESULT_REPLY = "The change is made.";
 const ATTACHED_NAME = "report.pdf";
+/** The provider message the lead of the job `E model error` fails with. */
+const MODEL_ERROR = "The model is not offered to this account.";
+const ISO_INSTANT = /\d{4}-\d{2}-\d{2}T[\d:.]+Z/g;
 
 type Call = { name: string; arguments: Record<string, unknown>; id?: string };
-type JobView = { number: string; leadConversation: string };
+type JobView = { id: string; number: string; leadConversation: string };
 
 const textOf = (content: unknown): string =>
     typeof content === "string"
@@ -121,6 +124,9 @@ async function start() {
         fake.appendResponses([respond]);
         const first = context.messages.find((message) => message.role === "user");
         const text = first === undefined ? "" : textOf(first.content);
+        if (text.includes("E model error")) {
+            return fauxAssistantMessage([], { stopReason: "error", errorMessage: MODEL_ERROR });
+        }
         const key = Object.keys(SCRIPTS).find((candidate) => text.includes(candidate));
         if (key === undefined) return fauxAssistantMessage("done");
         const next = (SCRIPTS[key] as Call[])[context.messages.filter((m) => m.role === "assistant").length];
@@ -254,8 +260,9 @@ describe("no internals in mail", { timeout: TEST_TIMEOUT_MS }, () => {
             title: SEND_TITLE,
             role: SORTER,
         })) as JobView;
-        // The two question mails, the result reply, the three sends' mails and the two notices.
-        await until("every email to be received", () => (world.server.received().length >= 7 ? true : undefined), {
+        await world.invoke("jobs.create", { text: "E model error" });
+        // The two question mails, the result reply, the three sends' mails, the two notices and the pi agent error's.
+        await until("every email to be received", () => (world.server.received().length >= 8 ? true : undefined), {
             timeoutMs: WAIT_MS,
         });
         await until(
@@ -268,13 +275,13 @@ describe("no internals in mail", { timeout: TEST_TIMEOUT_MS }, () => {
         );
         const mails = await scan(world);
         const { jobs } = (await world.invoke("jobs.list", {})) as { jobs: JobView[] };
-        assert.equal(jobs.length, 4);
+        assert.equal(jobs.length, 5);
         const whole = mails.map(wholeOf);
         const recipientsOf = () => world.server.received().map((mail) => mail.envelope.to.join(","));
         assert.deepEqual(
             recipientsOf().filter((to) => to === OPS).length,
-            3,
-            "a question and two notices to the notice address",
+            4,
+            "a question, two notices and the pi agent error's email to the notice address",
         );
         assert.deepEqual(
             recipientsOf().filter((to) => to === ANA).length,
@@ -289,6 +296,11 @@ describe("no internals in mail", { timeout: TEST_TIMEOUT_MS }, () => {
         const kinds = (pattern: RegExp) => mails.filter((mail) => pattern.test(mail.subject)).length;
         assert.ok(kinds(/^Email held back/) >= 1, "a held-back notice was sent");
         assert.ok(kinds(/^Email refused/) >= 1, "a refused-mail notice was sent");
+        const [errorMail, ...otherErrorMails] = mails.filter((mail) => /^pi agent error on /.test(mail.subject));
+        assert.ok(errorMail?.text.includes(MODEL_ERROR), "the pi agent error's email was sent");
+        assert.deepEqual(otherErrorMails, []);
+        // AC-016.1: no role name in what the daemon says of the error.
+        assert.doesNotMatch(`${errorMail.subject}\n${errorMail.text}`, /\b(desk|triage|bob|sorter)\b/i);
 
         // AC-1: nothing written for the team, no title.
         for (const secret of [EMAIL_QUESTION_REASON, NOTICE_QUESTION_REASON, JUSTIFICATION, CLI_TITLE, SEND_TITLE]) {
@@ -307,7 +319,7 @@ describe("no internals in mail", { timeout: TEST_TIMEOUT_MS }, () => {
 
         // AC-3: no number, ID, name or path of the daemon's in anything it wrote.
         const internals = [
-            ...jobs.map((job) => job.number),
+            ...jobs.flatMap((job) => [job.number, job.id]),
             SORTER,
             ...SENDING_TOOLS,
             ...LEAD_TOOLS,
@@ -321,7 +333,9 @@ describe("no internals in mail", { timeout: TEST_TIMEOUT_MS }, () => {
         const conversations = new Set([cliJob.leadConversation, sendJob.leadConversation]);
         mails.forEach((mail, index) => {
             const text = whole[index] as string;
-            const undated = wholeOf({ ...mail, headers: mail.headers.filter((header) => header.name !== "Date") });
+            // The `Date` header and the time a pi agent error started are clock readings.
+            const headers = mail.headers.filter((header) => header.name !== "Date");
+            const undated = wholeOf({ ...mail, headers }).replace(ISO_INSTANT, "");
             for (const id of conversations) {
                 assert.doesNotMatch(
                     undated,

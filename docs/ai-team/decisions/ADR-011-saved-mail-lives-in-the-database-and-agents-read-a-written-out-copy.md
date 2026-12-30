@@ -26,9 +26,11 @@ from it.
    never with a job write.
 2. **The copy.** The daemon writes each saved email out to `<state dir>/mail/<saved id>/`: `message.eml` (the raw
    bytes), `message.txt` (its text, or the text of its HTML part) and `attachments/<n>-<name>`, where `n` keeps two
-   attachments of one name apart and `name` loses path separators and control characters. Folders are `0700` and files
-   `0600`. It writes the copy at intake, before the email becomes a job or an input, and at startup step 7, before
-   `host.resume()`, for each saved email whose folder is missing. It never reads the copy back.
+   attachments of one name apart and `name` loses path separators and control characters. `<n>-<name>` is at most 255
+   bytes of UTF-8, the file system's limit: a longer name is cut between characters and keeps its extension, unless the
+   extension is over 32 bytes (amended 2026-12-30 for B-125). Folders are `0700` and files `0600`. It writes the copy at
+   intake, before the email becomes a job or an input, and at startup step 7, before `host.resume()`, for each saved
+   email whose folder is missing. It never reads the copy back.
 3. **The paths.** A job's request, and the input a reply becomes, name the copy's paths as they were at intake.
    `jobs.get` and the job tools compute the paths from the state directory at each read.
 4. **Export and import.** The online backup carries the rows with the rest of the database, so the export stays one

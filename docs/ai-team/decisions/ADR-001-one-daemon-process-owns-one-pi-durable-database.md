@@ -24,7 +24,7 @@ and must take in each email exactly once and send each at most once (S-009 REQ-0
 ## Decision
 
 The Intern is one daemon process that owns one SQLite file per instance, holding pi-durable's tables and the job
-store. pi-durable sits behind a narrow host, and durability comes from pi-durable, apart from the four bounded
+store. pi-durable sits behind a narrow host, and durability comes from pi-durable, apart from the five bounded
 exceptions in decision 4.
 
 1. **One process, one database per instance.** The file lives in the state directory, and nothing but the daemon reads
@@ -58,14 +58,15 @@ exceptions in decision 4.
    worker thread. Their number, 32, is built in and changes only with a release (S-002 REQ-009). Work beyond it waits
    in a stored arrival order (S-002 REQ-010). CPU-heavy work runs in child processes.
 4. **Durability belongs to the runtime.** Resume, exactly-once admission, queued input and checkpoints come from
-   pi-durable. The daemon writes no retry loop, intake table or recovery of its own, except the four bounded
-   exceptions below. The host sets `settings.restartLimit` to `Infinity`, so no count of restarts
-   ends a task; a finite limit needs S-002 amended first. A crash during a model request still counts as a failed
-   attempt under pi-durable's retry policy, so four in a row on the same request end the run as `interrupted` (S-002
-   REQ-008; amended 2026-12-30 for pi-durable 1.12.0, accepted by the product owner). It also sets `settings.afterFailedRun` to `"continue"`:
-   input queued during a run that fails, such as one that ends at a failed automatic compaction, is taken by the next
-   run, as a follow-up is (S-001 Definitions, REQ-020), instead of waiting for another input under pi-durable's
-   default `"keep"`. `"withdraw"` would drop that input unanswered.
+   pi-durable. The daemon writes no retry loop, intake table or recovery of its own, except the five bounded
+   exceptions below. The host sets `settings.restartLimit` to `Infinity`, so no count of restarts ends a task; a finite
+   limit needs S-002 amended first. A crash during a model request still counts as a failed attempt under pi-durable's
+   retry policy, so with pi agent's default of 3 retries four in a row on the same request end the run as
+   `interrupted`; pi agent's retry settings change the number, and with retries off the first crash ends it (S-002
+   REQ-008; amended 2026-12-30 for pi-durable 1.12.0, accepted by the product owner). It also sets
+   `settings.afterFailedRun` to `"continue"`: input queued during a run that fails, such as one that ends at a failed
+   automatic compaction, is taken by the next run, as a follow-up is (S-001 Definitions, REQ-020), instead of waiting
+   for another input under pi-durable's default `"keep"`. `"withdraw"` would drop that input unanswered.
 
    **First bounded exception: the-intern's own facts about a conversation, and redelivery from them.**
    - The facts are held messages (`held`), awaiting links (`awaiting`), the parked state (`parked`), the abort mark
@@ -105,10 +106,12 @@ exceptions in decision 4.
    - The waiting fact records that a conversation with no model has work that waits: its input, already placed in
      the transcript by a run that ended `no_model`, a handoff's continuation, or a compaction. It is written with the
      no-model notice after such a run, and cleared by the release commit, an abort's commit or the closed-mark commit.
-     The release is the one path that starts a run with no new input: once the seat has a model, it starts a
-     `pi.generation` for the conversation that continues from the transcript (ADR-014 decision 4). At startup step 7 the
-     daemon sets a fact a crash left unwritten, then releases after `host.resume()` (ADR-014 decision 7). The 10-second
-     read of the pi agent folder (ADR-014 decision 6) is no recovery timer: it holds no input and retries nothing.
+     The release is the one path that starts a run with no new input: once the seat has a model, it admits
+     pi-durable's `continue` submission, whose run continues from the transcript (ADR-014 decision 4). At startup step 7
+     the daemon sets a fact a crash left unwritten, then releases after `host.resume()` (ADR-014 decision 7). The same
+     step writes a missing notice for a run that ended on an unknown model. That notice is display-only and sends
+     nothing again. The 10-second read of the pi agent folder (ADR-014 decision 6) is no recovery timer: it holds no
+     input and retries nothing.
    - Nothing else: no retry, no timer, no list that holds input for a conversation that can take it, and no repair of
      pi-durable's state beyond the closed-mark commit's inbox removal (ADR-003) and the abort of a closed conversation's
      compaction. A new kind of fact or a new redelivery path amends this decision first.
@@ -128,9 +131,10 @@ exceptions in decision 4.
         and aborted.
    - The rules make no call that turns scheduling on, so they run before `host.resume()`. The inputs they owe are
      submitted after it, still within step 7. Each repair is written to the job's history and is safe to repeat.
-   - After the rules, the daemon checks S-004 REQ-008's turn-end rule for each In progress job with an idle lead. It is
-     the same rule applied to saved state, not a fifth rule. A reminder's request id is `reminder:<jobId>:<n>`, so a
-     repeated check submits it once.
+   - After the rules, the daemon checks S-004 REQ-008's turn-end rule for each In progress job with an idle lead, and
+     its model error part for each To do job with an idle lead (ADR-019 decision 3). It is the same rule applied to
+     saved state, not a fifth rule. A reminder's request id is `reminder:<jobId>:<n>`, so a repeated check submits it
+     once.
    - Nothing else: no rule that rebuilds job fields from conversation state, no retry of a failed job write, and no
      timer that checks jobs. The scheduler (S-007) is a job source, not such a timer. A fifth rule, another startup
      check, or a new pairing of a job write with a pi-durable change that the four rules don't repair amends this
@@ -223,6 +227,19 @@ exceptions in decision 4.
      place offers in the running version and its stored seat lacks. It changes nothing else of the seat.
    - Nothing else: a reminder starts no job, submits no input and changes no job. Another fact, another sender or
      another timer amends this decision first.
+
+   **Fifth bounded exception: model errors, and resuming the jobs they blocked** (amended 2026-12-29 for CR-014,
+   approved 2026-12-30; ADR-019).
+   - The facts are one row per model with an error, and the `model_error` mark of a job blocked for one. The block
+     writes both in its one job store transaction. It pairs with the lead's park, which repair rule 2 repairs. The
+     transaction that adds a row also writes the outbox row of the email it owes (ADR-019 decision 8). That outbox row
+     names no job, so it has no history entry, and the third exception's sending and recovery apply to it.
+   - The only recovery resumes each Blocked job that has the mark, isn't held, and whose lead's seat names a model that
+     has no row. It runs after a row is removed, after a seat change, after a mail hold is released, after a block for a
+     model error and at startup step 7 after `host.resume()`. The note reaches the lead first with the request id
+     `rerun:<jobId>:<n>`, and the job resumes after it, so repair rule 3 covers a crash in between. The id differs from
+     the one of `jobs.resume`, so a team member's text sent in between is not taken as a repeat of the note.
+   - Nothing else: no timer checks a model or a job, and no failed request is sent again.
 5. **A storage error ends the process.** When a storage error closes the harness, the daemon logs it, stops taking
    calls and exits non-zero within the 10-second stop bound, and the supervisor restarts it (S-002 REQ-004, REQ-007).
    An error from the daemon's own `commit()` or `mintId()`, and a failed job store write (S-004 REQ-020), are storage

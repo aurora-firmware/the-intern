@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import { type TestContext, test } from "node:test";
 import { promisify } from "node:util";
+import type { Browser, Page } from "playwright-core";
 import { type BrowserName, launchBrowser, launchFailureAction, pageUrl } from "../support/browser.ts";
 import { scaled } from "../support/time_scale.ts";
 
@@ -49,6 +50,59 @@ for (const name of BROWSERS) {
         t.assert.equal(isSecure, false);
     });
 }
+
+/** A page's HTML, whose script says in the body that it ran. */
+const SCRIPTED_PAGE = `<!doctype html><title>probe</title><body><script src="/app.js"></script>`;
+
+/**
+ * A page from `launchBrowser` whose first request for `lost` is aborted. A test can't produce a network change, so the
+ * page loads again for a refused connection in its place, which Chrome handles alike.
+ */
+async function pageThatLoses(
+    t: TestContext,
+    lost: "document" | "script",
+    newPage: (browser: Browser) => Promise<Page>,
+) {
+    const server = createServer((request, response) => {
+        response.setHeader("content-type", request.url === "/app.js" ? "text/javascript" : "text/html");
+        response.end(request.url === "/app.js" ? "document.body.append('app ran');" : SCRIPTED_PAGE);
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    t.after(() => {
+        server.closeAllConnections();
+        server.close();
+    });
+    const browser = await launchBrowser(t, "chrome", { reloadOn: "net::ERR_CONNECTION_REFUSED" });
+    if (browser === undefined) {
+        return undefined;
+    }
+    const page = await newPage(browser);
+    let isLost = false;
+    await page.route("**/*", (route) => {
+        if (isLost || route.request().resourceType() !== lost) return route.continue();
+        isLost = true;
+        return route.abort("connectionrefused");
+    });
+    return { page, url: pageUrl((server.address() as AddressInfo).port, "/ui/") };
+}
+
+test("goto of a launchBrowser page loads the page again when its script is lost", async (t) => {
+    const lost = await pageThatLoses(t, "script", (browser) => browser.newPage());
+    if (lost === undefined) {
+        return;
+    }
+    await lost.page.goto(lost.url);
+    t.assert.equal(await lost.page.textContent("body"), "app ran");
+});
+
+test("goto of a launchBrowser context's page loads the page when the navigation itself is lost", async (t) => {
+    const lost = await pageThatLoses(t, "document", async (browser) => (await browser.newContext()).newPage());
+    if (lost === undefined) {
+        return;
+    }
+    await lost.page.goto(lost.url);
+    t.assert.equal(await lost.page.textContent("body"), "app ran");
+});
 
 test("pageUrl gives the intern.test address of a path", (t) => {
     t.assert.equal(pageUrl(4321, "/ui/"), "http://intern.test:4321/ui/");

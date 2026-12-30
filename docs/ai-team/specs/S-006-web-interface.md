@@ -1,7 +1,7 @@
 ---
 id: S-006
 title: Web interface
-version: '0.23'
+version: '0.24'
 status: approved  # draft | review | approved | superseded
 created: '2026-11-06'
 author: planner
@@ -183,14 +183,14 @@ and this table names.
 
 | Page | Reads | Actions |
 |---|---|---|
-| Every page | `daemon.status`, to check the connection and the version (ADR-007 decisions 6 and 9), and whether a default model is available, for the no-model banner (REQ-023); the instance feed (`GET /feed?scope=instance`), for the count of Blocked jobs and whether an agent is running (REQ-024); `conversations.get`, to learn a new conversation's job, lead flag and seat for the instance view the pages share (ADR-007 decision 11) | — |
+| Every page | `daemon.status`, to check the connection and the version (ADR-007 decisions 6 and 9), whether a default model is available, for the no-model banner (REQ-023), and the pi agent errors, for the light on the sidebar's Status entry (REQ-001); the instance feed (`GET /feed?scope=instance`), for the count of Blocked jobs and whether an agent is running (REQ-024); `conversations.get`, to learn a new conversation's job, lead flag and seat for the instance view the pages share (ADR-007 decision 11) | — |
 | Board | `jobs.list`, instance feed (`GET /feed?scope=instance`) | — |
 | Job page | `jobs.get`, `jobs.history.list`, `jobs.worklog.list`, `conversations.get`, `conversations.entries`, `conversations.invocations`, `models.list`, `roles.list`, `workspaces.list`, `mail.accounts.list` for a job held for a removed account (S-009 REQ-003), instance feed, the job's conversations on the shared stream (`GET /feed?scope=conversations`, S-003 REQ-006; ADR-007); for the Skills panel, `skills.list`, `instructions.list` and `files.read` (S-008 REQ-013) | `jobs.update`, `jobs.complete`, `jobs.cancel`, `jobs.resume`, `jobs.relate`, `jobs.unrelate`, `conversations.submit`, `conversations.abort`, `conversations.compact`, `conversations.reset`, `conversations.seat`; for the Skills panel, `skills.enable`, `skills.disable` and `files.write` (S-008 REQ-013); Download of a file of the job's answer through the answer file route (S-003 REQ-017) |
 | Front desk | `desk.get`, `conversations.entries`, `submissions.get`, conversation feed, which reaches the page on the shared stream (`GET /feed?scope=conversations`, S-003 REQ-006; ADR-007); for the front desk notices, the instance feed (S-004 REQ-015), `jobs.list` with `frontDesk` `true` and `jobs.get` (S-004 REQ-014, REQ-025); for the next schedule fires, `schedules.list` (S-007 REQ-009); for the reminders card, `reminders.list` (S-011 REQ-013) | `conversations.submit`, `conversations.abort`, `conversations.reset`, `jobs.create`; Download of a file of a job's answer through the answer file route (S-003 REQ-017) |
 | Reminders | `reminders.list`, `reminders.get`, instance feed (S-011 REQ-014) | `reminders.cancel` |
 | Roles | `roles.list`, `models.list`, `workspaces.list`, instance feed; for the Skills panel and the Skills and instructions section, `skills.list`, `skills.paths.list`, `instructions.list` and `files.read` (S-008 REQ-013) | `roles.create`, `roles.change`, `roles.remove`, `roles.restore`; for the Skills panel and the Skills and instructions section, `skills.enable`, `skills.disable`, `skills.paths.add`, `skills.paths.remove`, `skills.restore`, `instructions.restore` and `files.write` (S-008 REQ-013) |
 | Workspaces | `workspaces.list`, instance feed | `workspaces.register`, `workspaces.unregister` |
-| Status | `daemon.status`, `usage.get`, `models.list`, `mail.accounts.list` (S-009 REQ-005), instance feed | Export download |
+| Status | `daemon.status`, `usage.get`, `models.list`, `mail.accounts.list` (S-009 REQ-005), instance feed | Export download, `models.check` (S-002 REQ-024) |
 | Models | `models.providers.list`, `models.signin.wait` and `daemon.status` (S-002 REQ-023) | `models.signin.start`, `models.signin.answer`, `models.signin.cancel`, `models.signout` and `models.default.set` (S-002 REQ-023) |
 | Usage report | `usage.list` (S-002 REQ-012), `conversations.get`, `jobs.get`, instance feed | — |
 | The page that holds the overview (REQ-025) | `jobs.counts` and `jobs.changes.list` (S-004 REQ-024), `schedules.list` (S-007 REQ-009), instance feed | — |
@@ -293,6 +293,7 @@ No default model
   every page → no-model banner with a link to the Models page; Status → the notice   REQ-023, REQ-011
   with the status's text and a link to the Models page
   message or job sent → accepted, the transcript shows the no-model notice          REQ-023
+  an unknown model → the transcript's notice names it                               REQ-023
   a default model appears → banner and Status notice gone, no reload                REQ-023, REQ-011
   the default model disappears → banner and Status notice back, no reload           REQ-023, REQ-011
 
@@ -300,9 +301,13 @@ Status and usage
   Status → whether anything needs a team member: nothing, only warnings, blocking   REQ-011
   → blocking: phase not ready; no default model, with the status's text and a       REQ-011
     link to the Models page;
-    an owned mail account failing or needing sign-in, with a way to the Mail page
+    an owned mail account failing or needing sign-in, with a way to the Mail page;
+    each pi agent error, with its message and what to do
   → warning: a monitored mail account failing or needing sign-in                    REQ-011
   → a condition ends → it goes, no reload                                           REQ-011
+  → a pi agent error → the page's status light is red, and so is the light on       REQ-011, REQ-001
+    the sidebar's Status entry of every page, no reload
+  → Check the connection → running → which errors cleared and which stay            REQ-011
   → service facts, usage in total, by model and by tool, models by provider         REQ-011
   → a part not read yet → it says it is being read                                  REQ-011, REQ-027
   Usage report (/ui/#/usage, from Status) → each conversation with usage, named     REQ-027
@@ -329,6 +334,9 @@ browser's back, forward and reload SHALL work across pages.
 
 The Reminders page (S-011 REQ-014) has an address of its own and no sidebar link: the Front desk page links to it.
 
+While `daemon.status` reports a pi agent error (S-002 REQ-024), every page SHALL show a red light on the sidebar's
+Status entry. The light SHALL appear and go without a manual reload (product owner, 2026-12-30, CR-014).
+
 #### AC-001.1 — Moving around
 
 - **Given:** a daemon with a job
@@ -352,6 +360,16 @@ The Reminders page (S-011 REQ-014) has an address of its own and no sidebar link
 - **Then:** the page says the job doesn't exist and links back to the Board
 
 **Verification:** test — a browser test.
+
+#### AC-001.4 — The light on the sidebar's Status entry
+
+- **Given:** a daemon with no pi agent error, and the Board open in a browser
+- **When:** a job's lead has a request end in a model error, the team member then opens each page of the sidebar and a
+  Job page, and later the error clears
+- **Then:** the Board shows the red light on the Status entry with no reload, each page opened shows it, and it goes
+  from the open page with no reload once the error clears
+
+**Verification:** test — a browser test against a daemon on the fake model.
 
 ### REQ-002 — The board
 
@@ -843,11 +861,18 @@ can't work until a team member acts; a warning is one where something is degrade
 - **Blocking:** the service's phase, as `daemon.status` reports it, isn't `ready`; there is no default model (S-002
   REQ-003), so conversations whose role names no model wait, given with the status's text and a link to the Models
   page (REQ-028); an owned mail account is
-  `failing` or `needs_sign_in` (S-009 REQ-005), so The Intern can't take or answer email at that address.
+  `failing` or `needs_sign_in` (S-009 REQ-005), so The Intern can't take or answer email at that address; a pi agent
+  error (S-002 REQ-024), so The Intern can't run model requests on that model.
 - **Warning:** a monitored mail account is `failing` or `needs_sign_in`.
 - **Neither:** a mail account that is `connecting`, and no mail account at all, since mail is optional (S-000, Email).
 
 Each mail condition SHALL name the account, with its kind and status, and offer a way to that account on the Mail page.
+Each pi agent error SHALL be a condition of its own, which gives the model, the message, since when, the affected jobs
+and conversations, and what to do. The page's status light SHALL be red while there is one (product owner, 2026-12-30,
+CR-014).
+
+The Status page SHALL have a button that checks the connection (`models.check`, S-002 REQ-024). The page SHALL show that
+the check is running and how it ended: which errors cleared and which stay, with their latest message.
 
 The Status page SHALL also give:
 
@@ -914,6 +939,26 @@ the page has read its data, that part SHALL say it is being read; no part SHALL 
 
 **Verification:** test — a browser test against a test mail server, and unit tests of the classification of every
 condition.
+
+#### AC-011.6 — A pi agent error on the Status page
+
+- **Given:** a daemon on the fake model with a job blocked for a pi agent error
+- **When:** a team member opens the Status page, and later the error clears
+- **Then:** the page says a blocking condition applies, its status light is red, and the condition gives the model, the
+  message, since when, the job, its lead conversation and what to do; once the error clears, the condition goes with no
+  reload
+
+**Verification:** test — a browser test, and unit tests of the classification.
+
+#### AC-011.7 — Checking the connection
+
+- **Given:** the Status page open on a daemon with two pi agent errors, one on a model that answers again and one on a
+  model that still fails, with the test holding the check's requests
+- **When:** a team member presses the button that checks the connection, and the test then lets the requests through
+- **Then:** while they are held, the page shows that the check is running; afterwards it says which error cleared and
+  which stays, with its latest message, and lists only the one that stays, with no reload
+
+**Verification:** test — a browser test against a daemon on the fake model.
 
 ### REQ-012 — The export download
 
@@ -1050,7 +1095,10 @@ once the status stops reporting it, and show it again, without a manual reload, 
 (product owner, 2026-11-24, CR-002; the points below that the Planner derived were confirmed in CR-002's settled details
 of the same day). The banner doesn't disable any action: messages, jobs and answers are still accepted, and wait for a
 model (S-001 REQ-027). The Front desk page and the Job page SHALL show the no-model notice where a conversation's
-transcript holds it, and keep showing it there after a model is available, because the transcript keeps it.
+transcript holds it, and keep showing it there after a model is available, because the transcript keeps it. For an
+unknown model the notice names that model, as S-001 REQ-027 states, and the pages SHALL show it so. The banner keeps its
+meaning: it doesn't show for an unknown default model, because pi agent's settings name one (product owner, 2026-12-30,
+CR-014).
 
 #### AC-023.1 — The banner on every page
 
@@ -1069,6 +1117,16 @@ transcript holds it, and keep showing it there after a model is available, becau
 - **When:** a team member sends the front desk a message on the Front desk page and creates a job directly
 - **Then:** neither is refused; the Front desk page shows the message followed by the no-model notice, the job appears
   on the Board as `W-n` To do, and its Job page shows its first input followed by the notice
+
+**Verification:** test — a browser test.
+
+#### AC-023.3 — The notice of an unknown model
+
+- **Given:** a test daemon whose isolated pi agent folder names an unknown model as the default, and a `desk` role with
+  no configured model
+- **When:** a team member sends the front desk a message on the Front desk page
+- **Then:** the page shows the message followed by a notice that names the unknown model and doesn't say that there is
+  no default model; no page shows the no-model banner
 
 **Verification:** test — a browser test.
 
@@ -1556,6 +1614,9 @@ None. The web interface adds no setting. The existing `[network]` section of `co
 10. **The Models page (CR-010).** The Models page with its sidebar link, and the no-model banner and the Status page's
     no-default-model condition linking to it. Delivers REQ-028 and the CR-010 changes of REQ-001, REQ-011 and REQ-023.
     Depends on phase 9 and S-002 phase 8.
+11. **Pi agent errors (CR-014).** The light on the sidebar's Status entry, the Status page's condition and its button
+    that checks the connection, and the notice that names an unknown model. Delivers the CR-014 changes of REQ-001,
+    REQ-011 and REQ-023. Depends on phase 10 and S-002 phase 9.
 
 ## Open Questions
 
@@ -1608,3 +1669,4 @@ Both were for the Architect, and Feature Architecture resolved them. Neither cha
 | 2026-12-18 | v0.23. Per-account email triage instructions and a configurable triage (CR-013). Added: AC-002.6 (the Board's search finds a job by its mail category). Changed: REQ-002 (the Board's search also matches a job's mail category); REQ-003 (the Job page of a job that came by email shows its mail category; S-009 AC-018.1 verifies it). Unchanged, checked: REQ-008 doesn't list what the front desk can do; the Mail page's addresses and calls are S-009's (Users, "Later specs"). No identifier retired. | CR-013, approved by the product owner on 2026-12-18: "`jobs.get`, `bob jobs show` and the Job page show it. `jobs.list`, `bob jobs list --category` and the front desk's list jobs tool filter by it, and the Board's search matches it." | None: the product owner decided on 2026-12-18 that CR-013 is built from the amended specs, with no task files |
 | 2026-12-19 | spec-truth reconciliation — PASS | Reminders work (T-715) agrees with REQ-001, REQ-008 and Interfaces. | none |
 | 2026-12-29 | spec-truth reconciliation — PASS | CR-013 (reviewed and fixed in T-719) agrees with REQ-002 and AC-002.6 (the Board's search matches the mail category) and REQ-003 (the Job page shows it); T-719's Mail page fixes (W1, W2, W4) fall under S-009 REQ-018, which owns that page's addresses and calls; no drift | none |
+| 2026-12-30 | v0.24. A pi agent error turns the status red (CR-014). Added: AC-001.4 (the light on the sidebar's Status entry), AC-011.6 (a pi agent error on the Status page), AC-011.7 (checking the connection), AC-023.3 (the notice of an unknown model) and Implementation Order phase 11. Changed: Interfaces, Service calls consumed (the Every page and Status rows), Workflow, REQ-001, REQ-011 (a pi agent error is a blocking condition; the button that checks the connection) and REQ-023 (the notice names an unknown model; the banner's meaning is unchanged). Retired: none. | CR-014, approved by the product owner on 2026-12-30: "The Status page lists each error as a blocking condition, and its status light is red while there is one.", "Every page shows a red light on the sidebar's Status entry while there is one, without a manual reload." and "The Status page has a button that checks the connection." | tasks of CR-014 |

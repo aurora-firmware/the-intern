@@ -91,7 +91,7 @@ async function sendAndSettle(host: HarnessHost, conversationId: string, content:
 }
 
 describe("watchConversation", () => {
-    it("starts from the newest entry id when the attached view holds the compaction entry before kept entries", async () => {
+    it("starts from the newest entry id when the attached view holds the compaction entry after the kept entries", async () => {
         const { host, agentModel } = await openFixture(0, { compaction: { keepRecentTokens: 1 } });
         const conversationId = await host.createConversation({ agent: { model: agentModel } });
         await sendAndSettle(host, conversationId, "first");
@@ -112,7 +112,7 @@ describe("watchConversation", () => {
         assert.ok(delivered.every((entry) => Number(entry.id) > Number(compaction?.id)));
     });
 
-    it("delivers the compaction entry a compaction adds, once, though kept entries with lower ids follow it", async () => {
+    it("delivers the compaction entry a compaction adds, once, and none of the kept entries before it", async () => {
         const { host, agentModel } = await openFixture(0, { compaction: { keepRecentTokens: 1 } });
         const conversationId = await host.createConversation({ agent: { model: agentModel } });
         await sendAndSettle(host, conversationId, "first");

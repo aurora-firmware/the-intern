@@ -33,6 +33,8 @@ number. With one Blocked job, **Open** and its number opens it; with several, **
 Front desk shows the same in its side panel. Both stay current without a reload.
 
 The dark sidebar on every page links to the Front desk, Board, Roles, Workspaces, Schedules, Mail, Models and Status.
+While there is a [pi agent error](running_the_intern.md#when-a-model-request-fails), a red light shows on the
+**Status** link of every page. It appears and goes within about 10 seconds of the error, without a reload.
 Each page has an address of its own, and the browser's back, forward and reload buttons work across them. The Usage
 report has no link in the sidebar; you reach it from the [Status](#status) page:
 
@@ -193,7 +195,9 @@ The **Activity** tab of the Job page shows the live activity of the job's lead c
 its agents invoke, as it happens: messages, tool calls and tool results, each labelled with the agent it belongs to. The
 entries already stored come first. Each conversation reads as a chat: what the agent is told is on the right, what it
 answers is on the left, drawn as Markdown, and seat changes, skill changes, compactions and resets are short lines
-between them. Each entry shows its time in the browser's local time.
+between them. Each entry shows its time in the browser's local time. A model request that failed shows "The model
+request failed:" and the provider's message; see
+[When a model request fails](running_the_intern.md#when-a-model-request-fails).
 
 Each tool call is one line in the answer that made it: the tool's name, a preview of its arguments, such as the command
 or the path, whether it succeeded or failed, and the time the result came. Select the line to see its full arguments
@@ -624,6 +628,15 @@ A condition is either blocking or a warning, and each says how to act on it:
 - **An owned mail account** that is `failing` or `needs_sign_in` blocks. The line names the account, its kind and its
   status. Select the name to go to the Mail page, where you sign in again or fix the account.
 - **A monitored mail account** that is `failing` or `needs_sign_in` is a warning, with the same name to select.
+- **A pi agent error** blocks, one condition for each model that has one. It gives the model, the message, since when,
+  the affected jobs and conversations, and what to do. It goes away once the error clears, without a reload. See
+  [When a model request fails](running_the_intern.md#when-a-model-request-fails).
+
+Below the conditions, **Check the connection** checks the models that have a pi agent error. It sends one short request
+to each of them that The Intern knows and that something still uses. An unknown model gets no request. While the check
+runs, the page says so and the button is disabled. Afterwards it says which errors cleared and which stay, each with its
+latest message, and lists only those that stay. With no error, the check sends nothing and the page says that nothing
+needed checking. If the service refuses the check or can't be reached, the page shows why and offers the button again.
 
 ### The service's facts
 

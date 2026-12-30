@@ -6,20 +6,30 @@
  */
 import type { ServiceContext } from "../daemon/daemon.ts";
 import { abortConversation, hasQueuedUserInput, type SubmittedInput } from "../host/conversation_control.ts";
+import type { HarnessHost } from "../host/harness_host.ts";
 import {
     abortAfterFailedClose,
     abortJobConversations,
     parkConversation,
     unparkConversation,
 } from "../host/invocation.ts";
+import { ConversationClosedError } from "../host/job_section.ts";
+import type { ModelFailure } from "../host/model_failure.ts";
 import { readConversationMeta } from "../host/seating.ts";
+import { steerConversation } from "../host/steering.ts";
 import { leadConversationOf } from "../service/job_operations.ts";
-import type { JobAuthor } from "./job_model.ts";
-import { type Job, JobNotFoundError } from "./job_store.ts";
+import { allEntries, STORE_PAGE_SIZE } from "../service/job_record_operations.ts";
+import { blockResumeCount, type JobAuthor, rerunRequestId } from "./job_model.ts";
+import { type Job, JobNotFoundError, JobRefusedError } from "./job_store.ts";
 import type { JobsComponentOptions } from "./jobs_component.ts";
 
 /** The request id prefix of the input that `jobs.resume` writes together with the resume. */
 export const RESUME_REQUEST_PREFIX = "resume:";
+/** The request id prefix of the note that the daemon's rerun writes together with the resume. */
+const RERUN_REQUEST_PREFIX = "rerun:";
+
+/** Closes the Blocked reason of a pi agent error (S-004 AC-008.10). */
+export const RERUNS_BY_ITSELF = "(the job reruns by itself once the error clears)";
 
 export type JobActionDeps = { ctx: ServiceContext; options: JobsComponentOptions };
 
@@ -47,7 +57,9 @@ async function activeInvocationOf(ctx: ServiceContext, jobId: string): Promise<s
 /**
  * Blocks the job with the reason, then parks its lead conversation to wait for an answer. The question text, the block
  * tool's mail text, goes to the job store's status-change hooks, which may refuse the block or write with it. A
- * `hold` is the daemon's held block at a lead's turn end: the line is the reason.
+ * `hold` is the daemon's held block at a lead's turn end: the line is the reason. A `modelError` is the pi agent error
+ * the daemon blocks the job for: the job's mark and the error, when it is missing, are written with the block, and
+ * the job resumes at once when its lead has moved to a model without an error since its run failed.
  */
 export async function blockJob(
     deps: JobActionDeps,
@@ -56,6 +68,7 @@ export async function blockJob(
     author: JobAuthor,
     questionText?: string,
     hold?: { line: string; then: "resume" },
+    modelError?: ModelFailure,
 ): Promise<Job> {
     const { ctx, options } = deps;
     const job = await ctx.jobStore.getJob(jobId);
@@ -67,11 +80,14 @@ export async function blockJob(
         job.id,
         "block",
         {
-            blockedReason: reason,
+            blockedReason: modelError === undefined ? reason : `${reason} ${RERUNS_BY_ITSELF}`,
             ...(activeInvocation !== undefined && { activeInvocation }),
             ...(blockedAfterEntry !== null && { blockedAfterEntry }),
             ...(questionText !== undefined && { questionText }),
             ...(hold !== undefined && { hold }),
+            ...(modelError !== undefined && {
+                modelErrorWrite: (tx) => ctx.modelErrors.addMissing(tx, modelError),
+            }),
         },
         author,
     );
@@ -80,8 +96,12 @@ export async function blockJob(
     await parkConversation(ctx.host, leadId, { waitingFor: "answer", continueOn: "each" });
     // Input that reached the lead between the block and the park has resumed the job and started the lead's run, so
     // the lead must not stay parked.
-    if ((await ctx.jobStore.getJob(job.id)).status !== "blocked") await unparkConversation(ctx.host, leadId);
-    else if (await hasQueuedUserInput(ctx.host, leadId)) await resumeForQueuedInput(deps, job.id, leadId);
+    if ((await ctx.jobStore.getJob(job.id)).status !== "blocked") {
+        await unparkConversation(ctx.host, leadId);
+        notifyJobResumed(ctx.host, job.id);
+    } else if (await hasQueuedUserInput(ctx.host, leadId)) await resumeForQueuedInput(deps, job.id, leadId);
+    // Not awaited: the rerun hands the job back to the turn-end rule, whose queue waits for this block.
+    if (modelError !== undefined) void ctx.modelErrors.rerun();
     return blocked;
 }
 
@@ -89,24 +109,120 @@ export async function blockJob(
 // notification, so the resume listener never sees it. It reaches the lead all the same (S-004 REQ-006).
 async function resumeForQueuedInput(deps: JobActionDeps, jobId: string, leadId: string): Promise<void> {
     await deps.options.afterWrite?.("lead-input", jobId);
-    await resumeJob(deps, jobId, { kind: "daemon" });
+    await writeResume(deps, jobId, { kind: "daemon" });
     await unparkConversation(deps.ctx.host, leadId);
+    notifyJobResumed(deps.ctx.host, jobId);
 }
 
-/** Resumes a Blocked job and clears its reason. A job that is not Blocked is returned unchanged. */
-export async function resumeJob(deps: JobActionDeps, jobId: string, author: JobAuthor): Promise<Job> {
+type JobResumedListener = (jobId: string) => void;
+
+const jobResumedListeners = new WeakMap<HarnessHost, Set<JobResumedListener>>();
+
+/**
+ * Registers a listener that is called once a resume is written and its lead is no longer parked. The input that
+ * resumes a job starts the lead's run before the resume is written, so the run can end while the job is still Blocked,
+ * and this is what tells the turn-end rule. Returns the function that removes it.
+ */
+export function onJobResumed(host: HarnessHost, listener: JobResumedListener): () => void {
+    const listeners = jobResumedListeners.get(host) ?? new Set<JobResumedListener>();
+    jobResumedListeners.set(host, listeners);
+    listeners.add(listener);
+    return () => {
+        listeners.delete(listener);
+    };
+}
+
+function notifyJobResumed(host: HarnessHost, jobId: string): void {
+    for (const listener of [...(jobResumedListeners.get(host) ?? [])]) listener(jobId);
+}
+
+/**
+ * Resumes a Blocked job and clears its reason. A job that is not Blocked is returned unchanged. With
+ * `atBlockResumeCount` it resumes only the block of that count, and refuses a later one, or a held job, as `conflict`.
+ */
+export async function resumeJob(
+    deps: JobActionDeps,
+    jobId: string,
+    author: JobAuthor,
+    atBlockResumeCount?: number,
+): Promise<Job> {
+    const job = await writeResume(deps, jobId, author, atBlockResumeCount);
+    notifyJobResumed(deps.ctx.host, job.id);
+    return job;
+}
+
+/** What the lead receives when the daemon resumes its job after a pi agent error. */
+export const RERUN_NOTE =
+    "The daemon resumed the job because its model has no pi agent error now. Carry on with the job.";
+
+/**
+ * Resumes a job Blocked for a pi agent error whose lead's model has none now, with the daemon as author (S-004
+ * REQ-006). The note reaches the lead before the resume is written, as for `jobs.resume`: a crash in between leaves
+ * a Blocked job whose lead has input, which the startup repair resumes, and the request id makes a repeated note no
+ * second one (ADR-001 decision 4, fifth bounded exception). Before each write it looks at the job again: one that was
+ * answered meanwhile, and maybe blocked anew for another reason, is left as it is.
+ */
+export async function rerunJob(deps: JobActionDeps, jobId: string): Promise<void> {
+    const { ctx, options } = deps;
+    await options.afterWrite?.("model-error-cleared", jobId);
+    const history = await allEntries((cursor) =>
+        ctx.jobStore.listHistory(jobId, { limit: STORE_PAGE_SIZE, ...(cursor && { cursor }) }),
+    );
+    const count = blockResumeCount(history);
+    const leadId = await ctx.modelErrors.leadToRerun(jobId);
+    if (leadId === undefined) return;
+    try {
+        await steerConversation(ctx.host, leadId, {
+            content: RERUN_NOTE,
+            mode: "followUp",
+            actor: { kind: "daemon" },
+            requestId: rerunRequestId(jobId, count),
+        });
+    } catch (error) {
+        // The job was completed or cancelled since.
+        if (error instanceof ConversationClosedError) return;
+        throw error;
+    }
+    await options.afterWrite?.("rerun-noted", jobId);
+    try {
+        await resumeJob(deps, jobId, { kind: "daemon" }, count);
+    } catch (error) {
+        // An answer resumed the job after the note, or a hold came, and what came then stands. A held job resumes once
+        // it is released, with no second note.
+        if (!isConflict(error)) throw error;
+    }
+}
+
+const isConflict = (error: unknown): boolean => error instanceof JobRefusedError && error.code === "conflict";
+
+async function writeResume(
+    deps: JobActionDeps,
+    jobId: string,
+    author: JobAuthor,
+    atBlockResumeCount?: number,
+): Promise<Job> {
     const { jobStore } = deps.ctx;
     const job = await jobStore.getJob(jobId);
     if (job.status !== "blocked") return job;
-    return jobStore.applyAction(job.id, "resume", {}, author);
+    const input = atBlockResumeCount === undefined ? {} : { atBlockResumeCount };
+    try {
+        return await jobStore.applyAction(job.id, "resume", input, author);
+    } catch (error) {
+        if (!isConflict(error)) throw error;
+        // Another resume was written since the read: the job is resumed, which is what this one asks for.
+        const now = await jobStore.getJob(job.id);
+        if (now.status !== "in_progress") throw error;
+        return now;
+    }
 }
 
 /**
  * Resumes a Blocked job when input reaches its lead conversation, with the daemon as author. The input is already
- * committed to the lead. A request id starting with `resume:` is the resume that `jobs.resume` writes itself.
+ * committed to the lead. An input of `jobs.resume` (`resume:`) or of a rerun (`rerun:`) is left to its caller, which
+ * writes the resume itself.
  */
 export async function resumeAfterLeadInput(deps: JobActionDeps, input: SubmittedInput): Promise<void> {
-    if (input.requestId.startsWith(RESUME_REQUEST_PREFIX)) return;
+    if ([RESUME_REQUEST_PREFIX, RERUN_REQUEST_PREFIX].some((prefix) => input.requestId.startsWith(prefix))) return;
     const { ctx, options } = deps;
     const meta = await readConversationMeta(ctx.host, input.conversationId);
     if (!meta?.isLead || meta.jobId === null) return;
@@ -114,11 +230,12 @@ export async function resumeAfterLeadInput(deps: JobActionDeps, input: Submitted
         const job = await ctx.jobStore.getJob(meta.jobId);
         if (job.status !== "blocked") return;
         await options.afterWrite?.("lead-input", job.id);
-        await resumeJob(deps, job.id, { kind: "daemon" });
+        await writeResume(deps, job.id, { kind: "daemon" });
         // A park that landed after the read above: the input is already in the lead, so it must not stay parked.
         if ((await readConversationMeta(ctx.host, input.conversationId))?.parked) {
             await unparkConversation(ctx.host, input.conversationId);
         }
+        notifyJobResumed(ctx.host, job.id);
     } catch (error) {
         if (!(error instanceof JobNotFoundError)) throw error;
     }
