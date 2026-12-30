@@ -5,15 +5,15 @@
  */
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
+    type Conversation,
     type ConversationId,
     type Cursor,
     defineEntry,
-    GenerationTask,
     LiveDoc,
     type Tx,
 } from "@earendil-works/pi-durable";
 import { toConversationId } from "./conversation_id.ts";
-import { type HarnessHost, internalHarness } from "./harness_host.ts";
+import { type HarnessHost, internalHarness, requireConversation } from "./harness_host.ts";
 import { inOpenConversation, isConversationClosed } from "./job_section.ts";
 import { lastModelFailure, noModelEndOf } from "./model_failure.ts";
 import { type ConversationMeta, conversationMetaDoc, readConversationMeta } from "./seating.ts";
@@ -181,24 +181,17 @@ export async function handleNoModelEnd(host: HarnessHost, conversationId: string
 
 /**
  * Starts a run for the conversation with no input, in one host commit. Returns `false` and changes nothing when a run
- * is already active. It copies `startRun` of pi-durable 1.4.0 (`harness/generation.js`): a `pi.generation` task owned
- * by the conversation, taken as `pi.live.run` with no inputs (it leaves out the `submissionIds` telemetry, which has
- * nothing to list). It is written against that version, and each pi-durable
- * upgrade rechecks it (ADR-014 Consequences). When pi-durable offers a run start without input, use that instead.
+ * is already active. The run is a pi-durable "continue" submission, which places no entry of its own.
  */
 export async function startRunWithoutInput(host: HarnessHost, conversationId: string): Promise<boolean> {
-    const id = toConversationId(conversationId);
-    return internalHarness(host).commit(async (tx) => {
-        const live = await tx.doc(LiveDoc, id);
-        return startRunWhenIdle(tx, id, live);
-    }, context);
+    const conversation = await requireConversation(internalHarness(host), conversationId);
+    return internalHarness(host).commit((tx) => startRunWhenIdle(tx, conversation), context);
 }
 
-// The caller read `live` before any table write. Creates the run unless one is active.
-async function startRunWhenIdle(tx: Tx, id: ConversationId, live: { run?: unknown }): Promise<boolean> {
-    if (live.run !== undefined) return false;
-    const taskId = await tx.createTask(GenerationTask, {}, { ownership: { kind: "conversation" }, conversationId: id });
-    live.run = { taskId, inputs: [] };
+// Starts the run unless one is active. It reads tables, so it comes before the commit's first table write.
+async function startRunWhenIdle(tx: Tx, conversation: Conversation): Promise<boolean> {
+    if ((await tx.doc(LiveDoc, conversation.id)).run !== undefined) return false;
+    await conversation.admit(tx, { type: "continue" });
     return true;
 }
 
@@ -224,13 +217,12 @@ async function runPendingCompaction(host: HarnessHost, conversationId: string): 
  */
 export async function releaseWaiting(host: HarnessHost, conversationId: string): Promise<void> {
     await runPendingCompaction(host, conversationId);
-    const id = toConversationId(conversationId);
+    const conversation = await requireConversation(internalHarness(host), conversationId);
     await inOpenConversation(host, conversationId, () =>
         internalHarness(host).commit(async (tx) => {
-            const live = await tx.doc(LiveDoc, id);
-            const meta = (await tx.doc(conversationMetaDoc, id)) as ConversationMeta;
+            const meta = (await tx.doc(conversationMetaDoc, conversation.id)) as ConversationMeta;
             if (meta.waitingForModel === undefined || meta.seat.model === null) return;
-            await startRunWhenIdle(tx, id, live);
+            await startRunWhenIdle(tx, conversation);
             delete meta.waitingForModel;
         }, context),
     );

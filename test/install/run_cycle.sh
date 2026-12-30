@@ -8,7 +8,7 @@ set -u
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$repo" || exit 1
 
-builder_image="node:24.22.0-bookworm"
+builder_image="node:26.15.1-bookworm"
 rig_image="bob-install-rig"
 container="${BOB_INSTALL_RIG:-bob-install-rig-$$}"
 bundles="$repo/.tmp/install/bundles"

@@ -197,9 +197,9 @@ async function countSetEntriesVisitedDuring(action: () => Promise<void>): Promis
     return visited;
 }
 
-type CommitListener = (publication: unknown, context: unknown) => void;
+type CommitObserver = { advance(publication: unknown, context: unknown): void };
 type PatchableHarness = {
-    subscribeCommits(listener: CommitListener): () => void;
+    observeCommits(observer: CommitObserver): { detach(): void };
     inspect(context: unknown): Promise<unknown>;
 };
 
@@ -211,12 +211,12 @@ function startRunWhileWatchReturns(
     depth: number,
 ): { restore(): void; hasStarted(): boolean } {
     const harness = internalHarness(host) as unknown as PatchableHarness;
-    const { subscribeCommits, inspect } = harness;
-    let listener: CommitListener | undefined;
+    const { observeCommits, inspect } = harness;
+    let observer: CommitObserver | undefined;
     let hasStarted = false;
-    harness.subscribeCommits = (watchListener) => {
-        listener = watchListener;
-        return subscribeCommits.call(harness, watchListener);
+    harness.observeCommits = (watchObserver) => {
+        observer = watchObserver;
+        return observeCommits.call(harness, watchObserver);
     };
     harness.inspect = async (context) => {
         const result = await inspect.call(harness, context);
@@ -225,13 +225,13 @@ function startRunWhileWatchReturns(
         const task = { id: -1, conversationId: Number(conversationId), state: { status: "running" } };
         void step.then(() => {
             hasStarted = true;
-            listener?.({ changes: [{ type: "task", value: task }] }, context);
+            observer?.advance({ changes: [{ type: "task", value: task }] }, context);
         });
         return result;
     };
     return {
         restore() {
-            harness.subscribeCommits = subscribeCommits;
+            harness.observeCommits = observeCommits;
             harness.inspect = inspect;
         },
         hasStarted: () => hasStarted,

@@ -162,10 +162,10 @@ function refusingTheFact(storage: Storage): Storage {
             const value = Reflect.get(target, property, receiver);
             if (typeof value !== "function") return value;
             if (property !== "commit") return value.bind(target);
-            return (writes: readonly StorageWrite[], context: unknown) =>
-                isFactCommit(writes)
+            return (batches: readonly (readonly StorageWrite[])[], ...rest: unknown[]) =>
+                batches.some(isFactCommit)
                     ? Promise.reject(new Error("the commit of the fact is refused"))
-                    : value.call(target, writes, context);
+                    : value.call(target, batches, ...rest);
         },
     });
 }

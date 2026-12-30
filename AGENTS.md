@@ -50,7 +50,7 @@ Before each team session on the web interface, run the usability review in
 
 ## Build and Install
 
-Node 24 is required (`mise install` provides it). There is no compile step: the code runs as TypeScript on Node.
+Node 26 is required (`mise install` provides it). There is no compile step: the code runs as TypeScript on Node.
 
 ```
 npm ci

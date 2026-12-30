@@ -38,7 +38,7 @@ The manual's [Installing and upgrading](docs/manual/installing.md) page covers t
 
 Prerequisites:
 
-- Git and Node.js 24 (the sources run directly on Node's type stripping; the `engines` field will enforce the
+- Git and Node.js 26 (the sources run directly on Node's type stripping; the `engines` field will enforce the
   minimum).
 - Using [mise](https://mise.jdx.dev/) is suggested, to fix the tool versions for everyone working on the project;
   `mise.toml` pins Node, uv and Python. Any other way to get the same versions works as well.
@@ -65,7 +65,7 @@ These steps take a fresh clone to a checked working copy:
 
 1. Clone the repository and check out `dev-pi-durable`.
 2. Install the tools (with mise: `mise install`) and the ai-team plugin in Claude Code, and confirm
-   `node --version` reports 24.
+   `node --version` reports 26.
 3. Install the dependencies from the lockfile: `npm ci`.
 4. Run all checks (typecheck, `biome check` for lint and format, and the tests): `npm run check`.
 5. Build the user manual: `npm run docs:build`.
@@ -78,6 +78,6 @@ user manual, as a static site.
 This README is the canonical record of the pi versions the project is tested against. No backwards compatibility is
 guaranteed. When the pi version in use changes, update this section; specs and ADRs don't pin pi versions.
 
-- Target: `@earendil-works/pi-durable`, `pi-ai`, `chord` and `pi-coding-agent` 1.4.0 (exact pins in `package.json`
-  and `package-lock.json`, released 2026-10-21) with Node 24. The changes between
+- Target: `@earendil-works/pi-durable`, `pi-ai`, `chord` and `pi-coding-agent` 1.12.0 (exact pins in `package.json`
+  and `package-lock.json`, released 2026-12-25) with Node 26. The changes between
   pi versions are analysed in `docs/research/pi-durable-knowledge.md` §7.

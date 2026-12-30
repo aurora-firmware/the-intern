@@ -9,11 +9,11 @@ import { spawn } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { Type } from "@earendil-works/pi-ai";
 import { getApiProvider } from "@earendil-works/pi-ai/compat";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { defineExtension, defineTool, type StorageWrite } from "@earendil-works/pi-durable";
 import { SqliteStorage } from "@earendil-works/pi-durable/storage/sqlite";
+import { Type } from "typebox";
 import { createAccounts } from "../../src/accounts/accounts.ts";
 import { createAgentsComponent } from "../../src/agents/agents_component.ts";
 import { type DaemonComponent, runDaemon, type ServiceContext } from "../../src/daemon/daemon.ts";
@@ -170,7 +170,7 @@ const MAIL_REQUEST_COMPLETE_AT = 2;
 const BLOCK_JOB_NAME = "block_job";
 const LONG_OUTPUT_CALL = { name: "bash", arguments: { command: "print the long output" } };
 const LONG_OUTPUT_TEXT = "0123456789abcdef".repeat(LONG_OUTPUT_LENGTH / 16);
-// pi-durable's compaction summary request wraps the conversation in this tag (pi-durable 1.4.0).
+// pi-durable's compaction summary request wraps the conversation in this tag (pi-durable 1.12.0).
 const SUMMARY_REQUEST_TAG = "<conversation>";
 // How long `long-output-failing-summary` holds back the summary answer, so a test can send an input during the
 // compaction.
@@ -459,9 +459,9 @@ function killingAtSeatChange(storage: Storage, point: "before" | "after"): Stora
             const value = Reflect.get(target, property, receiver);
             if (typeof value !== "function") return value;
             if (property !== "commit") return value.bind(target);
-            return async (writes: readonly StorageWrite[], context: unknown) => {
-                if (!changesSeat(writes)) return value.call(target, writes, context);
-                if (point === "after") await value.call(target, writes, context);
+            return async (batches: readonly (readonly StorageWrite[])[], ...rest: unknown[]) => {
+                if (!batches.some(changesSeat)) return value.call(target, batches, ...rest);
+                if (point === "after") await value.call(target, batches, ...rest);
                 process.kill(process.pid, "SIGKILL");
                 return new Promise<never>(() => undefined);
             };

@@ -9,7 +9,6 @@ import { parseConversationId, toConversationId } from "./conversation_id.ts";
 import { type HarnessHost, internalHarness } from "./harness_host.ts";
 
 const context = BACKGROUND_CONTEXT;
-const USAGE_DOCUMENT = "pi.usage";
 
 /** The counters of pi-durable's `Usage`, copied as plain JSON. */
 export type UsageTotals = {
@@ -47,13 +46,8 @@ async function requireConversationId(host: HarnessHost, id: string): Promise<Con
 
 export async function conversationUsage(host: HarnessHost, id: string): Promise<UsageReport> {
     const conversationId = await requireConversationId(host, id);
-    const conversation = await internalHarness(host).conversation(conversationId, context);
-    const view = await conversation?.viewState(context);
-    try {
-        return toUsageReport((view?.value.docs[USAGE_DOCUMENT] ?? {}) as Parameters<typeof toUsageReport>[0]);
-    } finally {
-        view?.dispose();
-    }
+    const state = await internalHarness(host).snapshot(UsageDoc, conversationId, context);
+    return toUsageReport((state ?? {}) as Parameters<typeof toUsageReport>[0]);
 }
 
 export async function totalUsage(host: HarnessHost): Promise<UsageReport> {
@@ -94,7 +88,7 @@ export async function listUsage(host: HarnessHost, limit: number): Promise<Usage
 /** The conversation's unfinished tasks. A task parked by the restart limit or a missing definition names why. */
 export async function liveTasks(host: HarnessHost, id: string): Promise<LiveTask[]> {
     const conversationId = await requireConversationId(host, id);
-    const graph = await internalHarness(host).taskGraph(context);
+    const graph = await internalHarness(host).watchTaskGraph(context);
     try {
         return Object.values(graph.value.tasks)
             .filter((node) => node.conversationId === conversationId)
@@ -105,6 +99,6 @@ export async function liveTasks(host: HarnessHost, id: string): Promise<LiveTask
                 ...(node.blocked === undefined ? {} : { blockedReason: node.blocked }),
             }));
     } finally {
-        graph.dispose();
+        await graph.stop();
     }
 }

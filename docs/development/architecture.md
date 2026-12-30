@@ -2315,7 +2315,7 @@ instance directories `service.json` names (the environment's when there is no re
   replacements (each must match once), for a startup that fails before the database and a job schema older than the
   database's. The product carries no failure switch. It lays them out for `BOB_RELEASE_URL` with a `latest` file.
 - **The rig.** `test/install/Dockerfile` is a `debian:bookworm` image with systemd, `dbus-user-session`, `curl` and
-  `ca-certificates`, and no Node. `test/install/run_cycle.sh` builds the bundles in `node:24.22.0-bookworm`, starts the
+  `ca-certificates`, and no Node. `test/install/run_cycle.sh` builds the bundles in `node:26.15.1-bookworm`, starts the
   image privileged with `/sbin/init`, creates an account `tester` without `sudo`, turns its lingering on as root (the
   setup step), and runs the tests as `tester` with `XDG_RUNTIME_DIR` and `DBUS_SESSION_BUS_ADDRESS` set. The test
   runner is the test bundle's own `node`, at a path not on the `PATH` the commands get, so the commands find no Node
@@ -2330,7 +2330,7 @@ instance directories `service.json` names (the environment's when there is no re
   container, because it starts the privileged rig with Docker, and runs `test/install/run_cycle.sh`. It blocks a merge
   like the other checks, and uploads `.tmp/test-logs/install.log` when it fails. Its last step removes the rig's
   container by name, also after a cancelled run, which kills the script before its own clean-up. `build.yml` runs on
-  pushes to `dev-pi-durable` and `main`, not on `pull_request`: the repository's policy refuses that event, which keeps
+  pushes to `dev-pi-durable`, `main` and `release/` branches, not on `pull_request`: the repository's policy refuses that event, which keeps
   a fork's code off the self-hosted runner. A pull request from `dev-pi-durable` into `main` shows the checks of the push.
 - **B-056.** Its fix, a lock that holds the checker's own pid counts as stale unless the checking process holds it
   through a handle it has not released (known by the lock's token), is part of the shared lock mechanism, so it lands

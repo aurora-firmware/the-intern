@@ -11,7 +11,7 @@ components: they record the technology choices of S-003, S-006, S-007, S-008, S-
 ## Development environment
 
 **Which language and runtime version is the solution written for?**
-TypeScript, run directly on Node 24 by type stripping. There is no build step, so only erasable syntax is used.
+TypeScript, run directly on Node 26 by type stripping. There is no build step, so only erasable syntax is used.
 
 **How is the tool set reproduced on a new machine, and is that the only supported way?**
 mise is the recommended way to get the pinned tools (`mise.toml`). It is not required: any setup with the same
@@ -93,11 +93,11 @@ There is no coverage threshold. Every behaviour change comes with tests, enforce
 ## Continuous integration
 
 **Which continuous-integration service runs the jobs?**
-GitHub Actions, on the self-hosted Linux runner, with every job in the official `node:24.22.0-bookworm` container
+GitHub Actions, on the self-hosted Linux runner, with every job in the official `node:26.15.1-bookworm` container
 image from Docker Hub (Node, npm and git; the exact tag follows the Node version in use).
 
 **Which jobs run on which events, and on which supported platforms?**
-The jobs run on pull requests and on pushes to `dev-pi-durable` and `main`. Linux runs in continuous integration.
+The jobs run on pull requests and on pushes to `dev-pi-durable`, `main` and `release/` branches. Linux runs in continuous integration.
 macOS (Apple silicon) is checked by hand before a release. No API documentation is generated. The `Installation
 Cycle` job runs on the runner's host instead of a job container, because it starts a systemd container with Docker. A
 version tag runs the release workflow, which calls the same jobs (see Installation and service setup).
@@ -112,7 +112,7 @@ Firefox won't start as root there; the install and the tests then share `/root/.
 before `npm test`, and sets `BOB_WEB_ALL_BROWSERS=1`. `Install Chrome and Firefox for web tests` runs
 `npm run test:web:setup` and fails the job when it fails. `Install Edge for web tests` runs
 `npm run test:web:setup:edge` with `continue-on-error: true` and `timeout-minutes: 15`, so a failed or hung Edge install
-doesn't fail the job, and Edge's tests are then skipped. In `node:24.22.0-bookworm` as root, one install step, as it was
+doesn't fail the job, and Edge's tests are then skipped. In `node:26.15.1-bookworm` as root, one install step, as it was
 before it split in two, installed Chrome 157, Edge 157 and Firefox 159, and ADR-006's probe page then ran on all three,
 measured on 2026-11-06. It adds about 1.4 GB per run, downloaded again each time because the container is new. A
 prepared image is the way to cut that if the time matters; nothing depends on it.
@@ -193,7 +193,7 @@ These answers settle S-006's Open Questions. The reasons are in
 [ADR-007](../ai-team/decisions/ADR-007-one-shared-worker-holds-a-browser-s-feed-connections.md).
 
 **How are the pages written and built?** TypeScript ES modules in `web/ui/`, with erasable syntax only and no build step
-(ADR-006). The listener strips their types as it serves them, with `amaro` 1.1.11, the version Node 24.22.0 bundles, so
+(ADR-006). The listener strips their types as it serves them, with `amaro` 1.3.0, the version Node 26.15.1 bundles, so
 moving Node moves this pin too.
 
 **Which rendering and style libraries do they use?** `preact` 11.1.1 with `h()` calls, and our own CSS on S-006
@@ -266,7 +266,7 @@ instructions, and the durable parts in
 S-008 adds no dependency.
 
 **What finds and reads skills?** `src/skills/skill_discovery.ts`, a walk of our own, with `parseFrontmatter` from
-`@earendil-works/pi-coding-agent` 1.4.0, so a `SKILL.md` reads as pi agent reads it. pi agent's `loadSkills` and
+`@earendil-works/pi-coding-agent` 1.12.0, so a `SKILL.md` reads as pi agent reads it. pi agent's `loadSkills` and
 `loadSkillsFromDir` were read in `dist/core/skills.js` on 2026-11-13, and differ from S-008 REQ-004 in five ways:
 
 | pi agent's loader | S-008 REQ-004 |
@@ -388,10 +388,10 @@ model, and ADR-014 records it.
 **How does the daemon notice a default model that appears or disappears?** It reads the pi agent folder once every
 reading period, 10 seconds, with `node:fs/promises`: `settings.json` whole, and the size and modification time of
 `auth.json` and `models.json` (ADR-014 decision 6). It uses no `fs.watch`, for the reasons ADR-009 gives, and it
-writes nothing. On a change it opens a new `ModelRuntime` from `@earendil-works/pi-coding-agent` 1.4.0, and the
+writes nothing. On a change it opens a new `ModelRuntime` from `@earendil-works/pi-coding-agent` 1.12.0, and the
 harness takes it through pi-durable's `models: () => Models` option, which pi-durable calls at each use.
 
-**Where does input wait for a model?** In the transcript, where pi-durable 1.4.0 places it before its generation ends
+**Where does input wait for a model?** In the transcript, where pi-durable 1.12.0 places it before its generation ends
 with `no_model` (`failNoModel`, before the admission hook). The-intern's `waitingForModel` fact marks the wait, and a
 `pi.generation` the host starts with no input continues it (ADR-014 decisions 1, 2 and 4).
 

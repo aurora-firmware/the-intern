@@ -3,9 +3,9 @@
  * adapts them to pi-durable, so a component imports no pi-durable module. TypeBox's `Type` and `Static` are re-exported
  * here, so a component writes its parameters without importing a pi package.
  */
-import type { Static, TSchema } from "@earendil-works/pi-ai";
+import type { Static, TSchema } from "typebox";
 
-export { type Static, type TSchema, Type } from "@earendil-works/pi-ai";
+export { type Static, type TSchema, Type } from "typebox";
 
 /** What a tool learns of the call it answers. */
 export type InternToolCall = {
