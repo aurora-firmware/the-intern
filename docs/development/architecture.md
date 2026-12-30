@@ -2372,8 +2372,8 @@ records the design, and ADR-001 decision 4 lists its fact and its release.
   show it. The banner reads it from the `daemon.status` call the shared worker already makes every 10 seconds
   (ADR-007 decision 6), so it needs no feed delta.
 - **Taking a run's input.** Nothing in the submit paths changes. pi-durable places the input, starts a run, and ends it
-  in `prepare` with `no_model`, before the admission hook, so no worker thread is taken and S-004's start is never
-  written. The run's submissions settle `unanswered` with reason `no_model`.
+  in `prepare` with `no_model`, before the admission hook, so no worker thread is taken and the admission grant
+  writes no start (S-004 REQ-005). The run's submissions settle `unanswered` with reason `no_model`.
 - **The run-end queue.** Report delivery's serial run-end queue (`startReportDelivery` in `src/host/reports.ts`) sees a
   generation that failed with `detail.reason: "no_model"` first. If the seat has a model by now that the registry
   resolves, it releases the conversation at once. If the seat names a model the registry doesn't resolve, the run stays
