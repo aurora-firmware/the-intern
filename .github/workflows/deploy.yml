@@ -10,14 +10,14 @@ permissions:
 
 # A tag X.Y.Z on a commit of main publishes a GitHub Release with five assets.
 # Any failure before `publish` publishes nothing. Only `publish` can write.
-# Jobs run in the official node:24.22.0-bookworm image as root, like build.yml. The
+# Jobs run in the official node:26.15.1-bookworm image as root, like build.yml. The
 # checkout belongs to the runner's account, so a job that runs git trusts it first.
 jobs:
   verify:
     name: Verify the tag
     runs-on: self-hosted
     container:
-      image: node:24.22.0-bookworm
+      image: node:26.15.1-bookworm
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -40,7 +40,7 @@ jobs:
     needs: verify
     runs-on: self-hosted
     container:
-      image: node:24.22.0-bookworm
+      image: node:26.15.1-bookworm
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -72,7 +72,7 @@ jobs:
     needs: [verify, checks, bundles]
     runs-on: self-hosted
     container:
-      image: node:24.22.0-bookworm
+      image: node:26.15.1-bookworm
     permissions:
       contents: write
     env:

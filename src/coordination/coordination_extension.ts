@@ -3,7 +3,7 @@
  * is built before the host opens, like the admission extension, so it takes the host and the agents runtime as
  * functions that are bound once startup has reached them.
  */
-import { type Static, Type } from "@earendil-works/pi-ai";
+
 import {
     type CompactionInput,
     CompactionTask,
@@ -17,6 +17,7 @@ import {
     type ToolExecutionResult,
     type Tx,
 } from "@earendil-works/pi-durable";
+import { type Static, Type } from "typebox";
 import type { AgentsRuntime } from "../agents/agents_component.ts";
 import { readFrontDeskId } from "../desk/front_desk.ts";
 import { HostNotFoundError } from "../host/conversation_control.ts";
@@ -249,7 +250,7 @@ function resolveInvocationSeats(runtime: AgentsRuntime, agents: InvokedAgentArgu
     return requests;
 }
 
-// In pi-durable 1.4.0 `terminate` ends the run only when every call of the model turn asks for it, so the calls of the
+// In pi-durable 1.12.0 `terminate` ends the run only when every call of the model turn asks for it, so the calls of the
 // turn are read from the live state, which holds one slot per call. The newest entries are no sound source: results of
 // unavailable calls are committed with the assistant entry and push it out of any fixed window.
 export async function countCallsOfRound(api: ToolExecutionApi, context: never): Promise<number> {

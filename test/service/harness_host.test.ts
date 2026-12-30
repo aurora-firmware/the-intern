@@ -3,11 +3,12 @@ import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { type Models, Type } from "@earendil-works/pi-ai";
+import type { Models } from "@earendil-works/pi-ai";
 import { getApiProvider } from "@earendil-works/pi-ai/compat";
 import { createModels, createProvider } from "@earendil-works/pi-ai/models";
-import { defineEntry, defineExtension, defineTool } from "@earendil-works/pi-durable";
+import { defineEntry, defineExtension, defineTool, LiveDoc } from "@earendil-works/pi-durable";
 import { SqliteStorage } from "@earendil-works/pi-durable/storage/sqlite";
+import { Type } from "typebox";
 import { createLogger } from "../../src/daemon/logger.ts";
 import {
     type Extension,
@@ -226,17 +227,22 @@ describe("openHarnessHost", () => {
         );
     });
 
-    it("resumes nothing until resume is called and never parks a task however often it was cut off", async () => {
+    it("resumes nothing until resume is called and resumes a run three crashes cut off, then ends it at the fourth", async () => {
         const env = await makeEnv();
         const databaseFile = join(env.root, "state.sqlite");
+        let requestCount = 0;
         const fake = makeFake(
             () => "hello",
-            () => 60_000,
+            () => {
+                requestCount++;
+                return 60_000;
+            },
         );
-        const cutOffCountAboveDefaultRestartLimit = 7;
+        // pi-durable counts a crash during a model request as a failed attempt, and its default is 3 retries.
+        const crashCount = 4;
         let conversationId = "";
 
-        for (let round = 0; round < cutOffCountAboveDefaultRestartLimit; round++) {
+        for (let round = 0; round < crashCount; round++) {
             const failing = { isFailing: false };
             const host = await openHost({
                 databaseFile,
@@ -253,19 +259,24 @@ describe("openHarnessHost", () => {
             }
 
             host.resume();
-            await until("a task to run", async () =>
-                (await harness.inspect(ctx)).tasks.some((task) => task.state.kind === "running"),
-            );
+            // The crash counts as a failed attempt only once the model request is under way.
+            await until("the model request", () => requestCount > round);
 
             failing.isFailing = true;
             await host.createConversation({ agent: { model: "faux/faux-1" } }).catch(() => undefined);
-            assert.equal((await host.closed).reason, "failed");
+            assert.equal((await host.closed).kind, "failed");
         }
 
         const final = await openHost({ databaseFile, fake });
         const { tasks } = await internalHarness(final).inspect(ctx);
         assert.equal(tasks.length, 1);
         assert.notEqual(tasks[0]?.state.kind, "blocked");
+
+        final.resume();
+        const conversation = await internalHarness(final).conversation(Number(conversationId) as never, ctx);
+        await conversation?.waitForIdle(ctx);
+        const live = await internalHarness(final).snapshot(LiveDoc, Number(conversationId) as never, ctx);
+        assert.equal(live?.runFailure?.reason, "interrupted");
     });
 
     it("settles closed as failed with the error when the storage fails a commit", async () => {
@@ -280,7 +291,7 @@ describe("openHarnessHost", () => {
         await assert.rejects(host.createConversation({ agent: { model: "faux/faux-1" } }));
 
         const end = await host.closed;
-        assert.equal(end.reason, "failed");
+        assert.equal(end.kind, "failed");
         assert.match(String((end as { error: unknown }).error), /storage commit refused/);
     });
 
@@ -293,7 +304,7 @@ describe("openHarnessHost", () => {
 
         await host.close();
 
-        assert.deepEqual(await host.closed, { reason: "closed" });
+        assert.deepEqual(await host.closed, { kind: "closed" });
     });
 });
 

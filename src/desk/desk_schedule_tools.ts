@@ -7,8 +7,9 @@
  * settles as an error result. A repeated call id acts once: the operations that take a key record their result under
  * it, and the two that don't are wrapped in `settingsResultOnce`.
  */
-import { type Static, Type } from "@earendil-works/pi-ai";
+
 import { defineTool, type ToolExecutionApi, type ToolExecutionResult } from "@earendil-works/pi-durable";
+import { type Static, Type } from "typebox";
 import { settingsResultOnce } from "../host/idempotency.ts";
 import { type Caller, ServiceError } from "../service/operations.ts";
 import { jsonResult, textResult } from "./desk_state_tools.ts";

@@ -3,8 +3,9 @@
  * status and usage. Each tool calls the operation of the same data through the catalogue as the front desk, so it
  * returns exactly what the operation returns.
  */
-import { type Static, Type } from "@earendil-works/pi-ai";
+
 import { defineTool, type ToolExecutionResult } from "@earendil-works/pi-durable";
+import { type Static, Type } from "typebox";
 import { ServiceError } from "../service/operations.ts";
 import type { DeskToolsOptions } from "./desk_tools_extension.ts";
 

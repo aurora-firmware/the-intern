@@ -1,5 +1,5 @@
 [tools]
-node = "24"
+node = "26"
 uv = "latest"
 python = "3.14"
 

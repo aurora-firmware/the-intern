@@ -2300,7 +2300,7 @@ instance directories `service.json` names (the environment's when there is no re
   replacements (each must match once), for a startup that fails before the database and a job schema older than the
   database's. The product carries no failure switch. It lays them out for `BOB_RELEASE_URL` with a `latest` file.
 - **The rig.** `test/install/Dockerfile` is a `debian:bookworm` image with systemd, `dbus-user-session`, `curl` and
-  `ca-certificates`, and no Node. `test/install/run_cycle.sh` builds the bundles in `node:24.22.0-bookworm`, starts the
+  `ca-certificates`, and no Node. `test/install/run_cycle.sh` builds the bundles in `node:26.15.1-bookworm`, starts the
   image privileged with `/sbin/init`, creates an account `tester` without `sudo`, turns its lingering on as root (the
   setup step), and runs the tests as `tester` with `XDG_RUNTIME_DIR` and `DBUS_SESSION_BUS_ADDRESS` set. The test
   runner is the test bundle's own `node`, at a path not on the `PATH` the commands get, so the commands find no Node

@@ -8,7 +8,6 @@ import { access, readFile, realpath, stat } from "node:fs/promises";
 import { basename, isAbsolute, relative, resolve } from "node:path";
 import { getSystemErrorMessage } from "node:util";
 import type { Context } from "@earendil-works/chord/context";
-import { type Static, Type } from "@earendil-works/pi-ai";
 import { DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, truncateHead } from "@earendil-works/pi-coding-agent";
 import {
     defineExtension,
@@ -17,6 +16,7 @@ import {
     type ToolExecutionApi,
     type ToolExecutionResult,
 } from "@earendil-works/pi-durable";
+import { type Static, Type } from "typebox";
 import { conversationMetaDoc } from "../host/seating.ts";
 import { SKILL_TOOL_NAME } from "../roles/role_model.ts";
 import { type Catalog, type CatalogSkill, enabledSkillsOf } from "./skill_resolution.ts";

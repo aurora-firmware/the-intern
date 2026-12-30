@@ -50,7 +50,7 @@ record: Chrome must be installed (`npm run test:web:setup`).
 ### What the workflow does
 
 `.github/workflows/deploy.yml` runs on every pushed tag that starts with a digit. Every job runs on the self-hosted
-runner, in the `node:24.22.0-bookworm` image.
+runner, in the `node:26.15.1-bookworm` image.
 
 | Job | What it does |
 |---|---|
@@ -118,7 +118,7 @@ test/install/run_cycle.sh [test file ...]
 Without arguments, the script runs every `test/install/*.test.ts` file. Name one or more files to run only those. It
 needs Docker, and it starts a privileged container, so run it on a machine where that is acceptable. It does this:
 
-1. Builds the test bundles in a `node:24.22.0-bookworm` container, with `test/install/build_test_bundles.ts`, into
+1. Builds the test bundles in a `node:26.15.1-bookworm` container, with `test/install/build_test_bundles.ts`, into
    `.tmp/install/bundles`.
 2. Builds the `bob-install-rig` image from `test/install/Dockerfile`: `debian:bookworm` with systemd and no Node.
 3. Starts that image privileged with systemd as its init, and waits until systemd runs.

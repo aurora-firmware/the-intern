@@ -18,7 +18,7 @@ accepted ADRs win over this document; when they disagree, fix this document. The
 
 | Concern | Choice |
 |---|---|
-| Runtime | Node 24 runs the `.ts` sources directly (type stripping). No build step |
+| Runtime | Node 26 runs the `.ts` sources directly (type stripping). No build step |
 | Typecheck | `tsc --noEmit` |
 | Format and lint | Biome. 4-space indentation, 120 columns |
 | Tests | `node:test` with `node:assert/strict` |

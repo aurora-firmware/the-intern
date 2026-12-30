@@ -8,6 +8,7 @@ import { DatabaseSync } from "node:sqlite";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Models } from "@earendil-works/pi-ai";
 import {
+    type CommitPublication,
     type Conversation,
     type ConversationId,
     type Cursor,
@@ -16,7 +17,7 @@ import {
     type Extension,
     Harness,
     type HarnessSettings,
-    type ReportInfo,
+    type Report,
     type SessionEnd,
     type Storage,
     StorageRequestError,
@@ -118,6 +119,7 @@ export type HarnessHostOptions = {
 const harnesses = new WeakMap<HarnessHost, Harness>();
 const hostDatabases = new WeakMap<HarnessHost, HostDatabase>();
 const nodeDatabases = new WeakMap<HarnessHost, DatabaseSync>();
+const loggers = new WeakMap<HarnessHost, Logger>();
 
 /** The pi-durable harness behind a host. For other modules under `src/host/` and the-intern's extensions only. */
 export function internalHarness(host: HarnessHost): Harness {
@@ -205,20 +207,48 @@ export async function openHostDatabase(
  * The settings handed to pi-durable. `restartLimit` is set after the mapping, so no pi agent setting can lower it
  * (ADR-001 decision 4). `afterFailedRun` is `"continue"`, so an input queued during a run that fails (a failed
  * automatic compaction) is taken by the next run instead of staying queued under pi-durable's default `"keep"`.
- * pi-durable's own resolver is not a public export, so this is the setting as the host sets it.
+ * `persistWithinMs` is 0, so a streamed part of an answer is stored when it is shown: after a crash the transcript
+ * holds the part a reader saw, which pi-durable's default could lose for up to a second.
+ * pi-durable's own resolver is not a public export, so these are the settings as the host sets them.
  */
 export function resolveHarnessSettings(
     mapping: HarnessSettingsMapping,
     extensions: readonly Extension[],
 ): HarnessSettings {
-    return { ...mapping, extensions, restartLimit: Number.POSITIVE_INFINITY, afterFailedRun: "continue" };
+    return {
+        ...mapping,
+        extensions,
+        restartLimit: Number.POSITIVE_INFINITY,
+        afterFailedRun: "continue",
+        progress: { persistWithinMs: 0 },
+    };
 }
 
-function logReport(logger: Logger, error: unknown, info: ReportInfo): void {
-    const fields: Record<string, string> = { type: info.type, error: String(error) };
-    if ("reason" in info) fields.reason = info.reason;
-    if ("extension" in info && info.extension !== undefined) fields.extension = info.extension;
+function logReport(logger: Logger, report: Report): void {
+    const fields: Record<string, string> = { type: report.kind, error: String(report.error) };
+    if ("reason" in report) fields.reason = report.reason;
+    if ("extension" in report && report.extension !== undefined) fields.extension = report.extension;
     logger.error("pi-durable report", fields);
+}
+
+/**
+ * Calls `listener` with each stored commit, in commit order, until the returned function is called. pi-durable detaches
+ * an observer for good when it throws, which would stop admission and report delivery, so a throw is logged here and the
+ * listener goes on hearing commits.
+ */
+export function observeCommits(host: HarnessHost, listener: (publication: CommitPublication) => void): () => void {
+    const observation = internalHarness(host).observeCommits({
+        advance(publication) {
+            try {
+                listener(publication);
+            } catch (error) {
+                loggers.get(host)?.error("commit listener failed", { error: String(error) });
+            }
+        },
+        // The end of the session reaches the daemon through `HarnessHost.closed`.
+        end() {},
+    });
+    return () => observation.detach();
 }
 
 function toModelRef(model: string): { provider: string; modelId: string } {
@@ -291,7 +321,7 @@ async function listBusyConversationIds(harness: Harness): Promise<Set<Conversati
     return new Set(tasks.map((task) => task.record.conversationId));
 }
 
-async function requireConversation(harness: Harness, id: string): Promise<Conversation> {
+export async function requireConversation(harness: Harness, id: string): Promise<Conversation> {
     const conversationId = parseConversationId(id);
     const conversation = conversationId === undefined ? undefined : await harness.conversation(conversationId, context);
     if (!conversation) throw new Error(`Conversation "${id}" does not exist.`);
@@ -436,7 +466,7 @@ export async function openHarnessHost(options: HarnessHostOptions): Promise<Harn
             registry,
             // Applied after the mapping, so no pi agent setting can lower it (ADR-001 decision 4).
             settings: resolveHarnessSettings(options.harnessSettings, options.extensions),
-            onReport: (error, info) => logReport(logger, error, info),
+            onReport: (report) => logReport(logger, report),
             env: ({ cwd }) => new NodeExecutionEnv({ cwd: cwd ?? options.defaultCwd }),
         },
         context,
@@ -447,5 +477,6 @@ export async function openHarnessHost(options: HarnessHostOptions): Promise<Harn
     harnesses.set(host, harness);
     hostDatabases.set(host, narrowToHostDatabase(opened.database));
     nodeDatabases.set(host, opened.node);
+    loggers.set(host, logger);
     return host;
 }
