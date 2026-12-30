@@ -257,7 +257,10 @@ export function createModelErrors(options: ModelErrorsOptions): ModelErrors {
                 kind,
                 message,
                 since,
-                jobs: affected.flatMap(({ job, isLeadOfBlockedJob }) => (isLeadOfBlockedJob && job ? [job] : [])),
+                // A lead that only waits for the model isn't seated on it, so its job was blocked by another one's error.
+                jobs: affected.flatMap(({ job, isLeadOfBlockedJob, model: seatModel }) =>
+                    isLeadOfBlockedJob && job && seatModel === model ? [job] : [],
+                ),
                 conversations: affected.map(({ conversationId, job, role }) => ({ conversationId, job, role })),
                 whatToDo: whatToDo(kind),
             };

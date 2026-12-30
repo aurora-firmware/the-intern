@@ -383,4 +383,21 @@ describe("a job Blocked for a pi agent error whose lead has no model", () => {
 
         await assertResumedOnce(daemon, job);
     });
+
+    it("isn't a job of the unknown model its lead waits for, req_024", { timeout: TEST_TIMEOUT_MS }, async () => {
+        const { daemon } = await boot({ turnEndRule: true, config: `model = "${UNKNOWN_MODEL}"\n` });
+        const job = await createJob(daemon, stepsInput({ modelError: "the usage limit is reached" }));
+        await untilStatus(daemon, job, "blocked");
+        await daemon.invoke("conversations.seat", { conversationId: leadOf(job), role: HELPER_ROLE });
+        await daemon.invoke("conversations.compact", { conversationId: leadOf(job) });
+        await assertWaits(daemon, leadOf(job), UNKNOWN_MODEL);
+
+        const error = (await errorsOf(daemon)).find(({ model }) => model === UNKNOWN_MODEL);
+
+        assert.deepEqual(
+            error?.conversations.map(({ conversationId }) => conversationId),
+            [leadOf(job)],
+        );
+        assert.deepEqual(error?.jobs, []);
+    });
 });
