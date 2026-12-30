@@ -61,11 +61,12 @@ exceptions in decision 4.
    pi-durable. The daemon writes no retry loop, intake table or recovery of its own, except the five bounded
    exceptions below. The host sets `settings.restartLimit` to `Infinity`, so no count of restarts ends a task; a finite
    limit needs S-002 amended first. A crash during a model request still counts as a failed attempt under pi-durable's
-   retry policy, so four in a row on the same request end the run as `interrupted` (S-002 REQ-008; amended 2026-12-30
-   for pi-durable 1.12.0, accepted by the product owner). It also sets `settings.afterFailedRun` to `"continue"`:
-   input queued during a run that fails, such as one that ends at a failed automatic compaction, is taken by the next
-   run, as a follow-up is (S-001 Definitions, REQ-020), instead of waiting for another input under pi-durable's
-   default `"keep"`. `"withdraw"` would drop that input unanswered.
+   retry policy, so with pi agent's default of 3 retries four in a row on the same request end the run as
+   `interrupted`; pi agent's retry settings change the number, and with retries off the first crash ends it (S-002
+   REQ-008; amended 2026-12-30 for pi-durable 1.12.0, accepted by the product owner). It also sets
+   `settings.afterFailedRun` to `"continue"`: input queued during a run that fails, such as one that ends at a failed
+   automatic compaction, is taken by the next run, as a follow-up is (S-001 Definitions, REQ-020), instead of waiting
+   for another input under pi-durable's default `"keep"`. `"withdraw"` would drop that input unanswered.
 
    **First bounded exception: the-intern's own facts about a conversation, and redelivery from them.**
    - The facts are held messages (`held`), awaiting links (`awaiting`), the parked state (`parked`), the abort mark

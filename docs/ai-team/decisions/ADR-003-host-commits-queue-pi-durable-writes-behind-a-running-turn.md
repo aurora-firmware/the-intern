@@ -44,9 +44,13 @@ decision 4; a parked conversation's `held` list is a fact under that decision, n
   this record.
 - The seat record can precede an answer the old seat produced, so attribution comes from the seat of the run that
   produced a message (S-001 REQ-007).
-- When pi-durable offers submission admission inside a `Tx`, the host switches to it and this record is superseded.
-  pi-durable 1.12.0 offers it, as `Conversation.admit(tx, submission)` (noted 2026-12-30). The host still follows
-  decisions 1 to 4, which hold on 1.12.0, until that switch is decided.
+- pi-durable 1.12.0 offers submission admission inside a `Tx`, as `Conversation.admit(tx, submission)` (noted
+  2026-12-30). It must come before the commit's first table write, so one commit takes one admission. The switch is
+  work of its own, for `resetWithSeat` only, and amends this record. A Clean handoff keeps decision 3: it queues a
+  reset and an input in one commit, always while its run is busy.
+- Until that switch, decision 2 has a known gap (bug B-139). An abort leaves a queued reset in the inbox. A later reset
+  with a seat change on the now idle conversation is appended ahead of it, and the next input then places the old reset
+  after the new one, so the new note is lost.
 
 ## Alternatives Considered
 
