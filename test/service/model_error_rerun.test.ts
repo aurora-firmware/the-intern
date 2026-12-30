@@ -426,6 +426,19 @@ describe("a rerun of several jobs", () => {
         assert.deepEqual(await world.stateOf(world.one), expected);
     });
 
+    it("keeps a job held that a removed mail account holds after its note, ac_006_7", async () => {
+        const world = await twoJobs();
+        await world.fail(world.one);
+        once(world, "rerun-noted", async () => {
+            await world.ctx.jobStore.transaction((tx) => tx.holdBlocked(world.one.id, "the mail is held"));
+        });
+
+        await world.ctx.modelErrors.remove([world.model]);
+
+        const { status, hold } = await world.ctx.jobStore.getJob(world.one.id);
+        assert.deepEqual([status, hold?.line], ["blocked", "the mail is held"]);
+    });
+
     it("takes the job that has been Blocked the longest first, req_006", async () => {
         const world = await twoJobs();
         await world.fail(world.two);

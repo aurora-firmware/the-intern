@@ -60,13 +60,18 @@ export type ModelErrors = {
      * does nothing until the Jobs component has given the function that resumes a job.
      */
     rerun(): Promise<void>;
-    /** Sets the function `rerun` resumes a job with, by the ids of the job and its lead; undefined takes it away. */
+    /**
+     * The lead of a job that `rerun` may resume as things stand now: Blocked for a pi agent error, not held, and its
+     * lead seated on a model without one. Undefined for any other job.
+     */
+    leadToRerun(jobId: string): Promise<string | undefined>;
+    /** Sets the function `rerun` resumes a job with; undefined takes it away. */
     setJobResume(resume: JobResume | undefined): void;
     /** Ends the requests of a running check, which then fails `unavailable`, and settles once every write is done. */
     stop(): Promise<void>;
 };
 
-export type JobResume = (jobId: string, leadId: string) => Promise<void>;
+export type JobResume = (jobId: string) => Promise<void>;
 
 export type ModelErrorsOptions = {
     host: HarnessHost;
@@ -176,18 +181,23 @@ export function createModelErrors(options: ModelErrorsOptions): ModelErrors {
             cause: error instanceof Error ? error.message : String(error),
         });
 
+    async function leadToRerun(jobId: string): Promise<string | undefined> {
+        if (!(await jobStore.listJobsToRerun()).includes(jobId)) return undefined;
+        const leadId = await leadConversationOf(host, jobId);
+        if (leadId === undefined) return undefined;
+        const model = (await readConversationMeta(host, leadId))?.seat.model;
+        const hasError = (await readRows()).some((row) => row.model === model);
+        return model && !hasError ? leadId : undefined;
+    }
+
     async function rerunJobs(): Promise<void> {
         if (resumeJob === undefined) return;
-        const jobs = await jobStore.listJobsToRerun();
-        if (jobs.length === 0) return;
-        const failing = new Set((await readRows()).map(({ model }) => model));
-        for (const job of jobs) {
-            // Read for each job: the daemon may stop, and a seat may change, while an earlier job is resumed.
+        for (const job of await jobStore.listJobsToRerun()) {
+            // Decided for each job as its turn comes: a job, a seat or an error may change, and the daemon may stop,
+            // while an earlier job is resumed.
             if (resumeJob === undefined || stopping.signal.aborted) return;
             try {
-                const leadId = await leadConversationOf(host, job);
-                const model = leadId && (await readConversationMeta(host, leadId))?.seat.model;
-                if (leadId && model && !failing.has(model)) await resumeJob(job, leadId);
+                if ((await leadToRerun(job)) !== undefined) await resumeJob(job);
             } catch (error) {
                 logRerunFailure(error, job);
             }
@@ -290,6 +300,7 @@ export function createModelErrors(options: ModelErrorsOptions): ModelErrors {
             await rerun();
         },
         rerun,
+        leadToRerun,
         setJobResume(resume) {
             resumeJob = resume;
         },

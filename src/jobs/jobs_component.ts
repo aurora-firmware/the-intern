@@ -172,7 +172,7 @@ export async function createJobsComponent(options: JobsComponentOptions): Promis
                 markedByRepair = [];
                 // From here on a job Blocked for a pi agent error resumes once its lead's model has none. The first
                 // call finishes what a stop left undone, before a listener opens (S-004 REQ-006).
-                ctx.modelErrors.setJobResume((jobId, leadId) => rerunJob({ ctx, options }, jobId, leadId));
+                ctx.modelErrors.setJobResume((jobId) => rerunJob({ ctx, options }, jobId));
                 await ctx.modelErrors.rerun();
             },
             async stop() {

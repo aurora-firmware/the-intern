@@ -15,6 +15,7 @@ import type {
     LeadMarkHook,
 } from "./job_hooks.ts";
 import {
+    blockResumeCount,
     changeKindOf,
     checkAction,
     checkEdit,
@@ -43,6 +44,11 @@ export type ActionInput = ModelActionInput & {
     questionText?: string;
     /** The answer a complete writes with its resolution (S-004 REQ-025). A cancel writes none. */
     answer?: { text: string; stagedFiles?: string[] };
+    /**
+     * The job's `blockResumeCount` as a resume's caller read it. The resume is refused as `conflict` when the job was
+     * resumed, blocked or held since, so it never ends a block or a hold the caller hasn't seen.
+     */
+    atBlockResumeCount?: number;
     /**
      * Read only when a hook holds a complete, before the write: the invocation that refuses it and the lead's newest
      * entry for the block (S-004 REQ-005). A complete that nothing holds never reads them.
@@ -1332,6 +1338,20 @@ async function applyActionIn(
         definitionOfDone: input.definitionOfDone ?? row.definition_of_done,
     });
     if (!check.ok) refuse(check);
+    if (input.atBlockResumeCount !== undefined) {
+        const changes = await tx.all<{ old_value: string; new_value: string }>(
+            "SELECT old_value, new_value FROM intern_history WHERE job = ? AND field = 'status'",
+            row.id,
+        );
+        const history = changes.map((change) => ({
+            field: "status",
+            old: JSON.parse(change.old_value),
+            new: JSON.parse(change.new_value),
+        }));
+        if (row.hold !== null || blockResumeCount(history) !== input.atBlockResumeCount) {
+            refuse({ code: "conflict", message: `${action} refused: the job was resumed, blocked or held meanwhile` });
+        }
+    }
     const heldComplete = action === "complete" ? works.find((work) => work.hold !== undefined)?.hold : undefined;
     if (heldComplete !== undefined && input.activeInvocation !== undefined) {
         refuse({

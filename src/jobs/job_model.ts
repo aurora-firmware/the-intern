@@ -197,6 +197,8 @@ export const turnEndDecision = (input: {
 
 export const reminderRequestId = (jobId: string, n: number): string => `reminder:${jobId}:${n}`;
 export const resumeRequestId = (jobId: string, n: number): string => `resume:${jobId}:${n}`;
+/** Not the id of `jobs.resume`: both can arrive for the same block, and each text must reach the lead (ADR-004). */
+export const rerunRequestId = (jobId: string, n: number): string => `rerun:${jobId}:${n}`;
 
 export const blockResumeCount = (history: readonly { field: string; old: unknown; new: unknown }[]): number =>
     history.filter((entry) => entry.field === "status" && (entry.old === "blocked" || entry.new === "blocked")).length;
