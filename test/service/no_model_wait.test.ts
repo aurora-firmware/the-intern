@@ -20,7 +20,7 @@ import { requireConversation, submitInput, waitForSubmission } from "../../src/h
 import { toConversationId } from "../../src/host/conversation_id.ts";
 import { type HarnessHost, type HostEntry, internalHarness, openHarnessHost } from "../../src/host/harness_host.ts";
 import { createInvokedConversations } from "../../src/host/invocation.ts";
-import { handleNoModelEnd, NOTICE_KIND, recoverWaiting } from "../../src/host/model_wait.ts";
+import { handleNoModelEnd, NOTICE_KIND, recoverWaiting, releaseWaiting } from "../../src/host/model_wait.ts";
 import { REPORT_KIND, startReportDelivery } from "../../src/host/reports.ts";
 import { changeSeat, createSeatedConversation, readConversationMeta, type SeatActor } from "../../src/host/seating.ts";
 import { localSocketPath } from "../../src/listeners/socket_path.ts";
@@ -252,6 +252,23 @@ describe("a run that ends with no_model", () => {
 
         assert.equal((await readConversationMeta(host, id))?.waitingForModel, undefined);
         assert.equal((await noticesOf(host, id)).length, 1);
+    });
+
+    it("writes the notice of a released run whose model is unknown by then, ac_027_12", async () => {
+        const { host, seat, send, seatWith, drainRunEnds } = await fixture();
+        const id = await seat(null);
+        await waitNoModel(host, await send(id, "first"));
+        await until("the notice", async () => (await noticesOf(host, id)).length === 1, { timeoutMs: WAIT_MS });
+        await changeSeat(host, id, { seat: seatWith("ghost/unknown"), actor });
+
+        await releaseWaiting(host, id);
+        await (await requireConversation(host, id)).waitForIdle(context);
+        await drainRunEnds();
+
+        const [, notice, ...others] = await noticesOf(host, id);
+        const data = notice?.data as { notice: string; model?: string; text: string } | undefined;
+        assert.deepEqual([data?.notice, data?.model, others], ["unknown_model", "ghost/unknown", []]);
+        assert.match(data?.text ?? "", /not answered/);
     });
 
     it("starts the continuation at once when the seat has a model by the time the run end is handled", async () => {
