@@ -3477,7 +3477,9 @@ task.
 1. A model that is not in use loses its row.
 2. An unknown model that is in use keeps its row.
 3. Any other model gets one request, `completeSimple` with one short user message and the harness's stream settings. An
-   answer that ends any way but `error` or `aborted` removes the row. Anything else updates the message.
+   answer that ends any way but `error` or `aborted` removes the row, unless a conversation's request on the model
+   failed since the check's request began: the row then stays with that failure's message. Anything else updates the
+   message.
 
 The call returns what cleared and what stayed. A second call while one runs gets the same result. The request is bounded
 at 60 seconds by `modelCheckTimeoutMs` in `DEFAULT_TIMINGS`.
