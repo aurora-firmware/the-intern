@@ -5,6 +5,7 @@
  * path, and only types from the client.
  */
 import type { Client, ConversationFeedItem, FeedItem } from "./client/client.ts";
+import type { ModelError } from "./model/health.ts";
 import { applyInstanceDelta, type InstanceView, instanceViewFromSnapshot } from "./model/instance_view.ts";
 
 /** What a tab tells the hub. A returning tab (`pageshow`) sends `follow` again. */
@@ -25,7 +26,7 @@ export type WorkerMessage =
     | { type: "conversation-snapshot"; conversationId: string; snapshot: unknown }
     | { type: "conversation-delta"; conversationId: string; delta: unknown }
     | { type: "connection"; isConnected: boolean }
-    | { type: "status"; noDefaultModel: NoDefaultModelNotice | null };
+    | { type: "status"; noDefaultModel: NoDefaultModelNotice | null; modelErrors: readonly ModelError[] };
 
 export type TabPort = { postMessage(message: WorkerMessage): void };
 
@@ -42,6 +43,9 @@ const STATUS_INTERVAL_MS = 10_000;
 const STATUS_BOUND_MS = 5000;
 const LAGGING_REASON = "lagging";
 const TIMED_OUT = Symbol("timed out");
+
+/** The facts of a healthy `daemon.status` that the hub tells every tab. */
+type StatusFacts = { noDefaultModel?: NoDefaultModelNotice | null; modelErrors?: readonly ModelError[] };
 
 type Tab = { wantsInstance: boolean; conversationIds: ReadonlySet<string> };
 type Item = FeedItem | ConversationFeedItem;
@@ -239,7 +243,7 @@ export function createFeedHub({ client, setTimer }: { client: Client; setTimer: 
     };
 
     /** The answer of a healthy `daemon.status`, or `undefined` when the call failed, timed out or the daemon stops. */
-    const healthyStatus = async (): Promise<{ noDefaultModel?: NoDefaultModelNotice | null } | undefined> => {
+    const healthyStatus = async (): Promise<StatusFacts | undefined> => {
         let cancelBound = () => {};
         const timedOut = new Promise<typeof TIMED_OUT>((resolve) => {
             cancelBound = setTimer(() => resolve(TIMED_OUT), STATUS_BOUND_MS);
@@ -247,7 +251,7 @@ export function createFeedHub({ client, setTimer }: { client: Client; setTimer: 
         try {
             const status = await Promise.race([client.invoke("daemon.status"), timedOut]);
             if (status === TIMED_OUT || (status as { phase?: string }).phase === "stopping") return undefined;
-            return status as { noDefaultModel?: NoDefaultModelNotice | null };
+            return status as StatusFacts;
         } catch {
             return undefined;
         } finally {
@@ -258,7 +262,8 @@ export function createFeedHub({ client, setTimer }: { client: Client; setTimer: 
         pendingCheck ??= healthyStatus()
             .then((status) => {
                 if (status !== undefined) {
-                    tellAll({ type: "status", noDefaultModel: status.noDefaultModel ?? null });
+                    const { noDefaultModel = null, modelErrors = [] } = status;
+                    tellAll({ type: "status", noDefaultModel, modelErrors });
                     return;
                 }
                 setConnected(false);
