@@ -394,8 +394,8 @@ describe("input to a Blocked job's lead", () => {
 
 describe("jobs.resume while the job is resumed by another call", () => {
     const TEXT = "use build 42";
-    const statusesOf = async (started: Started, jobId: string) =>
-        (await historyOf(started, jobId)).filter(({ field }) => field === "status").map((entry) => entry.new);
+    const resumesOf = async (started: Started, jobId: string) =>
+        (await historyOf(started, jobId)).filter(({ field, old }) => field === "status" && old === "blocked").length;
     const resume = (started: Started, jobId: string) =>
         started.ctx.catalogue.invoke("jobs.resume", { job: jobId, text: TEXT }, webCaller) as Promise<{
             status: string;
@@ -422,7 +422,7 @@ describe("jobs.resume while the job is resumed by another call", () => {
         for (const text of [RERUN_NOTE, TEXT]) {
             await until(`the lead to receive "${text}"`, () => hasReceived(started, text), { timeoutMs: WAIT_MS });
         }
-        assert.deepEqual((await statusesOf(started, job.id)).slice(-2), ["blocked", "in_progress"]);
+        assert.equal(await resumesOf(started, job.id), 1);
     });
 
     it("returns the job In progress when another resume is written after its read, ac_15", async () => {
@@ -442,7 +442,8 @@ describe("jobs.resume while the job is resumed by another call", () => {
         removeHook();
 
         assert.equal(resumed.status, "in_progress");
-        assert.deepEqual((await statusesOf(started, job.id)).slice(-2), ["blocked", "in_progress"]);
+        assert.equal(await resumesOf(started, job.id), 1);
+        assert.equal((await started.ctx.jobStore.getJob(job.id)).status, "in_progress");
         await until("the lead to receive the text", () => hasReceived(started, TEXT), { timeoutMs: WAIT_MS });
     });
 });
