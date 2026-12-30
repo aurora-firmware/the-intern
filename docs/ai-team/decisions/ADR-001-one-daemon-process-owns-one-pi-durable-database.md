@@ -128,8 +128,9 @@ exceptions in decision 4.
         and aborted.
    - The rules make no call that turns scheduling on, so they run before `host.resume()`. The inputs they owe are
      submitted after it, still within step 7. Each repair is written to the job's history and is safe to repeat.
-   - After the rules, the daemon checks S-004 REQ-008's turn-end rule for each In progress job with an idle lead. It is
-     the same rule applied to saved state, not a fifth rule. A reminder's request id is `reminder:<jobId>:<n>`, so a
+   - After the rules, the daemon checks S-004 REQ-008's turn-end rule for each In progress job with an idle lead, and
+     its model error part for each To do job with one (ADR-019 decision 3). It is the same rule applied to saved state,
+     not a fifth rule. A reminder's request id is `reminder:<jobId>:<n>`, so a
      repeated check submits it once.
    - Nothing else: no rule that rebuilds job fields from conversation state, no retry of a failed job write, and no
      timer that checks jobs. The scheduler (S-007) is a job source, not such a timer. A fifth rule, another startup
@@ -227,7 +228,9 @@ exceptions in decision 4.
    **Fifth bounded exception: model errors, and resuming the jobs they blocked** (amended 2026-12-29 for CR-014,
    approved 2026-12-30; ADR-019).
    - The facts are one row per model with an error, and the `model_error` mark of a job blocked for one. The block
-     writes both in its one job store transaction. It pairs with the lead's park, which repair rule 2 repairs.
+     writes both in its one job store transaction. It pairs with the lead's park, which repair rule 2 repairs. The
+     transaction that adds a row also writes the outbox row of the email it owes (ADR-019 decision 8). That outbox row
+     names no job, so it has no history entry, and the third exception's sending and recovery apply to it.
    - The only recovery resumes each Blocked job that has the mark, isn't held, and whose lead's seat names a model that
      has no row. It runs after a row is removed, after a seat change, after a mail hold is released, after a block for a
      model error and at startup step 7 after `host.resume()`. The note reaches the lead first with the request id
