@@ -3474,6 +3474,10 @@ right after a block for a model error: a team member can move the lead between t
 change then came too early to resume the job. The jobs then take worker threads in arrival order as any other work. Jobs
 blocked before the upgrade have no mark and stay Blocked.
 
+The note to the lead has a request id of its own, `rerun:<jobId>:<n>`, so a team member's `jobs.resume` text that
+arrives between the note and the resume is delivered as well. The job resumes once: the second resume finds it In
+progress and changes nothing.
+
 ### Status, pages and command line
 
 - `daemon.status` gains `modelErrors`, empty when there is none: each with the model, the kind, the message, since when,

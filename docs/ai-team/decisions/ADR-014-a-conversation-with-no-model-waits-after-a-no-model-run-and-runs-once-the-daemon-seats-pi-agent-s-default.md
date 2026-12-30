@@ -93,9 +93,9 @@ gives every seat with no model pi agent's default by an ordinary seat write when
    It carries no model message, so it is not part of the model's context. It is appended in the fact's commit and stays
    in the transcript. Its data also carries `at`, the time the host wrote it (ADR-015, amended 2026-11-28).
 
-9. **An unknown model waits too** (amended 2026-12-29 for CR-014; until the product owner approves CR-014, a model that
-   is named and doesn't resolve is an error, as above). When a role's own model, or pi agent's default for a role with
-   none, isn't in the model registry, a seat resolved for the role has no model, and decisions 1 to 4 apply.
+9. **An unknown model waits too** (amended 2026-12-29 for CR-014, approved 2026-12-30). When a role's own model, or pi
+   agent's default for a role with none, isn't in the model registry, a seat resolved for the role has no model, and
+   decisions 1 to 4 apply.
    - Taking up (decision 5) gives a seat with no model what its role resolves to at that moment: the role's own model,
      or pi agent's default when the role names none. A role whose own model is unknown gets nothing.
    - It runs when a reading of the folder changed the registry or the default, and when a role's model changed, not
