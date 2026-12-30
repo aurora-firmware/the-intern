@@ -321,6 +321,129 @@ describe("a job Blocked for a pi agent error whose lead moves", () => {
     });
 });
 
+describe("a rerun of several jobs", () => {
+    const QUESTION = "which build?";
+    const TEXT = "use build 42";
+    const OTHER_MODEL = "faux/another-model";
+    const LEAD_AUTHOR = { kind: "agent", conversationId: "lead", role: "bob" } as const;
+
+    /** Two In progress jobs with idle leads, and the ways to block and answer them. The turn-end rule is off. */
+    async function twoJobs() {
+        const started = await startInProcess({ "job one": [], "job two": [] }, { turnEndRule: false });
+        const { host, jobStore } = started.ctx;
+        const untilIdle = (lead: string) => until("the idle lead", () => started.isIdle(lead), { timeoutMs: WAIT_MS });
+        const create = async (text: string) => {
+            const job = await started.createJob(text);
+            await until("the job's start", async () => (await started.status(job.id)) === "in_progress", {
+                timeoutMs: WAIT_MS,
+            });
+            await untilIdle(job.leadConversation);
+            return job;
+        };
+        type Created = Awaited<ReturnType<typeof create>>;
+        const one = await create("job one");
+        const two = await create("job two");
+        // The leads are on this model: with its error the block itself starts no rerun.
+        const seatModel = started.leadSeat().model as string;
+        const fail = (job: Created, model = seatModel) => {
+            const failure = { kind: "failed", model, message: FIRST } as const;
+            return blockJob(started.jobDeps, job.id, FIRST, { kind: "daemon" }, undefined, undefined, failure);
+        };
+        const ask = (job: Created) => blockJob(started.jobDeps, job.id, QUESTION, LEAD_AUTHOR);
+        const answer = async (job: Created) => {
+            await started.invoke("jobs.resume", { job: job.id, text: TEXT });
+            await untilIdle(job.leadConversation);
+        };
+        const seatOn = async (job: Created, model: string) => {
+            const seat = { ...started.leadSeat(), model };
+            await changeSeat(host, job.leadConversation, { seat, actor: { kind: "daemon" } });
+        };
+        const stateOf = async (job: Created) => {
+            const { status, blockedReason } = await jobStore.getJob(job.id);
+            const steers = (await started.steersOf(job.leadConversation)).map(({ content }) => content);
+            return { status, blockedReason, steers };
+        };
+        return { ...started, model: seatModel, one, two, fail, ask, answer, seatOn, stateOf };
+    }
+
+    type World = Awaited<ReturnType<typeof twoJobs>>;
+
+    /** Runs `act` once, at the first arrival at the write point. */
+    const once = (world: World, at: string, act: () => Promise<void>): void => {
+        let hasRun = false;
+        world.hooks.onWrite = async (point) => {
+            if (point !== at || hasRun) return;
+            hasRun = true;
+            await act();
+        };
+    };
+
+    it("leaves a later job Blocked that was answered and then asked a question meanwhile, ac_006_4", async () => {
+        const world = await twoJobs();
+        await world.fail(world.one);
+        await world.fail(world.two);
+        once(world, "model-error-cleared", async () => {
+            await world.answer(world.two);
+            await world.ask(world.two);
+        });
+
+        await world.ctx.modelErrors.remove([world.model]);
+
+        assert.equal((await world.stateOf(world.one)).status, "in_progress");
+        const expected = { status: "blocked", blockedReason: QUESTION, steers: [TEXT] };
+        assert.deepEqual(await world.stateOf(world.two), expected);
+    });
+
+    it("leaves a later job Blocked that was answered and then failed on another model meanwhile, ac_006_6", async () => {
+        const world = await twoJobs();
+        await world.fail(world.one);
+        await world.fail(world.two);
+        once(world, "model-error-cleared", async () => {
+            await world.answer(world.two);
+            await world.seatOn(world.two, OTHER_MODEL);
+            await world.fail(world.two, OTHER_MODEL);
+        });
+
+        await world.ctx.modelErrors.remove([world.model]);
+        await world.ctx.modelErrors.rerun();
+
+        assert.equal((await world.stateOf(world.one)).status, "in_progress");
+        const { status, steers } = await world.stateOf(world.two);
+        assert.deepEqual([status, steers], ["blocked", [TEXT]]);
+    });
+
+    it("leaves the question of a job that was answered after its note and asked again, ac_006_4", async () => {
+        const world = await twoJobs();
+        await world.fail(world.one);
+        once(world, "rerun-noted", async () => {
+            await world.answer(world.one);
+            await world.ask(world.one);
+        });
+
+        await world.ctx.modelErrors.remove([world.model]);
+
+        const expected = { status: "blocked", blockedReason: QUESTION, steers: [RERUN_NOTE, TEXT] };
+        assert.deepEqual(await world.stateOf(world.one), expected);
+    });
+
+    it("takes the job that has been Blocked the longest first, req_006", async () => {
+        const world = await twoJobs();
+        await world.fail(world.two);
+        const blockedAt = Date.now();
+        await until("a later time of the next block", () => Date.now() > blockedAt, { timeoutMs: WAIT_MS });
+        await world.fail(world.one);
+        await world.invoke("jobs.update", { job: world.two.id, definitionOfDone: "the report is filed" });
+        const order: string[] = [];
+        world.hooks.onWrite = (point, jobId) => {
+            if (point === "model-error-cleared") order.push(jobId);
+        };
+
+        await world.ctx.modelErrors.remove([world.model]);
+
+        assert.deepEqual(order, [world.two.id, world.one.id]);
+    });
+});
+
 describe("a job Blocked for a pi agent error and held for a removed mail account", () => {
     it("stays Blocked when the error clears, and resumes once an account is named, ac_006_7", {
         timeout: TEST_TIMEOUT_MS,
@@ -361,6 +484,7 @@ describe("a job Blocked for a pi agent error and held for a removed mail account
         assert.deepEqual(await modelErrors.list(), []);
         assert.equal((await jobStore.getJob(job.id)).status, "blocked");
         assert.equal(await notes(), 0);
+        assert.doesNotMatch(world.log.join(""), /could not run a job again/, "the held job is not tried");
 
         const other = await startOtherServer();
         await world.createAccount("other", other, OTHER);

@@ -518,26 +518,6 @@ describe("the mark of a job blocked for a pi agent error", () => {
         assert.equal(await isMarked(), false);
     });
 
-    it("lists the jobs to run again, the longest Blocked first, without a held one, req_006", async () => {
-        const { db, store, job, block } = await openStarted();
-        const { job: second } = await store.insertJob(newJob("C"));
-        await store.applyAction(second.id, "start", {}, DAEMON);
-        const modelErrorWrite = noRow;
-        await store.applyAction(second.id, "block", { blockedReason: "the model failed", modelErrorWrite }, DAEMON);
-        await block("the model failed", noRow);
-        const { job: asking } = await store.insertJob(newJob("C"));
-        await store.applyAction(asking.id, "start", {}, DAEMON);
-        await store.applyAction(asking.id, "block", { blockedReason: "which build?" }, DAEMON);
-        // The second job was blocked long before the first one, and changed after it.
-        await db.run("UPDATE intern_history SET at = '2026-01-01T00:00:00.000Z' WHERE job = ?", second.id);
-        await db.run("UPDATE intern_jobs SET updated_at = '2099-01-01T00:00:00.000Z' WHERE id = ?", second.id);
-
-        assert.deepEqual(await store.listJobsToRerun(), [second.id, job.id]);
-
-        await db.run("UPDATE intern_jobs SET hold = '{}' WHERE id = ?", second.id);
-        assert.deepEqual(await store.listJobsToRerun(), [job.id]);
-    });
-
     it("is cleared by a cancel, and no Done job is listed as open", async () => {
         const { db, store, job, block } = await openStarted();
         await block("the model failed", noRow);

@@ -11,7 +11,13 @@ import { createLogger } from "../../src/daemon/logger.ts";
 import { submitInput } from "../../src/host/conversation_control.ts";
 import { createSeatedConversation, readConversationMeta } from "../../src/host/seating.ts";
 import { steerConversation } from "../../src/host/steering.ts";
-import { blockJob, type JobActionDeps, RESUME_REQUEST_PREFIX, startJob } from "../../src/jobs/job_actions.ts";
+import {
+    blockJob,
+    type JobActionDeps,
+    RERUN_NOTE,
+    RESUME_REQUEST_PREFIX,
+    startJob,
+} from "../../src/jobs/job_actions.ts";
 import type { JobAuthor } from "../../src/jobs/job_model.ts";
 import { createJobsComponent, type WritePoint } from "../../src/jobs/jobs_component.ts";
 import { DEFAULT_LEAD_ROLE } from "../../src/roles/shipped_roles.ts";
@@ -384,4 +390,59 @@ describe("input to a Blocked job's lead", () => {
             assert.equal((await readConversationMeta(started.ctx.host, job.leadConversation))?.parked, null);
         });
     }
+});
+
+describe("jobs.resume while the job is resumed by another call", () => {
+    const TEXT = "use build 42";
+    const statusesOf = async (started: Started, jobId: string) =>
+        (await historyOf(started, jobId)).filter(({ field }) => field === "status").map((entry) => entry.new);
+    const resume = (started: Started, jobId: string) =>
+        started.ctx.catalogue.invoke("jobs.resume", { job: jobId, text: TEXT }, webCaller) as Promise<{
+            status: string;
+        }>;
+
+    it("delivers its text beside the rerun's note and resumes the job once, ac_15", async () => {
+        const started = await start();
+        const job = await started.create();
+        await startJob(started.deps, job.id);
+        const model = (await readConversationMeta(started.ctx.host, job.leadConversation))?.seat.model as string;
+        const failure = { kind: "failed", model, message: "the session ended" } as const;
+        await blockJob(started.deps, job.id, failure.message, { kind: "daemon" }, undefined, undefined, failure);
+        const resumed: { status: string }[] = [];
+        started.deps.options.afterWrite = async (point) => {
+            if (point === "rerun-noted") resumed.push(await resume(started, job.id));
+        };
+
+        await started.ctx.modelErrors.remove([model]);
+
+        assert.deepEqual(
+            resumed.map(({ status }) => status),
+            ["in_progress"],
+        );
+        for (const text of [RERUN_NOTE, TEXT]) {
+            await until(`the lead to receive "${text}"`, () => hasReceived(started, text), { timeoutMs: WAIT_MS });
+        }
+        assert.deepEqual((await statusesOf(started, job.id)).slice(-2), ["blocked", "in_progress"]);
+    });
+
+    it("returns the job In progress when another resume is written after its read, ac_15", async () => {
+        const started = await start();
+        const job = await blockedJob(started);
+        const { jobStore } = started.ctx;
+        let isFirst = true;
+        const removeHook = jobStore.onStatusChange(async () => {
+            if (isFirst) {
+                isFirst = false;
+                await jobStore.applyAction(job.id, "resume", {}, { kind: "daemon" });
+            }
+            return {};
+        });
+
+        const resumed = await resume(started, job.id);
+        removeHook();
+
+        assert.equal(resumed.status, "in_progress");
+        assert.deepEqual((await statusesOf(started, job.id)).slice(-2), ["blocked", "in_progress"]);
+        await until("the lead to receive the text", () => hasReceived(started, TEXT), { timeoutMs: WAIT_MS });
+    });
 });

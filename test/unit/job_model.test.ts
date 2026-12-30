@@ -15,6 +15,7 @@ import {
     letterFor,
     parseJobRef,
     reminderRequestId,
+    rerunRequestId,
     resumeRefusal,
     resumeRequestId,
     turnEndDecision,
@@ -200,6 +201,7 @@ describe("turn-end rule", () => {
     it("derives request ids", () => {
         assert.equal(reminderRequestId("job-1", 2), "reminder:job-1:2");
         assert.equal(resumeRequestId("job-1", 3), "resume:job-1:3");
+        assert.equal(rerunRequestId("job-1", 3), "rerun:job-1:3");
     });
 
     it("counts one per block and one per resume", () => {
