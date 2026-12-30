@@ -4,6 +4,8 @@
  * the fake model, whose answers the test switches and holds.
  */
 import assert from "node:assert/strict";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { describe, it } from "node:test";
 import type { Page } from "playwright-core";
 import type { DaemonStatus } from "../../src/service/status_operation.ts";
@@ -235,5 +237,50 @@ describe("the check of the connection on the Status page", () => {
         await page.click(BUTTON);
         await untilContains(page, RESULT, "Nothing needed checking");
         assert.equal(await page.locator(alert).count(), 0);
+    });
+});
+
+const DESK_ENTRY = "main .activity-entry";
+const UNKNOWN_MODEL = "faux/not-there";
+
+/** A daemon whose pi agent folder names an unknown model as the default, with no model configured for any role. */
+async function startUnknownDefaultRig(): Promise<Rig> {
+    const env = await createHermeticEnv();
+    const settings = { defaultProvider: "faux", defaultModel: "not-there" };
+    await writeFile(join(env.piAgentDir, "settings.json"), JSON.stringify(settings));
+    const daemon = startDaemon({ hermetic: env, script: "echo", networkListener: true });
+    await daemon.ready;
+    return { daemon, port: await daemon.networkPort() };
+}
+
+describe("a message that waits for an unknown default model", () => {
+    it("shows on the Front desk page with a notice naming the model, and no page shows the banner (AC-023.3)", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const { port } = await startUnknownDefaultRig();
+        const browser = await launchBrowser(t, "chrome");
+        if (browser === undefined) return;
+        const page = await browser.newPage();
+        await openPage(page, port, "#/desk");
+        await untilCount(page, "main .desk .desk-send:not([disabled])", 1, { timeoutMs: WAIT_MS });
+
+        await page.fill("main .desk textarea", "hello desk");
+        await page.click("main .desk .desk-send");
+
+        // The Front desk lists the newest entry first.
+        await untilCount(page, DESK_ENTRY, 2, { timeoutMs: WAIT_MS });
+        const [notice, message] = [page.locator(DESK_ENTRY).first(), page.locator(DESK_ENTRY).last()];
+        assert.equal(await notice.getAttribute("data-kind"), "intern.notice");
+        assert.ok(((await message.textContent()) ?? "").includes("hello desk"));
+        const text = (await notice.textContent()) ?? "";
+        assert.ok(text.includes(UNKNOWN_MODEL), text);
+        assert.doesNotMatch(text, /no default model/i);
+        for (const hash of PAGES) {
+            await show(page, hash);
+            await untilCount(page, `.sidebar a[aria-current="page"][href="${hash}"]`, 1, { timeoutMs: WAIT_MS });
+            // The light says the worker's status, which the banner reads too, has reached the page.
+            await untilCount(page, LIGHT, 1, { timeoutMs: WAIT_MS });
+            assert.equal(await page.locator(".no-model-banner").count(), 0, hash);
+        }
     });
 });
