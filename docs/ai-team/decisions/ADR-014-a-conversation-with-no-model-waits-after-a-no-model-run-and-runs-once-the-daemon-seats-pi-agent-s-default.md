@@ -65,9 +65,9 @@ gives every seat with no model pi agent's default by an ordinary seat write when
 5. **Taking up pi agent's default.** When pi agent's settings come to name a default model, the daemon gives every open
    conversation whose seat has no model that model. It uses pi agent's default thinking level when the seat names none.
    A level the seat names stays, also when the model doesn't support it (clarified 2026-12-30 for CR-014): pi adjusts
-   most such levels at the request, and a request the provider refuses is a pi agent error. It does this with an
-   ordinary seat write: the role and workspace stay, the seat record names the daemon as actor, and the enabled set
-   resets to the role's defaults as on any seat change (S-008 REQ-006). Waiting conversations are reseated first, in
+   most such levels at the request, and a request the provider refuses is a pi agent error. The daemon gives the model
+   with an ordinary seat write: the role and workspace stay, the seat record names the daemon as actor, and the enabled
+   set resets to the role's defaults as on any seat change (S-008 REQ-006). Waiting conversations are reseated first, in
    `order`, and then released. A seat that took up the default keeps it, like any seat value (S-001 AC-003.7). When the
    default disappears, only seats resolved afterwards have no model. A run already started goes on with its seat's
    model.
