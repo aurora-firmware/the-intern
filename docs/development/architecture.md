@@ -817,7 +817,7 @@ That is one HTTP request per conversation the instance has ever had, each buildi
 
 | Read | When |
 |---|---|
-| `daemon.status` and `usage.get` (total only) | On opening, on each instance snapshot, after each instance delta at most once a second (`web/ui/model/throttle.ts`), and every 10 seconds while open |
+| `daemon.status` and `usage.get` (total only) | On opening, on each instance snapshot, after each instance delta at most once a second (`web/ui/model/throttle.ts`), and every 10 seconds while open. `daemon.status` also when a check of the connection returns (CR-014) |
 | `models.list` | On opening, on each instance snapshot, and after a `settings_changed` delta |
 | `mail.accounts.list` | On opening, on each instance snapshot, and after a `settings_changed` delta for a mail section (`needsReload` in `web/ui/model/mail.ts`) |
 
@@ -830,8 +830,8 @@ That is one HTTP request per conversation the instance has ever had, each buildi
   doesn't join it with `daemon.status`'s `mailAccounts`, so there is no moment where one is newer than the other.
 - The page no longer reads `conversations.list` or any `usage.get` with a `conversationId`.
 - **The conditions** are decided by a pure function in `web/ui/model/health.ts`, from the `daemon.status` answer and
-  the accounts: blocking for a phase other than `ready`, a `null` `defaultModel`, and each owned account `failing` or
-  `needs_sign_in`; a warning for each monitored account `failing` or `needs_sign_in`; nothing for `connecting` or for
+  the accounts: blocking for a phase other than `ready`, a `null` `defaultModel`, each pi agent error (CR-014), and
+  each owned account `failing` or `needs_sign_in`; a warning for each monitored account `failing` or `needs_sign_in`; nothing for `connecting` or for
   no account. Each mail condition names the account and links to `#/mail`. The no-default-model condition carries the
   sign-in steps (below). Unit tests in `test/unit/` cover every row of that classification.
 

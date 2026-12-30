@@ -156,6 +156,24 @@ describe("a pi agent error in the status", () => {
         assert.ok(Date.parse(since) >= before && Date.parse(since) <= Date.now(), since);
     });
 
+    it("says to check the connection for a failed request, and to choose a model for an unknown one, req_024", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async () => {
+        const env = await createHermeticEnv();
+        const unknown = { defaultProvider: "faux", defaultModel: "not-there" };
+        await writeFile(join(env.piAgentDir, "settings.json"), JSON.stringify(unknown));
+        const daemon = await boot(env);
+        const onFake = { text: failing(FIRST), model: FAKE_MODEL };
+        await untilBlocked(daemon, (await daemon.invoke("jobs.create", onFake)) as JobView);
+
+        const errors = await errorsOf(daemon);
+
+        const todo = (kind: string) => errors.find((error) => error.kind === kind)?.whatToDo ?? "";
+        assert.match(todo("failed"), /Then check the connection on the Status page\.$/);
+        assert.match(todo("unknown"), /^Choose a model The Intern knows /);
+        assert.match(todo("unknown"), /The error then clears by itself\.$/);
+    });
+
     it("comes from an invoked agent too, and counts no job as blocked for it", {
         timeout: TEST_TIMEOUT_MS,
     }, async () => {
