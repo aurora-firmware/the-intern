@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import type { ConfigStore } from "../config/config_writer.ts";
 import type { SeatPlace } from "../desk/desk_model.ts";
 import { JOB_TOOL_NAMES } from "../jobs/job_model.ts";
-import type { InternModels } from "../models/model_runtime.ts";
+import type { InternModels, ModelChoice } from "../models/model_runtime.ts";
 import { FileRefusedError, type FileStore } from "../skills/file_store.ts";
 import { DEFAULT_SHIPPED_ROOT, restoreShippedFile } from "../skills/internal_folder.ts";
 import { roleWorkspacePath } from "../workspaces/workspace_folder.ts";
@@ -32,6 +32,12 @@ export type InstructionText = { instructions: string };
 /** The instructions of a change, with the version token of the file they replace when the caller guards it. */
 export type InstructionChange = Partial<InstructionText> & { instructionsVersion?: string };
 
+/**
+ * What a role runs on now: its own model, or pi agent's default when it names none. `choice` is set while the
+ * service's pi knows that model and `unknownModel` while it doesn't; neither is set when nothing names a model.
+ */
+export type RoleModel = { choice?: ModelChoice; unknownModel?: string };
+
 export type RoleCatalog = {
     list(): CatalogRole[];
     get(name: string): CatalogRole | undefined;
@@ -40,7 +46,9 @@ export type RoleCatalog = {
     restore(name: string): Promise<CatalogRole>;
     remove(name: string): Promise<void>;
     addReferenceSource(source: RoleReferenceSource): void;
+    /** The seat's model is null when nothing names one, and when the service's pi doesn't know the role's (REQ-003). */
     seatFor(name: string, overrides?: SeatOverrides, place?: SeatPlace): Seat;
+    modelOf(name: string): RoleModel;
     defaultWorkspaceUsers(path: string): string[];
     checkConfigured(): void;
 };
@@ -49,7 +57,7 @@ export type RoleCatalogOptions = {
     config: ConfigStore;
     shipped: RoleDefinition[];
     workspaces: WorkspaceRegistry;
-    models: Pick<InternModels, "checkModelChoice" | "defaultChoice" | "folder">;
+    models: Pick<InternModels, "checkModelChoice" | "defaultChoice">;
     dataDir: string;
     instructionPath(role: string): string;
     fileStore: FileStore;
@@ -132,37 +140,35 @@ export function createRoleCatalog(options: RoleCatalogOptions): RoleCatalog {
         throw new RoleRefusedError("invalid", role, reason, field, describeValue(value));
     };
 
-    const checkModelAndLevel = (
-        role: string,
-        model: string | undefined,
-        thinkingLevel: string | undefined,
-        isPiDefault: boolean,
-    ): void => {
+    // Only a model that a change or an override names is refused; one a role already has gives it no model (REQ-003).
+    const checkNamedModel = (role: string, model: string | undefined): void => {
         if (model === undefined) return;
-        const modelCheck = models.checkModelChoice({ model });
-        if (!modelCheck.ok) {
-            // Nothing of The Intern's names this model, so the refusal says where to change it.
-            const source = isPiDefault
-                ? ` It is pi agent's default model, from the pi agent folder ${models.folder.path}.`
-                : "";
-            refuseField(role, "model", model, `${modelCheck.reason}${source}`);
-        }
-        if (thinkingLevel === undefined) return;
-        const levelCheck = models.checkModelChoice({ model, thinkingLevel });
-        if (!levelCheck.ok) refuseField(role, "thinkingLevel", thinkingLevel, levelCheck.reason);
+        const check = models.checkModelChoice({ model });
+        if (!check.ok) refuseField(role, "model", model, check.reason);
+    };
+
+    // A role with no model of its own runs on pi agent's default. An unknown model supports no level to check against.
+    const checkLevel = (role: string, ownModel: string | undefined, thinkingLevel: string | undefined): void => {
+        const model = ownModel ?? models.defaultChoice()?.model;
+        if (model === undefined || thinkingLevel === undefined || !models.checkModelChoice({ model }).ok) return;
+        const check = models.checkModelChoice({ model, thinkingLevel });
+        if (!check.ok) refuseField(role, "thinkingLevel", thinkingLevel, check.reason);
+    };
+
+    const modelOf = (name: string): RoleModel => {
+        const role = effective(name);
+        const defaults = models.defaultChoice();
+        const model = role?.model ?? defaults?.model;
+        if (model === undefined) return {};
+        if (!models.checkModelChoice({ model }).ok) return { unknownModel: model };
+        const thinkingLevel = role?.thinkingLevel ?? defaults?.thinkingLevel;
+        return { choice: { model, ...(thinkingLevel !== undefined && { thinkingLevel }) } };
     };
 
     const checkWorkspace = (role: string, workspace: string | undefined): void => {
         if (workspace !== undefined && !workspaces.isRegistered(workspace)) {
             refuseField(role, "workspace", workspace, "the workspace is not registered");
         }
-    };
-
-    // A thinking level without a model of its own is checked against pi agent's default model.
-    const checkChoices = (role: string, choices: SeatOverrides & { model?: string }): void => {
-        const model = choices.model ?? models.defaultChoice()?.model;
-        checkModelAndLevel(role, model, choices.thinkingLevel, choices.model === undefined);
-        checkWorkspace(role, choices.workspace);
     };
 
     const checkDefinition = (role: RoleDefinition): void => {
@@ -178,7 +184,8 @@ export function createRoleCatalog(options: RoleCatalogOptions): RoleCatalog {
                 offendingValue(role, error.field),
             );
         }
-        checkChoices(role.name, role);
+        checkLevel(role.name, role.model, role.thinkingLevel);
+        checkWorkspace(role.name, role.workspace);
     };
 
     const checkInstructions = (role: string, instructions: string | undefined): void => {
@@ -232,6 +239,7 @@ export function createRoleCatalog(options: RoleCatalogOptions): RoleCatalog {
             if (effective(role.name) !== undefined) {
                 throw new RoleRefusedError("conflict", role.name, "a role with this name already exists");
             }
+            checkNamedModel(role.name, role.model);
             checkDefinition(role);
             checkInstructions(role.name, instructions);
             const definition = { ...role };
@@ -245,6 +253,7 @@ export function createRoleCatalog(options: RoleCatalogOptions): RoleCatalog {
         async change(name, change, { instructions, instructionsVersion } = {}) {
             const role = requireRole(name);
             const { shipped: _shipped, changed: _changed, ...definition } = role;
+            checkNamedModel(name, change.model);
             checkDefinition(applyRoleChange(definition, change));
             checkInstructions(name, instructions);
             await writeInstructions(name, instructions, instructionsVersion);
@@ -299,16 +308,15 @@ export function createRoleCatalog(options: RoleCatalogOptions): RoleCatalog {
             checkDefinition(definition);
             // The seat carries no text: the file is read here only so a team role without a usable one is refused.
             readInstructions(found);
-            const role: RoleDefinition = definition;
-            const defaults = models.defaultChoice();
-            checkChoices(name, {
-                model: overrides.model ?? role.model,
-                thinkingLevel: overrides.thinkingLevel ?? role.thinkingLevel,
-                workspace: overrides.workspace,
-            });
+            checkNamedModel(name, overrides.model);
+            checkLevel(name, overrides.model ?? definition.model, overrides.thinkingLevel ?? definition.thinkingLevel);
+            checkWorkspace(name, overrides.workspace);
+            const { model: _named, ...withoutModel } = definition;
+            const hasNoModel = overrides.model === undefined && modelOf(name).choice === undefined;
+            const defaults = hasNoModel ? undefined : models.defaultChoice();
             try {
                 return resolveSeat(
-                    role,
+                    hasNoModel ? withoutModel : definition,
                     { ...defaults, workspace: roleWorkspacePath(dataDir, name) },
                     overrides,
                     place,
@@ -318,13 +326,13 @@ export function createRoleCatalog(options: RoleCatalogOptions): RoleCatalog {
                 throw new RoleRefusedError("invalid", name, error.reason, error.field);
             }
         },
+        modelOf,
         defaultWorkspaceUsers: (path) =>
             list()
                 .filter((role) => role.workspace === path)
                 .map((role) => role.name),
         checkConfigured() {
-            for (const role of list())
-                checkChoices(role.name, { model: role.model, thinkingLevel: role.thinkingLevel });
+            for (const role of list()) checkLevel(role.name, role.model, role.thinkingLevel);
         },
     };
 }
