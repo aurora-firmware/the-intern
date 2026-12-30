@@ -273,6 +273,19 @@ describe("conversations.seat", () => {
         assert.equal((await started.records(conversationId)).length, 1);
     });
 
+    it("refuses an unknown model by its name and leaves the seat unchanged, ac_022_4", async () => {
+        const started = await start();
+        const conversationId = await started.seatConversation("helper");
+        const before = await readConversationMeta(started.ctx.host, conversationId);
+
+        await assert.rejects(started.seatOperation({ conversationId, role: "bob", model: "nowhere/none" }), {
+            code: "invalid_input",
+            message: /nowhere\/none/,
+        });
+
+        assert.deepEqual(await readConversationMeta(started.ctx.host, conversationId), before);
+    });
+
     it("keeps the lead conversation the job's lead conversation, seated with the new role", async () => {
         const started = await start();
         const conversationId = await started.seatConversation("bob", true);

@@ -234,7 +234,7 @@ describe("a run that ends with no_model", () => {
         );
     });
 
-    it("sets no fact and writes no notice when the seat names a model the registry does not resolve", async () => {
+    it("sets no fact and writes one notice when the seat names a model the registry does not resolve", async () => {
         const { host, seat, send, drainRunEnds } = await fixture();
         const id = await seat("ghost/unknown");
 
@@ -242,7 +242,7 @@ describe("a run that ends with no_model", () => {
         await drainRunEnds();
 
         assert.equal((await readConversationMeta(host, id))?.waitingForModel, undefined);
-        assert.equal((await noticesOf(host, id)).length, 0);
+        assert.equal((await noticesOf(host, id)).length, 1);
     });
 
     it("starts the continuation at once when the seat has a model by the time the run end is handled", async () => {

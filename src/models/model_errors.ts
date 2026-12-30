@@ -1,6 +1,7 @@
 /**
  * The pi agent errors (S-002 REQ-024, ADR-019): one row of `intern_model_errors` for each model that can't be used,
- * kept across restarts. This module owns the rows and the check of the connection, which removes them. The jobs and
+ * kept across restarts. This module owns the rows: the check of the connection removes them, and reconciling adds and
+ * removes those of the models the service's pi doesn't know. The jobs and
  * conversations an error affects are not stored: they are read from the seats when the errors are listed, so a lead
  * that was moved counts for the model it has now.
  */
@@ -10,6 +11,7 @@ import type { Logger } from "../daemon/logger.ts";
 import { redactKeys } from "../daemon/redact_keys.ts";
 import type { HarnessHost, Models } from "../host/harness_host.ts";
 import type { ModelFailure, ModelFailureKind } from "../host/model_failure.ts";
+import { awaitedModelOf } from "../host/model_wait.ts";
 import { type ConversationMeta, readConversationMeta } from "../host/seating.ts";
 import type { JobTransaction } from "../jobs/job_hooks.ts";
 import type { JobStore, OpenJob } from "../jobs/job_store.ts";
@@ -22,7 +24,10 @@ import type { HarnessSettingsMapping } from "./settings_mapping.ts";
 /** The one user message of a check's request. */
 export const CHECK_TEXT = "This is a connection check. Reply with OK.";
 
-/** A conversation on the model of an error. `job` is the short number, or null for the front desk. */
+/**
+ * A conversation on the model of an error, or one that waits because it is its role's model. `job` is the short number,
+ * or null for the front desk.
+ */
 export type AffectedConversation = { conversationId: string; job: string | null; role: string };
 
 export type ModelErrorStatus = {
@@ -47,6 +52,13 @@ export type ModelErrors = {
     addMissing(tx: JobTransaction, failure: ModelFailure): Promise<void>;
     /** Every error, oldest first, with the jobs and conversations it affects now. */
     list(): Promise<ModelErrorStatus[]>;
+    /**
+     * Gives each model in use that the service's pi doesn't know its error, and removes the error of each unknown model
+     * that pi now knows or that is no longer in use. It then runs `rerun` when it removed one (ADR-019 decision 4).
+     */
+    reconcile(): Promise<void>;
+    /** Whether a model has the error of an unknown model. */
+    hasUnknown(): Promise<boolean>;
     /** Removes the errors of the models, then runs `rerun`. */
     remove(models: readonly string[]): Promise<void>;
     /**
@@ -92,12 +104,21 @@ type ErrorRow = Pick<ModelErrorStatus, "model" | "kind" | "message" | "since">;
 const INSERT_SQL =
     "INSERT INTO intern_model_errors (model, kind, message, since) VALUES (?, ?, ?, ?) ON CONFLICT (model)";
 
+// An error the model already has keeps its time.
+const UPSERT_SQL = `${INSERT_SQL} DO UPDATE SET kind = excluded.kind, message = excluded.message`;
+
 const insertValues = ({ model, kind, message }: ModelFailure) =>
     [model, kind, message, new Date().toISOString()] as const;
 
-type SeatedConversation = AffectedConversation & { model: string | null; isLeadOfBlockedJob: boolean };
+type SeatedConversation = AffectedConversation & {
+    model: string | null;
+    /** The unknown model it waits for, while its seat has none. */
+    awaitedModel: string | undefined;
+    isLeadOfBlockedJob: boolean;
+};
 
 function seatedConversation(
+    host: HarnessHost,
     conversationId: string,
     meta: ConversationMeta | undefined,
     openJobs: ReadonlyMap<string, OpenJob>,
@@ -107,7 +128,8 @@ function seatedConversation(
     const job = meta.jobId === null ? undefined : openJobs.get(meta.jobId);
     if (job === undefined && meta.origin.kind !== "front_desk") return undefined;
     const isLeadOfBlockedJob = meta.isLead && job?.isBlockedForModelError === true;
-    return { conversationId, job: job?.number ?? null, role, model, isLeadOfBlockedJob };
+    const awaitedModel = awaitedModelOf(host, meta);
+    return { conversationId, job: job?.number ?? null, role, model, awaitedModel, isLeadOfBlockedJob };
 }
 
 /** The front desk and the conversations of open jobs, with the model of each one's seat. */
@@ -115,7 +137,7 @@ async function seatedConversations(host: HarnessHost, jobStore: JobStore): Promi
     const openJobs = new Map((await jobStore.listOpenJobs()).map((job) => [job.id, job]));
     const seated: SeatedConversation[] = [];
     for (const { id } of await host.listConversations()) {
-        const conversation = seatedConversation(id, await readConversationMeta(host, id), openJobs);
+        const conversation = seatedConversation(host, id, await readConversationMeta(host, id), openJobs);
         if (conversation !== undefined) seated.push(conversation);
     }
     return seated;
@@ -131,6 +153,10 @@ export async function modelsInUse(ctx: ServiceContext): Promise<Set<string>> {
     const seated = await seatedConversations(ctx.host, ctx.jobStore);
     const models = [ctx.models.defaultChoice()?.model, ...[...roles, ...seated].map(({ model }) => model)];
     return new Set(models.filter((model) => model != null));
+}
+
+async function deleteRows(tx: JobTransaction, models: readonly string[]): Promise<void> {
+    for (const model of models) await tx.run("DELETE FROM intern_model_errors WHERE model = ?", model);
 }
 
 function findModel(models: Models, reference: string) {
@@ -160,19 +186,33 @@ export function createModelErrors(options: ModelErrorsOptions): ModelErrors {
         );
 
     const write = (failure: ModelFailure): Promise<void> =>
-        inQueue(() =>
-            jobStore.transaction((tx) =>
-                tx.run(
-                    `${INSERT_SQL} DO UPDATE SET kind = excluded.kind, message = excluded.message`,
-                    ...insertValues(failure),
-                ),
-            ),
-        );
+        inQueue(() => jobStore.transaction((tx) => tx.run(UPSERT_SQL, ...insertValues(failure))));
+
+    async function reconcileRows(): Promise<{ hasRemoved: boolean }> {
+        const inUse = await options.modelsInUse();
+        const models = options.models();
+        const isUnknown = (model: string) => findModel(models, model) === undefined;
+        const listed = (await readRows()).filter(({ kind }) => kind === "unknown").map(({ model }) => model);
+        const missing = [...inUse].filter((model) => isUnknown(model) && !listed.includes(model));
+        const outdated = listed.filter((model) => !inUse.has(model) || !isUnknown(model));
+        if (missing.length === 0 && outdated.length === 0) return { hasRemoved: false };
+        await jobStore.transaction(async (tx) => {
+            for (const model of missing) {
+                const message = redactKeys(flat(`Model ${model} is not available`));
+                await tx.run(UPSERT_SQL, ...insertValues({ kind: "unknown", model, message }));
+            }
+            await deleteRows(tx, outdated);
+        });
+        return { hasRemoved: outdated.length > 0 };
+    }
+
+    async function reconcile(): Promise<void> {
+        const { hasRemoved } = await inQueue(reconcileRows);
+        if (hasRemoved) await rerun();
+    }
 
     async function removeRows(models: readonly string[]): Promise<void> {
-        await jobStore.transaction(async (tx) => {
-            for (const model of models) await tx.run("DELETE FROM intern_model_errors WHERE model = ?", model);
-        });
+        await jobStore.transaction((tx) => deleteRows(tx, models));
     }
 
     const logRerunFailure = (error: unknown, job?: string) =>
@@ -211,7 +251,7 @@ export function createModelErrors(options: ModelErrorsOptions): ModelErrors {
         if (rows.length === 0) return [];
         const seated = await seatedConversations(host, jobStore);
         return rows.map(({ model, kind, message, since }) => {
-            const affected = seated.filter((conversation) => conversation.model === model);
+            const affected = seated.filter((each) => each.model === model || each.awaitedModel === model);
             return {
                 model,
                 kind,
@@ -278,12 +318,16 @@ export function createModelErrors(options: ModelErrorsOptions): ModelErrors {
     }
 
     async function runCheck(): Promise<ModelCheckResult> {
+        const before = (await readRows()).map(({ model }) => model);
         await options.readFolder();
+        await reconcile();
         const checked = (await readRows()).map(({ model }) => model);
-        if (checked.length === 0) return { cleared: [], kept: [] };
+        // Reading the folder and reconciling clear an unknown model without a request.
+        const cleared = before.filter((model) => !checked.includes(model));
+        if (checked.length === 0) return { cleared, kept: [] };
         const inUse = await options.modelsInUse();
         const outcomes = await Promise.all(checked.map((model) => clears(model, inUse.has(model))));
-        const cleared = checked.filter((_, index) => outcomes[index]);
+        cleared.push(...checked.filter((_, index) => outcomes[index]));
         const kept = (await list()).filter(({ model }) => checked.includes(model) && !cleared.includes(model));
         return { cleared, kept };
     }
@@ -295,6 +339,8 @@ export function createModelErrors(options: ModelErrorsOptions): ModelErrors {
         },
         addMissing: (tx, failure) => tx.run(`${INSERT_SQL} DO NOTHING`, ...insertValues(failure)),
         list,
+        reconcile,
+        hasUnknown: async () => (await readRows()).some(({ kind }) => kind === "unknown"),
         async remove(models) {
             await inQueue(() => removeRows(models));
             await rerun();

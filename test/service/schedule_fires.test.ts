@@ -910,8 +910,7 @@ const untilState = async (check: () => Promise<boolean>, description: string): P
 const reportsNoDefault = async (rig: ScheduleRig): Promise<boolean> =>
     ((await rig.invoke("daemon.status")) as { noDefaultModel: unknown }).noDefaultModel !== null;
 
-// The fake model is registered in the daemon's first model runtime only, and a changed pi agent folder opens a new
-// one, so a model that must resolve after the change comes from the folder's own `models.json`.
+// The model the tests name after the start comes from the folder's own `models.json`.
 const LOCAL_MODEL = "local/local-1";
 const MODELS_JSON = {
     providers: {
@@ -978,6 +977,19 @@ describe("a schedule fire with no model", { timeout: TEST_TIMEOUT_MS }, () => {
         // The named entry's first job is still open, so its next fire is skipped and takes no number.
         assert.equal(created[0]?.number, "S-2");
         assert.equal((await historyOfEntry(rig, "nomodel")).filter((run) => run.kind === "skip").length, 1);
+    });
+
+    it("is skipped with no job when the entry names no model and its role's is unknown (AC-006.7)", async () => {
+        const role = '[roles.bob]\nmodel = "nowhere/missing-model"\n';
+        const rig = await rigWith(`${entryToml("nomodel", "0 2 * * *")}\n${role}`);
+        assert.equal(await reportsNoDefault(rig), false, "pi agent's default is known");
+
+        rig.clock.set(at(2));
+
+        await untilState(async () => (await historyOfEntry(rig, "nomodel")).length === 1, "the skipped fire");
+        const [item] = await historyOfEntry(rig, "nomodel");
+        assert.deepEqual([item?.kind, item?.skip?.reason, item?.skip?.openRun], ["skip", "no model", null]);
+        assert.deepEqual(await jobsOfEntry(rig, "nomodel"), []);
     });
 
     it("publishes the skipped fire delta with the reason (AC-006.6)", async () => {

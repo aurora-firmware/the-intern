@@ -1,7 +1,7 @@
 /**
  * S-001's parts as one daemon component: the roles and workspaces configuration sections, the role prompt and shipped
- * tools extensions, the startup checks of step 5 (every configured model and thinking level resolves) and step 6 (the
- * workspaces are usable and every role has a registered default workspace).
+ * tools extensions, the startup checks of step 5 (each role's thinking level is one its model supports) and step 6 (the
+ * workspaces are usable and every role has a registered default workspace), and the models the seats take up.
  */
 import type { ConfigSection } from "../config/config_file.ts";
 import { createCoordinationExtension } from "../coordination/coordination_extension.ts";
@@ -10,7 +10,7 @@ import type { Logger } from "../daemon/logger.ts";
 import type { HarnessHost } from "../host/harness_host.ts";
 import { watchInstance } from "../host/host_observation.ts";
 import { ConversationClosedError, inOpenConversation, isConversationClosed } from "../host/job_section.ts";
-import { recoverWaiting, releaseWaiting } from "../host/model_wait.ts";
+import { recoverWaiting, releaseWaiting, setUnknownModelLookup } from "../host/model_wait.ts";
 import { startReportDelivery } from "../host/reports.ts";
 import { changeSeat, readConversationMeta } from "../host/seating.ts";
 import { readPartInstructions } from "../prompt/prompt_sources.ts";
@@ -49,11 +49,12 @@ export type AgentsComponent = {
     /** The lead prompt parts added so far, in their order. */
     leadPromptParts(): readonly LeadPromptPart[];
     /**
-     * Gives every open conversation with no model pi agent's default model, by an ordinary seat write, then releases the
-     * waiting ones one at a time in the order they began to wait (ADR-014 decision 5). The model runtime calls it when
-     * the default appears.
+     * Gives every open conversation with no model the model its role has now, by an ordinary seat write, then releases
+     * the waiting ones one at a time in the order they began to wait (ADR-014 decisions 5 and 9), and reruns the jobs a
+     * pi agent error blocked whose lead got a working model. It runs in the background and logs a failure; called after
+     * a reading of the pi agent folder and after a change of a role.
      */
-    takeUpDefaultModel(): Promise<void>;
+    takeUpModels(): void;
 };
 
 const DAEMON_ACTOR = { kind: "daemon" } as const;
@@ -126,22 +127,26 @@ export async function createAgentsComponent(options: {
         }
     };
 
-    // Seats the default in one open conversation that still has no model; true when it did, and it waits for a model.
-    const seatDefault = async (ctx: ServiceContext, conversationId: string): Promise<boolean> => {
-        const defaults = ctx.models.defaultChoice();
-        if (defaults === undefined) return false;
+    // Seats the model of its role in one open conversation that still has none; true when it did, and it waits for one.
+    const seatModelOfRole = async (ctx: ServiceContext, conversationId: string): Promise<boolean> => {
         try {
             return await inOpenConversation(ctx.host, conversationId, async () => {
                 const meta = await readConversationMeta(ctx.host, conversationId);
                 if (meta === undefined || meta.seat.model !== null) return false;
                 const { seat } = meta;
-                const thinkingLevel = seat.thinkingLevel ?? defaults.thinkingLevel;
+                const { choice } = requireRuntime().catalog.modelOf(seat.role);
+                if (choice === undefined) return false;
+                const { model } = choice;
+                // The level was chosen with no model to check it against, so the new model may not take it.
+                const isLevelKept = ctx.models.checkModelChoice({ model, thinkingLevel: seat.thinkingLevel }).ok;
+                const thinkingLevel = (isLevelKept ? seat.thinkingLevel : undefined) ?? choice.thinkingLevel;
+                const { thinkingLevel: _chosen, ...withoutLevel } = seat;
                 // The enabled set resets to the role's defaults, as on any seat write (S-008 REQ-006).
                 const skills = requireRuntime().catalog.get(seat.role)?.skills ?? [];
                 await changeSeat(ctx.host, conversationId, {
                     seat: {
-                        ...seat,
-                        model: defaults.model,
+                        ...withoutLevel,
+                        model,
                         ...(thinkingLevel !== undefined && { thinkingLevel }),
                         skills,
                     },
@@ -193,17 +198,37 @@ export async function createAgentsComponent(options: {
         return [...waiting.map(({ id }) => id), ...others];
     };
 
-    // Seats the default in every open conversation with no model; the ids of those that wait for a model, in order.
+    // Seats the model of its role in every open conversation with none; the ids of those that wait for one, in order.
     const seatAll = async (ctx: ServiceContext): Promise<string[]> => {
         const seatedAndWaiting: string[] = [];
         for (const id of await listWithNoModel(ctx)) {
-            if (await seatDefault(ctx, id)) seatedAndWaiting.push(id);
+            if (await seatModelOfRole(ctx, id)) seatedAndWaiting.push(id);
         }
         return seatedAndWaiting;
     };
 
     const takeUp = async (ctx: ServiceContext): Promise<void> => {
         for (const id of await seatAll(ctx)) await (await startsRelease(ctx, id))();
+        // A Blocked job whose lead had no model has nothing to release: its note starts it (S-004 REQ-006).
+        await ctx.modelErrors.rerun();
+    };
+
+    // Work that follows a model that came or went, one piece at a time; nothing runs once the component has stopped.
+    const followModels = (work: (ctx: ServiceContext) => Promise<void>): void => {
+        takeUps = takeUps
+            .then(() => (service === undefined ? undefined : work(service)))
+            .catch((error: unknown) =>
+                options.logger.error("could not give the waiting conversations their model", {
+                    cause: error instanceof Error ? error.message : String(error),
+                }),
+            );
+    };
+
+    // A seat change or a job's end can make the error of an unknown model outdated: while one exists, each reading looks.
+    const followReading = async (ctx: ServiceContext, hasChanged: boolean): Promise<void> => {
+        if (!hasChanged && !(await ctx.modelErrors.hasUnknown())) return;
+        await ctx.modelErrors.reconcile();
+        await takeUp(ctx);
     };
 
     // The conversations that have the waiting fact and a seat with a model, in `order`: a seat written before the stop
@@ -240,6 +265,8 @@ export async function createAgentsComponent(options: {
             searchPaths = () => ctx.config.current(skillsSection).paths;
             runtime = buildRuntime(ctx);
             runtime.catalog.checkConfigured();
+            const { catalog } = runtime;
+            setUnknownModelLookup(ctx.host, (role) => catalog.modelOf(role).unknownModel);
         },
         async ensureWorkspaces(ctx) {
             await skills.component.ensureWorkspaces?.(ctx);
@@ -252,9 +279,11 @@ export async function createAgentsComponent(options: {
         },
         async repair(ctx) {
             await skills.component.repair?.(ctx);
-            // Work has not resumed: the fact and the default's seat are set here, and the release follows in `afterResume`.
+            // Work has not resumed: the fact and the seat's model are set here; the release follows in `afterResume`.
             await recoverWaiting(ctx.host);
             await seatAll(ctx);
+            // The errors of unknown models are up to date before work resumes (ADR-019 decision 4).
+            await ctx.modelErrors.reconcile();
         },
         async afterResume(ctx) {
             await skills.component.afterResume?.(ctx);
@@ -264,14 +293,9 @@ export async function createAgentsComponent(options: {
             await skills.component.start?.(ctx);
             reportDelivery = await startReportDelivery(ctx.host, { logger: options.logger });
             service = ctx;
-            removeReadingListener = ctx.models.onReading(({ hasChanged }) => {
-                if (!hasChanged) return;
-                agents.takeUpDefaultModel().catch((error) =>
-                    options.logger.error("taking up the default model failed", {
-                        cause: error instanceof Error ? error.message : String(error),
-                    }),
-                );
-            });
+            removeReadingListener = ctx.models.onReading(({ hasChanged }) =>
+                followModels((current) => followReading(current, hasChanged)),
+            );
         },
         async stop() {
             removeReadingListener?.();
@@ -294,15 +318,7 @@ export async function createAgentsComponent(options: {
             leadParts.push(part);
         },
         leadPromptParts: () => leadParts,
-        takeUpDefaultModel() {
-            const ctx = service;
-            if (ctx === undefined) return Promise.reject(new Error("The agents component has not started"));
-            // One take-up at a time: a later call waits for the one running.
-            takeUps = takeUps.then(() => takeUp(ctx));
-            const result = takeUps;
-            takeUps = takeUps.catch(() => undefined);
-            return result;
-        },
+        takeUpModels: () => followModels(takeUp),
     };
     skills.connectAgents(requireRuntime, () => leadParts);
     agents.operations.push(...roleOperations(agents), ...workspaceOperations(agents), ...seatOperations(agents));
