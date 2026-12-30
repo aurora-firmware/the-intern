@@ -51,7 +51,7 @@ const NO_READING_MS = 3_600_000;
 
 type Start = Partial<Parameters<typeof startDaemon>[0]>;
 type Rig = Awaited<ReturnType<typeof boot>>;
-type SeatData = { next: { role: string; model: string | null }; actor: { kind: string } };
+type SeatData = { next: { role: string; model: string | null; thinkingLevel?: string }; actor: { kind: string } };
 
 /** A daemon whose default is the fake model, on a folder that knows `SECOND_MODEL` when `isSecondKnown`. */
 async function boot(options: Start & { config?: string; isSecondKnown?: boolean } = {}) {
@@ -200,6 +200,27 @@ describe("a role whose own model is unknown", () => {
         await until("the report", async () => (await reports()).some(isAnswer), { timeoutMs: WAIT_MS });
         assert.equal((await reports()).length, 1, "the agent sent no report while it waited");
     });
+
+    for (const { name, chosen, ofRole } of [
+        { name: "keeps a thinking level its model supports", chosen: "off", ofRole: undefined },
+        { name: "replaces a thinking level its model doesn't support by the role's", chosen: "high", ofRole: "off" },
+    ]) {
+        it(`${name} when its seat gets the role's model, req_005`, { timeout: TEST_TIMEOUT_MS }, async () => {
+            const { daemon } = await boot({ config: ownModel("desk", UNKNOWN_MODEL) });
+            const desk = await deskOf(daemon);
+            await daemon.invoke("conversations.seat", { conversationId: desk, role: "desk", thinkingLevel: chosen });
+            assert.equal((await newestSeat(daemon, desk)).next.thinkingLevel, chosen);
+
+            await daemon.invoke("roles.change", { name: "desk", model: FAKE_MODEL, thinkingLevel: ofRole });
+
+            await until("the role's model", async () => (await newestSeat(daemon, desk)).next.model === FAKE_MODEL, {
+                timeoutMs: WAIT_MS,
+            });
+            const { next, actor } = await newestSeat(daemon, desk);
+            // The fake model supports no level but `off`.
+            assert.deepEqual([next.thinkingLevel, actor], ["off", DAEMON_AUTHOR]);
+        });
+    }
 
     it("lets the waiting conversations run in the order of their input once pi knows it, req_027", {
         timeout: TEST_TIMEOUT_MS,
