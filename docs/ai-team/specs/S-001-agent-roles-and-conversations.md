@@ -1,6 +1,6 @@
 ---
 title: Agent roles and conversations
-version: '0.29'
+version: '0.30'
 status: approved  # draft | review | approved | superseded
 created: '2026-10-15'
 author: planner
@@ -2126,16 +2126,16 @@ startup.
   (S-002 REQ-023). With an external pi agent folder, the team member chooses one with pi.
 - **Assumption, confirmed by the implementation:** the account the-intern runs as is the boundary of what agents can
   reach; workspaces don't confine agents (S-000, ADR-002).
-- **Assumption, confirmed in the pinned pi-durable 1.4.0: automatic compaction needs no job and no trigger from the
+- **Assumption, confirmed in the pinned pi-durable 1.12.0: automatic compaction needs no job and no trigger from the
   daemon.** Compaction is on by default (`DEFAULT_COMPACTION_POLICY.enabled` is true) and runs for any conversation
   while a model request is prepared: in the background once the estimated context is within 32,768 tokens of the
   blocking threshold, blocking once it passes the model's window less 16,384 tokens, and once more after a provider
   "context too long" error. The front desk relies on it (REQ-024). The pi agent setting `compaction.enabled`, mapped
   by S-002 REQ-019, can turn it off for every conversation of the instance; the front desk then grows until a team
   member resets or compacts it (`conversations.compact`).
-- **Assumption, confirmed in the pinned pi-durable 1.4.0 and `src/host/conversation_control.ts`: a reset keeps the
-  conversation id.** `conversations.reset` calls the pi-durable conversation's `reset`, which writes a `pi.reset` entry
-  into the same conversation, so `desk.get` names the same front desk after a reset (REQ-024).
+- **Assumption, confirmed in the pinned pi-durable 1.12.0 and `src/host/conversation_control.ts`: a reset keeps the
+  conversation id.** `conversations.reset` submits a `pi.reset` entry to the same pi-durable conversation, so
+  `desk.get` names the same front desk after a reset (REQ-024).
 - **S-008, Skills and instructions.** It holds the common prompt, the job-lifecycle instructions and the roles'
   instruction files, resolves skill names
   through the skill catalog, keeps each agent's enabled set and offers the `skill` tool (REQ-001 to REQ-005, REQ-016,
@@ -2266,3 +2266,4 @@ answers:
 | 2026-12-29 | spec-truth reconciliation — PASS | CR-013 (built outside the tracker, reviewed and fixed in T-719), T-719 and B-119 checked: REQ-002 (`desk` changes mail settings and never takes a secret), REQ-003 with AC-003.8 and AC-003.9 (an open front desk gains the eight mail settings tools and an email job's lead gains set category, nothing else of the seat changes) and REQ-022 (the mail settings tools; `list_jobs` takes the mail filters as S-004 REQ-021 defines, fixed in T-719); B-119 touches no S-001 statement; no drift | none |
 | 2026-12-30 | v0.29. A pi agent error turns the status red, and the jobs it blocked rerun when it clears (CR-014). Added: AC-019.6 (an invoked agent's report of a pi agent error), AC-027.10 (an unknown default model at startup), AC-027.11 (a role whose own model is unknown), AC-027.12 (a conversation seated on an unknown model), AC-027.13 (a failed message isn't answered again by itself), and Implementation Order phase 9. Changed: Definitions (new "Unknown model"; "No model", "No-model notice"), journey 8, Interfaces (`intern.notice`), Workflow, REQ-003 (an unknown model means no model, with no fallback to the default; a change that names one is refused), REQ-005, REQ-007 (the daemon as actor when it gives a seat its role's model, and for the note of a rerun), REQ-013 (a fire's seat has no model when its role has none), REQ-019, REQ-027 (an unknown model makes work wait; a change to a role's model ends the wait), Configuration Requirements (Roles) and Assumptions. Retired: none. | CR-014, approved by the product owner on 2026-12-30: "An unknown model does not stop startup, whether pi agent's settings or The Intern's configuration name it. A role whose model is unknown has no model, and does not fall back to the default. Its new work waits, as with no default model, and runs once the role has a model." | tasks of CR-014 |
 | 2026-12-30 | v0.29, same version, revised before any of it was built. REQ-027: a default model that appears goes only to a seat with no model whose role names no model of its own, and only when the service's pi knows it, as the paragraph on a role's own model already states. No identifier added, changed or retired. | Gate 2 of CR-014's plan, finding F5. | tasks of CR-014 |
+| 2026-12-30 | v0.30. Assumptions and Dependencies: automatic compaction and a reset that keeps the conversation id are confirmed in pi-durable 1.12.0, and the reset is described as an entry submitted to the conversation (ADR-015). States facts about the pinned versions; no required behaviour changes. No identifier added, changed or retired. | T-727: release 0.27.0 (pi 1.12.0, Node 26) merged; the Architect checked each statement against the installed versions. | none |

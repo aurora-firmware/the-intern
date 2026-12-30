@@ -1,6 +1,6 @@
 ---
 title: Daemon and host runtime
-version: '0.30'
+version: '0.31'
 status: approved  # draft | review | approved | superseded
 created: '2026-10-16'
 author: planner
@@ -1437,7 +1437,7 @@ amendment.
   REQ-008 and REQ-010.
 - **pi agent login, settings and model registry** of the pi agent folder in use (REQ-021) (the `pi-coding-agent`
   package). The login refreshes its own token under its own lock (REQ-018).
-- **Assumption, confirmed in pi-coding-agent 1.4.0 (ADR-018):** pi runs every provider's sign-in, OAuth and API key,
+- **Assumption, confirmed in pi-coding-agent 1.12.0 (ADR-018):** pi runs every provider's sign-in, OAuth and API key,
   with no pi command line (REQ-023).
 - **Platforms.** Linux x64 and Apple silicon macOS, with the XDG base directories as resolved in REQ-006. The
   supervisor registration with systemd and launchd comes from S-000's Installation and service setup (REQ-004); until
@@ -1544,3 +1544,4 @@ The two design questions CR-002 left to its Feature Architecture are resolved:
 | 2026-12-30 | v0.28, same version, revised on `main` for release 0.27.0; v0.29 is CR-014's on `dev-pi-durable`. REQ-008 changed: a run whose same model request is cut off by four crashes in a row ends as `interrupted` in place of resuming again. No identifier added, changed or retired. | pi-durable 1.12.0 counts a crash during a model request as a failed attempt under its retry policy, and offers no setting to turn that off. Accepted by the product owner on 2026-12-30. | none |
 | 2026-12-30 | v0.29. A pi agent error turns the status red, and the jobs it blocked rerun when it clears (CR-014). Added: REQ-024 "Pi agent errors" with AC-024.1 to AC-024.7 (recording, the affected jobs and conversations, the check and clearing), AC-002.4 (an unknown model at startup), AC-003.5 (a pi agent error in the status), AC-022.4 (an unknown model in a change), the catalogue row `models.check`, `modelErrors` in the `daemon.status` row, and Implementation Order phase 9. Changed: Definitions, journeys 1 and 8, Workflow, REQ-002 steps 5 and 7, AC-002.2 (an unsupported thinking level in place of an unresolvable model), REQ-003, REQ-012, REQ-022, Configuration Requirements (pi agent folder) and Success Criterion 1. Retired: none. | CR-014, approved by the product owner on 2026-12-30: "There is one error for each model, kept across restarts. The daemon status reports each with the model, the message (control sequences removed, credentials redacted), since when, the affected jobs and conversations, and what to do." and "No timer runs the check, and a successful request elsewhere does not clear an error". | tasks of CR-014 |
 | 2026-12-30 | v0.30. REQ-024: a request of a conversation that fails while a check runs keeps the error. States what was built; no identifier added or retired. | Spec-truth reconciliation of CR-014; T-723. | none |
+| 2026-12-30 | v0.31. Assumptions and Dependencies: pi's sign-in is confirmed in pi-coding-agent 1.12.0. States facts about the pinned versions; no required behaviour changes. No identifier added, changed or retired. | T-727: release 0.27.0 (pi 1.12.0, Node 26) merged; the Architect checked each statement against the installed versions. | none |

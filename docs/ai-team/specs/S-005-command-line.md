@@ -1,7 +1,7 @@
 ---
 id: S-005
 title: Command line
-version: '0.23'
+version: '0.24'
 status: approved  # draft | review | approved | superseded
 created: '2026-11-03'
 author: planner
@@ -988,8 +988,8 @@ sense.
   takes a socket override, and fails "unreachable" naming the socket path.
 - **The service resolves short numbers in any letter case.** Confirmed in `src/service/job_record_operations.ts`
   (S-004 REQ-002).
-- **Node 24's built-in argument parsing and line reading are enough; no new dependency.** Confirmed with the pinned
-  Node 24.22: `parseArgs` from `node:util` with `allowPositionals` returns the group and verb as positionals and, in
+- **Node's built-in argument parsing and line reading are enough; no new dependency.** Confirmed with the pinned
+  Node 26.15: `parseArgs` from `node:util` with `allowPositionals` returns the group and verb as positionals and, in
   strict mode, fails an unknown option with `ERR_PARSE_ARGS_UNKNOWN_OPTION`, which REQ-001 needs; `node:readline` and
   `node:readline/promises` provide `createInterface` and keypress events for `bob chat`. `bob serve` already uses
   `parseArgs`.
@@ -1079,3 +1079,4 @@ whose seat's model is `null` (Interfaces, the `bob chat` row).
 | 2026-12-29 | spec-truth reconciliation — PASS | CR-013 (reviewed in T-719) agrees with REQ-004 and Interfaces: `bob jobs show` prints the mail category of a job that came by email, and `bob jobs list --category` filters `jobs.list` by it; no drift | none |
 | 2026-12-30 | v0.22. A pi agent error turns the status red (CR-014). Added: AC-008.3 (`bob status` with a pi agent error) and Implementation Order phase 9. Changed: REQ-008 (`bob status` prints each pi agent error). REQ-009 and REQ-010 don't change: the no-model notice they show is S-001's, which names an unknown model since S-001 v0.29. Retired: none. | CR-014, approved by the product owner on 2026-12-30: "`bob status` prints each error." | tasks of CR-014 |
 | 2026-12-30 | v0.23. Interfaces, the `bob chat` row: when `daemon.status` reports an unknown model, `bob chat` also reads `roles.list`, to name the model the front desk's role waits for. It states what was built; no behaviour changes. Added or retired: none. | T-724's review by the Architect: the no-model notice names an unknown model (S-001 REQ-027), and the work was right. | T-724 |
+| 2026-12-30 | v0.24. Assumptions and Dependencies: argument parsing and line reading are confirmed with Node 26.15. States facts about the pinned versions; no required behaviour changes. No identifier added, changed or retired. | T-727: release 0.27.0 (pi 1.12.0, Node 26) merged; the Architect checked each statement against the installed versions. | none |

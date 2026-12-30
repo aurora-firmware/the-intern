@@ -1,7 +1,7 @@
 ---
 id: S-004
 title: Jobs
-version: '0.31'
+version: '0.32'
 status: approved  # draft | review | approved | superseded
 created: '2026-11-02'
 author: planner
@@ -1622,12 +1622,13 @@ setting changes the statuses, the actions or the letters.
   decision 4 gains a second bounded exception: ordered job writes and the four repair rules of REQ-018. The amendment is
   accepted. The product owner approved this spec at Gate 1 on 2026-11-02, before the architecture consistency review
   that raised the amendment.
-- **pi-durable shares its SQLite file.** Confirmed in the pinned pi-durable 1.4.0: its SQLite storage opens on a
+- **pi-durable shares its SQLite file.** Confirmed in the pinned pi-durable 1.12.0: its SQLite storage opens on a
   database the host can open itself and names its own tables, so other tables can live in the same file; its commits
   run in their own transactions, which is why job writes are ordered and repaired instead of joined.
-- **A run ends at a model turn only if every call asks.** Confirmed in the pinned pi-durable 1.4.0: `control.terminate`
+- **A run ends at a model turn only if every call asks.** Confirmed in the pinned pi-durable 1.12.0: `control.terminate`
   ends a run only when every call of the model turn asks for it, including calls answered without a task, which is why
-  the complete tool must be alone. An upgrade that changes this needs a review of REQ-007.
+  the complete tool must be alone. An extension's `afterTools` task can also end the run; The Intern has none. An
+  upgrade that changes this needs a review of REQ-007.
 - **ADR-004, amended with this spec.** Decision 5 gains entry kinds for the text of `jobs.resume`, the default resume
   note and the reminder (REQ-006, REQ-008), each carrying its actor. ADR-004 is amended.
 - **S-000 amendment.** The job record keeps its own format in tables of its own, which each version migrates forward;
@@ -1656,7 +1657,7 @@ setting changes the statuses, the actions or the letters.
   state their entry and fire time. S-009 (Email) passes the account, the message ID and the sender it observes, saves
   each email for its job, and sends the mail a job owes; until it is built, tests and the live checks stand in for that
   job source.
-- **Node's SQLite.** The daemon's Node 24 SQLite support provides the online backup that REQ-016 uses.
+- **Node's SQLite.** Node's built-in SQLite support provides the online backup that REQ-016 uses.
 - **CR-004's other specs.** S-009 sends the answer as the result reply; S-005 and S-006 show it and the front desk's
   notices; S-003 adds the answer file route; S-002 lists `jobs.answer.read`; S-008's job-lifecycle instructions'
   `lead.md` keeps internals out of answers.
@@ -1755,3 +1756,4 @@ None. CR-004's Feature Architecture (ADR-016) resolved both of its questions:
 | 2026-12-30 | v0.29, same version, revised before any of it was built. REQ-006: the note of a rerun says that the daemon resumed the job because its model has no pi agent error, which also holds when a team member moved the lead. No identifier added, changed or retired. | Gate 2 of CR-014's plan, finding F5. | tasks of CR-014 |
 | 2026-12-30 | v0.30. A To do job whose lead's run ends on a pi agent error is started and then blocked, instead of staying To do with no agent working on it. Changed: Workflow, REQ-005 (the start row), REQ-008 (the pi agent error paragraph and the startup check), REQ-018 (the check after the repair rules), REQ-023 (why a waiting lead's job isn't started) and AC-008.11 (a second case). Added or retired: none. | T-721's review, and CR-014, "Blocked jobs": "When a lead's turn ends on a pi agent error and nothing is left to wait for, the daemon blocks the job with no reminder." CR-014 makes no exception for a To do job. | T-721, T-723 |
 | 2026-12-30 | v0.31. Interfaces (may_not_have_gone_out) and REQ-018 (Owed mail): a lost connection can leave it unknown whether an email went out, as a crash does (S-009 v0.16). No behaviour changes. No identifier added or retired. | Spec-truth reconciliation of CR-014 and B-123. | none |
+| 2026-12-30 | v0.32. Assumptions and Dependencies: the shared SQLite file and the end of a run are confirmed in pi-durable 1.12.0, where an extension's `afterTools` task can also end a run, and The Intern has none; the online backup is Node's built-in SQLite support. States facts about the pinned versions; no required behaviour changes. No identifier added, changed or retired. | T-727: release 0.27.0 (pi 1.12.0, Node 26) merged; the Architect checked each statement against the installed versions. | none |
