@@ -1,6 +1,6 @@
 ---
 title: Daemon and host runtime
-version: '0.29'
+version: '0.30'
 status: approved  # draft | review | approved | superseded
 created: '2026-10-16'
 author: planner
@@ -1179,6 +1179,8 @@ of an open job is seated on it.
 
 - sends one small request to the model, when the service's pi knows the model and it is in use
 - clears the error when the request succeeds, or when the model is no longer in use
+- keeps the error, with the message of the later failure, when a conversation's request on the model fails while the
+  check's request runs, also when the check's own request succeeds
 - otherwise keeps the error, with the latest message
 
 It returns which errors cleared and which stay. The usage figures don't count the tokens of its requests.
@@ -1537,3 +1539,4 @@ The two design questions CR-002 left to its Feature Architecture are resolved:
 | 2026-12-19 | spec-truth reconciliation — PASS | Reminders work (T-708 to T-710) agrees with REQ-002, REQ-012 and REQ-014. | none |
 | 2026-12-29 | spec-truth reconciliation — PASS | CR-013 (built outside the tracker, reviewed and fixed in T-719) agrees with REQ-012 (a monitored account's triage is a job source whose origin `mail_triage` names the account and the sender and no team member), Definitions (Caller) and the catalogue rows `mail.accounts.list`, `mail.accounts.get` and `mail.accounts.folders`; the range adds no other service operation; no drift | none |
 | 2026-12-30 | v0.29. A pi agent error turns the status red, and the jobs it blocked rerun when it clears (CR-014). Added: REQ-024 "Pi agent errors" with AC-024.1 to AC-024.7 (recording, the affected jobs and conversations, the check and clearing), AC-002.4 (an unknown model at startup), AC-003.5 (a pi agent error in the status), AC-022.4 (an unknown model in a change), the catalogue row `models.check`, `modelErrors` in the `daemon.status` row, and Implementation Order phase 9. Changed: Definitions, journeys 1 and 8, Workflow, REQ-002 steps 5 and 7, AC-002.2 (an unsupported thinking level in place of an unresolvable model), REQ-003, REQ-012, REQ-022, Configuration Requirements (pi agent folder) and Success Criterion 1. Retired: none. | CR-014, approved by the product owner on 2026-12-30: "There is one error for each model, kept across restarts. The daemon status reports each with the model, the message (control sequences removed, credentials redacted), since when, the affected jobs and conversations, and what to do." and "No timer runs the check, and a successful request elsewhere does not clear an error". | tasks of CR-014 |
+| 2026-12-30 | v0.30. REQ-024: a request of a conversation that fails while a check runs keeps the error. States what was built; no identifier added or retired. | Spec-truth reconciliation of CR-014; T-723. | none |

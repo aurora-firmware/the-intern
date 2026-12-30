@@ -1,7 +1,7 @@
 ---
 id: S-004
 title: Jobs
-version: '0.30'
+version: '0.31'
 status: approved  # draft | review | approved | superseded
 created: '2026-11-02'
 author: planner
@@ -176,7 +176,8 @@ entry has `old` null and `new` naming what happened to one email, as `{ "mail": 
 - `sent`: an email sent from the job, by the daemon or through the send tool (S-009 REQ-009, REQ-014, REQ-015)
 - `held_back`: an email the allowlist held back; the entry also names the recipients that weren't allowed (S-009
   REQ-012)
-- `may_not_have_gone_out`: an email whose sending began before a crash and is not sent again (S-009 REQ-022)
+- `may_not_have_gone_out`: an email whose sending began and of which it is unknown whether it went out; it is not sent
+  again (S-009 REQ-022)
 - `refused`: an email the mail server permanently refused; the entry also carries the server's message, and its `new`
   says "refused by the server" (S-009 REQ-022). A result reply too large for the daemon to store, over 1,000,000,000
   bytes, is a `refused` entry too: the daemon refuses it, never sends it, and the entry carries the daemon's reason in
@@ -1530,10 +1531,10 @@ Mail follows these rules too (ADR-001 decision 4, amended with S-009). They are 
 fields, status or conversations, only its history.
 
 - **Owed mail** (S-009 REQ-022). A blocked question or result reply SHALL be recorded as owed in the same change as the
-  block or complete that causes it, so a crash between the two leaves neither. After a restart, owed mail whose
-  sending never began SHALL be sent. Each email SHALL go out at most once: when a crash leaves it unknown whether an
-  email that began sending went out, the daemon SHALL NOT send it again and SHALL write a `may_not_have_gone_out` entry
-  to the job's history.
+  block or complete that causes it, so a crash between the two leaves neither. After a restart, owed mail whose sending
+  never began SHALL be sent. Each email SHALL go out at most once: when it is unknown whether an email that began
+  sending went out, after a crash or a lost connection (S-009 REQ-022), the daemon SHALL NOT send it again and SHALL
+  write a `may_not_have_gone_out` entry to the job's history.
 - **The intake record** (S-009 REQ-021). The daemon SHALL record which emails of an owned inbox it has taken in, with
   the job or the input to a job's lead each one became, so that whatever crash, restart, outage or sign-in pause cuts
   intake short, each email after the account's starting point becomes exactly one triage job or one input, and none
@@ -1753,3 +1754,4 @@ None. CR-004's Feature Architecture (ADR-016) resolved both of its questions:
 | 2026-12-30 | v0.29. A pi agent error turns the status red, and the jobs it blocked rerun when it clears (CR-014). Added: AC-006.4 to AC-006.7 (the rerun once the error clears, once the lead has a working model, one that fails again, and a held job), AC-008.10 to AC-008.13 (the block with the error, an unknown model, what keeps its own rule, a crash before the block), AC-018.3 (a rerun at startup), AC-023.3 (a lead whose role's model is unknown), journey 9 and Implementation Order phase 10. Changed: Definitions (Blocked reason), Interfaces (the author contract), Workflow, REQ-005 (the block and resume rows), REQ-006, REQ-008, AC-008.1 and AC-008.2 (the turn doesn't end on a pi agent error), REQ-018 and REQ-023. Retired: none. | CR-014, approved by the product owner on 2026-12-30: "When a lead's turn ends on a pi agent error and nothing is left to wait for, the daemon blocks the job with no reminder. This comes before the 'no definition of done' rule. The Blocked reason names the error and says that the job reruns by itself once the error clears." and "A job blocked this way reruns, with no action by a team member, once its lead's current model has no pi agent error". | tasks of CR-014 |
 | 2026-12-30 | v0.29, same version, revised before any of it was built. REQ-006: the note of a rerun says that the daemon resumed the job because its model has no pi agent error, which also holds when a team member moved the lead. No identifier added, changed or retired. | Gate 2 of CR-014's plan, finding F5. | tasks of CR-014 |
 | 2026-12-30 | v0.30. A To do job whose lead's run ends on a pi agent error is started and then blocked, instead of staying To do with no agent working on it. Changed: Workflow, REQ-005 (the start row), REQ-008 (the pi agent error paragraph and the startup check), REQ-018 (the check after the repair rules), REQ-023 (why a waiting lead's job isn't started) and AC-008.11 (a second case). Added or retired: none. | T-721's review, and CR-014, "Blocked jobs": "When a lead's turn ends on a pi agent error and nothing is left to wait for, the daemon blocks the job with no reminder." CR-014 makes no exception for a To do job. | T-721, T-723 |
+| 2026-12-30 | v0.31. Interfaces (may_not_have_gone_out) and REQ-018 (Owed mail): a lost connection can leave it unknown whether an email went out, as a crash does (S-009 v0.16). No behaviour changes. No identifier added or retired. | Spec-truth reconciliation of CR-014 and B-123. | none |

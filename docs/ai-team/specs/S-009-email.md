@@ -1,7 +1,7 @@
 ---
 id: S-009
 title: Email
-version: '0.15'
+version: '0.16'
 status: approved  # draft | review | approved | superseded
 created: '2026-11-17'
 author: planner
@@ -437,7 +437,7 @@ Reply arrives in the thread → the job resumes                                 
 Request job completed with an answer → one result reply in the thread, its files attached REQ-015
   (crash after the job write, before sending began → sent after the restart, files too)  REQ-022
   (recipient not allowed → held back, notice to the notice address)                       REQ-012
-  (crash while sending → not sent again; the history says it may not have gone out)       REQ-022
+  (crash or lost connection while sending → not sent again, shown as maybe not gone out)  REQ-022
 Agents in any job use the mail tools; monitored accounts refuse send, and feed triage     REQ-010, REQ-011
   jobs only while their triage is on
 ```
@@ -1889,19 +1889,20 @@ Dependencies).
 
 Each email The Intern sends SHALL go out at most once. A blocked question or result reply SHALL be recorded as owed in
 the same step as the job change that causes it, so a crash between the two leaves neither. After a restart, an owed
-email whose sending never began SHALL be sent. When a crash leaves it unknown whether an email that began sending went
-out, the daemon SHALL NOT send it again, and SHALL record in the job's history that it may not have gone out. An owed
-result reply sent after a restart SHALL carry the answer's kept files as one sent at once does (S-004 REQ-025). The
-guarantee holds within one database's history: a rollback (S-010 REQ-009) or an import of an older copy (S-004
-REQ-017) can send again an email the copy still records as owed.
+email whose sending never began SHALL be sent. When it is unknown whether an email that began sending went out, the
+daemon SHALL NOT send it again, and SHALL record in the job's history that it may not have gone out. That is so when the
+daemon crashed or stopped before the sending ended, or when the connection was lost or timed out with no answer once the
+email had begun to go to the server. An owed result reply sent after a restart SHALL carry the answer's kept files as
+one sent at once does (S-004 REQ-025). The guarantee holds within one database's history: a rollback (S-010 REQ-009) or
+an import of an older copy (S-004 REQ-017) can send again an email the copy still records as owed.
 
 When the mail server permanently refuses an email The Intern sends, such as an address that doesn't exist, the daemon
 SHALL NOT try it again, SHALL record "refused by the server" with the server's message in the job's history, and SHALL
 send one notice about it to the notice address (REQ-013), unless the refused email was itself addressed to the notice
 address. A server that only fails for now, or can't be reached, is retried as REQ-005 states.
 
-A pi agent error notice belongs to no job (CR-014). When the server refuses it, or a crash leaves it unknown whether it
-went out, the daemon SHALL log that instead of writing it to a job's history, and SHALL NOT send it again.
+A pi agent error notice belongs to no job (CR-014). When the server refuses it, or it is unknown whether it went out,
+the daemon SHALL log that instead of writing it to a job's history, and SHALL NOT send it again.
 
 #### AC-022.1 — A crash while sending
 
@@ -2160,3 +2161,4 @@ and the request id of an email follow-up in ADR-004 decisions 3 and 5.
 | 2026-12-29 | v0.14. Where reminders and triage meet. REQ-030 changed: intake recognises a reminder email before it reads the sender lists, in an owned and a monitored account, and doesn't count it as a skip; it is also an exception to REQ-010 and REQ-027; whether a saved email came through a monitored account is kept after the account's removal. REQ-027 changed: the block's one exception, and a reminder an untrusted sender asked for goes to the notice address. New AC-030.3. Cross-spec: S-011 v0.4, S-001 v0.28. | Rulings of the product owner's delegate of 2026-12-19, for when CR-013 and S-011 meet; the trusted-list ruling confirmed by the product owner on 2026-12-29. | T-719 |
 | 2026-12-29 | spec-truth reconciliation — PASS | CR-013 (reviewed and fixed in T-719), T-719 and B-119 agree with REQ-030 and AC-030.3 (a reminder email is recognised before the sender lists on both routes; `intern_mail_messages.account_kind` keeps a saved email's monitored kind after its account's removal), REQ-027 (the block's one exception; an account created again under a removed one's name starts at no skips), REQ-003 and AC-003.11 (a monitored account's jobs are never held, also after a restart or a removal by hand), REQ-018 (the Senders tab shows a monitored account's trusted list; no way back to the default categories) and REQ-005 and REQ-022 (B-119: an unusable credential leaves the email owed and the account `needs_sign_in`); REQ-021's block between a crash and the restart accepted as built by the delegate's ruling; open: B-123; AC-008.2's live check (`npm run test:live:mail`, openai-codex/gpt-6.1-terra) passed on 7c8af30a; no drift | none |
 | 2026-12-30 | v0.15. A pi agent error is mailed to the notice address (CR-014). Added: AC-013.3 (one notice each time an error starts, none without a notice address), AC-022.4 (a notice that isn't delivered is logged), the "Pi agent error notice" row of the mail table, and Implementation Order phase 9. Changed: Definitions (Notice address), REQ-013, REQ-016 and AC-016.1 (the scan covers the notice), REQ-022 (the notice belongs to no job). REQ-014 is unchanged: a block by the daemon is never mailed to a requester. Retired: none. | CR-014, approved by the product owner on 2026-12-30, who confirmed that the email is kept: "when an error starts, the daemon sends one email to the notice address (S-009), and none when no notice address is set. It gives the model, the message, since when and what to do, with no short number or conversation ID (S-009 REQ-016). Sending it needs no model." | tasks of CR-014 |
+| 2026-12-30 | v0.16. REQ-022 and Workflow: a lost or timed-out connection, or a stop, can leave it unknown whether an email went out, as a crash does. States what was built; no behaviour changes. No identifier added or retired. | Spec-truth reconciliation of CR-014 and B-123. | none |
