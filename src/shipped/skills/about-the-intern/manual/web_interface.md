@@ -632,10 +632,11 @@ A condition is either blocking or a warning, and each says how to act on it:
   the affected jobs and conversations, and what to do. It goes away once the error clears, without a reload. See
   [When a model request fails](running_the_intern.md#when-a-model-request-fails).
 
-Below the conditions, **Check the connection** tries the models that have a pi agent error. While the check runs, the
-page says so and the button is disabled. Afterwards it says which errors cleared and which stay, each with its latest
-message, and lists only those that stay. With no error, the check sends nothing and the page says that nothing needed
-checking. If the service refuses the check or can't be reached, the page shows why and offers the button again.
+Below the conditions, **Check the connection** checks the models that have a pi agent error. It sends one short request
+to each of them that The Intern knows and that something still uses. An unknown model gets no request. While the check
+runs, the page says so and the button is disabled. Afterwards it says which errors cleared and which stay, each with its
+latest message, and lists only those that stay. With no error, the check sends nothing and the page says that nothing
+needed checking. If the service refuses the check or can't be reached, the page shows why and offers the button again.
 
 ### The service's facts
 

@@ -4,8 +4,8 @@
  * the health conditions. Status and the usage total are read on opening, after each instance delta at most once a
  * second, and every 10 seconds while the page is open; the models after a `settings_changed` delta, and the accounts
  * after a `settings_changed` delta of a mail section. A `mail_account_status` delta sets that account's status with no
- * read. Each new instance snapshot reads all of them again. A button checks the connection of the models with a pi
- * agent error (`models.check`), and the page then reads the status once more.
+ * read. Each new instance snapshot reads all of them again. A button runs the check of the connection (`models.check`),
+ * and the page then reads the status once more.
  */
 import { type ComponentChild, Fragment, h } from "preact";
 import { useContext, useEffect, useState } from "preact/hooks";
@@ -298,7 +298,7 @@ const CheckOutcome = ({ result }: { result: CheckResult }) =>
               ),
     );
 
-/** The button that checks the connection of the models with a pi agent error (S-006 REQ-011). */
+/** The button that runs the check of the connection (S-006 REQ-011). */
 const ConnectionCheck = () => {
     const connected = useContext(isConnected);
     const [check, setCheck] = useState<CheckState>({});

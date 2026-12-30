@@ -137,9 +137,10 @@ A job that is Blocked for a pi agent error resumes without an answer once the mo
 lead gets a note that the daemon resumed the job, and the history names the daemon as author. This happens when:
 
 - The error is cleared. A failed request's error is cleared only by a check of the connection, the `models.check`
-  operation. It sends one short request to each model in use that has an error, and clears the error of a model that
-  answers. It also clears the error of a model that is no longer in use: no conversation of an open job, front desk,
-  role or default names it. A later request that succeeds on the model clears nothing.
+  operation. It sends one short request to each model in use that has an error and that The Intern knows, and clears the
+  error of a model that answers. An unknown model gets no request. The check also clears the error of a model that is no
+  longer in use: no conversation of an open job, front desk, role or default names it. A later request that succeeds on
+  the model clears nothing.
 - You move the lead to a model without an error, with `bob conversations seat <id> --role <role> --model <provider/id>`.
   Only the jobs you move resume, and the error stays.
 - You release a job that was also [held for a removed mail account](#answer-a-held-job), and its lead's model has no

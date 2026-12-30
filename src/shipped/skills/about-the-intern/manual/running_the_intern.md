@@ -244,11 +244,12 @@ the conversations on the model, and what to do. To find the message of one faile
 
 After you have fixed the cause, check the connection: open the [Status page](web_interface.md#does-anything-need-you)
 of the web interface and select **Check the connection**. The service sends one short request to each model that has an
-error and that something still uses, and removes the error of each model that answers. It also removes the error of a
-model that nothing uses any more. The error of an unknown model stays while something names the model. The jobs an error
-blocked then [rerun by themselves](jobs.md#when-a-job-reruns-by-itself). No timer checks the connection: the error of a
-failed request stays until a team member checks, even when the provider works again. The command line has no command
-for the check.
+error, that The Intern knows and that something still uses, and removes the error of each model that answers. An unknown
+model gets no request: its error stays while something names the model and The Intern doesn't know it. The check also
+removes, with no request, the error of a model that nothing uses any more. The jobs an error blocked then
+[rerun by themselves](jobs.md#when-a-job-reruns-by-itself). No timer checks the connection: the error of a failed
+request stays until a team member checks, even when the provider works again. The command line has no command for the
+check.
 
 A conversation keeps its model when pi agent's default model changes. To move it to another model, seat it again with
 `bob conversations seat <id> --role <role>`, adding `--model <provider/id>` for a model other than the role's.
