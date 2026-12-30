@@ -161,6 +161,7 @@ async function compactWithNote(
                     conversationId,
                     change.note === undefined ? {} : { instructions: change.note },
                     scanned,
+                    host,
                 );
                 return undefined;
             }

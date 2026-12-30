@@ -6,7 +6,7 @@
  */
 import { basename } from "node:path";
 import type { Credential } from "../core/api/accounts.ts";
-import type { CoreJobs } from "../core/api/component.ts";
+import type { CoreJobs, ModelErrorHook } from "../core/api/component.ts";
 import { type Logger, STOP_BOUND_MS } from "../core/api/daemon.ts";
 import { type Job, type JobAuthor, JobChangeRefusedError, type LeadMarkChange } from "../core/api/jobs.ts";
 import { openImap } from "./imap_client.ts";
@@ -19,6 +19,7 @@ import {
     type MailAccount,
     type MailNotice,
     type MailNoticeText,
+    modelErrorNotice,
     notAllowedRecipients,
     questionSubject,
     refusedNotice,
@@ -27,6 +28,7 @@ import type { JobEmail, MailAsk, MailDecision, MailPolicy, OwedMail } from "./ma
 import {
     type MailMessageRow,
     type MailTx,
+    mailTxOf,
     type NewOutboxRow,
     type OutboxRow,
     type OutboxState,
@@ -444,7 +446,10 @@ export type Outbox = {
     refusalFor(account: string): string | undefined;
     /** Sends a tool's email once, then copies it to the account's Sent folder. */
     sendFromTool(mail: ToolMail): Promise<ToolSendResult>;
-    /** Writes what became of a row's send in one transaction, with the history entry and the refused-mail notice it owes. */
+    /**
+     * Writes what became of a row's send in one transaction, with the history entry and the refused-mail notice it
+     * owes. A pi agent error's email owes neither: what it has in their place is a log line.
+     */
     record(row: OutboxRow, account: MailAccount, outcome: SmtpOutcome): Promise<void>;
     /** Wakes every started sender, after a commit that adds an owed row. */
     wake(): void;
@@ -485,6 +490,56 @@ const REFERENCE_PATTERN = /<[^<>\s]+>/g;
 const referencesOf = (references: string | null): string[] | undefined =>
     references?.match(REFERENCE_PATTERN) ?? undefined;
 
+const MODEL_ERROR_KEY = "model-error:";
+
+/**
+ * Whether the row is the email of a pi agent error. It belongs to no job, so what becomes of a refused or uncertain
+ * sending is only logged, and no other email is owed about it (S-009 REQ-022).
+ */
+export const isModelErrorMail = (row: OutboxRow): boolean => row.key.startsWith(MODEL_ERROR_KEY);
+
+type NoticeSettings = Pick<OutboxDeps, "accounts" | "notice">;
+
+/**
+ * Adds the row of a notice to the notice address, in the transaction that writes what it tells, and returns whether it
+ * did: without a notice address there is none.
+ */
+async function oweNotice(
+    tx: MailTx,
+    settings: NoticeSettings,
+    job: string | null,
+    { subject, text }: MailNoticeText,
+    key: string,
+): Promise<boolean> {
+    const notice = settings.notice();
+    const from = notice === undefined ? undefined : settings.accounts().find((account) => account.name === notice.from);
+    if (notice === undefined || from === undefined) return false;
+    await tx.insertOutbox({
+        key,
+        job,
+        account: from.name,
+        kind: "notice",
+        recipients: [notice.to],
+        subject,
+        mailText: text,
+        inReplyTo: null,
+        references: null,
+    });
+    return true;
+}
+
+/**
+ * The hook Email registers on a pi agent error that starts (ADR-019 decision 8): the notice address is owed one email,
+ * which belongs to no job, and `committed` is called once the row is there.
+ */
+export function modelErrorMail(settings: NoticeSettings & { committed(): void }): ModelErrorHook {
+    return async (tx, error) => {
+        const key = `${MODEL_ERROR_KEY}${error.model}:${error.since}`;
+        const isOwed = await oweNotice(mailTxOf(tx), settings, null, modelErrorNotice(error), key);
+        return isOwed ? settings.committed : undefined;
+    };
+}
+
 export function createOutbox(deps: OutboxDeps): Outbox {
     const { jobStore, logger } = deps;
     const senders = new Map<string, Sender>();
@@ -498,25 +553,6 @@ export function createOutbox(deps: OutboxDeps): Outbox {
         return notice !== undefined && row.recipients.some((to) => sameAddress(to, notice.to));
     };
 
-    // The row of a notice to the notice address, owed in the transaction that writes what it tells; none without one.
-    async function oweNotice(tx: MailTx, row: OutboxRow, text: MailNoticeText, key: string) {
-        const notice = deps.notice();
-        const from = notice === undefined ? undefined : accountNamed(notice.from);
-        if (notice === undefined || from === undefined) return;
-        const owed: NewOutboxRow = {
-            key,
-            job: row.job,
-            account: from.name,
-            kind: "notice",
-            recipients: [notice.to],
-            subject: text.subject,
-            mailText: text.text,
-            inReplyTo: null,
-            references: null,
-        };
-        await tx.insertOutbox(owed);
-    }
-
     async function writeHeldBack(tx: MailTx, row: OutboxRow, account: MailAccount, notAllowed: string[]) {
         const subject = row.subject ?? "";
         await tx.setOutboxState(row.id, "held_back");
@@ -528,12 +564,8 @@ export function createOutbox(deps: OutboxDeps): Outbox {
             notAllowed,
         };
         await tx.addMailHistory(row.job, entry, DAEMON_AUTHOR);
-        await oweNotice(
-            tx,
-            row,
-            heldBackNotice({ account: account.name, recipients: notAllowed, subject }),
-            `notice:${row.id}`,
-        );
+        const text = heldBackNotice({ account: account.name, recipients: notAllowed, subject });
+        await oweNotice(tx, deps, row.job, text, `notice:${row.id}`);
     }
 
     const holdBack = (row: OutboxRow, account: MailAccount, notAllowed: string[]): Promise<void> =>
@@ -597,7 +629,8 @@ export function createOutbox(deps: OutboxDeps): Outbox {
         return { raw: composed.raw };
     }
 
-    // Writes the refusals of a server: the `refused` entry with the answers and, unless the row went to the notice address, one notice.
+    // Writes the refusals of a server: the `refused` entry with the answers and, unless the row went to the notice
+    // address or is a pi agent error's email, one notice.
     async function writeRefusal(
         tx: MailTx,
         row: OutboxRow,
@@ -613,14 +646,25 @@ export function createOutbox(deps: OutboxDeps): Outbox {
             ...refused.reason,
         };
         await tx.addMailHistory(row.job, entry, DAEMON_AUTHOR);
-        if (wentToNotice(row)) return;
+        if (wentToNotice(row) || isModelErrorMail(row)) return;
         const text = refusedNotice({
             account: account.name,
             recipients: refused.addresses,
             subject,
             ...refused.reason,
         });
-        await oweNotice(tx, row, text, `refused:${row.id}`);
+        await oweNotice(tx, deps, row.job, text, `refused:${row.id}`);
+    }
+
+    // The log line that stands for the history entry of a pi agent error's email, which has no job.
+    function logModelErrorMail(row: OutboxRow, outcome: SmtpOutcome): void {
+        if (!isModelErrorMail(row)) return;
+        const fields = { account: row.account ?? "", subject: row.subject ?? "" };
+        if (outcome.kind === "refused") {
+            logger.error("pi agent error email refused by the mail server", { ...fields, answer: outcome.answer });
+        } else if (outcome.kind === "unknown") {
+            logger.error("pi agent error email may not have gone out", fields);
+        }
     }
 
     async function record(row: OutboxRow, account: MailAccount, outcome: SmtpOutcome): Promise<void> {
@@ -656,6 +700,7 @@ export function createOutbox(deps: OutboxDeps): Outbox {
                 });
             });
         }
+        logModelErrorMail(row, outcome);
     }
 
     // Sends the bytes of a row that is `sending`. An outcome of `not_taken` puts the row back to `owed`.

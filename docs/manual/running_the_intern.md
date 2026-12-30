@@ -188,22 +188,71 @@ unless you set a `model` for `desk` in `config.toml`. A message you send and a j
 a notice that there is no default model, and a schedule fire with no model is skipped. A role with a `model` of its own
 keeps running. `bob status`, the Status page and a banner on every web page say there is no default model.
 
+### Unknown models
+
+The default model or a role's own model can be one The Intern doesn't know. For example, its name is mistyped in
+`config.toml` or in pi's settings, or an upgrade brings a version of pi without it. The service starts all the same.
+
+A role whose own model is unknown has no model, and it doesn't use the default model instead. A role with no model of
+its own has none while the default is unknown. The work of such a role waits:
+
+- A message you send to the front desk and a job you start are accepted. The conversation waits with one notice that
+  names the model, and the job stays To do.
+- An agent that another agent hands off to or invokes waits in the same way.
+- A schedule entry that names no model has its fires skipped, with the reason "no model".
+
+`bob status` and the Status page show a [pi agent error](#when-a-model-request-fails) for each unknown model, with the
+conversations that wait for it. To fix it, do one of these:
+
+- Give the role a model The Intern knows, with `bob roles change <name> --model <provider/id>` or on the Roles page.
+  This applies at once.
+- Choose another default model, as [Sign out and set the default model](#sign-out-and-set-the-default-model) says. For
+  a folder you manage with pi, change it with pi.
+- Make the model known, such as by adding it to `models.json` in the pi agent folder. The service notices it within 10
+  seconds.
+
+You don't restart the service. The waiting work then runs in the order the service accepted it, and you send nothing
+again. The error goes away by itself, and the jobs it blocked run again.
+
+A conversation that already has a model keeps it when that model becomes unknown. A message to it isn't answered, and a
+notice in the conversation says so and names the model. Move the conversation to another model, then send the message
+again. If it is a job's, the job becomes Blocked and [reruns by itself](jobs.md#when-a-job-reruns-by-itself) after the
+move.
+
+The service refuses a change that sets a role or a conversation to a model it doesn't know.
+
 ### When a model request fails
 
-A provider can refuse a request, for example when it stops supporting a model. A job whose lead fails this way still
-becomes Blocked with its usual reason, such as "the lead stopped without completing or blocking". To find the provider's
-message, look in any of these places:
+A pi agent error is a reason The Intern can't run model requests on a model. Either a request on the model failed, for
+example because the sign-in ended, the account reached its usage limit or the provider stopped offering the model, or
+a conversation is on a model The Intern doesn't know. There is one error for each model. It keeps the time of the first
+failure and the message of the latest one, and it stays after a restart. The error of an unknown model also shows
+when no request was made: the default model, a role or the conversation of an open job names the model. It goes away by
+itself once The Intern knows the model or nothing names it any more.
+
+When the turn of a job's lead ends on a pi agent error and the lead has nothing left to wait for, the job becomes
+Blocked at once, with the model and the message as its reason. The lead gets no reminder. See
+[A Blocked job](jobs.md#a-blocked-job) for the cases that keep another reason.
+
+Run [`bob status`](commands.md#bob-status) to see each error: the model, the message, since when, the jobs it blocked,
+the conversations on the model, and what to do. To find the message of one failed request, look in any of these places:
 
 - the **Activity** tab of the Job page, or the Front desk page;
 - `bob conversations show <id>`, `bob jobs follow <job>` or `bob chat`;
 - the service's log, which has one `ERROR model request failed` line for each failed run, with the conversation, the
   job, the model and the message. Anything that reads like a key is replaced by `[redacted]`.
 
+After you have fixed the cause, check the connection: open the [Status page](web_interface.md#does-anything-need-you)
+of the web interface and select **Check the connection**. The service sends one short request to each model that has an
+error, that The Intern knows and that something still uses, and removes the error of each model that answers. An unknown
+model gets no request: its error stays while something names the model and The Intern doesn't know it. The check also
+removes, with no request, the error of a model that nothing uses any more. The jobs an error blocked then
+[rerun by themselves](jobs.md#when-a-job-reruns-by-itself). No timer checks the connection: the error of a failed
+request stays until a team member checks, even when the provider works again. The command line has no command for the
+check.
+
 A conversation keeps its model when pi agent's default model changes. To move it to another model, seat it again with
 `bob conversations seat <id> --role <role>`, adding `--model <provider/id>` for a model other than the role's.
-
-The service doesn't start when pi agent's default model is one it doesn't know. The startup error names the pi agent
-folder to change it in.
 
 ### Sign in
 
@@ -262,8 +311,8 @@ registration: to change it, set the variable, then run `bob service remove` and 
 [Which directories the service uses](installing.md#which-directories-the-service-uses). A folder that the variable
 names as the `pi-agent` folder of the state directory is the own folder.
 
-The service reads the folder again every 10 seconds, so a sign-in or a default model you set there with pi shows with no
-restart.
+The service reads the folder again every 10 seconds, so a sign-in, a new model or a default model you set there with pi
+shows with no restart.
 
 ## Pi agent settings that take effect
 

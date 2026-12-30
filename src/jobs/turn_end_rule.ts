@@ -1,17 +1,19 @@
 /**
  * The turn-end rule (S-004 REQ-008): when a lead's turn ends with its job In progress and nothing left to wait for,
- * the daemon either reminds the lead once or blocks the job. The daemon is the actor of the reminder and the author of
- * the block (S-001 v0.7 REQ-007).
+ * the daemon either reminds the lead once or blocks the job, at once when the turn ended on a pi agent error. A To do
+ * job whose lead's run ended on a pi agent error is started first, then judged the same way. The daemon is the actor of
+ * the reminder and the author of the start and the block (S-001 v0.7 REQ-007).
  */
 import { hasQueuedUserInput, hasSubmissionWithRequestId, isStopMarkLive } from "../host/conversation_control.ts";
 import type { HarnessHost } from "../host/harness_host.ts";
 import { watchInstance } from "../host/host_observation.ts";
+import { lastModelFailure } from "../host/model_failure.ts";
 import { endedWithNoModel } from "../host/model_wait.ts";
 import { readConversationMeta } from "../host/seating.ts";
 import { type SteerInput, steerConversation } from "../host/steering.ts";
 import { leadConversationOf } from "../service/job_operations.ts";
 import { allEntries, STORE_PAGE_SIZE } from "../service/job_record_operations.ts";
-import { blockJob, type JobActionDeps } from "./job_actions.ts";
+import { blockJob, type JobActionDeps, startJob } from "./job_actions.ts";
 import { blockResumeCount, reminderRequestId, turnEndDecision } from "./job_model.ts";
 import { type Job, JobNotFoundError, type JobStore } from "./job_store.ts";
 
@@ -85,10 +87,12 @@ export async function submitReminder(host: HarnessHost, reminder: PendingReminde
 
 /**
  * Judges the job once its lead has stopped, and blocks it when the rule says so. It acts only for a job that the job
- * store holds, that is In progress, and whose lead waits for nothing. A reminder is spent when pi-durable already holds
- * a submission with its request id, which names the number of times the job has blocked or resumed. A caller that
- * already knows the job's lead conversation passes it, so the check does not look it up again. Returns the reminder
- * the lead is owed, which the caller submits.
+ * store holds, that is In progress, and whose lead waits for nothing. A To do job is judged only when its lead's newest
+ * run ended on a pi agent error and no team member stopped the lead, and is started first. A reminder is spent when
+ * pi-durable already holds a submission with its request id, which names the number of times the job has blocked or
+ * resumed. A caller that already knows the job's lead conversation passes it, so the check does not look it up again. A
+ * turn that ended on a pi agent error blocks the job with it, after a stop and a component's hold and before the
+ * reminder. Returns the reminder the lead is owed, which the caller submits.
  */
 export async function evaluateTurnEnd(
     deps: JobActionDeps,
@@ -96,15 +100,22 @@ export async function evaluateTurnEnd(
     knownLeadId?: string,
 ): Promise<PendingReminder | undefined> {
     const { ctx } = deps;
-    const job = await ctx.jobStore.getJob(jobId).catch((error: unknown) => {
+    let job = await ctx.jobStore.getJob(jobId).catch((error: unknown) => {
         if (error instanceof JobNotFoundError) return undefined;
         throw error;
     });
-    if (job === undefined || job.status !== "in_progress") return undefined;
+    if (job === undefined || (job.status !== "to_do" && job.status !== "in_progress")) return undefined;
     const leadId = knownLeadId ?? (await leadConversationOf(ctx.host, job.id));
     if (leadId === undefined || (await isLeadWaiting(deps, job.id, leadId))) return undefined;
 
     const isStopped = await isLeadStopped(ctx.host, leadId);
+    const modelError = await lastModelFailure(ctx.host, leadId);
+    if (job.status === "to_do") {
+        // A run on an unknown model ends before it takes a worker thread, which is what starts a job.
+        if (isStopped || modelError === undefined) return undefined;
+        job = await startJob(deps, job.id);
+        await deps.options.afterWrite?.("job-started", job.id);
+    }
     if (!isStopped) {
         const line = await heldLine(ctx.jobStore, job);
         if (line !== undefined) {
@@ -123,9 +134,11 @@ export async function evaluateTurnEnd(
         definitionOfDone: job.definitionOfDone,
         isReminderSpent: await hasSubmissionWithRequestId(ctx.host, leadId, requestId),
         isStopped,
+        ...(modelError !== undefined && { modelError }),
     });
-    if (decision.kind === "block") {
-        await blockJob(deps, job.id, decision.reason, { kind: "daemon" });
+    if (decision.kind !== "remind") {
+        const cause = decision.kind === "block_for_model_error" ? modelError : undefined;
+        await blockJob(deps, job.id, decision.reason, { kind: "daemon" }, undefined, undefined, cause);
         return undefined;
     }
     return { leadId, input: { content: REMINDER_TEXT, mode: "followUp", actor: { kind: "daemon" }, requestId } };
@@ -138,15 +151,17 @@ export async function checkTurnEnd(deps: JobActionDeps, jobId: string, knownLead
 }
 
 /**
- * Checks the job of each lead conversation whose run finishes, unless the run ended with `no_model`, which is no turn
- * end (ADR-014 decision 2), and of another conversation of a job whose lead is
- * stopped, and of each lead handed to `leadStopped`, one at a time in the order the runs finished. `ready`
- * settles once the watch is in place, so runs that resume after a restart are seen.
+ * Checks the job of each lead conversation whose run finishes, unless the run ended because its seat has no model,
+ * which is no turn end (ADR-014 decision 2), and of another conversation of a job whose lead is stopped, and of each
+ * lead handed to `leadStopped`, one at a time in the order the runs finished. `jobResumed` checks a job whose resume
+ * was just written, in the same queue: its lead's run may have ended while the job was still Blocked. `ready` settles
+ * once the watch is in place, so runs that resume after a restart are seen.
  */
 export function startTurnEndRule(deps: JobActionDeps): {
     stop(): void;
     ready: Promise<void>;
     leadStopped(leadId: string): void;
+    jobResumed(jobId: string): void;
 } {
     const { ctx, options } = deps;
     let queue: Promise<void> = Promise.resolve();
@@ -161,18 +176,26 @@ export function startTurnEndRule(deps: JobActionDeps): {
         await options.afterWrite?.("turn-ended", meta.jobId);
         await checkTurnEnd(deps, meta.jobId);
     };
-    const enqueue = (conversationId: string, isRunEnd: boolean): void => {
+    const checkResumed = async (jobId: string): Promise<void> => {
+        if (isStopped) return;
+        const leadId = await leadConversationOf(ctx.host, jobId);
+        if (leadId === undefined || (await endedWithNoModel(ctx.host, leadId))) return;
+        await checkTurnEnd(deps, jobId, leadId);
+    };
+    const enqueue = (work: () => Promise<void>, subject: { conversation: string } | { job: string }): void => {
         queue = queue.then(() =>
-            check(conversationId, isRunEnd).catch((error: unknown) => {
+            work().catch((error: unknown) => {
                 options.logger.error("turn-end check failed", {
-                    conversation: conversationId,
+                    ...subject,
                     cause: error instanceof Error ? error.message : String(error),
                 });
             }),
         );
     };
+    const enqueueLead = (conversationId: string, isRunEnd: boolean): void =>
+        enqueue(() => check(conversationId, isRunEnd), { conversation: conversationId });
     const watching = watchInstance(ctx.host, (event) => {
-        if (event.type === "run_finished") enqueue(event.conversationId, true);
+        if (event.type === "run_finished") enqueueLead(event.conversationId, true);
     });
     return {
         stop() {
@@ -180,6 +203,7 @@ export function startTurnEndRule(deps: JobActionDeps): {
             watching.then((watch) => watch.stop()).catch(() => undefined);
         },
         ready: watching.then(() => undefined),
-        leadStopped: (leadId) => enqueue(leadId, false),
+        leadStopped: (leadId) => enqueueLead(leadId, false),
+        jobResumed: (jobId) => enqueue(() => checkResumed(jobId), { job: jobId }),
     };
 }

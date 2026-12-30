@@ -399,6 +399,7 @@ with `no_model` (`failNoModel`, before the admission hook). The-intern's `waitin
 decision 8).
 
 **How does `bob chat` learn that the front desk has no model?** From `desk.get`, whose seat has model `null`.
+It finds an unknown model's name in `daemon.status` and `roles.list`.
 
 **How does `bob service install` learn that there is no default model?** From the `noDefaultModel` field of the ready
 startup report (ADR-013 decision 6).

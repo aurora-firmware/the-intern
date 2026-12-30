@@ -21,7 +21,7 @@ import { mailAccountSection, mailSection } from "./mail_section.ts";
 import { mailAccountStatusDelta, mailAccountStatusOf } from "./mail_status.ts";
 import { type MailSkips, readMail, writeMail } from "./mail_store.ts";
 import { createMailTools } from "./mail_tools.ts";
-import { createMailPolicy, createOutbox, type Outbox } from "./outbox.ts";
+import { createMailPolicy, createOutbox, isModelErrorMail, modelErrorMail, type Outbox } from "./outbox.ts";
 import { createReminderMail, type ReminderMail } from "./reminder_mail.ts";
 import { hasSavedCopy, writeSavedCopy } from "./saved_copy.ts";
 import { checkSmtpLogin } from "./smtp_client.ts";
@@ -97,9 +97,13 @@ async function checkAccountKinds(ctx: CoreApi, configured: readonly MailAccount[
 async function settleMailRows(ctx: CoreApi, configured: readonly MailAccount[]): Promise<void> {
     const configuredNames = configured.map((account) => account.name);
     const heldResultReplies: { job: string; account: string }[] = [];
+    const uncertainModelErrorMails: { account: string; subject: string }[] = [];
     await writeMail(ctx.jobs, async (tx) => {
         for (const row of await tx.rowsInState("sending")) {
             await tx.setOutboxState(row.id, "may_not_have_gone_out");
+            if (isModelErrorMail(row)) {
+                uncertainModelErrorMails.push({ account: row.account ?? "", subject: row.subject ?? "" });
+            }
             const from = configured.find((account) => account.name === row.account)?.address ?? row.account ?? "";
             await tx.addMailHistory(
                 row.job,
@@ -123,6 +127,10 @@ async function settleMailRows(ctx: CoreApi, configured: readonly MailAccount[]):
     });
     for (const { job, account } of heldResultReplies) {
         ctx.logger.error("mail held for a removed account", { job, account });
+    }
+    // A pi agent error's email has no job whose history would say it.
+    for (const fields of uncertainModelErrorMails) {
+        ctx.logger.error("pi agent error email may not have gone out", fields);
     }
 }
 
@@ -386,6 +394,14 @@ export async function createMailComponent(options: MailComponentOptions): Promis
                     accounts: () => ctx.config.current(mailAccountSection),
                     notice: () => ctx.config.current(mailSection),
                     mailDir: ctx.dirs.mailDir,
+                    committed: () => outbox?.wake(),
+                }),
+            );
+            // Here, before step 7, which finds the unknown models (ADR-019 decision 8).
+            ctx.modelErrors.onStarted(
+                modelErrorMail({
+                    accounts: () => ctx.config.current(mailAccountSection),
+                    notice: () => ctx.config.current(mailSection),
                     committed: () => outbox?.wake(),
                 }),
             );

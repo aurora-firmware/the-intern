@@ -82,7 +82,9 @@ Every agent, the front desk included, is also offered the `skill` tool, whatever
 text of a skill the agent has enabled. You don't list it. See [The `skill` tool](skills_and_instructions.md#the-skill-tool).
 
 The service refuses to start, and names the role and the key, when a table has a key it doesn't know, a value of the
-wrong type, a tool it doesn't ship, a model or thinking level it can't resolve, or a workspace that isn't registered.
+wrong type, a tool it doesn't ship, a thinking level the role's model doesn't support, or a workspace that isn't
+registered. A model it doesn't know doesn't stop it: the role then has no model and its work waits, as
+[Unknown models](running_the_intern.md#unknown-models) describes.
 
 An example that creates a role and changes `bob`'s model:
 
@@ -235,8 +237,9 @@ Every job has one lead agent at a time. It works in the job's lead conversation,
 verification, and is the only agent that completes it. Other agents work on parts of the job and never complete it.
 
 When a lead stops with the job still In progress and nothing left to wait for, The Intern reminds it once and then
-blocks the job, or blocks it at once when it has no definition of done. [A Blocked job](jobs.md#a-blocked-job) gives
-the rules, and what happens when you stop the lead.
+blocks the job. It blocks the job at once when the job has no definition of done, or when the lead stopped on a
+[pi agent error](running_the_intern.md#when-a-model-request-fails). [A Blocked job](jobs.md#a-blocked-job) gives the
+rules, and what happens when you stop the lead.
 
 The lead's part of the job comes from `lead.md`, which is in every lead's prompt, and an invoked agent's part comes
 from `part.md`, which it gets with its job prompt.

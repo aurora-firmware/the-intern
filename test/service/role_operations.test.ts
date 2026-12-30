@@ -647,6 +647,22 @@ describe("the role operations", () => {
         assert.ok(!(await roles()).some((role) => role.name === "reviewer"));
     });
 
+    it("refuses an unknown model by its name, and changes the rest of a role that has one, ac_022_4", async () => {
+        const env = await hermetic();
+        await writeFile(configFile(env), '[roles.triage]\nmodel = "nowhere/missing"\n');
+        const { invoke, roles } = await start(env);
+        const before = await fileText(env);
+
+        const error = await refusal(invoke("roles.change", { name: "bob", model: "nowhere/none", tools: ["read"] }));
+        assert.equal(error.code, "invalid_input");
+        assert.match(error.message, /nowhere\/none/);
+        assert.equal(await fileText(env), before);
+
+        await invoke("roles.change", { name: "triage", tools: ["read"] });
+        const triage = (await roles()).find(({ name }) => name === "triage") as { model?: string; tools: string[] };
+        assert.deepEqual([triage.model, triage.tools], ["nowhere/missing", ["read"]]);
+    });
+
     it("leaves the seated agent's tools, model, thinking level and workspace unchanged when its role is changed", async () => {
         const env = await hermetic();
         const { agents, invoke, seatConversation, ctx } = await start(env);

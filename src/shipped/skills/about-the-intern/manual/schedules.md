@@ -113,6 +113,8 @@ A fire creates no job and is recorded as a skipped fire when any of these holds:
 | The workspace's folder no longer exists | The reason names the folder.                              |
 | The service refuses the job, for example because the model is no longer available | The reason names the refusal. |
 | The entry has no model: it names none, and neither its role nor pi agent's settings do | The reason is "no model". |
+| The entry names no model, and its role's model or the default it would use is one The Intern doesn't know | The reason is "no model". |
+| The entry names a model The Intern doesn't know | The reason names the model.                     |
 
 An open scheduled run is one that is To do or In progress. A Blocked or Done scheduled run doesn't stop a fire: a
 Blocked scheduled run stays Blocked while the next one starts, so the check goes on even when nobody answers.
@@ -123,7 +125,7 @@ it holds back every fire of its entry, and run now is refused, until someone sta
 for example because a team member stopped its lead while it waited, send the lead a message to start it, or cancel the
 job. See [Giving, following and answering jobs](jobs.md#statuses-and-actions).
 
-A fire skipped for "no model" isn't made up after you sign in through The Intern and choose a default model. The
+A fire skipped for "no model" isn't made up once there is a model, such as after you sign in through The Intern. The
 entry's next due time fires as usual, and the skipped fire uses no job number. An entry that names its own model fires
 as before, and so does an entry whose role has a model of its own. See
 [Models and signing in](running_the_intern.md#models-and-signing-in).
@@ -138,7 +140,8 @@ used.
 
 Run now isn't refused for want of a model. If the entry has no model, as described under
 [Skipped fires](#skipped-fires), it creates the scheduled run's job. The job stays To do with the notice "There is no
-default model: pi agent's settings name none. This conversation waits and runs once a model is available." It runs once
+default model: pi agent's settings name none. This conversation waits and runs once a model is available." For a model
+The Intern doesn't know, the notice names that model instead. It runs once
 a model is available, and you send nothing again. Until then it counts as the entry's open scheduled run: it holds back
 every fire of the entry and run now is refused (`busy`, naming the run). Cancel the job to free the entry sooner.
 

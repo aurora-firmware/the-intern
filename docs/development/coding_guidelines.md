@@ -119,7 +119,7 @@ client" changes by amending [ADR-005](../ai-team/decisions/ADR-005-commands-load
 
 - **Don't write recovery or retry code** (ADR-001). Resume, `requestId` dedup and the follow-up queue are library
   features. If you find yourself writing a retry loop or an intake table, check the library first. Decision 4 allows
-  four bounded exceptions, and nothing else:
+  five bounded exceptions, and nothing else:
   - The-intern's own facts about a conversation (held messages, awaiting links, parked state, the abort mark, the
     closed mark, the enabled set, creation keys) are pi-durable documents committed with the change they describe,
     and the only recovery is redelivering the input they show as undelivered, made safe to repeat by request ids.
@@ -131,11 +131,18 @@ client" changes by amending [ADR-005](../ai-team/decisions/ADR-005-commands-load
     write or a timer that checks jobs amends ADR-001 first.
   - Email's facts (the intake record, job threads and the outbox) are `intern_mail_` rows. Intake is made safe to
     repeat by the saved email's row, its `mail.intake` key and its `mail:<savedId>` request id. Owed mail is written
-    in the job write that owes it, and sending is an effect sandwich whose only recovery turns a row left `sending`
-    into "may not have gone out". Connection retries to a mail server are the only retry loop.
+    in the job write that owes it, a pi agent error's email in the transaction that adds the error's row, and sending
+    is an effect sandwich whose only recovery turns a row left `sending` into "may not have gone out". Connection
+    retries to a mail server are the only retry loop.
   - Reminders' facts are `intern_reminders_entries` rows. A reminder that waits and whose due time has passed owes an
     email. A look at each whole minute, and when a mail account turns ready, asks Email to send it under a key made of
     the reminder and its due time, and a key is never sent twice.
+  - The pi agent errors are `intern_model_errors` rows, one for each model, and a job blocked for one has the
+    `model_error` mark. The block writes the mark, and the row when it is missing, in its one job store transaction.
+    The only recovery resumes a Blocked job that has the mark and isn't held, once its lead's model has no row
+    (`rerun` in `src/models/model_errors.ts`). It runs after a row is removed, after a seat change, after a mail hold
+    is released, after a block for a pi agent error and at the start after the host resumed. No timer checks a model or
+    a job, and no failed request is sent again.
 - **Effect sandwich.** Commit the intent, perform the effect, commit the outcome. A handler reopened in an intent phase
   must assume the effect may have happened.
 - **Never mark an effectful tool `replay: "safe"`.** Effects are checkpointed, not exactly-once.

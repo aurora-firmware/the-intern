@@ -176,14 +176,20 @@ export const checkEdit = (status: JobStatus, names: readonly string[]): JobCheck
     return { ok: true, to: status };
 };
 
-export type TurnEndDecision = { kind: "remind" } | { kind: "block"; reason: string };
+export type TurnEndDecision = { kind: "remind" } | { kind: "block" | "block_for_model_error"; reason: string };
 
 export const turnEndDecision = (input: {
     definitionOfDone: string;
     isReminderSpent: boolean;
     isStopped: boolean;
+    /** The pi agent error the turn ended on. */
+    modelError?: { model: string; message: string };
 }): TurnEndDecision => {
     if (input.isStopped) return { kind: "block", reason: "stopped by a team member" };
+    if (input.modelError !== undefined) {
+        const { model, message } = input.modelError;
+        return { kind: "block_for_model_error", reason: `pi agent error on ${model}: ${message}` };
+    }
     if (isEmpty(input.definitionOfDone)) return { kind: "block", reason: "no definition of done" };
     if (!input.isReminderSpent) return { kind: "remind" };
     return { kind: "block", reason: "the lead stopped without completing or blocking" };
@@ -191,6 +197,8 @@ export const turnEndDecision = (input: {
 
 export const reminderRequestId = (jobId: string, n: number): string => `reminder:${jobId}:${n}`;
 export const resumeRequestId = (jobId: string, n: number): string => `resume:${jobId}:${n}`;
+/** Not the id of `jobs.resume`: both can arrive for the same block, and each text must reach the lead (ADR-004). */
+export const rerunRequestId = (jobId: string, n: number): string => `rerun:${jobId}:${n}`;
 
 export const blockResumeCount = (history: readonly { field: string; old: unknown; new: unknown }[]): number =>
     history.filter((entry) => entry.field === "status" && (entry.old === "blocked" || entry.new === "blocked")).length;

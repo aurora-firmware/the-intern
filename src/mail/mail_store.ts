@@ -50,7 +50,7 @@ export type IntakeRecord = { uidvalidity: number; nextUid: number; identity: str
 
 export type NewOutboxRow = {
     key: string;
-    /** Null for a reminder's email and its refused-mail notice, which belong to no job (S-009 REQ-030). */
+    /** Null for mail of no job: a reminder's email, its refused-mail notice and a pi agent error's email. */
     job: string | null;
     account: string | null;
     kind: string;

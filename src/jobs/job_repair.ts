@@ -259,7 +259,8 @@ export async function submitPendingReminders(ctx: ServiceContext, pending: Pendi
 
 /**
  * Applies the four repair rules to every job, then the turn-end rule (S-004 REQ-008) to each In progress job whose
- * lead is idle and waits for nothing. The turn-end check is that rule applied to saved state, not a fifth repair.
+ * lead is idle and waits for nothing, and to each such To do job whose lead's newest run ended on a pi agent error and
+ * was not stopped by a team member. The turn-end check is that rule applied to saved state, not a fifth repair.
  * The conversations are listed once, before the rules, so a Done job whose conversations are all closed and idle
  * costs one queued-input read per conversation and no other conversation read.
  * Returns the conversations rules 1 and 4 marked for abort, which end once the host resumes, and the first inputs,

@@ -84,13 +84,13 @@ async function snapshot(db: HostDatabase, skipsTable: string): Promise<Snapshot>
 }
 
 /**
- * What the upgrade adds to a row the baseline file holds: to a job, the null `hold` column of job schema version 11 and
- * the null `mail_category` column of version 12; to a saved email, the `account_kind` of Email's migration 6, which is
- * `owned` for every email saved before it.
+ * What the upgrade adds to a row the baseline file holds: to a job, the null `hold` column of job schema version 11, the
+ * null `mail_category` column of version 12 and the unset `model_error` mark of version 13; to a saved email, the
+ * `account_kind` of Email's migration 6, which is `owned` for every email saved before it.
  */
 const withNewColumns = (before: Snapshot): Snapshot => ({
     ...before,
-    intern_jobs: (before.intern_jobs ?? []).map((row) => ({ ...row, hold: null, mail_category: null })),
+    intern_jobs: (before.intern_jobs ?? []).map((row) => ({ ...row, hold: null, mail_category: null, model_error: 0 })),
     intern_mail_messages: (before.intern_mail_messages ?? []).map((row) => ({ ...row, account_kind: "owned" })),
 });
 

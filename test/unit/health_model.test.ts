@@ -8,7 +8,17 @@ const READY_STATUS: HealthInput = {
     phase: "ready",
     defaultModel: { model: "anthropic/sonnet" },
     noDefaultModel: null,
+    modelErrors: [],
 };
+
+const modelError = (model: string) => ({
+    model,
+    message: "the sign-in ended",
+    since: "2026-12-30T10:00:00.000Z",
+    jobs: ["W-1"],
+    conversations: [{ conversationId: "c-1", job: "W-1", role: "bob" }],
+    whatToDo: "Sign in again.",
+});
 
 const account = (name: string, kind: "owned" | "monitored", status: MailStatus): MailAccountView => ({
     name,
@@ -64,6 +74,22 @@ describe("healthOf", () => {
     it("gives a null message when the status names none, ac_011_2", () => {
         const health = healthOf({ ...READY_STATUS, defaultModel: null }, []);
         assert.deepEqual(health.conditions, [{ severity: "blocking", kind: "no_default_model", message: null }]);
+    });
+
+    it("blocks with one condition for each pi agent error, after the default model, ac_011_6", () => {
+        const errors = [modelError("faux/faux-1"), modelError("faux/faux-2")];
+        const health = healthOf({ ...READY_STATUS, defaultModel: null, modelErrors: errors }, [
+            account("watched", "monitored", "failing"),
+        ]);
+        assert.equal(health.outcome, "blocking");
+        assert.deepEqual(health.conditions.slice(1, 3), [
+            { severity: "blocking", kind: "model_error", error: errors[0] },
+            { severity: "blocking", kind: "model_error", error: errors[1] },
+        ]);
+        assert.deepEqual(
+            health.conditions.map((condition) => condition.kind),
+            ["no_default_model", "model_error", "model_error", "mail_account"],
+        );
     });
 
     for (const status of ["failing", "needs_sign_in"] as const) {

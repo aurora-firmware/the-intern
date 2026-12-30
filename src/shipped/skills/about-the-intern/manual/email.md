@@ -543,6 +543,15 @@ questions stay in the job's history, on the Job page and in `bob`.
 A [reminder](reminders.md) that an agent decided on, or that has no other address it may use, goes to the notice
 address too.
 
+When a [pi agent error](running_the_intern.md#when-a-model-request-fails) starts, because a request on a model failed
+or because The Intern doesn't know a model that is named, The Intern mails the notice address one email. It gives the
+model, the error's message, since when and what to do. It needs no working model. While the error lasts, no other email
+is sent for it; an error that starts again after it cleared gets one more. An error that starts while no notice address
+is set is never mailed, also after you set one: `bob status` and the Status page show it.
+
+This email belongs to no job. When the mail server permanently refuses it, or The Intern can't tell whether it went
+out, the service's log says so, no job's history records it, and it isn't sent again.
+
 ## What The Intern sends
 
 The Intern sends plain-text email, from the account the job came through or from the notice account. It sends nothing
@@ -555,6 +564,7 @@ A reminder email goes from the account its reminder names.
 | Result reply | The job's sender, in the job's thread. | A job with the request mark is completed with an answer. |
 | Held-back notice | The notice address. | The allowlist holds back an email. |
 | Refused-mail notice | The notice address. | The mail server permanently refuses an email, unless it was addressed to the notice address. Also when The Intern refuses a result reply too large to store. |
+| Pi agent error email | The notice address. | A [pi agent error](running_the_intern.md#when-a-model-request-fails) starts. One for each time it starts. |
 | Reminder email | The address [the reminder](reminders.md#who-a-reminder-goes-to) names: the sender, the notice address, a mailbox's own address or one a team member named. | A reminder's due time. It belongs to no job: the reminder records what happened to it. |
 
 A lead writes the mail text of a blocked question and the answer that the result reply carries, each for the person who
@@ -563,7 +573,7 @@ short number, job, role or file path unless the person asked for one. The same m
 auto-reply that resumes a job can't start a loop.
 
 Each email goes out at most once. In two cases The Intern can't tell whether an email went. It then doesn't send it
-again, and the history says it may not have gone out:
+again, and the job's history says it may not have gone out, or for a pi agent error email the service's log does:
 
 - The service crashes while the email is being sent, or stops before the send has finished. A stop
   [waits a short time](running_the_intern.md#limits-you-can-t-change) for an email being sent.

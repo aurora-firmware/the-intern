@@ -1,9 +1,14 @@
 import assert from "node:assert/strict";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { describe, it } from "node:test";
+import { whatToDo } from "../../src/models/model_error_text.ts";
 import type { DaemonStatus } from "../../src/service/status_operation.ts";
 import { runBob } from "../support/bob_process.ts";
-import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
+import { type DaemonProcess, MODEL_ERROR_MESSAGE, startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { waitForJobStatus } from "../support/job_status.ts";
+import { createJob, type JobView, jobOf } from "../support/jobs_crash_support.ts";
 import { scaled } from "../support/time_scale.ts";
 
 const SETTLE_TIMEOUT_MS = scaled(20_000);
@@ -89,6 +94,59 @@ describe("bob status", () => {
         assert.equal(result.status, 0, result.stderr);
         const answer = (await daemon.invoke("daemon.status", {})) as DaemonStatus;
         assert.deepEqual(JSON.parse(result.stdout), answer);
+    });
+});
+
+describe("bob status with a pi agent error", () => {
+    it("prints the error with its jobs and conversations and exits 0, and --json prints the answer, ac_008_3", async () => {
+        const env = await createHermeticEnv();
+        const daemon = startDaemon({ hermetic: env, script: "model-error" });
+        await daemon.ready;
+        const job = await createJob(daemon, "look into it");
+        await waitForJobStatus(async () => (await jobOf(daemon, job.id)).status, "blocked");
+        const { number } = (await jobOf(daemon, job.id)) as { number?: string };
+        const desk = (await daemon.invoke("desk.get", {})) as { conversationId: string };
+        const status = (await daemon.invoke("daemon.status", {})) as DaemonStatus;
+
+        const text = await runBob(["status"], { runtimeDir: env.runtimeDir, env: env.env });
+        const json = await runBob(["status", "--json"], { runtimeDir: env.runtimeDir, env: env.env });
+
+        assert.equal(text.status, 0, text.stderr);
+        const lines = text.stdout.trimEnd().split("\n");
+        assert.deepEqual(lines.slice(lines.findIndex((line) => line.startsWith("Pi agent error"))), [
+            "Pi agent error: faux/faux-1",
+            `  Message: ${MODEL_ERROR_MESSAGE}`,
+            `  Since: ${status.modelErrors[0]?.since}`,
+            `  Affected jobs: ${number}`,
+            `  Affected conversations: ${desk.conversationId} (front desk), ${job.leadConversation} (${number}, bob)`,
+            `  What to do: ${whatToDo("failed")}`,
+        ]);
+        assert.equal(json.status, 0, json.stderr);
+        assert.equal(status.modelErrors.length, 1);
+        assert.deepEqual(JSON.parse(json.stdout), status);
+    });
+});
+
+describe("bob status with what to do about a pi agent error", () => {
+    it("prints the Status page check for a failed request and a known model for an unknown one, req_024", async () => {
+        const env = await createHermeticEnv();
+        const unknown = { defaultProvider: "faux", defaultModel: "not-there" };
+        await writeFile(join(env.piAgentDir, "settings.json"), JSON.stringify(unknown));
+        const daemon = startDaemon({ hermetic: env, script: "model-error" });
+        await daemon.ready;
+        const job = (await daemon.invoke("jobs.create", { text: "look into it", model: "faux/faux-1" })) as JobView;
+        await waitForJobStatus(async () => (await jobOf(daemon, job.id)).status, "blocked");
+
+        const result = await runBob(["status"], { runtimeDir: env.runtimeDir, env: env.env });
+
+        assert.equal(result.status, 0, result.stderr);
+        const todo = (model: string): string => {
+            const lines = result.stdout.split("\n");
+            const from = lines.indexOf(`Pi agent error: ${model}`);
+            return lines.slice(from).find((line) => line.startsWith("  What to do: ")) ?? "";
+        };
+        assert.match(todo("faux/faux-1"), /Then check the connection on the Status page\.$/);
+        assert.match(todo("faux/not-there"), /: Choose a model The Intern knows .*The error then clears by itself\.$/);
     });
 });
 

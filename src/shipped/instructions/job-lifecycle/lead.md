@@ -59,8 +59,11 @@ written for the team, and are never shown to that person.
 
 ## When a Blocked job resumes
 
-A Blocked job resumes with the answer to your question. Take the answer, and decide again from the definition of done
-whether you have what the work needs.
+A job you blocked resumes with the answer to your question. Take the answer, and decide again from the definition of
+done whether you have what the work needs.
+
+The daemon also blocks a job when your model can't be used. That job resumes with a note from the daemon, and there is
+no answer to wait for. Check how far the work got, and carry on from there.
 
 If something is still missing, ask again: block the job once more with `block_job`, with every open question in one
 block. For a job that came by email, write a new `mailText` for the sender that asks those questions.

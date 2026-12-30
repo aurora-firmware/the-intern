@@ -196,6 +196,8 @@ async function markLeadWaiting(env: HermeticEnv, leadId: string): Promise<void> 
     await withStoppedInstance(env, (host) =>
         internalHarness(host).commit(async (tx) => {
             const meta = await tx.doc(conversationMetaDoc, toConversationId(leadId));
+            // The daemon gives a seat its role's model at the start, so the role is one that names none.
+            meta.seat.role = "idle";
             meta.seat.model = null;
             meta.waitingForModel = { order: "1" };
         }, BACKGROUND_CONTEXT),

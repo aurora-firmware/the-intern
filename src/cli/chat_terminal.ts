@@ -96,10 +96,33 @@ function isAnsweredLater(seen: readonly SeenEntry[], line: string): boolean {
     return steer >= 0 && seen.slice(steer + 1).some((entry) => entry.kind === "pi.assistant");
 }
 
-/** The notice the daemon reports for a missing default model, on standard error; the chat stays open. */
-async function printNoModelNotice(client: Client, io: CommandIo): Promise<void> {
-    const status = (await client.invoke("daemon.status")) as { noDefaultModel: { message: string } | null };
-    if (status.noDefaultModel !== null) writeError(io, status.noDefaultModel.message);
+type ModelStatus = {
+    noDefaultModel: { message: string } | null;
+    defaultModel?: { model: string } | null;
+    modelErrors?: { model: string; kind: string }[];
+};
+
+// The model the role names, or pi agent's default, when the daemon reports it as unknown.
+async function unknownModelOf(client: Client, role: string, status: ModelStatus): Promise<string | undefined> {
+    const unknown = (status.modelErrors ?? []).filter(({ kind }) => kind === "unknown").map(({ model }) => model);
+    if (unknown.length === 0) return undefined;
+    const { roles } = (await client.invoke("roles.list")) as { roles: { name: string; model?: string }[] };
+    const model = roles.find(({ name }) => name === role)?.model ?? status.defaultModel?.model;
+    return model !== undefined && unknown.includes(model) ? model : undefined;
+}
+
+/**
+ * Why a front desk seated with the role has no model: the unknown model it waits for, or the daemon's notice for a
+ * missing default model. Undefined when the daemon reports neither, as when a model has just come.
+ */
+export async function noModelNotice(client: Client, role: string): Promise<string | undefined> {
+    const status = (await client.invoke("daemon.status")) as ModelStatus;
+    const unknownModel = await unknownModelOf(client, role, status);
+    if (unknownModel === undefined) return status.noDefaultModel?.message;
+    return (
+        `The Intern doesn't know the model ${flat(unknownModel)}, so the front desk has no model. ` +
+        "The lines wait in the front desk and are answered once it has one."
+    );
 }
 
 export async function runTerminalChat(
@@ -112,7 +135,10 @@ export async function runTerminalChat(
     // A daemon that is absent at the start ends the command (S-005 AC-002.2); one that is starting or stopping, or lost
     // later, is waited for (REQ-015).
     const starting = patientClient(client, { onNotice: (text) => writeError(io, text), isAbsentFatalAtStart: true });
-    const desk = (await starting.invoke("desk.get")) as { conversationId: string; seat?: { model: string | null } };
+    const desk = (await starting.invoke("desk.get")) as {
+        conversationId: string;
+        seat?: { model: string | null; role: string };
+    };
     const { conversationId } = desk;
     if (json) writeJson(io, desk);
     if (options.reset) await starting.invoke("conversations.reset", { conversationId });
@@ -122,7 +148,10 @@ export async function runTerminalChat(
     const watcher = createNoticeWatcher((name, input) => patient.invoke(name, input));
     const history = await readHistory(starting, conversationId, io, json);
     for (const entry of history) tracker.markPrinted(entry.id);
-    if (desk.seat?.model === null) await printNoModelNotice(starting, io);
+    if (desk.seat?.model === null) {
+        const notice = await noModelNotice(starting, desk.seat.role);
+        if (notice !== undefined) writeError(io, notice);
+    }
     if (!json) {
         // The whole transcript was read, so its start is shown and every front desk job's notices are rebuilt.
         const rebuilt = await rebuildNotices(

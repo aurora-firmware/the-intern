@@ -15,7 +15,7 @@ import { jobExportOperation } from "../service/job_export_operation.ts";
 import { createJob, createJobOperation } from "../service/job_operations.ts";
 import { jobRecordOperations } from "../service/job_record_operations.ts";
 import type { Operation } from "../service/operations.ts";
-import { resumeAfterLeadInput, startJob } from "./job_actions.ts";
+import { onJobResumed, rerunJob, resumeAfterLeadInput, startJob } from "./job_actions.ts";
 import {
     deliverPendingHeld,
     type PendingFirstInput,
@@ -37,7 +37,10 @@ export type WritePoint =
     | "conversations-closed"
     | "lead-input"
     | "turn-ended"
-    | "lead-stop-marked";
+    | "job-started"
+    | "lead-stop-marked"
+    | "model-error-cleared"
+    | "rerun-noted";
 
 export type JobsComponentOptions = {
     agents: AgentsComponent;
@@ -76,6 +79,8 @@ export async function createJobsComponent(options: JobsComponentOptions): Promis
     let stopTurnEndRule: (() => void) | undefined;
     let stopLeadListening: (() => void) | undefined;
     let stopMarkListening: (() => void) | undefined;
+    let stopResumeListening: (() => void) | undefined;
+    let jobResumed: ((jobId: string) => void) | undefined;
     let stopJobStatusCheck: (() => void) | undefined;
     let stopJobHoldCheck: (() => void) | undefined;
     let markedByRepair: string[] = [];
@@ -134,6 +139,7 @@ export async function createJobsComponent(options: JobsComponentOptions): Promis
                 if (options.turnEndRule !== false) {
                     const rule = startTurnEndRule({ ctx, options });
                     stopTurnEndRule = rule.stop;
+                    jobResumed = rule.jobResumed;
                     stopLeadListening = onLeadStopped(ctx.host, rule.leadStopped);
                     await rule.ready;
                 }
@@ -148,6 +154,9 @@ export async function createJobsComponent(options: JobsComponentOptions): Promis
                     pendingHeldDeliveries: heldDeliveriesOwed,
                     pendingReminders: remindersOwed,
                 } = await repairJobs({ ctx, options }));
+                // Registered only now: the repair judges the jobs it resumed itself, and a reminder submitted before
+                // the host resumes would turn scheduling on.
+                if (jobResumed !== undefined) stopResumeListening = onJobResumed(ctx.host, jobResumed);
             },
             // The marked work ends only once the host has resumed; listeners open after it has. So do the first
             // inputs rule 1 owes, the held messages rule 3 owes and the reminders of the turn-end check: submitting
@@ -161,8 +170,13 @@ export async function createJobsComponent(options: JobsComponentOptions): Promis
                 remindersOwed = [];
                 await waitForMarkedConversations(ctx.host, markedByRepair);
                 markedByRepair = [];
+                // From here on a job Blocked for a pi agent error resumes once its lead's model has none. The first
+                // call finishes what a stop left undone, before a listener opens (S-004 REQ-006).
+                ctx.modelErrors.setJobResume((jobId) => rerunJob({ ctx, options }, jobId));
+                await ctx.modelErrors.rerun();
             },
             async stop() {
+                context?.modelErrors.setJobResume(undefined);
                 stopJobStatusCheck?.();
                 stopJobStatusCheck = undefined;
                 stopJobHoldCheck?.();
@@ -171,6 +185,8 @@ export async function createJobsComponent(options: JobsComponentOptions): Promis
                 stopListening = undefined;
                 stopInputListening?.();
                 stopInputListening = undefined;
+                stopResumeListening?.();
+                stopResumeListening = undefined;
                 stopLeadListening?.();
                 stopMarkListening?.();
                 stopMarkListening = undefined;

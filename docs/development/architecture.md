@@ -185,8 +185,10 @@ an error exit, and unfinished work resumes from its checkpoints.
   startup and leaves the file unchanged (see Schema ownership and versions). It then calls `migrateJobStore`, builds the
   job store and binds it to the service context. Step 7 restores admission, then runs each component's `repair` hook,
   then `host.resume()` resumes work. The jobs component's hook (`src/jobs/job_repair.ts`, `repairJobs`) applies the four
-  repair rules of S-004 REQ-018 to each job, writes each repair to the job's history, and then runs the turn-end check
-  for In progress jobs. These rules are the only recovery the daemon applies to jobs (ADR-001 decision 4). The hook
+  repair rules of S-004 REQ-018 to each job, writes each repair to the job's history, and then runs the turn-end check.
+  The check judges each In progress job whose lead is idle and waits for nothing. It also judges such a To do job when
+  its lead's newest run ended on a pi agent error and no team member stopped the lead (see Model errors and the jobs
+  they block (CR-014)). These rules are the only recovery the daemon applies to jobs (ADR-001 decision 4). The hook
   lists the conversations and reads their `intern.conversation` documents once, before the rules, and finds each job's
   lead and whether any of its conversations runs, parks or awaits in that index. A Done job with nothing active costs no
   conversation read, so startup does not slow down with every job the instance has run. Rule 1 also covers a start cut
@@ -194,17 +196,19 @@ an error exit, and unfinished work resumes from its checkpoints.
   `lead:<jobId>`), with the `"lead-created"` write point between them. For a To do job whose lead is known, rule 1 reads
   whether that lead holds a submission with that request id (`hasSubmissionWithRequestId`), and owes the input when it
   doesn't. That read is made only for To do jobs with a known lead, so it adds nothing for a job in any other status.
-  Rules 2 and 3 and the turn-end check read the lead of each Blocked or In progress job in their own way. Rule 3 reads
-  the lead's transcript newest first, back to the entry the block recorded in the job's internal `blockedAfterEntry`, as
-  `readLastAnswer` in `src/host/reports.ts` does. An input entry is a `pi.user` entry, the steer record or an ADR-004
-  kind. The read decides whether the rule applies and rebuilds no job field; `blockedAfterEntry` isn't returned by
-  `jobs.get` or recorded in the history. Rule 4 applies to a Done job with a conversation that isn't closed, or that is
-  closed but still runs, has a running compaction or has queued input: it closes the job's conversations and marks them
-  for abort (`markJobConversationsForAbort`). Submitting input turns scheduling on (`Conversation.submit`), which the
-  repair must leave off until `host.resume()`. So the hook submits nothing: it returns the first inputs rule 1 owes, the
-  held messages rule 3 owes a lead (the job stays Blocked until they are delivered, so a crash before then applies the
-  rule again) and the reminders the turn-end check owes, plus the conversations rules 1 and 4 marked. The component's
-  `afterResume` submits them in that order, then waits for the marked conversations to end.
+  Rules 2 and 3 read the lead of each Blocked job in their own way, and the turn-end check the lead of each To do or
+  In progress job. Rule 3 reads the lead's transcript newest first, back to the entry the block recorded in the job's
+  internal `blockedAfterEntry`, as `readLastAnswer` in `src/host/reports.ts` does. An input entry is a `pi.user` entry,
+  the steer record or an ADR-004 kind. The read decides whether the rule applies and rebuilds no job field;
+  `blockedAfterEntry` isn't returned by `jobs.get` or recorded in the history. Rule 4 applies to a Done job with a
+  conversation that isn't closed, or that is closed but still runs, has a running compaction or has queued input: it
+  closes the job's conversations and marks them for abort (`markJobConversationsForAbort`). Submitting input turns
+  scheduling on (`Conversation.submit`), which the repair must leave off until `host.resume()`. So the hook submits
+  nothing: it returns the first inputs rule 1 owes, the held messages rule 3 owes a lead (the job stays Blocked until
+  they are delivered, so a crash before then applies the rule again) and the reminders the turn-end check owes, plus the
+  conversations rules 1 and 4 marked. The component's `afterResume` submits them in that order, waits for the
+  marked conversations to end, and then resumes the jobs whose pi agent error was cleared (Model errors and the jobs
+  they block (CR-014), Rerun).
 - **Job operations and tools.** The catalogue carries the `jobs.*` operations: `create`, `get`, `list`, `counts`,
   `changes.list`, `update`, `worklog.add`, `worklog.list`, `history.list`, `relate`, `unrelate`, `resume`,
   `complete`, `cancel` and `export`. `counts` and `changes.list` sit with the other reads in
@@ -370,11 +374,12 @@ small.
 | Admission | Counts worker threads, grants one to each ready agent run, holds the rest in arrival order, and keeps that order across restarts | Implements S-001 REQ-010. pi-durable has no concurrency cap of its own, so admission gates when runs start, including runs that resume after a restart. State kept in the daemon's admission document |
 | Service layer | The catalogue of read and control operations, their validation and their error outcomes | Called by listeners, job sources and agent tools alike |
 | Observation feed | Publishes snapshots and deltas for the instance and for each conversation, never a replay; drops a subscriber that falls too far behind | The source for the command line's and the web interface's live views and for monitoring |
-| Status | Reports whether the daemon is starting, ready or stopping, its versions, start time, instance paths, worker threads in use and waiting, the default model (`defaultModel`, or `null`; CR-006), and `noDefaultModel` while pi agent names no default model, with the fields the components add (see The component API) | A read operation and an instance-scope feed entry. The versions that last opened the database are kept in a daemon document, `intern.versions`, in that database, so a copy of the database carries them (S-002 REQ-020) |
+| Status | Reports whether the daemon is starting, ready or stopping, its versions, start time, instance paths, worker threads in use and waiting, the default model (`defaultModel`, or `null`; CR-006), `noDefaultModel` while pi agent names no default model, and the pi agent errors (`modelErrors`; CR-014), with the fields the components add (see The component API) | A read operation and an instance-scope feed entry. The versions that last opened the database are kept in a daemon document, `intern.versions`, in that database, so a copy of the database carries them (S-002 REQ-020) |
 
-- **Start values for tests.** Three durations are values the daemon is started with: the reading period of the pi
-  agent folder (S-001 REQ-027), the stop bound (S-002 REQ-005) and the mail clients' connection timeout (S-009
-  AC-005.1). `DEFAULT_TIMINGS` in `src/daemon/constants.ts` holds them, and `bob serve` always uses it.
+- **Start values for tests.** Five durations are values the daemon is started with: the reading period of the pi
+  agent folder (S-001 REQ-027), the stop bound (S-002 REQ-005), the mail clients' connection timeout (S-009
+  AC-005.1), the idle limit of a sign-in (S-002 REQ-023) and the bound of a check's request (S-002 REQ-024).
+  `DEFAULT_TIMINGS` in `src/daemon/constants.ts` holds them, and `bob serve` always uses it.
   `DaemonOptions.timings` replaces some of them, and `CoreApi.timings` carries the values in effect to the
   components; no flag, environment variable or configuration key reaches them. A test starts the daemon with shorter
   ones, through `timings` of `startDaemon`, the mail rig or the schedule rig, so it waits for the outcome, not a
@@ -390,10 +395,11 @@ small.
   except for an abort. An abort's facts are written in one commit just before pi-durable's abort, not in pi-durable's
   abort commit. The second: job writes are committed before their pi-durable change, and four startup repair rules are
   the only job recovery (S-004 REQ-018). The third: Email's intake record, job threads and outbox, with intake made
-  safe to repeat, owed mail written in the job write that owes it, and a send cut short by a crash never sent again
-  (see Email). The fourth: the reminders, whose due emails go out through that outbox, once per due time (see
-  Reminders (S-011)). The fifth: the model errors and the jobs they blocked, which resume once their lead's model has no
-  error (see Model errors and the jobs they block (CR-014)).
+  safe to repeat, owed mail written in the job write that owes it (a pi agent error's email in the transaction that
+  adds the error's row), and a send cut short by a crash never sent again (see Email). The fourth: the reminders,
+  whose due emails go out through that outbox, once per due time (see Reminders (S-011)). The fifth: the model errors
+  and the jobs they blocked, which resume once their lead's model has no error (see Model errors and the jobs they
+  block (CR-014)).
 - **Report delivery.** Report delivery hears the commits that set an abort mark through `watchConversationMeta` in
   `src/host/host_observation.ts` and handles them in its one serial queue, like the end of a run; the abort itself never
   calls delivery.
@@ -410,6 +416,7 @@ A component outside the core, Email, Schedules or Reminders today, reaches the c
 | `conversations` | `steer` (as `conversations.steer`), `read` (the job, whether it is the lead, the seat's role and tool names), `latestWayIn` (the way in of the latest team member input) |
 | `roles` | `exists`, `seatFor`, `addReferenceSource` |
 | `workspaces` | `isRegistered`, `defaultsOf` (a role's default workspaces), `addReferenceSource` |
+| `modelErrors` | The hook `onStarted` (see Model errors and the jobs they block (CR-014)) |
 | `accounts` | The accounts layer (ADR-010) |
 | `config` | The configuration store: `current`, `change`, `update`, `onChange` |
 | `instanceFeed` | `publish`, a component's delta in the feed's one sequence |
@@ -697,9 +704,11 @@ ADR-001 decision 4 states the rule. It's built at these points.
   for a job with no mark. For an abort that set a mark, `abortWithAwaited` calls a listener registered with
   `onLeadStopped(host, listener)` in `src/host/invocation.ts`, in the manner of `onInputSubmitted`, once its last abort
   has ended. The jobs component passes that to the rule's one serial queue. All three pass the `turn-ended` write point,
-  so the crash tests of S-004 AC-008.6 use it.
+  so the crash tests of S-004 AC-008.6 use it. A resume of a job is a fourth cause: the lead's run may have ended while
+  the job was still Blocked, so `onJobResumed` in `src/jobs/job_actions.ts` hands the job to the same queue once the
+  resume is written.
 - **At startup.** `evaluateTurnEnd` runs in the turn-end check as today and reads the mark itself, so there's no new
-  rule and no new read for a job that isn't In progress with an idle lead.
+  rule. It reads the mark only for a To do or In progress job whose lead is idle and waits for nothing.
 
 ### The overview and readable activity (CR-003)
 
@@ -810,7 +819,7 @@ That is one HTTP request per conversation the instance has ever had, each buildi
 
 | Read | When |
 |---|---|
-| `daemon.status` and `usage.get` (total only) | On opening, on each instance snapshot, after each instance delta at most once a second (`web/ui/model/throttle.ts`), and every 10 seconds while open |
+| `daemon.status` and `usage.get` (total only) | On opening, on each instance snapshot, after each instance delta at most once a second (`web/ui/model/throttle.ts`), and every 10 seconds while open. `daemon.status` also when a check of the connection returns (CR-014) |
 | `models.list` | On opening, on each instance snapshot, and after a `settings_changed` delta |
 | `mail.accounts.list` | On opening, on each instance snapshot, and after a `settings_changed` delta for a mail section (`needsReload` in `web/ui/model/mail.ts`) |
 
@@ -823,10 +832,11 @@ That is one HTTP request per conversation the instance has ever had, each buildi
   doesn't join it with `daemon.status`'s `mailAccounts`, so there is no moment where one is newer than the other.
 - The page no longer reads `conversations.list` or any `usage.get` with a `conversationId`.
 - **The conditions** are decided by a pure function in `web/ui/model/health.ts`, from the `daemon.status` answer and
-  the accounts: blocking for a phase other than `ready`, a `null` `defaultModel`, and each owned account `failing` or
-  `needs_sign_in`; a warning for each monitored account `failing` or `needs_sign_in`; nothing for `connecting` or for
-  no account. Each mail condition names the account and links to `#/mail`. The no-default-model condition carries the
-  sign-in steps (below). Unit tests in `test/unit/` cover every row of that classification.
+  the accounts: blocking for a phase other than `ready`, a `null` `defaultModel`, each pi agent error (CR-014), and
+  each owned account `failing` or `needs_sign_in`; a warning for each monitored account `failing` or `needs_sign_in`;
+  nothing for `connecting` or for no account. Each mail condition names the account and links to `#/mail`. The
+  no-default-model condition carries the sign-in steps (below). Unit tests in `test/unit/` cover every row of that
+  classification.
 
 **The Usage report** (`web/ui/pages/usage.ts`, address `/ui/#/usage`, a route in `web/ui/model/routes.ts` with no
 sidebar link) reads:
@@ -1800,10 +1810,10 @@ with its outcome.
 
 A permanent refusal (a `5xx` answer to the sender, a recipient or the message) is never tried again (REQ-022). One
 transaction turns the row `refused` with the server's answer, writes the `refused` history entry ("refused by the
-server" and that answer), and, unless the row went to the notice address, owes one refused-mail notice to it, key
-`refused:<rowId>`, written by `mail_model.ts` in the daemon's own words with no internal (REQ-013, REQ-016). nodemailer
-sends to the recipients a server accepts when it refuses only some: the row then turns `sent` for those, and the
-refused ones get the `refused` entry and the notice in the same transaction.
+server" and that answer), and, unless the row went to the notice address or is a pi agent error's email, owes one
+refused-mail notice to it, key `refused:<rowId>`, written by `mail_model.ts` in the daemon's own words with no internal
+(REQ-013, REQ-016). nodemailer sends to the recipients a server accepts when it refuses only some: the row then turns
+`sent` for those, and the refused ones get the `refused` entry and the notice in the same transaction.
 
 Removing an account turns its `owed` rows `account_removed`, each with its history entry ("not sent: account
 removed"), in the transaction after the file write; step 7 finishes this after a crash. The sender only takes `owed`
@@ -2346,7 +2356,7 @@ records the design, and ADR-001 decision 4 lists its fact and its release.
                                              │ no
                                              ▼
                   waitingForModel fact + intern.notice (one commit, once per period)
-                                             │ default appears: daemon seats it, in `order`
+                                             │ the role has a model: daemon seats it, in `order`
                                              ▼                  team member reseats with a model
                   release: pending compaction, then a pi.generation with no input, in `order`
 ```
@@ -2354,17 +2364,18 @@ records the design, and ADR-001 decision 4 lists its fact and its release.
 - **Seats with no model.** `resolveSeat` in `src/roles/role_model.ts` returns `model: null` when no override, role
   default or pi agent default names one, instead of throwing. `Seat.model` and `SeatSummary.model` are `string | null`,
   and seating stores `null` in the `intern.conversation` document and `model: null` in the pi-durable agent
-  (`toAgentSpec` takes no model). A configured model that doesn't resolve still fails startup step 5. Step 6 creates
-  the front desk with no model like any seat. A schedule fire checks the resolved seat. A `null` model is the "no
-  model" skip, and a run now creates its job as usual.
+  (`toAgentSpec` takes no model). A role's model that the registry doesn't hold gives no model either (Unknown
+  configured models). Step 6 creates the front desk with no model like any seat. A schedule fire checks the resolved
+  seat. A `null` model is the "no model" skip, and a run now creates its job as usual.
 - **The model runtime watches by reading.** `src/models/model_runtime.ts` keeps the current pi `ModelRuntime` and the
   default it read. A 10-second timer reads `settings.json` and the size and modification time of `auth.json` and
   `models.json`. When any of them changed, it opens a new `ModelRuntime`, with pi's own credential store once
   `auth.json` exists and the no-login store before, and re-reads the default. A named default counts even when the
-  registry doesn't resolve it: as at startup, that is a model error, not "no model" (S-001 Definitions). The harness
+  registry doesn't resolve it: that is an unknown model (S-001 Definitions). The harness
   is opened with `models: () => current`, so later requests use the new runtime and requests already streaming keep
-  the old one. `defaultChoice`, `checkModelChoice` and `listModels` read the current runtime too. When the default
-  goes from none to a model, the runtime calls the agents component's take-up (below). The timer stops with the
+  the old one. `defaultChoice`, `checkModelChoice` and `listModels` read the current runtime too. After every reading
+  that succeeded, the runtime tells its `onReading` listeners whether something changed, and the agents component
+  follows with the unknown models' errors and the take-up (below). The timer stops with the
   daemon's stop hooks.
 - **Status.** `daemon.status` carries `noDefaultModel`: `null` while a default exists, otherwise
   `{ piAgentDir, message }`. The message names the folder and says to run `pi`, sign in with `/login`, and choose a
@@ -2372,19 +2383,21 @@ records the design, and ADR-001 decision 4 lists its fact and its release.
   show it. The banner reads it from the `daemon.status` call the shared worker already makes every 10 seconds
   (ADR-007 decision 6), so it needs no feed delta.
 - **Taking a run's input.** Nothing in the submit paths changes. pi-durable places the input, starts a run, and ends it
-  in `prepare` with `no_model`, before the admission hook, so no worker thread is taken and S-004's start is never
-  written. The run's submissions settle `unanswered` with reason `no_model`.
+  in `prepare` with `no_model`, before the admission hook, so no worker thread is taken and the admission grant
+  writes no start (S-004 REQ-005). The run's submissions settle `unanswered` with reason `no_model`.
 - **The run-end queue.** Report delivery's serial run-end queue (`startReportDelivery` in `src/host/reports.ts`) sees a
   generation that failed with `detail.reason: "no_model"` first. If the seat has a model by now that the registry
   resolves, it releases the conversation at once. If the seat names a model the registry doesn't resolve, the run stays
-  failed as before. If the seat model is `null`, it commits `waitingForModel` and an `intern.notice` entry in one
-  commit, unless the fact is already set. A `no_model` end delivers no report. The turn-end rule
-  (`src/jobs/turn_end_rule.ts`) hears run ends in a queue of its own, so the fact may not be committed yet when it
-  checks: it skips a run end whose newest generation failed `no_model`, and counts a set fact as something to wait for.
-  A lead stopped by an abort is checked through `leadStopped`, not as a run end, so it still blocks. The fact is
-  `{ order, compaction? }`: `order` is read in the fact's commit by a descending entry scan that stops at the newest
-  `pi.assistant` or `intern.notice` entry: the smallest id among the entries passed that carry model messages (the first
-  waiting input, or a handoff's tool result), or the notice's entry id when there is none. `compaction` is
+  failed and gets the `unknown_model` notice. If the seat model is `null`, it commits `waitingForModel` and an
+  `intern.notice` entry in one commit, unless the fact is already set. A `no_model` end that leaves the agent waiting
+  delivers no report; a run that named an unknown model, on a seat that has a model, is reported as a failed run
+  (CR-014). The turn-end rule (`src/jobs/turn_end_rule.ts`) hears run ends in a queue of its own, so the fact may not be
+  committed yet when it checks: it skips a run end whose newest generation failed `no_model` with no model named, and
+  counts a set fact as something to wait for. A run that named an unknown model is a turn end (Model errors and the jobs
+  they block). A lead stopped by an abort is checked through `leadStopped`, not as a run end, so it still blocks. The
+  fact is `{ order, compaction? }`: `order` is read in the fact's commit by a descending entry scan that stops at the
+  newest `pi.assistant` or `intern.notice` entry: the smallest id among the entries passed that carry model messages
+  (the first waiting input, or a handoff's tool result), or the notice's entry id when there is none. `compaction` is
   `{ instructions? }`. The run-end queue hears run ends through `watchInstance` only; it reads nothing from the commit
   that ended the run.
   A crash before the `unknown_model` notice of a failed run is repaired by `recoverWaiting` at startup step 7: it
@@ -2398,13 +2411,16 @@ records the design, and ADR-001 decision 4 lists its fact and its release.
   `pi.live`, and when no run is active it creates a `GenerationTask` owned by the conversation, sets `pi.live.run`
   to `{ taskId, inputs: [] }`, and clears the fact. When a run is already active, it only clears the fact, because that
   run reads the same transcript. It runs inside `inOpenConversation`, so a closed conversation is never released.
-- **Taking up the default.** `takeUpDefaultModel` in the agents component lists open conversations whose seat model is
-  `null`: waiting ones in `order`, then the rest. For each it commits an ordinary seat write (`changeSeat`) with the
-  same role and workspace, the default model, the seat's thinking level or pi agent's default one, and the daemon as
-  actor, so the enabled set resets to the role's defaults (S-008 REQ-006). Then it releases the
-  waiting ones one at a time, starting the next once the admission lists the previous one as active or waiting, or its
-  run has ended. A team member's `conversations.seat` or reset with a new seat that gives a waiting conversation a
-  model releases it after the seat commit.
+- **Taking up a model.** `takeUpModels` in the agents component runs after a reading that changed something and after a
+  role change. It lists open conversations whose seat model is `null`: waiting ones in `order`, then the rest. For each
+  whose role has a model now (`modelOf` in the role catalog: its own, or pi agent's default when it names none) it
+  commits an ordinary seat write (`changeSeat`) with the same role and workspace, that model, and the daemon as actor.
+  The seat keeps its thinking level, also one the model doesn't support. A seat with none gets the role's, or pi agent's
+  default when the role names none. The write resets the enabled set to the role's defaults (S-008 REQ-006). Then it
+  releases the waiting ones one at a time, starting the next once the admission lists the previous one as active or
+  waiting, or its run has ended, and last it runs the rerun of the jobs a pi agent error blocked. A team member's
+  `conversations.seat` or reset with a new seat that gives a waiting conversation a model releases it after the seat
+  commit.
 - **Abort and close.** An abort's commit and the closed-mark commit clear `waitingForModel`. The waiting input stays
   in the transcript, and its submission is already settled. After Ctrl-C, `bob chat` names each line it submitted that
   is still unanswered, `no_model` included, as dropped (S-005 REQ-009). A `no_model` submission keeps that state after
@@ -2413,17 +2429,25 @@ records the design, and ADR-001 decision 4 lists its fact and its release.
 - **Startup.** At step 7, before `host.resume()`, the agents component's repair hook sets the fact and the notice for
   each open conversation with no model and no fact that has an entry the model sees (an input, or a handoff's tool
   result) after its newest assistant entry and its newest `intern.notice` entry (`firstWaitingEntryId` in
-  `src/host/model_wait.ts`), so input whose wait an abort ended is not set waiting again. It then runs the take-up when
-  the folder names a default. Its `afterResume` releases each conversation with a fact whose seat has a model, in
-  `order`. Job repair rule 1 already finds the `lead:<jobId>` submission of a waiting lead.
-- **The notice entry.** `intern.notice`, data `{ notice: "no_default_model", text }`, display-only, so the model never
-  sees it. `conversations.entries`, the conversation feed (ADR-008), `bob chat`, `bob jobs follow`, the Front desk page
-  and the Job page show its text like the other the-intern entries.
+  `src/host/model_wait.ts`), so input whose wait an abort ended is not set waiting again. It then gives each seat with
+  no model its role's, and reconciles the unknown models' errors. Its `afterResume` releases each conversation with a
+  fact whose seat has a model, in `order`. Job repair rule 1 already finds the `lead:<jobId>` submission of a waiting
+  lead.
+- **The notice entry.** `intern.notice`, data `{ notice: "no_default_model", text }` or
+  `{ notice: "unknown_model", model, text }`, display-only, so the model never sees it. `model_wait.ts` asks the role
+  catalog for the unknown model through a lookup that the agents component registers for the host.
+  `conversations.entries`, the conversation feed (ADR-008), `bob chat`, `bob jobs follow`, the Front desk page and the
+  Job page show its text like the other the-intern entries.
 - **`bob chat`.** It reads `desk.get` when it opens. A seat with model `null` means the front desk has no model. Without
   a terminal it then submits every line without waiting, prints the notice from `daemon.status`'s `noDefaultModel`
-  message (or a fixed text when it is `null`) once on standard error, and exits 1. On a terminal it prints the same
-  notice and stays open. A later `intern.notice` entry on the feed prints it again, and the answers stream once the
-  front desk runs. A submission settled `no_model` is shown as waiting, never as an error.
+  message (or a fixed text when it is `null`) once on standard error, and exits 1. When `modelErrors` holds the model
+  that `roles.list` or `defaultModel` names for the desk's role as unknown, the notice names that model instead. On a
+  terminal it prints the same notice and stays open. A piped line that ran on a seat with an unknown model has its
+  `intern.notice` entry printed on standard error. When that entry doesn't come within a bound, `bob chat` prints a
+  text of its own, so no such line ends silently. The text says only that the front desk had no model it could use for
+  the line: by then the seat can have changed, and the line can wait or have an answer. A later `intern.notice` entry on
+  the feed prints it again, and the answers stream once the front desk runs. A submission settled `no_model` is shown as
+  waiting, never as an error.
 - **`bob service install`.** It reads `noDefaultModel` from the ready startup report (ADR-013 decision 6) and prints
   the notice on standard error before exiting 0. It calls no operation for it. The daemon writes the field with its
   ready write from the model runtime's state.
@@ -3437,7 +3461,8 @@ task.
   registry. An override that names an unknown model is still refused.
 - `checkConfigured` no longer fails on an unknown model. It still fails on a thinking level that a known model doesn't
   support, and it checks no level against an unknown model.
-- A role change checks the model only when the change names it, so a role with an unknown model stays editable.
+- A role change checks the model only when the change names another one, so a role with an unknown model stays
+  editable, also in a form that sends every setting back.
 - One function lists the models in use, as ADR-019 decision 1 defines it. Reconciling and the check both read it.
 - Reconciling adds a row for each model in use that the registry doesn't hold, so an idle conversation seated on one
   shows before anyone writes to it. It removes each `unknown` row that no longer applies. It runs at startup step 7,

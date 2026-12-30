@@ -72,6 +72,7 @@ describe("daemon.status", () => {
             workerThreads: { count: 32, inUse: 0, waiting: [] },
             noDefaultModel: null,
             defaultModel: null,
+            modelErrors: [],
         });
     });
 
@@ -103,7 +104,43 @@ describe("daemon.status", () => {
             "mailAccounts",
             "noDefaultModel",
             "defaultModel",
+            "modelErrors",
         ]);
+    });
+
+    it("gives the pi agent errors of its source, over a component's field of the same name, ac_003_5", async () => {
+        const modelErrors: DaemonStatus["modelErrors"] = [
+            {
+                model: "faux/faux-1",
+                kind: "failed",
+                message: "usage limit reached",
+                since: "2026-12-30T08:00:00.000Z",
+                jobs: ["C-1"],
+                conversations: [
+                    { conversationId: "2", job: "C-1", role: "bob" },
+                    { conversationId: "1", job: null, role: "desk" },
+                ],
+                whatToDo: "Check the sign-in.",
+            },
+        ];
+        const status: StatusSources = {
+            phase: () => "ready",
+            startedAt: STARTED_AT,
+            versions: { intern: "1.2.3", pi: "4.5.6" },
+            dirs: DIRS,
+            admission: () => IDLE,
+            components: () => ({ modelErrors: "a component's" }),
+            modelErrors: async () => modelErrors,
+        };
+        const catalogue = createCatalogue([statusOperation], {
+            context: { status },
+            phase: () => "ready",
+            logger: silentLogger,
+        });
+
+        const result = (await catalogue.invoke("daemon.status", {}, CALLER)) as DaemonStatus;
+
+        assert.deepEqual(result.modelErrors, modelErrors);
     });
 
     describe("defaultModel", () => {

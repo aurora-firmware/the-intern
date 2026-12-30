@@ -305,6 +305,22 @@ describe("createFeedHub no default model", () => {
         assert.deepEqual(statuses(b.messages), [NOTICE, null]);
     });
 
+    it("tells_every_tab_the_pi_agent_errors_of_each_healthy_status_check_and_none_once_cleared_ac_001_4", async () => {
+        const { timers, status, tab } = setup();
+        const [a, b] = [tab(), tab()];
+        a.send({ type: "instance" });
+        b.send({ type: "follow", conversationIds: [] });
+        const errors = [{ model: "faux/faux-1", message: "the sign-in ended" }];
+        status.answer = () => Promise.resolve({ phase: "ready", modelErrors: errors });
+        await timers.advance(10_000);
+        status.answer = () => Promise.resolve({ phase: "ready", modelErrors: [] });
+        await timers.advance(10_000);
+        const told = (messages: WorkerMessage[]) =>
+            messages.flatMap((message) => (message.type === "status" ? [message.modelErrors] : []));
+        assert.deepEqual(told(a.messages), [errors, []]);
+        assert.deepEqual(told(b.messages), [errors, []]);
+    });
+
     it("tells_no_tab_the_notice_when_the_status_check_is_unhealthy", async () => {
         const { timers, status, tab } = setup();
         const a = tab();

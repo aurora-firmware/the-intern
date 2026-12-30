@@ -74,7 +74,7 @@ export function seatOperations(component: AgentsComponent) {
         name: "conversations.seat",
         kind: "control",
         parse: parseSeat,
-        async run({ host }, { conversationId, role, reset, ...overrides }, caller) {
+        async run({ host, modelErrors }, { conversationId, role, reset, ...overrides }, caller) {
             const meta = await readConversationMeta(host, conversationId);
             if (meta === undefined) {
                 throw new ServiceError("not_found", `There is no seated conversation ${conversationId}`);
@@ -103,6 +103,8 @@ export function seatOperations(component: AgentsComponent) {
                 );
                 // A waiting conversation whose seat now has a model runs (ADR-014 decision 4).
                 await releaseWaiting(host, conversationId);
+                // So does a job Blocked for a pi agent error whose lead's model now has none (S-004 AC-006.5).
+                await modelErrors.rerun();
             } catch (error) {
                 if (error instanceof ConversationClosedError) throw new ServiceError("conflict", error.message);
                 throw error;

@@ -401,6 +401,7 @@ const INPUT_BUILDERS: Record<string, InputBuilder> = {
     "tasks.live": async (_f, seed) => ({ input: { conversationId: seed.conversationId } }),
     "models.list": async () => ({ input: {} }),
     "models.providers.list": async () => ({ input: {} }),
+    "models.check": async () => ({ input: {} }),
     "roles.list": async () => ({ input: {} }),
     "workspaces.list": async () => ({ input: {} }),
     "skills.list": async () => ({ input: { role: "bob" } }),
