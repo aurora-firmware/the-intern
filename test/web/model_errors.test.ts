@@ -6,18 +6,23 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { Page } from "playwright-core";
+import type { DaemonStatus } from "../../src/service/status_operation.ts";
 import { launchBrowser, pageUrl } from "../support/browser.ts";
-import { type DaemonProcess, startDaemon, stepsInput } from "../support/daemon_process.ts";
+import { type AnswerSwitch, type DaemonProcess, startDaemon, stepsInput } from "../support/daemon_process.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { waitForJobStatus } from "../support/job_status.ts";
 import { type JobView, jobOf } from "../support/jobs_crash_support.ts";
-import { untilCount } from "../support/page_wait.ts";
+import { pageUntil, untilCount, untilText } from "../support/page_wait.ts";
 import { scaled } from "../support/time_scale.ts";
 
 const WAIT_MS = scaled(30_000);
 const TEST_TIMEOUT_MS = scaled(180_000);
 const FAUX_1 = "faux/faux-1";
+const FAUX_2 = "faux/faux-2";
 const FIRST = "the session of this account ended";
+const SECOND = "this account has no access to the model";
+const LATER = "the usage limit of this account is reached";
+const REFUSED = "the check is refused for this test";
 const LIGHT = '.sidebar a[href="#/status"] .sidebar-light';
 const PAGES = ["#/", "#/desk", "#/roles", "#/workspaces", "#/schedules", "#/mail", "#/models", "#/status"];
 
@@ -31,6 +36,8 @@ async function startRig(): Promise<Rig> {
         moreModels: ["faux-2"],
         networkListener: true,
         turnEndRule: true,
+        // A check ends only when the test lets its requests through, not at the product's own bound.
+        timings: { modelCheckTimeoutMs: 3_600_000 },
     });
     await daemon.ready;
     return { daemon, port: await daemon.networkPort() };
@@ -97,5 +104,136 @@ describe("the light on the sidebar's Status entry", () => {
 
         await untilCount(page, LIGHT, 0, { timeoutMs: WAIT_MS });
         assert.equal(await isStillLoaded(page), true);
+    });
+});
+
+const STATUS_PAGE = "main .status";
+const VERDICT = `${STATUS_PAGE} .status-verdict`;
+const CONDITION = `${STATUS_PAGE} .status-model-error`;
+
+const untilVerdict = (page: Page, verdict: string) => untilText(page, VERDICT, verdict, { timeoutMs: WAIT_MS });
+
+const textOf = async (page: Page, selector: string) => ((await page.locator(selector).textContent()) ?? "").trim();
+
+describe("a pi agent error on the Status page", () => {
+    it("is a blocking condition with its facts, and goes with no reload once cleared (AC-011.6)", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const { daemon, port } = await startRig();
+        const job = await blockedJob(daemon, FIRST);
+        const [error] = ((await daemon.invoke("daemon.status", {})) as DaemonStatus).modelErrors;
+        assert.ok(error);
+        const browser = await launchBrowser(t, "chrome");
+        if (browser === undefined) return;
+        const page = await browser.newPage();
+
+        await openPage(page, port, "#/status");
+
+        await untilCount(page, CONDITION, 1, { timeoutMs: WAIT_MS });
+        await untilVerdict(page, "Needs a team member");
+        assert.equal(await page.locator(`${STATUS_PAGE} .status-verdict-row.status-mark-blocking`).count(), 1);
+        const fact = (name: string) => textOf(page, `${CONDITION} [data-field="${name}"]`);
+        assert.equal(await textOf(page, `${CONDITION} h4 code`), FAUX_1);
+        assert.equal(await fact("message"), FIRST);
+        assert.equal(await page.locator(`${CONDITION} time`).getAttribute("datetime"), error.since);
+        assert.notEqual(await fact("since"), "");
+        assert.equal(await fact("jobs"), job.number);
+        assert.equal(
+            await page.locator(`${CONDITION} [data-field="jobs"] a`).getAttribute("href"),
+            `#/jobs/${job.number}`,
+        );
+        assert.ok((await fact("conversations")).includes(job.leadConversation as string));
+        assert.equal(await fact("whatToDo"), error.whatToDo);
+
+        await markLoaded(page);
+        await clearByCheck(daemon);
+
+        await untilCount(page, CONDITION, 0, { timeoutMs: WAIT_MS });
+        await untilVerdict(page, "Everything is up");
+        assert.equal(await isStillLoaded(page), true);
+    });
+});
+
+const BUTTON = `${STATUS_PAGE} .status-check-button`;
+const RESULT = `${STATUS_PAGE} .status-check-result`;
+
+const setAnswers = (daemon: DaemonProcess, answers: AnswerSwitch) => daemon.invoke("test.setAnswers", answers);
+
+const untilButtonOffered = (page: Page) => untilCount(page, `${BUTTON}:not([disabled])`, 1, { timeoutMs: WAIT_MS });
+
+const untilContains = (page: Page, selector: string, text: string) =>
+    pageUntil(
+        page,
+        ([target, wanted]: [string, string]) => document.querySelector(target)?.textContent?.includes(wanted),
+        [selector, text],
+        { timeoutMs: WAIT_MS },
+    );
+
+describe("the check of the connection on the Status page", () => {
+    it("shows that it runs, then what cleared and what stays, and lists only what stays (AC-011.7)", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const { daemon, port } = await startRig();
+        await blockedJob(daemon, FIRST);
+        await blockedJob(daemon, SECOND, FAUX_2);
+        await setAnswers(daemon, { model: "faux-1", requests: "checks", isHeld: true });
+        await setAnswers(daemon, { model: "faux-2", requests: "checks", isHeld: true });
+        const browser = await launchBrowser(t, "chrome");
+        if (browser === undefined) return;
+        const page = await browser.newPage();
+        await openPage(page, port, "#/status");
+        await untilCount(page, CONDITION, 2, { timeoutMs: WAIT_MS });
+        await markLoaded(page);
+
+        await page.click(BUTTON);
+
+        await untilContains(page, RESULT, "Checking the connection");
+        assert.equal(await page.locator(BUTTON).isDisabled(), true);
+        await setAnswers(daemon, { model: "faux-1", requests: "checks" });
+        await setAnswers(daemon, { model: "faux-2", requests: "checks", error: LATER });
+
+        await untilContains(page, `${RESULT} [data-result="cleared"]`, FAUX_1);
+        await untilCount(page, CONDITION, 1, { timeoutMs: WAIT_MS });
+        assert.equal(await textOf(page, `${CONDITION} h4 code`), FAUX_2);
+        assert.equal(await textOf(page, `${CONDITION} [data-field="message"]`), LATER);
+        const kept = await textOf(page, `${RESULT} [data-result="kept"]`);
+        assert.ok(kept.includes(FAUX_2) && kept.includes(LATER) && !kept.includes(FAUX_1), kept);
+        assert.ok(!(await textOf(page, `${RESULT} [data-result="cleared"]`)).includes(FAUX_2));
+        await untilButtonOffered(page);
+        assert.equal(await isStillLoaded(page), true);
+    });
+
+    it("says that nothing needed checking, and shows why a check failed and offers it again (AC-4)", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
+        const { port } = await startRig();
+        const browser = await launchBrowser(t, "chrome");
+        if (browser === undefined) return;
+        const page = await browser.newPage();
+        await openPage(page, port, "#/status");
+        await untilButtonOffered(page);
+        const alert = `${STATUS_PAGE} .status-connection [role="alert"]`;
+
+        await page.click(BUTTON);
+        await untilContains(page, RESULT, "Nothing needed checking");
+
+        const operation = "**/operations/models.check";
+        await page.route(operation, (route) =>
+            route.fulfill({ status: 400, json: { error: { code: "invalid_input", message: REFUSED } } }),
+        );
+        await page.click(BUTTON);
+        await untilContains(page, alert, REFUSED);
+        await untilButtonOffered(page);
+
+        await page.unroute(operation);
+        await page.route(operation, (route) => route.abort());
+        await page.click(BUTTON);
+        await untilContains(page, alert, "No daemon answered");
+        await untilButtonOffered(page);
+
+        await page.unroute(operation);
+        await page.click(BUTTON);
+        await untilContains(page, RESULT, "Nothing needed checking");
+        assert.equal(await page.locator(alert).count(), 0);
     });
 });

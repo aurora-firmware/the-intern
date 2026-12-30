@@ -4,16 +4,18 @@
  * the health conditions. Status and the usage total are read on opening, after each instance delta at most once a
  * second, and every 10 seconds while the page is open; the models after a `settings_changed` delta, and the accounts
  * after a `settings_changed` delta of a mail section. A `mail_account_status` delta sets that account's status with no
- * read. Each new instance snapshot reads all of them again.
+ * read. Each new instance snapshot reads all of them again. A button checks the connection of the models with a pi
+ * agent error (`models.check`), and the page then reads the status once more.
  */
 import { type ComponentChild, Fragment, h } from "preact";
-import { useEffect, useState } from "preact/hooks";
+import { useContext, useEffect, useState } from "preact/hooks";
 import { listen } from "../components/activity.ts";
+import { isConnected } from "../components/connection_banner.ts";
 import { ExportDownload } from "../components/export_download.ts";
 import { byProvider, type ModelSummary, ProviderModels } from "../components/provider_models.ts";
 import { RefusalMessage, refusalText } from "../components/refusal.ts";
 import { type FeedConnection, pageClient } from "../feed_connection.ts";
-import { type HealthCondition, healthOf } from "../model/health.ts";
+import { type HealthCondition, healthOf, type ModelError } from "../model/health.ts";
 import {
     applyStatusDelta,
     type MailAccountView,
@@ -35,6 +37,7 @@ type Status = {
     phase: string;
     defaultModel: { model: string; thinkingLevel?: string } | null;
     noDefaultModel: { message: string } | null;
+    modelErrors: ModelError[];
     startedAt: string;
     versions: { intern: string; pi: string };
     instance: { configDir: string; stateDir: string; dataDir: string; runtimeDir: string };
@@ -44,6 +47,8 @@ type Status = {
 type Read<T> = { value?: T; failure?: { error: unknown } };
 type Refresh = {
     readState: () => void;
+    /** Reads the status now, whatever was read before. */
+    readStatusNow: () => Promise<void>;
     readModels: () => void;
     readMail: () => void;
     applyMailStatus: (delta: MailStatusDelta) => void;
@@ -207,10 +212,131 @@ const Check = ({
 const messageParts = (message: string) =>
     message.split("`").map((part, index) => (index % 2 === 1 ? h("code", null, part) : part));
 
+/** Each item with a comma after all but the last, or "None". */
+const commaList = (items: ComponentChild[]) =>
+    items.length === 0 ? "None" : items.flatMap((item, index) => (index === 0 ? [item] : [", ", item]));
+
+const jobLink = (number: string) => h("a", { href: `#/jobs/${number}`, key: number }, number);
+
+/** A conversation an error affects: the job's number or the front desk, its role and its id. */
+const affectedConversation = ({ conversationId, job, role }: ModelError["conversations"][number]) =>
+    h(
+        "span",
+        { key: conversationId },
+        job === null
+            ? h("a", { href: "#/desk" }, "front desk")
+            : h(Fragment, null, jobLink(job), ", ", h("span", { "data-verbatim": "" }, role)),
+        " (",
+        h("code", null, conversationId),
+        ")",
+    );
+
+/** One pi agent error in full: the condition it gives says which model can't be used and what to do (S-006 REQ-011). */
+const ModelErrorCondition = ({ error }: { error: ModelError }) =>
+    h(
+        "div",
+        { class: "status-condition status-model-error" },
+        h("h4", null, "Pi agent error on ", h("code", null, error.model)),
+        h(
+            "dl",
+            null,
+            field("Message", "message", error.message, true),
+            field("Since", "since", h("time", { dateTime: error.since }, timeText(error.since, new Date()))),
+            field("Affected jobs", "jobs", commaList(error.jobs.map(jobLink))),
+            field("Affected conversations", "conversations", commaList(error.conversations.map(affectedConversation))),
+            field("What to do", "whatToDo", error.whatToDo),
+        ),
+    );
+
+/** The answer of `models.check`. */
+type CheckResult = { cleared: string[]; kept: { model: string; message: string }[] };
+
+const checkModels = async (): Promise<CheckResult> => (await pageClient().invoke("models.check", {})) as CheckResult;
+
+/** What the check button's latest press gave: it is running, its answer, or why it failed. */
+type CheckState = { isRunning?: true; result?: CheckResult; failure?: Error };
+
+/** What a finished check says: what cleared and what stays, or that there was nothing to check. */
+const CheckOutcome = ({ result }: { result: CheckResult }) =>
+    h(
+        Fragment,
+        null,
+        result.cleared.length === 0 && result.kept.length === 0 ? h("p", null, "Nothing needed checking.") : null,
+        result.cleared.length === 0
+            ? null
+            : h(
+                  "p",
+                  { "data-result": "cleared" },
+                  "Cleared: ",
+                  commaList(result.cleared.map((model) => h("code", { key: model }, model))),
+              ),
+        result.kept.length === 0
+            ? null
+            : h(
+                  "div",
+                  { "data-result": "kept" },
+                  h("p", null, "These stay:"),
+                  h(
+                      "ul",
+                      null,
+                      result.kept.map(({ model, message }) =>
+                          h(
+                              "li",
+                              { key: model },
+                              h("code", null, model),
+                              ": ",
+                              h("span", { "data-verbatim": "" }, message),
+                          ),
+                      ),
+                  ),
+              ),
+    );
+
+/** The button that checks the connection of the models with a pi agent error (S-006 REQ-011). */
+const ConnectionCheck = () => {
+    const connected = useContext(isConnected);
+    const [check, setCheck] = useState<CheckState>({});
+    const run = async () => {
+        setCheck({ isRunning: true });
+        try {
+            const result = await checkModels();
+            // The errors the page lists are those of its status read, so it reads again before it says what stays.
+            await mountedRefresh?.readStatusNow();
+            setCheck({ result });
+        } catch (error) {
+            setCheck({ failure: error as Error });
+        }
+    };
+    return h(
+        "div",
+        { class: "status-connection" },
+        h(
+            "button",
+            {
+                type: "button",
+                class: "button button-outline status-check-button",
+                disabled: !connected || check.isRunning === true,
+                onClick: () => void run(),
+            },
+            "Check the connection",
+        ),
+        h(
+            "div",
+            { class: "status-check-result", role: "status" },
+            check.isRunning ? h("p", null, "Checking the connection…") : null,
+            check.result === undefined ? null : h(CheckOutcome, { result: check.result }),
+        ),
+        check.failure === undefined
+            ? null
+            : h("div", { class: "error refusal", role: "alert", "data-verbatim": "" }, check.failure.message),
+    );
+};
+
 const HealthSection = ({ status, mail: mailRead }: { status: Status; mail: Read<MailAccountView[]> }) => {
     const health = healthOf(status, mailRead.value ?? []);
     const phase = health.conditions.filter((condition) => condition.kind === "phase");
     const model = health.conditions.filter((condition) => condition.kind === "no_default_model");
+    const modelErrors = health.conditions.filter((condition) => condition.kind === "model_error");
     const mail = health.conditions.filter((condition) => condition.kind === "mail_account");
     const verdict = {
         nothing: { mark: "ok", text: "Everything is up" },
@@ -281,6 +407,8 @@ const HealthSection = ({ status, mail: mailRead }: { status: Status; mail: Read<
                   h("a", { href: "#/models" }, "Models page"),
               )
             : null,
+        modelErrors.map(({ error }) => h(ModelErrorCondition, { key: error.model, error })),
+        h(ConnectionCheck, null),
         h(FactsSection, { status }),
     );
 };
@@ -403,6 +531,7 @@ export const StatusPage = ({ feed }: { feed: FeedConnection | null | undefined }
         };
         const refresh: Refresh = {
             readState,
+            readStatusNow: loadStatus,
             readModels: () => void loadModels(),
             readMail: () => void loadMailCurrent(),
             applyMailStatus: (delta) => {
