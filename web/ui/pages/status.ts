@@ -328,7 +328,7 @@ const ConnectionCheck = () => {
         ),
         h(
             "div",
-            { class: "status-check-result", role: "status" },
+            { class: "status-check-result", "aria-live": "polite" },
             check.isRunning ? h("p", null, "Checking the connection…") : null,
             check.result === undefined ? null : h(CheckOutcome, { result: check.result }),
         ),
