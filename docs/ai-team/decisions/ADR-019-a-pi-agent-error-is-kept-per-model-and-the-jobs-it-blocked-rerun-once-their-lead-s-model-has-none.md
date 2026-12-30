@@ -38,9 +38,10 @@ lead's current model.
    for a model error too, so a crash before or between them loses nothing.
 4. **Clearing.** Only two things remove a row. A team member's check removes it when one small request on the model
    succeeds, or when the model is no longer in use. A conversation's request on the model that fails while the check
-   runs keeps the row, with its message, also when the check's own request succeeds. An `unknown` row also goes at a reading of the pi agent folder or
-   a role change that finds the registry holds the model or the model is no longer in use. That reading repeats every
-   10 seconds and sends no request. A successful request in a conversation removes nothing, and no timer sends one.
+   runs keeps the row, with its message, also when the check's own request succeeds. An `unknown` row also goes at a
+   reading of the pi agent folder or a role change that finds the registry holds the model or the model is no longer in
+   use. That reading repeats every 10 seconds and sends no request. A successful request in a conversation removes
+   nothing, and no timer sends one.
 5. **The rerun.** After a row is removed, after a seat change, after a mail hold is released, and at startup once the
    host has resumed, the daemon looks at each Blocked job with the mark and no hold. It resumes those whose lead's seat
    names a model that has no row, as `jobs.resume` does, with a note from the daemon. A lead whose seat has no model

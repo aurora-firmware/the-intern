@@ -129,9 +129,9 @@ exceptions in decision 4.
    - The rules make no call that turns scheduling on, so they run before `host.resume()`. The inputs they owe are
      submitted after it, still within step 7. Each repair is written to the job's history and is safe to repeat.
    - After the rules, the daemon checks S-004 REQ-008's turn-end rule for each In progress job with an idle lead, and
-     its model error part for each To do job with one (ADR-019 decision 3). It is the same rule applied to saved state,
-     not a fifth rule. A reminder's request id is `reminder:<jobId>:<n>`, so a
-     repeated check submits it once.
+     its model error part for each To do job with an idle lead (ADR-019 decision 3). It is the same rule applied to
+     saved state, not a fifth rule. A reminder's request id is `reminder:<jobId>:<n>`, so a repeated check submits it
+     once.
    - Nothing else: no rule that rebuilds job fields from conversation state, no retry of a failed job write, and no
      timer that checks jobs. The scheduler (S-007) is a job source, not such a timer. A fifth rule, another startup
      check, or a new pairing of a job write with a pi-durable change that the four rules don't repair amends this
