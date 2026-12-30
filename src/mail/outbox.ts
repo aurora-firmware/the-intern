@@ -6,7 +6,7 @@
  */
 import { basename } from "node:path";
 import type { Credential } from "../core/api/accounts.ts";
-import type { CoreJobs } from "../core/api/component.ts";
+import type { CoreJobs, ModelErrorHook } from "../core/api/component.ts";
 import { type Logger, STOP_BOUND_MS } from "../core/api/daemon.ts";
 import { type Job, type JobAuthor, JobChangeRefusedError, type LeadMarkChange } from "../core/api/jobs.ts";
 import { openImap } from "./imap_client.ts";
@@ -19,6 +19,7 @@ import {
     type MailAccount,
     type MailNotice,
     type MailNoticeText,
+    modelErrorNotice,
     notAllowedRecipients,
     questionSubject,
     refusedNotice,
@@ -27,6 +28,7 @@ import type { JobEmail, MailAsk, MailDecision, MailPolicy, OwedMail } from "./ma
 import {
     type MailMessageRow,
     type MailTx,
+    mailTxOf,
     type NewOutboxRow,
     type OutboxRow,
     type OutboxState,
@@ -485,6 +487,48 @@ const REFERENCE_PATTERN = /<[^<>\s]+>/g;
 const referencesOf = (references: string | null): string[] | undefined =>
     references?.match(REFERENCE_PATTERN) ?? undefined;
 
+type NoticeSettings = Pick<OutboxDeps, "accounts" | "notice">;
+
+/**
+ * Adds the row of a notice to the notice address, in the transaction that writes what it tells, and returns whether it
+ * did: without a notice address there is none.
+ */
+async function oweNotice(
+    tx: MailTx,
+    settings: NoticeSettings,
+    job: string | null,
+    { subject, text }: MailNoticeText,
+    key: string,
+): Promise<boolean> {
+    const notice = settings.notice();
+    const from = notice === undefined ? undefined : settings.accounts().find((account) => account.name === notice.from);
+    if (notice === undefined || from === undefined) return false;
+    await tx.insertOutbox({
+        key,
+        job,
+        account: from.name,
+        kind: "notice",
+        recipients: [notice.to],
+        subject,
+        mailText: text,
+        inReplyTo: null,
+        references: null,
+    });
+    return true;
+}
+
+/**
+ * The hook Email registers on a pi agent error that starts (ADR-019 decision 8): the notice address is owed one email,
+ * which belongs to no job, and `committed` is called once the row is there.
+ */
+export function modelErrorMail(settings: NoticeSettings & { committed(): void }): ModelErrorHook {
+    return async (tx, error) => {
+        const key = `model-error:${error.model}:${error.since}`;
+        const isOwed = await oweNotice(mailTxOf(tx), settings, null, modelErrorNotice(error), key);
+        return isOwed ? settings.committed : undefined;
+    };
+}
+
 export function createOutbox(deps: OutboxDeps): Outbox {
     const { jobStore, logger } = deps;
     const senders = new Map<string, Sender>();
@@ -498,25 +542,6 @@ export function createOutbox(deps: OutboxDeps): Outbox {
         return notice !== undefined && row.recipients.some((to) => sameAddress(to, notice.to));
     };
 
-    // The row of a notice to the notice address, owed in the transaction that writes what it tells; none without one.
-    async function oweNotice(tx: MailTx, row: OutboxRow, text: MailNoticeText, key: string) {
-        const notice = deps.notice();
-        const from = notice === undefined ? undefined : accountNamed(notice.from);
-        if (notice === undefined || from === undefined) return;
-        const owed: NewOutboxRow = {
-            key,
-            job: row.job,
-            account: from.name,
-            kind: "notice",
-            recipients: [notice.to],
-            subject: text.subject,
-            mailText: text.text,
-            inReplyTo: null,
-            references: null,
-        };
-        await tx.insertOutbox(owed);
-    }
-
     async function writeHeldBack(tx: MailTx, row: OutboxRow, account: MailAccount, notAllowed: string[]) {
         const subject = row.subject ?? "";
         await tx.setOutboxState(row.id, "held_back");
@@ -528,12 +553,8 @@ export function createOutbox(deps: OutboxDeps): Outbox {
             notAllowed,
         };
         await tx.addMailHistory(row.job, entry, DAEMON_AUTHOR);
-        await oweNotice(
-            tx,
-            row,
-            heldBackNotice({ account: account.name, recipients: notAllowed, subject }),
-            `notice:${row.id}`,
-        );
+        const text = heldBackNotice({ account: account.name, recipients: notAllowed, subject });
+        await oweNotice(tx, deps, row.job, text, `notice:${row.id}`);
     }
 
     const holdBack = (row: OutboxRow, account: MailAccount, notAllowed: string[]): Promise<void> =>
@@ -620,7 +641,7 @@ export function createOutbox(deps: OutboxDeps): Outbox {
             subject,
             ...refused.reason,
         });
-        await oweNotice(tx, row, text, `refused:${row.id}`);
+        await oweNotice(tx, deps, row.job, text, `refused:${row.id}`);
     }
 
     async function record(row: OutboxRow, account: MailAccount, outcome: SmtpOutcome): Promise<void> {

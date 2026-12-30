@@ -21,7 +21,7 @@ import { mailAccountSection, mailSection } from "./mail_section.ts";
 import { mailAccountStatusDelta, mailAccountStatusOf } from "./mail_status.ts";
 import { type MailSkips, readMail, writeMail } from "./mail_store.ts";
 import { createMailTools } from "./mail_tools.ts";
-import { createMailPolicy, createOutbox, type Outbox } from "./outbox.ts";
+import { createMailPolicy, createOutbox, modelErrorMail, type Outbox } from "./outbox.ts";
 import { createReminderMail, type ReminderMail } from "./reminder_mail.ts";
 import { hasSavedCopy, writeSavedCopy } from "./saved_copy.ts";
 import { checkSmtpLogin } from "./smtp_client.ts";
@@ -386,6 +386,14 @@ export async function createMailComponent(options: MailComponentOptions): Promis
                     accounts: () => ctx.config.current(mailAccountSection),
                     notice: () => ctx.config.current(mailSection),
                     mailDir: ctx.dirs.mailDir,
+                    committed: () => outbox?.wake(),
+                }),
+            );
+            // Here, before step 7, which finds the unknown models (ADR-019 decision 8).
+            ctx.modelErrors.onStarted(
+                modelErrorMail({
+                    accounts: () => ctx.config.current(mailAccountSection),
+                    notice: () => ctx.config.current(mailSection),
                     committed: () => outbox?.wake(),
                 }),
             );

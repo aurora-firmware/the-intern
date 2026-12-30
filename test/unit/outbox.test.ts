@@ -18,7 +18,7 @@ import type { MailAccount, MailNotice } from "../../src/mail/mail_model.ts";
 import { registerMailPolicy } from "../../src/mail/mail_policy.ts";
 import { emailJobFields, type OutboxRow, type OutboxState, readMail, writeMail } from "../../src/mail/mail_store.ts";
 import { parseMessage } from "../../src/mail/mime.ts";
-import { createMailPolicy, createOutbox } from "../../src/mail/outbox.ts";
+import { createMailPolicy, createOutbox, modelErrorMail } from "../../src/mail/outbox.ts";
 import { deferCleanup } from "../support/cleanup.ts";
 import { startFakeMailServer } from "../support/fake_mail_server.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
@@ -208,5 +208,51 @@ describe("a result reply too large to store", { timeout: TEST_TIMEOUT_MS }, () =
         assert.deepEqual(mail?.envelope.to, [ANA]);
         const parsed = await parseMessage((mail as { raw: Buffer }).raw);
         assert.equal(parsed.attachments.length, 1);
+    });
+});
+
+const STARTED = { model: "openai/gpt-x", kind: "failed", message: "no access", since: "2026-11-04T10:00:00.000Z" } as const;
+
+/** The hook Email registers, run in one job store transaction, with the notice settings given. */
+async function startError(notice: MailNotice | undefined) {
+    const env = await createHermeticEnv();
+    const db = await openHostDatabase(join(env.dataDir, "bob.sqlite"));
+    deferCleanup(() => db.close());
+    await migrateJobStore(db, COMPONENT_SCHEMAS);
+    const jobStore = createJobStore(db);
+    const work = { name: "work", kind: "owned", address: OWNED, smtpHost: "127.0.0.1" } as MailAccount;
+    let wakes = 0;
+    const hook = modelErrorMail({ accounts: () => [work], notice: () => notice, committed: () => wakes++ });
+    const committed = await jobStore.transaction((tx) => hook(tx, STARTED));
+    committed?.();
+    return { rows: await readMail(jobStore, (tx) => tx.rowsInState("owed")), wakes };
+}
+
+describe("the email a pi agent error owes", () => {
+    it("is one notice row with no job, to the notice address from its account, then a wake, ac_013_3", async () => {
+        const { rows, wakes } = await startError(NOTICE);
+
+        const [row, ...others] = rows;
+        assert.deepEqual(others, []);
+        const { key, job, account, kind, recipients, subject } = row as OutboxRow;
+        assert.deepEqual(
+            { key, job, account, kind, recipients, subject },
+            {
+                key: `model-error:openai/gpt-x:${STARTED.since}`,
+                job: null,
+                account: "work",
+                kind: "notice",
+                recipients: [OPS],
+                subject: "pi agent error on openai/gpt-x",
+            },
+        );
+        assert.equal(wakes, 1);
+    });
+
+    it("is none while no notice address is set, ac_013_3", async () => {
+        const { rows, wakes } = await startError(undefined);
+
+        assert.deepEqual(rows, []);
+        assert.equal(wakes, 0);
     });
 });
