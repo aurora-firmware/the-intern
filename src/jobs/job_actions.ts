@@ -6,6 +6,7 @@
  */
 import type { ServiceContext } from "../daemon/daemon.ts";
 import { abortConversation, hasQueuedUserInput, type SubmittedInput } from "../host/conversation_control.ts";
+import type { HarnessHost } from "../host/harness_host.ts";
 import {
     abortAfterFailedClose,
     abortJobConversations,
@@ -86,8 +87,10 @@ export async function blockJob(
     await parkConversation(ctx.host, leadId, { waitingFor: "answer", continueOn: "each" });
     // Input that reached the lead between the block and the park has resumed the job and started the lead's run, so
     // the lead must not stay parked.
-    if ((await ctx.jobStore.getJob(job.id)).status !== "blocked") await unparkConversation(ctx.host, leadId);
-    else if (await hasQueuedUserInput(ctx.host, leadId)) await resumeForQueuedInput(deps, job.id, leadId);
+    if ((await ctx.jobStore.getJob(job.id)).status !== "blocked") {
+        await unparkConversation(ctx.host, leadId);
+        notifyJobResumed(ctx.host, job.id);
+    } else if (await hasQueuedUserInput(ctx.host, leadId)) await resumeForQueuedInput(deps, job.id, leadId);
     return blocked;
 }
 
@@ -95,12 +98,41 @@ export async function blockJob(
 // notification, so the resume listener never sees it. It reaches the lead all the same (S-004 REQ-006).
 async function resumeForQueuedInput(deps: JobActionDeps, jobId: string, leadId: string): Promise<void> {
     await deps.options.afterWrite?.("lead-input", jobId);
-    await resumeJob(deps, jobId, { kind: "daemon" });
+    await writeResume(deps, jobId, { kind: "daemon" });
     await unparkConversation(deps.ctx.host, leadId);
+    notifyJobResumed(deps.ctx.host, jobId);
+}
+
+type JobResumedListener = (jobId: string) => void;
+
+const jobResumedListeners = new WeakMap<HarnessHost, Set<JobResumedListener>>();
+
+/**
+ * Registers a listener that is called once a resume is written and its lead is no longer parked. The input that
+ * resumes a job starts the lead's run before the resume is written, so the run can end while the job is still Blocked,
+ * and this is what tells the turn-end rule. Returns the function that removes it.
+ */
+export function onJobResumed(host: HarnessHost, listener: JobResumedListener): () => void {
+    const listeners = jobResumedListeners.get(host) ?? new Set<JobResumedListener>();
+    jobResumedListeners.set(host, listeners);
+    listeners.add(listener);
+    return () => {
+        listeners.delete(listener);
+    };
+}
+
+function notifyJobResumed(host: HarnessHost, jobId: string): void {
+    for (const listener of [...(jobResumedListeners.get(host) ?? [])]) listener(jobId);
 }
 
 /** Resumes a Blocked job and clears its reason. A job that is not Blocked is returned unchanged. */
 export async function resumeJob(deps: JobActionDeps, jobId: string, author: JobAuthor): Promise<Job> {
+    const job = await writeResume(deps, jobId, author);
+    notifyJobResumed(deps.ctx.host, job.id);
+    return job;
+}
+
+async function writeResume(deps: JobActionDeps, jobId: string, author: JobAuthor): Promise<Job> {
     const { jobStore } = deps.ctx;
     const job = await jobStore.getJob(jobId);
     if (job.status !== "blocked") return job;
@@ -120,11 +152,12 @@ export async function resumeAfterLeadInput(deps: JobActionDeps, input: Submitted
         const job = await ctx.jobStore.getJob(meta.jobId);
         if (job.status !== "blocked") return;
         await options.afterWrite?.("lead-input", job.id);
-        await resumeJob(deps, job.id, { kind: "daemon" });
+        await writeResume(deps, job.id, { kind: "daemon" });
         // A park that landed after the read above: the input is already in the lead, so it must not stay parked.
         if ((await readConversationMeta(ctx.host, input.conversationId))?.parked) {
             await unparkConversation(ctx.host, input.conversationId);
         }
+        notifyJobResumed(ctx.host, job.id);
     } catch (error) {
         if (!(error instanceof JobNotFoundError)) throw error;
     }

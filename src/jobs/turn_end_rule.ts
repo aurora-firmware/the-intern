@@ -145,13 +145,15 @@ export async function checkTurnEnd(deps: JobActionDeps, jobId: string, knownLead
 /**
  * Checks the job of each lead conversation whose run finishes, unless the run ended because its seat has no model,
  * which is no turn end (ADR-014 decision 2), and of another conversation of a job whose lead is stopped, and of each
- * lead handed to `leadStopped`, one at a time in the order the runs finished. `ready` settles once the watch is in
- * place, so runs that resume after a restart are seen.
+ * lead handed to `leadStopped`, one at a time in the order the runs finished. `jobResumed` checks a job whose resume
+ * was just written, in the same queue: its lead's run may have ended while the job was still Blocked. `ready` settles
+ * once the watch is in place, so runs that resume after a restart are seen.
  */
 export function startTurnEndRule(deps: JobActionDeps): {
     stop(): void;
     ready: Promise<void>;
     leadStopped(leadId: string): void;
+    jobResumed(jobId: string): void;
 } {
     const { ctx, options } = deps;
     let queue: Promise<void> = Promise.resolve();
@@ -166,18 +168,26 @@ export function startTurnEndRule(deps: JobActionDeps): {
         await options.afterWrite?.("turn-ended", meta.jobId);
         await checkTurnEnd(deps, meta.jobId);
     };
-    const enqueue = (conversationId: string, isRunEnd: boolean): void => {
+    const checkResumed = async (jobId: string): Promise<void> => {
+        if (isStopped) return;
+        const leadId = await leadConversationOf(ctx.host, jobId);
+        if (leadId === undefined || (await endedWithNoModel(ctx.host, leadId))) return;
+        await checkTurnEnd(deps, jobId, leadId);
+    };
+    const enqueue = (work: () => Promise<void>, subject: { conversation: string } | { job: string }): void => {
         queue = queue.then(() =>
-            check(conversationId, isRunEnd).catch((error: unknown) => {
+            work().catch((error: unknown) => {
                 options.logger.error("turn-end check failed", {
-                    conversation: conversationId,
+                    ...subject,
                     cause: error instanceof Error ? error.message : String(error),
                 });
             }),
         );
     };
+    const enqueueLead = (conversationId: string, isRunEnd: boolean): void =>
+        enqueue(() => check(conversationId, isRunEnd), { conversation: conversationId });
     const watching = watchInstance(ctx.host, (event) => {
-        if (event.type === "run_finished") enqueue(event.conversationId, true);
+        if (event.type === "run_finished") enqueueLead(event.conversationId, true);
     });
     return {
         stop() {
@@ -185,6 +195,7 @@ export function startTurnEndRule(deps: JobActionDeps): {
             watching.then((watch) => watch.stop()).catch(() => undefined);
         },
         ready: watching.then(() => undefined),
-        leadStopped: (leadId) => enqueue(leadId, false),
+        leadStopped: (leadId) => enqueueLead(leadId, false),
+        jobResumed: (jobId) => enqueue(() => checkResumed(jobId), { job: jobId }),
     };
 }

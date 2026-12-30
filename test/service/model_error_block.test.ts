@@ -3,9 +3,13 @@
  * and the mark of such a job (REQ-006). The crash cases are in `jobs_crash.test.ts`.
  */
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { describe, it } from "node:test";
+import { changeSeat, readConversationMeta } from "../../src/host/seating.ts";
 import { REMINDER_TEXT } from "../../src/jobs/turn_end_rule.ts";
 import type { DaemonStatus } from "../../src/service/status_operation.ts";
+import { deferCleanup } from "../support/cleanup.ts";
 import {
     type DaemonProcess,
     HELD_INPUT,
@@ -31,6 +35,7 @@ import {
     untilStatus,
 } from "../support/jobs_crash_support.ts";
 import { scaled } from "../support/time_scale.ts";
+import { start as startInProcess } from "../support/turn_end_fixture.ts";
 import { until } from "../support/wait.ts";
 
 const FAKE_MODEL = "faux/faux-1";
@@ -59,6 +64,18 @@ async function boot(env: HermeticEnv, holdAtTurnEnd?: string): Promise<DaemonPro
     });
     await daemon.ready;
     return daemon;
+}
+
+/** The provider of `SECOND_MODEL`: it refuses every request and keeps its path. */
+async function startSecondProvider(): Promise<{ baseUrl: string; requests: string[] }> {
+    const requests: string[] = [];
+    const server = createServer((request, response) => {
+        requests.push(request.url ?? "");
+        response.writeHead(400).end();
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    deferCleanup(() => new Promise<void>((resolve) => server.close(() => resolve())));
+    return { baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, requests };
 }
 
 const errorsOf = async (daemon: DaemonProcess) =>
@@ -99,7 +116,8 @@ describe("a lead's turn that ends on a pi agent error", () => {
         timeout: TEST_TIMEOUT_MS,
     }, async () => {
         const env = await createHermeticEnv();
-        await writeSecondModel(env);
+        const provider = await startSecondProvider();
+        await writeSecondModel(env, provider.baseUrl);
         const first = await boot(env);
         const job = await createJob(first, "the text of the lead");
         const lead = job.leadConversation as string;
@@ -114,16 +132,17 @@ describe("a lead's turn that ends on a pi agent error", () => {
         await second.invoke("conversations.submit", { conversationId: lead, content: "go on", requestId: "go-on" });
         const message = `Model ${SECOND_MODEL} is not available`;
         const reason = `pi agent error on ${SECOND_MODEL}: ${message}`;
-        await until("the block with the error", async () => (await jobOf(second, job.id)).blockedReason === reason, {
-            timeoutMs: WAIT_MS,
-        });
+        const blocks = async () => (await historyOf(second, job.id)).filter((entry) => entry.new === "blocked").length;
+        await until("the block after the input", async () => (await blocks()) === 2, { timeoutMs: WAIT_MS });
 
+        // A request could go to the seat's own model or to another one in its place.
+        assert.deepEqual(provider.requests, []);
+        const requests = (await second.invoke("test.modelRequests", {})) as { firstUserText: string }[];
+        assert.ok(!requests.some(({ firstUserText }) => firstUserText.includes("the text of the lead")));
         await assertBlockedByDaemon(second, job, reason);
         const [error, ...others] = await errorsOf(second);
         assert.deepEqual([error?.model, error?.kind, error?.message, others], [SECOND_MODEL, "unknown", message, []]);
         assert.equal(error?.conversations[0]?.conversationId, lead);
-        const requests = (await second.invoke("test.modelRequests", {})) as { firstUserText: string }[];
-        assert.ok(!requests.some(({ firstUserText }) => firstUserText.includes("the text of the lead")));
     });
 
     it("leaves the job In progress while the lead awaits an agent, and a stop then keeps its reason, ac_008_12", {
@@ -178,5 +197,73 @@ describe("a lead's turn that ends on a pi agent error", () => {
         const [error] = await errorsOf(daemon);
         assert.deepEqual([error?.message, error?.jobs], [MESSAGE, []]);
         assert.ok(error?.conversations.some(({ conversationId }) => conversationId === lead));
+    });
+});
+
+describe("a lead's run that ends before the resume it caused is written", () => {
+    const UNKNOWN_MODEL = "gone/model-g";
+    const TEXT = "answer me";
+
+    /** A Blocked job with a parked lead, whose next resume is written only once the rule has judged the lead's run. */
+    async function blockedWithLateResume() {
+        const started = await startInProcess({});
+        const { jobStore, host } = started.ctx;
+        const job = await started.createJob(TEXT);
+        const lead = job.leadConversation;
+        const isBlocked = async () => (await started.status(job.id)) === "blocked";
+        await until("the first block", isBlocked, { timeoutMs: WAIT_MS });
+        await until("the parked lead", async () => (await readConversationMeta(host, lead))?.parked != null, {
+            timeoutMs: WAIT_MS,
+        });
+        const applyAction = jobStore.applyAction;
+        jobStore.applyAction = async (jobId, action, ...rest) => {
+            if (jobId === job.id && action === "resume") {
+                const judged = async () => started.turnEndsOf(job.id) === 2 && (await started.isIdle(lead));
+                await until("the end of the lead's run", judged, { timeoutMs: WAIT_MS });
+                await started.barrier();
+            }
+            return applyAction(jobId, action, ...rest);
+        };
+        const untilBlockedAgain = () =>
+            until(
+                "the block after the resume",
+                async () => (await started.statusChanges(job.id)).filter((e) => e.new === "blocked").length === 2,
+                { timeoutMs: WAIT_MS },
+            );
+        const reason = async () => (await jobStore.getJob(job.id)).blockedReason;
+        return { ...started, job, lead, untilBlockedAgain, reason };
+    }
+
+    const answers = {
+        "conversations.submit": (job: { id: string; leadConversation: string }) => ({
+            conversationId: job.leadConversation,
+            content: "go on",
+            requestId: "go-on",
+        }),
+        "jobs.resume": (job: { id: string }) => ({ job: job.id, text: "go on" }),
+    };
+    for (const [operation, inputOf] of Object.entries(answers)) {
+        it(`blocks the job with the unknown model after ${operation}, ac_008_11`, {
+            timeout: TEST_TIMEOUT_MS,
+        }, async () => {
+            const started = await blockedWithLateResume();
+            const seat = { ...started.leadSeat(), model: UNKNOWN_MODEL };
+            await changeSeat(started.ctx.host, started.lead, { seat, actor: { kind: "daemon" } });
+
+            await started.invoke(operation, inputOf(started.job));
+            await started.untilBlockedAgain();
+
+            const message = `Model ${UNKNOWN_MODEL} is not available`;
+            assert.equal(await started.reason(), `pi agent error on ${UNKNOWN_MODEL}: ${message}`);
+        });
+    }
+
+    it("applies the present rule to a run that ended without an error", { timeout: TEST_TIMEOUT_MS }, async () => {
+        const started = await blockedWithLateResume();
+
+        await started.invoke("conversations.submit", answers["conversations.submit"](started.job));
+        await started.untilBlockedAgain();
+
+        assert.equal(await started.reason(), "no definition of done");
     });
 });

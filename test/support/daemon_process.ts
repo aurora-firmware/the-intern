@@ -101,14 +101,14 @@ export const MODEL_ERROR_MESSAGE = "The 'faux-1' model is not supported when usi
 /** A provider message that carries a colour sequence, a C1 control, a reordering character and a line break. */
 export const CONTROL_ERROR_MESSAGE = "bad\u001b[31mred\u001b[0m \u009b2J \u202eon\nsecond line";
 
-/** A model the pi agent folder's own `models.json` adds beside the fake one, and which nothing answers for. */
+/** A model the pi agent folder's own `models.json` adds beside the fake one. Nothing answers for it by default. */
 export const SECOND_MODEL = "second/model-two";
 
 /** Adds `SECOND_MODEL` to the pi agent folder, so a seat can name it until `removeSecondModel` takes it away. */
-export async function writeSecondModel(env: HermeticEnv): Promise<void> {
+export async function writeSecondModel(env: HermeticEnv, baseUrl = "http://127.0.0.1:1"): Promise<void> {
     const [provider, id] = SECOND_MODEL.split("/") as [string, string];
     const models = [{ id, reasoning: false }];
-    const config = { baseUrl: "http://127.0.0.1:1", api: "openai-completions", apiKey: "not-a-real-key", models };
+    const config = { baseUrl, api: "openai-completions", apiKey: "not-a-real-key", models };
     await writeFile(join(env.piAgentDir, "models.json"), JSON.stringify({ providers: { [provider]: config } }));
 }
 
