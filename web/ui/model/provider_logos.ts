@@ -1,6 +1,9 @@
 /** The logo file of each pi provider and the provider of a model (CR-006, Presentation decisions, Provider logos). */
 
-/** pi-ai 1.4.0's providers to the files of `web/ui/assets/providers/`; `radius` has none. */
+/**
+ * pi-ai 1.12.0's providers to the files of `web/ui/assets/providers/`. `radius`, `google-ai-ultra` and
+ * `qwen-token-plan-individual-cn` have none here and show their initial.
+ */
 const LOGO_FILES: ReadonlyMap<string, string> = new Map([
     ["amazon-bedrock", "bedrock"],
     ["anthropic", "anthropic"],

@@ -85,7 +85,7 @@ export async function listUsage(host: HarnessHost, limit: number): Promise<Usage
     return { conversations: used.slice(0, limit).map((item) => item.entry), count: used.length };
 }
 
-/** The conversation's unfinished tasks. A task parked by the restart limit or a missing definition names why. */
+/** The conversation's unfinished tasks. A blocked task, such as one whose definition is missing, names why. */
 export async function liveTasks(host: HarnessHost, id: string): Promise<LiveTask[]> {
     const conversationId = await requireConversationId(host, id);
     const graph = await internalHarness(host).watchTaskGraph(context);
