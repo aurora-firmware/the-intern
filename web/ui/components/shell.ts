@@ -1,5 +1,6 @@
 import { type ComponentChildren, createContext, Fragment, h } from "preact";
 import { useContext } from "preact/hooks";
+import type { ModelError } from "../model/health.ts";
 import type { InstanceView } from "../model/instance_view.ts";
 import { NoModelBanner } from "./no_model_banner.ts";
 
@@ -28,6 +29,15 @@ const LINKS: { page: ShellPage; label: string; href: string }[] = [
 
 /** The instance view the worker sent, or `undefined` until it has; the shell shows the Blocked count and the running marker from it, above each page. */
 export const instanceView = createContext<InstanceView | undefined>(undefined);
+
+/** The pi agent errors the worker's status checks report (S-002 REQ-024); empty until one is reported. */
+export const modelErrors = createContext<readonly ModelError[]>([]);
+
+/** The red light on the Status entry while there is a pi agent error (S-006 REQ-001). */
+const StatusLight = () =>
+    useContext(modelErrors).length === 0
+        ? null
+        : h("span", { class: "dot dot-blocked sidebar-light", role: "img", "aria-label": "A model can't be used" });
 
 /** A coloured status dot; the text next to it says what it means. */
 export const Dot = ({ tone }: { tone: "blocked" | "clear" | "running" | "idle" }) =>
@@ -94,7 +104,7 @@ export type ShellProps = {
     children?: ComponentChildren;
 };
 
-/** The frame every page sits in, as two siblings of the flex body: the Dark Blue sidebar with the white logo and the page links, and the content area. */
+/** The frame every page sits in, as two siblings of the flex body: the Dark Blue sidebar with the white logo, the page links and the Status entry's red light, and the content area. */
 export const shell = ({ active, children }: ShellProps) =>
     h(
         Fragment,
@@ -111,7 +121,12 @@ export const shell = ({ active, children }: ShellProps) =>
             }),
             h("div", { class: "app-title" }, "The Intern"),
             ...LINKS.map((link) =>
-                h("a", { href: link.href, "aria-current": link.page === active ? "page" : undefined }, link.label),
+                h(
+                    "a",
+                    { href: link.href, "aria-current": link.page === active ? "page" : undefined },
+                    link.label,
+                    link.page === "status" ? h(StatusLight, null) : null,
+                ),
             ),
         ),
         // The Front desk shows what needs a team member in its own side panel.

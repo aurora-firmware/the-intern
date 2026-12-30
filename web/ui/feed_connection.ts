@@ -6,6 +6,7 @@
 import { browserTransport } from "./client/browser_transport.ts";
 import { type Client, ClientError, createClient, UnreachableError } from "./client/client.ts";
 import type { NoDefaultModelNotice, TabMessage, WorkerMessage } from "./feed_hub.ts";
+import type { ModelError } from "./model/health.ts";
 import type { InstanceView } from "./model/instance_view.ts";
 
 /** What the worker tells a tab other than the connection state and the status. */
@@ -19,6 +20,8 @@ export type FeedConnection = {
     onConnection(listener: (isConnected: boolean) => void): void;
     /** The listener hears the current notice at once, and each change after, from the worker's status checks. */
     onNoDefaultModel(listener: (notice: NoDefaultModelNotice | null) => void): void;
+    /** The listener hears the current pi agent errors at once, and each change after, from the worker's status checks. */
+    onModelErrors(listener: (errors: readonly ModelError[]) => void): void;
     /** The listener hears the current instance view at once when the worker has sent one, and each change after. */
     onInstanceView(listener: (view: InstanceView) => void): void;
     /**
@@ -62,7 +65,11 @@ export function pageClient(): Client {
     return sharedClient;
 }
 
-type ServiceStatus = { versions: { intern: string }; noDefaultModel?: NoDefaultModelNotice | null };
+type ServiceStatus = {
+    versions: { intern: string };
+    noDefaultModel?: NoDefaultModelNotice | null;
+    modelErrors?: readonly ModelError[];
+};
 
 const readServiceStatus = async (): Promise<ServiceStatus> =>
     (await pageClient().invoke("daemon.status")) as ServiceStatus;
@@ -93,6 +100,8 @@ export async function connectFeed(): Promise<FeedConnection> {
     let followed: readonly string[] = [];
     const noticeListeners: ((notice: NoDefaultModelNotice | null) => void)[] = [];
     const viewListeners: ((view: InstanceView) => void)[] = [];
+    const errorListeners: ((errors: readonly ModelError[]) => void)[] = [];
+    let errors: readonly ModelError[] = firstStatus.modelErrors ?? [];
     let currentView: InstanceView | undefined;
     let isConnected: boolean | undefined;
     let notice: NoDefaultModelNotice | null = firstStatus.noDefaultModel ?? null;
@@ -139,9 +148,14 @@ export async function connectFeed(): Promise<FeedConnection> {
             return;
         }
         if (data.type === "status") {
-            if (JSON.stringify(data.noDefaultModel) === JSON.stringify(notice)) return;
-            notice = data.noDefaultModel;
-            for (const listener of noticeListeners) listener(notice);
+            if (JSON.stringify(data.noDefaultModel) !== JSON.stringify(notice)) {
+                notice = data.noDefaultModel;
+                for (const listener of noticeListeners) listener(notice);
+            }
+            if (JSON.stringify(data.modelErrors) !== JSON.stringify(errors)) {
+                errors = data.modelErrors;
+                for (const listener of errorListeners) listener(errors);
+            }
             return;
         }
         if (data.type === "instance-view") {
@@ -171,6 +185,10 @@ export async function connectFeed(): Promise<FeedConnection> {
         onNoDefaultModel(listener) {
             noticeListeners.push(listener);
             listener(notice);
+        },
+        onModelErrors(listener) {
+            errorListeners.push(listener);
+            listener(errors);
         },
         onInstanceView(listener) {
             viewListeners.push(listener);
