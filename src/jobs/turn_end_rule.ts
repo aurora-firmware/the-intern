@@ -87,11 +87,11 @@ export async function submitReminder(host: HarnessHost, reminder: PendingReminde
 /**
  * Judges the job once its lead has stopped, and blocks it when the rule says so. It acts only for a job that the job
  * store holds, that is In progress, and whose lead waits for nothing. A To do job is judged only when its lead's newest
- * run ended on a pi agent error and no team member stopped the lead, and is started first. A reminder is spent when pi-durable already holds
- * a submission with its request id, which names the number of times the job has blocked or resumed. A caller that
- * already knows the job's lead conversation passes it, so the check does not look it up again. A turn that ended on a
- * pi agent error blocks the job with it, after a stop and a component's hold and before the reminder. Returns the
- * reminder the lead is owed, which the caller submits.
+ * run ended on a pi agent error and no team member stopped the lead, and is started first. A reminder is spent when
+ * pi-durable already holds a submission with its request id, which names the number of times the job has blocked or
+ * resumed. A caller that already knows the job's lead conversation passes it, so the check does not look it up again. A
+ * turn that ended on a pi agent error blocks the job with it, after a stop and a component's hold and before the
+ * reminder. Returns the reminder the lead is owed, which the caller submits.
  */
 export async function evaluateTurnEnd(
     deps: JobActionDeps,
