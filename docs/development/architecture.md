@@ -2440,8 +2440,9 @@ records the design, and ADR-001 decision 4 lists its fact and its release.
   message (or a fixed text when it is `null`) once on standard error, and exits 1. When `modelErrors` holds the model
   that `roles.list` or `defaultModel` names for the desk's role as unknown, the notice names that model instead. On a
   terminal it prints the same notice and stays open. A piped line that ran on a seat with an unknown model has its
-  `intern.notice` entry printed on standard error. When that entry doesn't come within a bound, or the seat has no
-  model by then, `bob chat` prints a text of its own, so no such line ends silently. A later `intern.notice` entry on
+  `intern.notice` entry printed on standard error. When that entry doesn't come within a bound, `bob chat` prints a
+  text of its own, so no such line ends silently. The text says only that the front desk had no model it could use for
+  the line: by then the seat can have changed, and the line can wait or have an answer. A later `intern.notice` entry on
   the feed prints it again, and the answers stream once the front desk runs. A submission settled `no_model` is shown as
   waiting, never as an error.
 - **`bob service install`.** It reads `noDefaultModel` from the ready startup report (ADR-013 decision 6) and prints

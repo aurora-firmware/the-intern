@@ -197,7 +197,9 @@ size of each attached file. Nothing a notice shows reaches the front desk's hist
   The lines wait in the front desk and are answered once a model is available; send nothing again. It does the same
   when the front desk waits for a model The Intern doesn't know, and the notice names that model. When the front desk
   is seated with a model that became unknown, no line is answered: it prints the notice for each line on standard
-  error and exits 0 at the end of input.
+  error and exits 0 at the end of input. If no notice comes within a few seconds, it says instead that the front desk
+  had no model it could use for the line. Look in the front desk before you send that line again: it may wait there or
+  have an answer.
 
 Option: the switch `--reset` empties the front desk's next context before chatting (see
 [Start with an empty context](front_desk.md#start-with-an-empty-context)).

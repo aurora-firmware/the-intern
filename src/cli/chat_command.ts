@@ -21,7 +21,6 @@ import { conversationEntryLine } from "./feed_text.ts";
 import { noticeLines } from "./job_text.ts";
 import { writeError, writeJson, writeLine } from "./output.ts";
 import { patientClient } from "./patient_client.ts";
-import { flat } from "./terminal_text.ts";
 
 // The most a single submissions.wait lasts (S-002 REQ-012); an unsettled submission is waited on again.
 const WAIT_MS = 300_000;
@@ -85,23 +84,23 @@ async function waitUntilSettled(client: Client, submissionId: string): Promise<S
 const FALLBACK_NO_MODEL_NOTICE =
     "There is no default model: pi agent's settings name none. The lines wait in the front desk and are answered once a model is available.";
 
-const unansweredText = (model: string): string =>
-    `The Intern doesn't know the model ${flat(model)}, so the message was not answered. ` +
-    "Move the front desk to another model and send the message again.";
+// True whatever became of the line: it may be unanswered for good, wait for a model, or be answered by a run that
+// started once the front desk had one.
+const NO_NOTICE_TEXT =
+    "The front desk had no model it could use for the line. " +
+    "Look in the front desk before you send it again: the line may wait there or have an answer by now.";
 
 /**
- * Returns the text that says why a line got no answer for want of a model, never an empty one. The daemon writes its
- * notice just after it settles the submission, so this waits for it, within a bound, and then says it itself. A front
- * desk that has no model by now waits instead of failing.
+ * Returns the notices the daemon wrote for a line whose run found no model, never an empty list. The daemon writes its
+ * notice just after it settles the submission, or writes none, so this waits for it within a bound and then says only
+ * what the settlement proves.
  */
 async function noModelTexts(client: Client, conversationId: string, mark: EntriesMark): Promise<string[]> {
     for (let attempt = 1; ; attempt++) {
         const entries = await readSince(client, conversationId, mark, () => {});
         const notices = entries.filter(({ kind }) => kind === "intern.notice");
         if (notices.length > 0) return notices.map((notice) => conversationEntryLine(notice) ?? "");
-        const { seat } = (await client.invoke("desk.get")) as { seat: { model: string | null; role: string } };
-        if (seat.model === null) return [(await noModelNotice(client, seat.role)) ?? FALLBACK_NO_MODEL_NOTICE];
-        if (attempt === NOTICE_ATTEMPTS) return [unansweredText(seat.model)];
+        if (attempt === NOTICE_ATTEMPTS) return [NO_NOTICE_TEXT];
         await pause(NOTICE_RETRY_MS, new AbortController().signal);
     }
 }

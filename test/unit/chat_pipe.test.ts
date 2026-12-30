@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { PassThrough } from "node:stream";
 import { describe, it } from "node:test";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { runPipedChat } from "../../src/cli/chat_command.ts";
 import type { CommandIo } from "../../src/cli/command_line.ts";
 import { type Client, UnreachableError } from "../../src/client/client.ts";
@@ -32,8 +33,10 @@ const failedAssistant = (errorMessage: string, text: string, id: string): Entry 
 
 /** A client whose waits answer from the script in order and whose entries grow when a line is submitted. */
 function scriptedClient(options: {
+    /** The state each wait answers with; `no_model` is an unanswered line whose run found no model. */
     waits: string[];
-    answers: (string | { error: string; text: string })[];
+    /** What the transcript gains for each line; `null` is no answer. */
+    answers: (string | { error: string; text: string } | null)[];
     pageSize?: number;
     held?: boolean;
     /** The front desk's seat model; `null` is no model. Absent: the seat is left out of `desk.get`. */
@@ -66,15 +69,19 @@ function scriptedClient(options: {
                 if (options.held === true) return { held: true };
                 submitted += 1;
                 entries.push(user(String(record.content), `u${submitted}`));
-                const answer = answers.shift() ?? "";
+                const answer = answers.shift();
+                if (answer === null) return { submissionId: `s${submitted}` };
                 entries.push(
-                    typeof answer === "string"
-                        ? assistant(answer, `a${submitted}`)
-                        : failedAssistant(answer.error, answer.text, `a${submitted}`),
+                    typeof answer === "object"
+                        ? failedAssistant(answer.error, answer.text, `a${submitted}`)
+                        : assistant(answer ?? "", `a${submitted}`),
                 );
                 return { submissionId: `s${submitted}` };
             }
-            if (name === "submissions.wait") return { state: waits.shift() };
+            if (name === "submissions.wait") {
+                const state = waits.shift();
+                return state === "no_model" ? { state: "unanswered", reason: state } : { state };
+            }
             if (name === "conversations.entries") return entriesPage(entries, record.after, options.pageSize);
             throw new Error(`unexpected ${name}`);
         },
@@ -247,6 +254,39 @@ describe("runPipedChat", () => {
         assert.equal(requestIds.length, 3, "two refused attempts and the one that got through");
         assert.equal(new Set(requestIds).size, 1, `one request id for every attempt: ${requestIds}`);
         assert.equal(typeof requestIds[0], "string");
+    });
+
+    describe("when a line found no model and the daemon's notice stays out", () => {
+        // The front desk may have been moved, or have answered the line, by the time the wait for the notice ends.
+        const NO_NOTICE_TEXT =
+            "The front desk had no model it could use for the line. " +
+            "Look in the front desk before you send it again: the line may wait there or have an answer by now.\n";
+
+        for (const [what, answer, stdout] of [
+            ["no answer", null, ""],
+            ["an answer by then", "a late answer", "a late answer\n"],
+        ] as const) {
+            it(`says so on stderr and names no model, given ${what} (S-001 AC-027.12)`, async (t) => {
+                t.mock.timers.enable({ apis: ["setTimeout"] });
+                const { client } = scriptedClient({ waits: ["no_model"], answers: [answer], deskModel: "good/known" });
+                const piped = pipedIo(["hi"]);
+
+                let isOver = false;
+                const run = runPipedChat(client, piped.io, false).finally(() => {
+                    isOver = true;
+                });
+                // Moves the clock through the wait for the notice.
+                while (!isOver) {
+                    t.mock.timers.tick(1000);
+                    await nextTurn();
+                }
+                const status = await run;
+
+                assert.equal(status, 0);
+                assert.equal(piped.stdout(), stdout);
+                assert.equal(piped.stderr(), NO_NOTICE_TEXT);
+            });
+        }
     });
 
     describe("when the front desk has no model", () => {
