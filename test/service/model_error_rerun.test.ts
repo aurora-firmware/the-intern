@@ -394,7 +394,7 @@ describe("a rerun of several jobs", () => {
         assert.deepEqual(await world.stateOf(world.two), expected);
     });
 
-    it("leaves a later job Blocked that was answered and then failed on another model meanwhile, ac_006_6", async () => {
+    it("leaves a later job Blocked that was answered and then failed anew meanwhile, ac_006_6", async () => {
         const world = await twoJobs();
         await world.fail(world.one);
         await world.fail(world.two);

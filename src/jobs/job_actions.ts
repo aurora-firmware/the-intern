@@ -218,8 +218,8 @@ async function writeResume(
 
 /**
  * Resumes a Blocked job when input reaches its lead conversation, with the daemon as author. The input is already
- * committed to the lead. An input of `jobs.resume` (`resume:`) or of a rerun (`rerun:`) is left to its caller, which writes
- * the resume itself.
+ * committed to the lead. An input of `jobs.resume` (`resume:`) or of a rerun (`rerun:`) is left to its caller, which
+ * writes the resume itself.
  */
 export async function resumeAfterLeadInput(deps: JobActionDeps, input: SubmittedInput): Promise<void> {
     if ([RESUME_REQUEST_PREFIX, RERUN_REQUEST_PREFIX].some((prefix) => input.requestId.startsWith(prefix))) return;
