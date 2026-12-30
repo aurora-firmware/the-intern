@@ -2429,9 +2429,9 @@ records the design, and ADR-001 decision 4 lists its fact and its release.
   lead.
 - **The notice entry.** `intern.notice`, data `{ notice: "no_default_model", text }` or
   `{ notice: "unknown_model", model, text }`, display-only, so the model never sees it. `model_wait.ts` asks the role
-  catalog for the unknown model through a lookup that the agents component registers for the host. `conversations.entries`, the conversation feed
-  (ADR-008), `bob chat`, `bob jobs follow`, the Front desk page and the Job page show its text like the other the-intern
-  entries.
+  catalog for the unknown model through a lookup that the agents component registers for the host.
+  `conversations.entries`, the conversation feed (ADR-008), `bob chat`, `bob jobs follow`, the Front desk page and the
+  Job page show its text like the other the-intern entries.
 - **`bob chat`.** It reads `desk.get` when it opens. A seat with model `null` means the front desk has no model. Without
   a terminal it then submits every line without waiting, prints the notice from `daemon.status`'s `noDefaultModel`
   message (or a fixed text when it is `null`) once on standard error, and exits 1. When `modelErrors` holds the model

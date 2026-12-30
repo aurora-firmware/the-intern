@@ -148,16 +148,11 @@ export async function isWaitingForModel(
     return end !== undefined && (end.model === null || seatModel === null);
 }
 
-// Says in the transcript that the run's message was not answered. Nothing is written when every message is older than
-// the newest notice, so a run end handled twice gives one notice.
+// Says in the transcript that the run's message was not answered. Each such run end gets its own notice.
 async function noteUnanswered(host: HarnessHost, conversationId: string, model: string): Promise<void> {
     const id = toConversationId(conversationId);
-    await internalHarness(host).commit(async (tx) => {
-        if ((await firstWaitingEntryId(tx, id)) === undefined) return;
-        await tx.appendEntry(noticeEntry, id, {
-            data: { notice: "unknown_model", model, text: unansweredText(model), at: Date.now() },
-        });
-    }, context);
+    const data: NoticeRecord = { notice: "unknown_model", model, text: unansweredText(model), at: Date.now() };
+    await internalHarness(host).commit((tx) => tx.appendEntry(noticeEntry, id, { data }), context);
 }
 
 /**

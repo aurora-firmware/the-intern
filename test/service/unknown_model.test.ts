@@ -187,13 +187,16 @@ describe("a role whose own model is unknown", () => {
         );
         await assertWaits(daemon, invoked, UNKNOWN_MODEL);
         const reports = async () =>
-            (await entriesOf(daemon, leadOf(job))).filter(({ kind }) => kind === "intern.report").length;
-        assert.equal(await reports(), 0, "an agent that waits has no report");
+            (await entriesOf(daemon, leadOf(job)))
+                .filter(({ kind }) => kind === "intern.report")
+                .map(({ data }) => (data as { content: string }).content);
 
         await daemon.invoke("roles.change", { name: HELPER_ROLE, model: FAKE_MODEL });
 
         await assertTakenUp(daemon, invoked, FAKE_MODEL);
-        await until("the report", async () => (await reports()) === 1, { timeoutMs: WAIT_MS });
+        const isAnswer = (content: string) => content.includes("echo: look at the build");
+        await until("the report", async () => (await reports()).some(isAnswer), { timeoutMs: WAIT_MS });
+        assert.equal((await reports()).length, 1, "the agent sent no report while it waited");
     });
 
     it("lets the waiting conversations run in the order of their input once pi knows it, req_027", {
