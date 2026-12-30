@@ -63,8 +63,8 @@ A job has one of four statuses and moves between them only through five actions.
 
 | Action   | Moves the job                          | Who does it                                                                   |
 | -------- | -------------------------------------- | ----------------------------------------------------------------------------- |
-| start    | To do to In progress                   | The Intern, when the lead's first run gets a worker thread.                   |
-| block    | In progress to Blocked                 | The lead agent only. It needs a Blocked reason.                               |
+| start    | To do to In progress                   | The Intern, when the lead's first run gets a worker thread, or to block a To do job for a pi agent error. |
+| block    | In progress to Blocked                 | The lead agent, or The Intern in the cases under [A Blocked job](#a-blocked-job). It needs a Blocked reason. |
 | resume   | Blocked to In progress                 | The Intern, on any message to the lead, such as `bob jobs answer` or the Job page's answer. |
 | complete | In progress to Done, `completed`       | The lead agent, or you with `bob jobs complete` or the Job page. It needs a definition of done and a justification; the lead also gives an answer. |
 | cancel   | To do, In progress or Blocked to Done, `cancelled` | You, with `bob jobs cancel` or the Job page. It needs a justification. |
@@ -106,8 +106,9 @@ job isn't Done.
 ## A Blocked job
 
 The lead blocks a job when it lacks information, a decision or access the service account doesn't have. The Blocked
-reason says what is missing. A Blocked job holds no worker thread, and its lead is parked. Only the lead blocks a job,
-so Blocked never means a pause that you asked for. The lead can't block while an agent it invoked still runs.
+reason says what is missing. A Blocked job holds no worker thread, and its lead is parked. The Intern blocks jobs too,
+in the cases below. You can't block a job yourself, so Blocked never means a pause that you asked for. The lead can't
+block while an agent it invoked still runs.
 
 To answer, send the lead a message. Any message that reaches the lead of a Blocked job resumes the job: it becomes In
 progress, the Blocked reason is cleared, and the lead continues with your message as its input. The old reason stays in
@@ -122,7 +123,8 @@ The Intern blocks a job on the lead's behalf in these cases, with the daemon as 
   and nothing left to wait for. The job becomes Blocked at once, with no reminder, whether or not it has a definition
   of done. The reason names the model and the error's message, for example "pi agent error on
   openai-codex/gpt-5.5: You have hit your ChatGPT usage limit". A stop you made, or mail the job holds for a removed
-  account, keeps its own reason.
+  account, keeps its own reason. A job that is still To do is started first and then blocked, for example when its lead
+  is on a model The Intern no longer knows. If you stopped the lead of a To do job, the job stays To do.
 - A lead's turn ends otherwise with the job In progress and nothing left to wait for, and the job has no definition of
   done. The reason is "no definition of done".
 - A lead's turn ends the same way twice: the lead first gets one reminder to continue, block or complete, and when it
@@ -504,7 +506,7 @@ checks.
 - **No reopening.** A Done job stays Done, and its conversations stay closed. More work is a new job.
 - **No sub-jobs and no dependencies between jobs.** Related is the only link. To split work, the lead invokes
   other agents.
-- **No blocking by a team member.** Only the lead blocks a job.
+- **No blocking by a team member.** Only the lead and The Intern block a job.
 - **No permissions per field or per person.** Anyone who reaches The Intern can change any editable field.
 - **No syncing with outside ticket trackers.**
 - **No deleting of jobs and no clean-up of old ones.** Every job is kept.

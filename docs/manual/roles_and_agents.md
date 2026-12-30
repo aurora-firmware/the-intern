@@ -235,8 +235,9 @@ Every job has one lead agent at a time. It works in the job's lead conversation,
 verification, and is the only agent that completes it. Other agents work on parts of the job and never complete it.
 
 When a lead stops with the job still In progress and nothing left to wait for, The Intern reminds it once and then
-blocks the job, or blocks it at once when it has no definition of done. [A Blocked job](jobs.md#a-blocked-job) gives
-the rules, and what happens when you stop the lead.
+blocks the job. It blocks the job at once when the job has no definition of done, or when the lead stopped on a
+[pi agent error](running_the_intern.md#when-a-model-request-fails). [A Blocked job](jobs.md#a-blocked-job) gives the
+rules, and what happens when you stop the lead.
 
 The lead's part of the job comes from `lead.md`, which is in every lead's prompt, and an invoked agent's part comes
 from `part.md`, which it gets with its job prompt.
