@@ -2383,7 +2383,8 @@ records the design, and ADR-001 decision 4 lists its fact and its release.
   generation that failed with `detail.reason: "no_model"` first. If the seat has a model by now that the registry
   resolves, it releases the conversation at once. If the seat names a model the registry doesn't resolve, the run stays
   failed as before. If the seat model is `null`, it commits `waitingForModel` and an `intern.notice` entry in one
-  commit, unless the fact is already set. A `no_model` end delivers no report. The turn-end rule
+  commit, unless the fact is already set. A `no_model` end that leaves the agent waiting delivers no report; a run that
+  named an unknown model, on a seat that has a model, is reported as a failed run (CR-014). The turn-end rule
   (`src/jobs/turn_end_rule.ts`) hears run ends in a queue of its own, so the fact may not be committed yet when it
   checks: it skips a run end whose newest generation failed `no_model` with no model named, and counts a set fact as
   something to wait for. A run that named an unknown model is a turn end (Model errors and the jobs they block).
