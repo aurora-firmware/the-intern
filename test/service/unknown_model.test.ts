@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import { appendFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, it } from "node:test";
+import { isDeepStrictEqual } from "node:util";
 import { NOTICE_KIND } from "../../src/host/model_wait.ts";
 import { RERUN_NOTE } from "../../src/jobs/job_actions.ts";
 import type { ModelCheckResult } from "../../src/models/model_errors.ts";
@@ -32,6 +33,7 @@ import {
     createJob,
     DAEMON_AUTHOR,
     entriesOf,
+    type HistoryEntry,
     historyOf,
     type JobView,
     jobOf,
@@ -293,12 +295,20 @@ async function blockedForUnknown(rig: Rig, text: string): Promise<JobView> {
     return job;
 }
 
+/** The lead may end its new run at once and block the job again, so this reads what stays: the history and the note. */
 async function assertResumedOnce(daemon: DaemonProcess, job: JobView): Promise<void> {
-    await untilStatus(daemon, job, "in_progress");
+    const isResume = ({ old, new: next, author }: HistoryEntry) =>
+        old === "blocked" && next === "in_progress" && isDeepStrictEqual(author, DAEMON_AUTHOR);
+    await until("the daemon's resume", async () => (await historyOf(daemon, job.id)).some(isResume), {
+        timeoutMs: WAIT_MS,
+    });
+    await until("the note", async () => (await steersWith(daemon, leadOf(job), RERUN_NOTE)) > 0, {
+        timeoutMs: WAIT_MS,
+    });
     assert.equal(await steersWith(daemon, leadOf(job), RERUN_NOTE), 1);
     const history = await historyOf(daemon, job.id);
+    assert.equal(history.filter(isResume).length, 1);
     assert.ok(!history.some(({ field }) => field === "repair"), "nothing was repaired");
-    assert.deepEqual(history.findLast(({ field }) => field === "status")?.author, DAEMON_AUTHOR);
 }
 
 describe("the jobs the error of an unknown model blocked", () => {
@@ -331,11 +341,7 @@ describe("the jobs the error of an unknown model blocked", () => {
         await learnSecond();
 
         for (const job of jobs) {
-            await until("the note", async () => (await steersWith(daemon, leadOf(job), RERUN_NOTE)) === 1, {
-                timeoutMs: WAIT_MS,
-            });
-            const history = await historyOf(daemon, job.id);
-            assert.ok(!history.some(({ field }) => field === "repair"), "nothing was repaired");
+            await assertResumedOnce(daemon, job);
         }
         await untilNoErrors(daemon);
     });
@@ -350,9 +356,7 @@ describe("the jobs the error of an unknown model blocked", () => {
 
         assert.deepEqual(result, { cleared: [SECOND_MODEL], kept: [] });
         for (const job of jobs) {
-            await until("the note", async () => (await steersWith(daemon, leadOf(job), RERUN_NOTE)) === 1, {
-                timeoutMs: WAIT_MS,
-            });
+            await assertResumedOnce(daemon, job);
         }
     });
 });

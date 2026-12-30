@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, it } from "node:test";
+import { isDeepStrictEqual } from "node:util";
 import { createClient } from "../../src/client/client.ts";
 import { nodeTransport } from "../../src/client/node_transport.ts";
 import { NOTICE_KIND } from "../../src/host/model_wait.ts";
@@ -29,6 +30,7 @@ import {
     createJob,
     DAEMON_AUTHOR,
     entriesOf,
+    type HistoryEntry,
     historyOf,
     jobOf,
     steersWith,
@@ -248,8 +250,16 @@ describe("a start after a seat's model became unknown", () => {
 
         const daemon = await boot(env);
 
-        await waitForJobStatus(async () => (await jobOf(daemon, job.id)).status, "in_progress");
+        // The lead's new run may fail and block the job again, so the test reads what stays: the history and the note.
+        const isResume = ({ old, new: next, author }: HistoryEntry) =>
+            old === "blocked" && next === "in_progress" && isDeepStrictEqual(author, DAEMON_AUTHOR);
+        await until("the daemon's resume", async () => (await historyOf(daemon, job.id)).some(isResume), {
+            timeoutMs: WAIT_MS,
+        });
+        await until("the note", async () => (await steersWith(daemon, lead, RERUN_NOTE)) > 0, { timeoutMs: WAIT_MS });
         assert.equal(await steersWith(daemon, lead, RERUN_NOTE), 1);
-        assert.ok(!(await historyOf(daemon, job.id)).some(({ field }) => field === "repair"), "nothing was repaired");
+        const history = await historyOf(daemon, job.id);
+        assert.equal(history.filter(isResume).length, 1);
+        assert.ok(!history.some(({ field }) => field === "repair"), "nothing was repaired");
     });
 });
