@@ -446,7 +446,10 @@ export type Outbox = {
     refusalFor(account: string): string | undefined;
     /** Sends a tool's email once, then copies it to the account's Sent folder. */
     sendFromTool(mail: ToolMail): Promise<ToolSendResult>;
-    /** Writes what became of a row's send in one transaction, with the history entry and the refused-mail notice it owes. */
+    /**
+     * Writes what became of a row's send in one transaction, with the history entry and the refused-mail notice it
+     * owes. A pi agent error's email owes neither: what it has in their place is a log line.
+     */
     record(row: OutboxRow, account: MailAccount, outcome: SmtpOutcome): Promise<void>;
     /** Wakes every started sender, after a commit that adds an owed row. */
     wake(): void;
@@ -626,7 +629,8 @@ export function createOutbox(deps: OutboxDeps): Outbox {
         return { raw: composed.raw };
     }
 
-    // Writes the refusals of a server: the `refused` entry with the answers and, unless the row went to the notice address, one notice.
+    // Writes the refusals of a server: the `refused` entry with the answers and, unless the row went to the notice
+    // address or is a pi agent error's email, one notice.
     async function writeRefusal(
         tx: MailTx,
         row: OutboxRow,

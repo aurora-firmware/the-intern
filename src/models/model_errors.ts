@@ -79,8 +79,9 @@ export type ModelErrors = {
     check(): Promise<ModelCheckResult>;
     /**
      * Resumes each job that is Blocked for a pi agent error, and not held, whose lead is seated on a model without
-     * one, the longest Blocked first. It first calls back the hooks of the rows `addMissing` added. A job that can't be resumed is logged and stays Blocked. It never rejects, and
-     * does nothing until the Jobs component has given the function that resumes a job.
+     * one, the longest Blocked first. It first calls back the hooks of the rows `addMissing` added. A job that can't
+     * be resumed is logged and stays Blocked. It never rejects, and resumes nothing until the Jobs component has
+     * given the function that resumes a job.
      */
     rerun(): Promise<void>;
     /**
@@ -210,7 +211,9 @@ export function createModelErrors(options: ModelErrorsOptions): ModelErrors {
 
     const readRows = () =>
         jobStore.read((tx) =>
-            tx.all<ModelErrorStart>("SELECT model, kind, message, since FROM intern_model_errors ORDER BY since, model"),
+            tx.all<ModelErrorStart>(
+                "SELECT model, kind, message, since FROM intern_model_errors ORDER BY since, model",
+            ),
         );
 
     const write = (failure: ModelFailure): Promise<void> =>

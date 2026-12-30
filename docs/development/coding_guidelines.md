@@ -131,8 +131,9 @@ client" changes by amending [ADR-005](../ai-team/decisions/ADR-005-commands-load
     write or a timer that checks jobs amends ADR-001 first.
   - Email's facts (the intake record, job threads and the outbox) are `intern_mail_` rows. Intake is made safe to
     repeat by the saved email's row, its `mail.intake` key and its `mail:<savedId>` request id. Owed mail is written
-    in the job write that owes it, and sending is an effect sandwich whose only recovery turns a row left `sending`
-    into "may not have gone out". Connection retries to a mail server are the only retry loop.
+    in the job write that owes it, a pi agent error's email in the transaction that adds the error's row, and sending
+    is an effect sandwich whose only recovery turns a row left `sending` into "may not have gone out". Connection
+    retries to a mail server are the only retry loop.
   - Reminders' facts are `intern_reminders_entries` rows. A reminder that waits and whose due time has passed owes an
     email. A look at each whole minute, and when a mail account turns ready, asks Email to send it under a key made of
     the reminder and its due time, and a key is never sent twice.

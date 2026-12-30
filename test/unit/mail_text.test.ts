@@ -13,8 +13,8 @@ import {
     formatSignInStart,
     formatTestResult,
 } from "../../src/cli/mail_text.ts";
-import type { MailAccountDetail } from "../../src/mail/mail_operations.ts";
 import { modelErrorNotice } from "../../src/mail/mail_model.ts";
+import type { MailAccountDetail } from "../../src/mail/mail_operations.ts";
 import { whatToDo } from "../../src/models/model_error_text.ts";
 
 const ESC = String.fromCharCode(27);

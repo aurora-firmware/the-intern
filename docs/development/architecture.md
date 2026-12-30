@@ -395,10 +395,11 @@ small.
   except for an abort. An abort's facts are written in one commit just before pi-durable's abort, not in pi-durable's
   abort commit. The second: job writes are committed before their pi-durable change, and four startup repair rules are
   the only job recovery (S-004 REQ-018). The third: Email's intake record, job threads and outbox, with intake made
-  safe to repeat, owed mail written in the job write that owes it, and a send cut short by a crash never sent again
-  (see Email). The fourth: the reminders, whose due emails go out through that outbox, once per due time (see
-  Reminders (S-011)). The fifth: the model errors and the jobs they blocked, which resume once their lead's model has no
-  error (see Model errors and the jobs they block (CR-014)).
+  safe to repeat, owed mail written in the job write that owes it (a pi agent error's email in the transaction that
+  adds the error's row), and a send cut short by a crash never sent again (see Email). The fourth: the reminders,
+  whose due emails go out through that outbox, once per due time (see Reminders (S-011)). The fifth: the model errors
+  and the jobs they blocked, which resume once their lead's model has no error (see Model errors and the jobs they
+  block (CR-014)).
 - **Report delivery.** Report delivery hears the commits that set an abort mark through `watchConversationMeta` in
   `src/host/host_observation.ts` and handles them in its one serial queue, like the end of a run; the abort itself never
   calls delivery.
@@ -415,6 +416,7 @@ A component outside the core, Email, Schedules or Reminders today, reaches the c
 | `conversations` | `steer` (as `conversations.steer`), `read` (the job, whether it is the lead, the seat's role and tool names), `latestWayIn` (the way in of the latest team member input) |
 | `roles` | `exists`, `seatFor`, `addReferenceSource` |
 | `workspaces` | `isRegistered`, `defaultsOf` (a role's default workspaces), `addReferenceSource` |
+| `modelErrors` | The hook `onStarted` (see Model errors and the jobs they block (CR-014)) |
 | `accounts` | The accounts layer (ADR-010) |
 | `config` | The configuration store: `current`, `change`, `update`, `onChange` |
 | `instanceFeed` | `publish`, a component's delta in the feed's one sequence |
@@ -1808,10 +1810,10 @@ with its outcome.
 
 A permanent refusal (a `5xx` answer to the sender, a recipient or the message) is never tried again (REQ-022). One
 transaction turns the row `refused` with the server's answer, writes the `refused` history entry ("refused by the
-server" and that answer), and, unless the row went to the notice address, owes one refused-mail notice to it, key
-`refused:<rowId>`, written by `mail_model.ts` in the daemon's own words with no internal (REQ-013, REQ-016). nodemailer
-sends to the recipients a server accepts when it refuses only some: the row then turns `sent` for those, and the
-refused ones get the `refused` entry and the notice in the same transaction.
+server" and that answer), and, unless the row went to the notice address or is a pi agent error's email, owes one
+refused-mail notice to it, key `refused:<rowId>`, written by `mail_model.ts` in the daemon's own words with no internal
+(REQ-013, REQ-016). nodemailer sends to the recipients a server accepts when it refuses only some: the row then turns
+`sent` for those, and the refused ones get the `refused` entry and the notice in the same transaction.
 
 Removing an account turns its `owed` rows `account_removed`, each with its history entry ("not sent: account
 removed"), in the transaction after the file write; step 7 finishes this after a crash. The sender only takes `owed`

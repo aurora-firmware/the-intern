@@ -101,7 +101,9 @@ async function settleMailRows(ctx: CoreApi, configured: readonly MailAccount[]):
     await writeMail(ctx.jobs, async (tx) => {
         for (const row of await tx.rowsInState("sending")) {
             await tx.setOutboxState(row.id, "may_not_have_gone_out");
-            if (isModelErrorMail(row)) uncertainModelErrorMails.push({ account: row.account ?? "", subject: row.subject ?? "" });
+            if (isModelErrorMail(row)) {
+                uncertainModelErrorMails.push({ account: row.account ?? "", subject: row.subject ?? "" });
+            }
             const from = configured.find((account) => account.name === row.account)?.address ?? row.account ?? "";
             await tx.addMailHistory(
                 row.job,

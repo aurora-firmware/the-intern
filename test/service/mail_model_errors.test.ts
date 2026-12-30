@@ -5,8 +5,8 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { describe, it } from "node:test";
 import { DatabaseSync } from "node:sqlite";
+import { describe, it } from "node:test";
 import { parseMessage } from "../../src/mail/mime.ts";
 import { whatToDo } from "../../src/models/model_error_text.ts";
 import type { DaemonStatus } from "../../src/service/status_operation.ts";
@@ -93,7 +93,9 @@ async function emailOfTheError(rig: MailRig, kind: "failed" | "unknown") {
         from: OWNED,
         to: [OPS],
         subject: `pi agent error on ${model}`,
-        text: [`The Intern can't use the model ${model} since ${since}.`, `Error: ${message}`, whatToDo(kind)].join("\n"),
+        text: [`The Intern can't use the model ${model} since ${since}.`, `Error: ${message}`, whatToDo(kind)].join(
+            "\n",
+        ),
     };
 }
 
@@ -121,7 +123,7 @@ const untilLogged = (rig: MailRig, message: string, count: number) =>
     });
 
 describe("the email of a pi agent error", { timeout: TEST_TIMEOUT_MS }, () => {
-    it("is one for two leads that fail on a model, and one more once the error cleared and started again, ac_013_3", async () => {
+    it("is one for two failing leads, and one more once a cleared error starts again, ac_013_3", async () => {
         const rig = await start();
         const first = await blockedJob(rig, FIRST);
         const email = await emailOfTheError(rig, "failed");
@@ -129,7 +131,7 @@ describe("the email of a pi agent error", { timeout: TEST_TIMEOUT_MS }, () => {
         const [mail] = await untilReceived(rig, 1);
         assert.deepEqual(await read(mail), email);
 
-        for (const job of [first, second]) await invoke(rig, "jobs.cancel", { job: job.id, justification: "not needed" });
+        for (const { id } of [first, second]) await invoke(rig, "jobs.cancel", { job: id, justification: "unneeded" });
         await clearErrors(rig);
         await failAtTheDesk(rig, THIRD);
         await untilError(rig, THIRD);
@@ -141,7 +143,7 @@ describe("the email of a pi agent error", { timeout: TEST_TIMEOUT_MS }, () => {
         assert.deepEqual(await read(mails[1]), next);
     });
 
-    it("is none while no notice address is set, nor once one is set, and the status reports the error, ac_013_3", async () => {
+    it("is none for an error that starts with no notice address, which the status reports, ac_013_3", async () => {
         const rig = await start({ notice: undefined });
         await blockedJob(rig, FIRST);
         assert.deepEqual(
@@ -182,7 +184,7 @@ describe("the email of a pi agent error", { timeout: TEST_TIMEOUT_MS }, () => {
         assert.equal((await read(mails[1])).subject, `pi agent error on ${NEXT_UNKNOWN_MODEL}`);
     });
 
-    it("is tried once when the server refuses it, with a log line and nothing in a job's history, ac_022_4", async () => {
+    it("is tried once when refused, with a log line and nothing in a job's history, ac_022_4", async () => {
         const rig = await start();
         rig.server.refuseRecipient(OPS, REFUSAL);
         const job = await blockedJob(rig, FIRST);

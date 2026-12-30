@@ -211,7 +211,12 @@ describe("a result reply too large to store", { timeout: TEST_TIMEOUT_MS }, () =
     });
 });
 
-const STARTED = { model: "openai/gpt-x", kind: "failed", message: "no access", since: "2026-11-04T10:00:00.000Z" } as const;
+const STARTED = {
+    model: "openai/gpt-x",
+    kind: "failed",
+    message: "no access",
+    since: "2026-11-04T10:00:00.000Z",
+} as const;
 
 /** The hook Email registers, run in one job store transaction, with the notice settings given. */
 async function startError(notice: MailNotice | undefined, refuseAfterChangeTo?: string) {
