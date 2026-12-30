@@ -1,7 +1,7 @@
 ---
 id: S-005
 title: Command line
-version: '0.22'
+version: '0.23'
 status: approved  # draft | review | approved | superseded
 created: '2026-11-03'
 author: planner
@@ -129,7 +129,7 @@ resolved by the service, S-004 REQ-002):
 | `bob follow` | the instance feed (S-002 REQ-014) | REQ-007 |
 | `bob status` | `daemon.status` (S-002 REQ-003) | REQ-008 |
 | `bob usage` | `usage.get` for the total, `conversations.list`, then `usage.get` for each conversation (S-002 REQ-012) | REQ-008 |
-| `bob chat` | `desk.get`, whose seat's model is `null` when the front desk has no model (S-001 REQ-027), `daemon.status`, read for the no-model notice's text, `conversations.entries`, the conversation feed, `conversations.submit` for each line, `conversations.abort` and `submissions.get` on Ctrl-C, `submissions.wait` after Ctrl-D, and `submissions.wait` and `conversations.entries` after each line without a terminal (S-001 REQ-021; S-002 REQ-012); for the front desk notices, the instance feed (S-002 REQ-014; S-004 REQ-015), `jobs.list` with `frontDesk` `true` and `jobs.get` (S-004 REQ-014, REQ-025) | REQ-009, REQ-010, REQ-015 |
+| `bob chat` | `desk.get`, whose seat's model is `null` when the front desk has no model (S-001 REQ-027), `daemon.status`, read for the no-model notice's text, and, when it reports an unknown model, `roles.list` for the model of the front desk's role (S-001 REQ-003), `conversations.entries`, the conversation feed, `conversations.submit` for each line, `conversations.abort` and `submissions.get` on Ctrl-C, `submissions.wait` after Ctrl-D, and `submissions.wait` and `conversations.entries` after each line without a terminal (S-001 REQ-021; S-002 REQ-012); for the front desk notices, the instance feed (S-002 REQ-014; S-004 REQ-015), `jobs.list` with `frontDesk` `true` and `jobs.get` (S-004 REQ-014, REQ-025) | REQ-009, REQ-010, REQ-015 |
 | `bob chat --reset` | `desk.get`, `conversations.reset` (S-001 REQ-024), then as `bob chat` | REQ-009 |
 | `bob conversations list` | `conversations.list`, optionally for one job, with `jobs.get` first to name that job (S-001 REQ-016) | REQ-011 |
 | `bob conversations show <id>` | `conversations.get`, `conversations.entries`, `conversations.invocations` (S-001 REQ-016) | REQ-011 |
@@ -1078,3 +1078,4 @@ whose seat's model is `null` (Interfaces, the `bob chat` row).
 | 2026-12-19 | spec-truth reconciliation — PASS | Reminders work (T-714) agrees with Interfaces and the command conventions. | none |
 | 2026-12-29 | spec-truth reconciliation — PASS | CR-013 (reviewed in T-719) agrees with REQ-004 and Interfaces: `bob jobs show` prints the mail category of a job that came by email, and `bob jobs list --category` filters `jobs.list` by it; no drift | none |
 | 2026-12-30 | v0.22. A pi agent error turns the status red (CR-014). Added: AC-008.3 (`bob status` with a pi agent error) and Implementation Order phase 9. Changed: REQ-008 (`bob status` prints each pi agent error). REQ-009 and REQ-010 don't change: the no-model notice they show is S-001's, which names an unknown model since S-001 v0.29. Retired: none. | CR-014, approved by the product owner on 2026-12-30: "`bob status` prints each error." | tasks of CR-014 |
+| 2026-12-30 | v0.23. Interfaces, the `bob chat` row: when `daemon.status` reports an unknown model, `bob chat` also reads `roles.list`, to name the model the front desk's role waits for. It states what was built; no behaviour changes. Added or retired: none. | T-724's review by the Architect: the no-model notice names an unknown model (S-001 REQ-027), and the work was right. | T-724 |

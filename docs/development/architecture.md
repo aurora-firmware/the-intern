@@ -2387,6 +2387,8 @@ records the design, and ADR-001 decision 4 lists its fact and its release.
   waiting input, or a handoff's tool result), or the notice's entry id when there is none. `compaction` is
   `{ instructions? }`. The run-end queue hears run ends through `watchInstance` only; it reads nothing from the commit
   that ended the run.
+  A crash before the `unknown_model` notice of a failed run is repaired by `recoverWaiting` at startup step 7: it
+  appends the notice when the conversation's newest run ended for an unknown model and no notice follows that run.
 - **Compaction with no model.** `compactConversation` (team member) and the Compact mode of a handoff
   (`compactWithNote`) or an invocation check the seat first. With no model they set the fact with `compaction`, and
   the notice for a new period, in their own host commit. They create no compaction task. An invocation then submits
