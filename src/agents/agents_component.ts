@@ -137,15 +137,12 @@ export async function createAgentsComponent(options: {
                 const { choice } = requireRuntime().catalog.modelOf(seat.role);
                 if (choice === undefined) return false;
                 const { model } = choice;
-                // The level was chosen with no model to check it against, so the new model may not take it.
-                const isLevelKept = ctx.models.checkModelChoice({ model, thinkingLevel: seat.thinkingLevel }).ok;
-                const thinkingLevel = (isLevelKept ? seat.thinkingLevel : undefined) ?? choice.thinkingLevel;
-                const { thinkingLevel: _chosen, ...withoutLevel } = seat;
+                const thinkingLevel = seat.thinkingLevel ?? choice.thinkingLevel;
                 // The enabled set resets to the role's defaults, as on any seat write (S-008 REQ-006).
                 const skills = requireRuntime().catalog.get(seat.role)?.skills ?? [];
                 await changeSeat(ctx.host, conversationId, {
                     seat: {
-                        ...withoutLevel,
+                        ...seat,
                         model,
                         ...(thinkingLevel !== undefined && { thinkingLevel }),
                         skills,

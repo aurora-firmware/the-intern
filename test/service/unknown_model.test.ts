@@ -201,11 +201,16 @@ describe("a role whose own model is unknown", () => {
         assert.equal((await reports()).length, 1, "the agent sent no report while it waited");
     });
 
-    for (const { name, chosen, ofRole } of [
-        { name: "keeps a thinking level its model supports", chosen: "off", ofRole: undefined },
-        { name: "replaces a thinking level its model doesn't support by the role's", chosen: "high", ofRole: "off" },
+    for (const { name, chosen, ofRole, expected } of [
+        {
+            name: "keeps its thinking level, also one the model doesn't support,",
+            chosen: "high",
+            ofRole: "off",
+            expected: "high",
+        },
+        { name: "takes the role's thinking level when it has none", chosen: undefined, ofRole: "off", expected: "off" },
     ]) {
-        it(`${name} when its seat gets the role's model, req_005`, { timeout: TEST_TIMEOUT_MS }, async () => {
+        it(`${name} once its seat gets the role's model, req_005`, { timeout: TEST_TIMEOUT_MS }, async () => {
             const { daemon } = await boot({ config: ownModel("desk", UNKNOWN_MODEL) });
             const desk = await deskOf(daemon);
             await daemon.invoke("conversations.seat", { conversationId: desk, role: "desk", thinkingLevel: chosen });
@@ -217,8 +222,8 @@ describe("a role whose own model is unknown", () => {
                 timeoutMs: WAIT_MS,
             });
             const { next, actor } = await newestSeat(daemon, desk);
-            // The fake model supports no level but `off`.
-            assert.deepEqual([next.thinkingLevel, actor], ["off", DAEMON_AUTHOR]);
+            // The fake model supports no level but `off`, so `high` is one it doesn't support.
+            assert.deepEqual([next.thinkingLevel, actor], [expected, DAEMON_AUTHOR]);
         });
     }
 

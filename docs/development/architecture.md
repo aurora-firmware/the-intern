@@ -2412,11 +2412,12 @@ records the design, and ADR-001 decision 4 lists its fact and its release.
   role change. It lists open conversations whose seat model is `null`: waiting ones in `order`, then the rest. For each
   whose role has a model now (`modelOf` in the role catalog: its own, or pi agent's default when it names none) it
   commits an ordinary seat write (`changeSeat`) with the same role and workspace, that model, and the daemon as actor.
-  The seat keeps its thinking level when the model supports it, and gets the role's otherwise. The write resets the
-  enabled set to the role's defaults (S-008 REQ-006). Then it releases the waiting ones one at a time, starting the next
-  once the admission lists the previous one as active or waiting, or its run has ended, and last it runs the rerun of
-  the jobs a pi agent error blocked. A team member's `conversations.seat` or reset with a new seat that gives a waiting
-  conversation a model releases it after the seat commit.
+  The seat keeps its thinking level, also one the model doesn't support. A seat with none gets the role's, or pi agent's
+  default when the role names none. The write resets the enabled set to the role's defaults (S-008 REQ-006). Then it
+  releases the waiting ones one at a time, starting the next once the admission lists the previous one as active or
+  waiting, or its run has ended, and last it runs the rerun of the jobs a pi agent error blocked. A team member's
+  `conversations.seat` or reset with a new seat that gives a waiting conversation a model releases it after the seat
+  commit.
 - **Abort and close.** An abort's commit and the closed-mark commit clear `waitingForModel`. The waiting input stays
   in the transcript, and its submission is already settled. After Ctrl-C, `bob chat` names each line it submitted that
   is still unanswered, `no_model` included, as dropped (S-005 REQ-009). A `no_model` submission keeps that state after
