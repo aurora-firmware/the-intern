@@ -9,7 +9,12 @@ import { createLogger } from "../../src/daemon/logger.ts";
 import { openHostDatabase } from "../../src/host/harness_host.ts";
 import { STEER_RECORD_KIND } from "../../src/host/steering.ts";
 import { createJobStore, migrateJobStore } from "../../src/jobs/job_store.ts";
-import { createModelErrors, type ModelErrorStart } from "../../src/models/model_errors.ts";
+import {
+    createModelErrors,
+    type ModelErrorStart,
+    type ModelErrors,
+    type ModelErrorsOptions,
+} from "../../src/models/model_errors.ts";
 import { deferCleanup } from "../support/cleanup.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 
@@ -101,8 +106,11 @@ describe("the component API the daemon builds", () => {
 
 const UNKNOWN_MODEL = "faux/not-there";
 
-/** The model errors over a job store on a temporary database, with a hook that records what it is told. */
-async function modelErrorsWithHook() {
+/**
+ * The model errors over a job store on a temporary database, with a hook that records what it is told, and what of the
+ * transaction its callback finds. `modelsInUse` are unknown to the service's pi.
+ */
+async function modelErrorsWithHook(modelsInUse: readonly string[] = [UNKNOWN_MODEL]) {
     const env = await createHermeticEnv();
     const db = await openHostDatabase(join(env.dataDir, "bob.sqlite"));
     deferCleanup(() => db.close());
@@ -111,10 +119,10 @@ async function modelErrorsWithHook() {
     const errors = createModelErrors({
         host: {} as ServiceContext["host"],
         jobStore,
-        models: () => ({ getModel: () => undefined }) as unknown as ServiceContext["models"]["models"],
+        models: () => ({ getModel: () => undefined }) as unknown as ReturnType<ModelErrorsOptions["models"]>,
         streamSettings: {},
         readFolder: async () => undefined,
-        modelsInUse: async () => new Set([UNKNOWN_MODEL]),
+        modelsInUse: async () => new Set(modelsInUse),
         checkTimeoutMs: 1,
         logger: createLogger({ stream: { write: () => true } }),
     });
@@ -132,8 +140,33 @@ async function modelErrorsWithHook() {
         calls.push(row === undefined ? "no row" : "row");
         return () => calls.push("committed");
     });
-    return { errors, jobStore, started, calls, rowModels, remove };
+    /** A job that is In progress, and its block for the failure, as `blockJob` writes it. */
+    const jobToBlock = async () => {
+        const { job } = await jobStore.insertJob({
+            letter: "W",
+            requestText: "work",
+            origin: { kind: "request", wayIn: "cli" },
+            leadStart: {},
+        });
+        await jobStore.applyAction(job.id, "start", {}, DAEMON);
+        return (afterAdding: () => Promise<unknown> = async () => undefined) =>
+            jobStore.applyAction(
+                job.id,
+                "block",
+                {
+                    blockedReason: "pi agent error",
+                    modelErrorWrite: async (tx) => {
+                        await errors.addMissing(tx, FAILURE);
+                        await afterAdding();
+                    },
+                },
+                DAEMON,
+            );
+    };
+    return { errors, jobStore, started, calls, rowModels, remove, jobToBlock };
 }
+
+const DAEMON = { kind: "daemon" } as const;
 
 const FAILURE = { kind: "failed", model: "faux/faux-1", message: "no access" } as const;
 
@@ -179,16 +212,90 @@ describe("the pi agent error hook of the component API", () => {
         assert.deepEqual(calls, ["row", "committed"]);
     });
 
-    it("tells an error a job write adds, and calls back at the rerun that follows the write, req_013", async () => {
-        const { errors, jobStore, started, calls, rowModels } = await modelErrorsWithHook();
+    it("tells an error a job's block adds, and calls back once the block has committed, req_013", async () => {
+        const { calls, rowModels, jobToBlock } = await modelErrorsWithHook();
+        const block = await jobToBlock();
 
-        await jobStore.transaction((tx) => errors.addMissing(tx, FAILURE));
-        await errors.rerun();
+        await block();
 
-        assert.equal(started.length, 1);
         assert.deepEqual(calls, ["row", "committed"]);
         assert.deepEqual(await rowModels(), [FAILURE.model]);
     });
+
+    it("calls nothing back while a job's block is open, whoever asks for a rerun, req_013", async () => {
+        const { errors, calls, jobToBlock } = await modelErrorsWithHook();
+        const block = await jobToBlock();
+        let callsWhileOpen: string[] = [];
+
+        await block(async () => {
+            await errors.rerun();
+            callsWhileOpen = [...calls];
+        });
+
+        assert.deepEqual(callsWhileOpen, ["row"]);
+        assert.deepEqual(calls, ["row", "committed"]);
+    });
+
+    it("calls nothing back for a job's block that rolled back, also not at a later write, req_013", async () => {
+        const { errors, calls, rowModels, jobToBlock } = await modelErrorsWithHook();
+        const block = await jobToBlock();
+
+        await assert.rejects(
+            block(async () => {
+                throw new Error("the block fails");
+            }),
+            /the block fails/,
+        );
+        await errors.rerun();
+        await errors.reconcile();
+
+        // The one callback is that of the unknown model reconciling found, which committed.
+        assert.deepEqual(calls, ["row", "row", "committed"]);
+        assert.deepEqual(await rowModels(), [UNKNOWN_MODEL]);
+    });
+
+    for (const { name, write, rows } of [
+        { name: "a failed request", write: (errors: ModelErrors) => errors.record(FAILURE), rows: 1 },
+        { name: "reconciling", write: (errors: ModelErrors) => errors.reconcile(), rows: 2 },
+    ]) {
+        it(`calls nothing back while the transaction of ${name} is open, req_013`, async () => {
+            const { errors, calls } = await modelErrorsWithHook([UNKNOWN_MODEL, "faux/nor-there"]);
+            const callsWhileOpen: string[][] = [];
+            errors.onStarted(async () => {
+                // A rerun asked for from elsewhere must call back nothing of this transaction.
+                void errors.rerun();
+                callsWhileOpen.push([...calls]);
+                return undefined;
+            });
+
+            await write(errors);
+
+            assert.ok(callsWhileOpen.every((open) => !open.includes("committed")));
+            assert.equal(callsWhileOpen.length, rows);
+            assert.equal(calls.filter((call) => call === "committed").length, rows);
+        });
+
+        it(`calls nothing back for ${name} whose transaction rolled back, also not later, req_013`, async () => {
+            const { errors, calls, rowModels } = await modelErrorsWithHook([UNKNOWN_MODEL, "faux/nor-there"]);
+            let hasFailed = false;
+            // Fails the last row of the transaction, after the callbacks of the rows before it were given.
+            let told = 0;
+            const remove = errors.onStarted(async () => {
+                told += 1;
+                if (told < rows) return undefined;
+                hasFailed = true;
+                throw new Error("the write fails");
+            });
+
+            await assert.rejects(write(errors), /the write fails/);
+            remove();
+            await errors.rerun();
+
+            assert.ok(hasFailed);
+            assert.ok(!calls.includes("committed"));
+            assert.deepEqual(await rowModels(), []);
+        });
+    }
 
     it("tells nothing to a hook that was removed, req_013", async () => {
         const { errors, started, rowModels, remove } = await modelErrorsWithHook();
