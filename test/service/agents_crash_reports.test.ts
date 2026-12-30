@@ -182,6 +182,48 @@ describe("kill -9 while a report is being delivered", () => {
     });
 });
 
+describe("kill -9 after an invoked agent's run failed and before its report was delivered", () => {
+    it("delivers exactly one report of the failure after the next start (AC-019.6)", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async () => {
+        const env = await hermetic();
+        const options = { script: "invoke-parked-failing-agent", turnEndRule: true } as const;
+        const first = startDaemon({ hermetic: env, holdSlowAnswers: true, killAtTaskFailure: true, ...options });
+        await first.ready;
+        // The kill can come before `jobs.create` is answered, so the job is read from the next daemon.
+        first.invoke("jobs.create", { text: "lead work" }).catch(() => undefined);
+        await first.exited;
+
+        const second = startDaemon({ hermetic: env, holdSlowAnswers: true, ...options });
+        await second.ready;
+        const { jobs } = (await second.invoke("jobs.list", {})) as { jobs: { id: string }[] };
+        const [job] = jobs;
+        assert.ok(job, "the job was created");
+        const { leadConversation: leadId } = (await second.invoke("jobs.get", { job: job.id })) as {
+            leadConversation: string;
+        };
+        const carriesFailure = carriesReport("failed on a model error");
+        await until(
+            "the lead to answer the failure report",
+            async () => (await entriesOf(second, leadId)).some(answers("failed on a model error")),
+            { timeoutMs: WAIT_BOUND_MS },
+        );
+        await untilIdle(second, [leadId]);
+        const waiting = (await second.invoke("jobs.get", { job: job.id })) as { status: string };
+        assert.equal(waiting.status, "in_progress", "the job isn't blocked for the invoked agent's failure");
+
+        second.releaseRuns();
+        await until(
+            "the lead to answer the other report",
+            async () => (await entriesOf(second, leadId)).some(mentions("echo: echo: job B")),
+            { timeoutMs: WAIT_BOUND_MS },
+        );
+        const entries = await entriesOf(second, leadId);
+        assert.equal(entries.filter(carriesFailure).length, 1, "the report of the failure came once");
+        assert.equal(entries.filter(carriesReport("echo: job B")).length, 1);
+    });
+});
+
 describe("kill -9 while work waits for a worker thread", () => {
     it("keeps the waiting work waiting in the same order and runs all of it once", {
         timeout: TEST_TIMEOUT_MS,

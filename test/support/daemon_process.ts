@@ -37,6 +37,8 @@ export const SHORT_READ_PERIOD_MS = 200;
  * agent's answer is slow. `invoke-parked`: a lead's first answer is a parked invoke of two `helper` agents with the job
  * prompts `job A` and `job B`; the invoked agents' answers are slow. `invoke-parked-slow-lead`: as `invoke-parked`, but
  * the invoked agents answer at once and the lead's answer to each report is slow, so a kill lands while a report is being delivered.
+ * `invoke-parked-failing-agent`: as `invoke-parked`, but the requests of the agent on `job A` fail with
+ * `MODEL_ERROR_MESSAGE`, and only the answer of the agent on `job B` is slow.
  * `model-error`: every model request fails with `MODEL_ERROR_MESSAGE`.
  * `model-error-controls`: every model request fails with `CONTROL_ERROR_MESSAGE`.
  * `gated`: every answer waits until the test calls `releaseRuns()`, so a run lasts exactly as long as the test wants.
@@ -70,6 +72,7 @@ export type FakeScript =
     | "handoff-clean"
     | "invoke-parked"
     | "invoke-parked-slow-lead"
+    | "invoke-parked-failing-agent"
     | "invoke-nested"
     | "invoke-and-complete"
     | "gated"
@@ -192,6 +195,11 @@ export type StartDaemonOptions = {
      * that already had one (a handoff or a seat change), and never lets the work after the kill run.
      */
     killAtSeatChange?: "before" | "after";
+    /**
+     * The child kills itself with `SIGKILL` just after the first storage commit that ends a task as failed, such as a
+     * run on a model error, so nothing has acted on the failure.
+     */
+    killAtTaskFailure?: boolean;
     /**
      * Adds the network listener, with a `[network]` section on the loopback address written to the instance's
      * `config.toml` before the daemon starts. It listens on a free port, which `networkPort()` gives.

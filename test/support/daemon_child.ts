@@ -97,6 +97,9 @@ const PARKED_INVOKE_CALL = {
     },
 };
 
+/** The invoked agent of `invoke-parked-failing-agent` whose requests fail; the other one's answer is slow. */
+const FAILING_JOB_PROMPT = `${INVOKED_JOB_PROMPT_PREFIX} A`;
+
 const NESTED_PARENT_PROMPT = `${INVOKED_JOB_PROMPT_PREFIX} A`;
 const NESTED_INVOKE_CALL = {
     name: "invoke",
@@ -276,6 +279,11 @@ function replyFor(script: Script, transcript: FakeTranscript): FakeReply {
         const isInvokedAgent = lastText.startsWith(INVOKED_JOB_PROMPT_PREFIX);
         return isInvokedAgent || hasToolResult(transcript) ? echo : { toolCall: PARKED_INVOKE_CALL };
     }
+    if (script === "invoke-parked-failing-agent") {
+        if (lastText.startsWith(FAILING_JOB_PROMPT)) return { modelError: MODEL_ERROR_MESSAGE };
+        const isInvokedAgent = lastText.startsWith(INVOKED_JOB_PROMPT_PREFIX);
+        return isInvokedAgent || hasToolResult(transcript) ? echo : { toolCall: PARKED_INVOKE_CALL };
+    }
     if (script === "invoke-and-complete") return invokeAndCompleteReply(transcript);
     if (script === "invoke-nested") {
         if (hasToolResult(transcript)) return echo;
@@ -318,6 +326,9 @@ function isSlowAnswer(script: Script, transcript: FakeTranscript): boolean {
     if (script === "desk-steer") return hasToolResult(transcript);
     if (script === "handoff-clean") return lastText === HANDOFF_NOTE;
     if (script === "invoke-parked") return lastText.startsWith(INVOKED_JOB_PROMPT_PREFIX);
+    if (script === "invoke-parked-failing-agent") {
+        return lastText.startsWith(INVOKED_JOB_PROMPT_PREFIX) && !lastText.startsWith(FAILING_JOB_PROMPT);
+    }
     if (script === "invoke-parked-slow-lead") return lastText.includes(`echo: ${INVOKED_JOB_PROMPT_PREFIX}`);
     return false;
 }
@@ -442,6 +453,33 @@ function killingAtSeatChange(storage: Storage, point: "before" | "after"): Stora
             return async (writes: readonly StorageWrite[], context: unknown) => {
                 if (!changesSeat(writes)) return value.call(target, writes, context);
                 if (point === "after") await value.call(target, writes, context);
+                process.kill(process.pid, "SIGKILL");
+                return new Promise<never>(() => undefined);
+            };
+        },
+    });
+}
+
+/** True when the commit ends a task as failed, as the end of a run on a model error does. */
+function endsTaskAsFailed(writes: readonly StorageWrite[]): boolean {
+    return writes.some(
+        (write) =>
+            write.type === "task" &&
+            write.value.state.status === "terminal" &&
+            write.value.state.outcome.status === "failed",
+    );
+}
+
+/** Kills the process just after the first commit that ends a task as failed, before anyone hears of it. */
+function killingAtTaskFailure(storage: Storage): Storage {
+    return new Proxy(storage, {
+        get(target, property, receiver) {
+            const value = Reflect.get(target, property, receiver);
+            if (typeof value !== "function") return value;
+            if (property !== "commit") return value.bind(target);
+            return async (writes: readonly StorageWrite[], context: unknown) => {
+                if (!endsTaskAsFailed(writes)) return value.call(target, writes, context);
+                await value.call(target, writes, context);
                 process.kill(process.pid, "SIGKILL");
                 return new Promise<never>(() => undefined);
             };
@@ -870,6 +908,7 @@ async function main(): Promise<void> {
         ...(fake && { prepareModels: (runtime: InternModels) => modelsWithFake(runtime, fake) }),
         openStorage: async (database) => {
             const storage = failingOnDemand(await SqliteStorage.open(database), storageSwitch);
+            if (switches.killAtTaskFailure) return killingAtTaskFailure(storage);
             return switches.killAtSeatChange ? killingAtSeatChange(storage, switches.killAtSeatChange) : storage;
         },
     });
