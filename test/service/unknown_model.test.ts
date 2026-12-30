@@ -295,16 +295,19 @@ async function blockedForUnknown(rig: Rig, text: string): Promise<JobView> {
     return job;
 }
 
-/** The lead may end its new run at once and block the job again, so this reads what stays: the history and the note. */
+/**
+ * The daemon resumed the job once, with one note. The lead ends its new run without a definition of done, which blocks
+ * the job again. The test waits for that block, because a second note would be in the transcript by then.
+ */
 async function assertResumedOnce(daemon: DaemonProcess, job: JobView): Promise<void> {
     const isResume = ({ old, new: next, author }: HistoryEntry) =>
         old === "blocked" && next === "in_progress" && isDeepStrictEqual(author, DAEMON_AUTHOR);
-    await until("the daemon's resume", async () => (await historyOf(daemon, job.id)).some(isResume), {
-        timeoutMs: WAIT_MS,
-    });
-    await until("the note", async () => (await steersWith(daemon, leadOf(job), RERUN_NOTE)) > 0, {
-        timeoutMs: WAIT_MS,
-    });
+    const isBlockedAgain = async () => {
+        const history = await historyOf(daemon, job.id);
+        const resumedAt = history.findIndex(isResume);
+        return resumedAt !== -1 && history.slice(resumedAt).some(({ new: next }) => next === "blocked");
+    };
+    await until("the daemon's resume and the next block", isBlockedAgain, { timeoutMs: WAIT_MS });
     assert.equal(await steersWith(daemon, leadOf(job), RERUN_NOTE), 1);
     const history = await historyOf(daemon, job.id);
     assert.equal(history.filter(isResume).length, 1);

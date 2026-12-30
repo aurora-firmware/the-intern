@@ -15,6 +15,8 @@ import { NOTICE_KIND } from "../../src/host/model_wait.ts";
 import { RERUN_NOTE } from "../../src/jobs/job_actions.ts";
 import { localSocketPath } from "../../src/listeners/socket_path.ts";
 import type { DaemonStatus } from "../../src/service/status_operation.ts";
+import { startFakeModelServer } from "../install/fake_model_server.ts";
+import { deferCleanup } from "../support/cleanup.ts";
 import {
     type DaemonProcess,
     type ModelRequestRecord,
@@ -231,8 +233,10 @@ describe("a start after a seat's model became unknown", () => {
         timeout: TEST_TIMEOUT_MS,
     }, async () => {
         const env = await createHermeticEnv();
+        const server = await startFakeModelServer(() => "the second model's answer");
+        deferCleanup(() => server.close());
         await nameDefault(env, FAKE_MODEL);
-        await writeSecondModel(env);
+        await writeSecondModel(env, server.baseUrl);
         const first = await boot(env);
         const job = await createJob(first, "a job that asks nothing");
         const lead = job.leadConversation as string;
@@ -246,17 +250,20 @@ describe("a start after a seat's model became unknown", () => {
         assert.match((await jobOf(second, job.id)).blockedReason ?? "", /second\/model-two/);
         assert.deepEqual((await errorsOf(second))[0]?.jobs.length, 1);
         await stop(second);
-        await writeSecondModel(env);
+        await writeSecondModel(env, server.baseUrl);
 
         const daemon = await boot(env);
 
-        // The lead's new run may fail and block the job again, so the test reads what stays: the history and the note.
+        // The lead's new run ends without a definition of done, which blocks the job again. The test waits for that
+        // block, because a second note would be in the transcript by then.
         const isResume = ({ old, new: next, author }: HistoryEntry) =>
             old === "blocked" && next === "in_progress" && isDeepStrictEqual(author, DAEMON_AUTHOR);
-        await until("the daemon's resume", async () => (await historyOf(daemon, job.id)).some(isResume), {
-            timeoutMs: WAIT_MS,
-        });
-        await until("the note", async () => (await steersWith(daemon, lead, RERUN_NOTE)) > 0, { timeoutMs: WAIT_MS });
+        const isBlockedAgain = async () => {
+            const history = await historyOf(daemon, job.id);
+            const resumedAt = history.findIndex(isResume);
+            return resumedAt !== -1 && history.slice(resumedAt).some(({ new: next }) => next === "blocked");
+        };
+        await until("the daemon's resume and the next block", isBlockedAgain, { timeoutMs: WAIT_MS });
         assert.equal(await steersWith(daemon, lead, RERUN_NOTE), 1);
         const history = await historyOf(daemon, job.id);
         assert.equal(history.filter(isResume).length, 1);
