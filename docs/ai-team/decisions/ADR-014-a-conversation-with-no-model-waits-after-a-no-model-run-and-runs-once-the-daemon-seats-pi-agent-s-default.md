@@ -89,6 +89,12 @@ gives every seat with no model pi agent's default by an ordinary seat write when
    5 for the default the folder names. After `host.resume()`, it releases every conversation with a fact whose seat
    now has a model. An abort's commit clears the fact, so the abort withdraws the waiting input from any release. The
    closed-mark commit clears it too. The input stays in the transcript, as an aborted run's input does.
+
+   **The notice of an unknown model** (amended 2026-12-30 for CR-014). A crash can also fall between the end of a run on
+   a seat that names an unknown model and its notice (decision 9). In the same step 7 repair, an open conversation whose
+   seat names a model, whose newest run ended for an unknown model and which has no notice after that run gets the
+   notice. It sets no fact and starts no run.
+
 8. **The no-model notice** is the display-only entry `intern.notice` with data `{ notice: "no_default_model", text }`.
    It carries no model message, so it is not part of the model's context. It is appended in the fact's commit and stays
    in the transcript. Its data also carries `at`, the time the host wrote it (ADR-015, amended 2026-11-28).
