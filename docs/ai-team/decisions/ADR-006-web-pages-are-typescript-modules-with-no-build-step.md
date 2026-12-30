@@ -27,8 +27,8 @@ build step, bundler or generated output.
 1. **TypeScript with erasable syntax only,** one module per file, importing each other by relative `.ts` paths.
 2. **The listener strips types when it serves a `.ts` file.** `src/listeners/static_files.ts` answers it as
    `text/javascript` through `amaro`'s strip-only `transformSync`, `amaro` being pinned as a production dependency to
-   the version Node 24 bundles. It loads `amaro` at the first `.ts` request and caches the result by path, modification
-   time and size. Strip mode keeps every line in place, so stack traces match the source.
+   the version the pinned Node bundles. It loads `amaro` at the first `.ts` request and caches the result by path,
+   modification time and size. Strip mode keeps every line in place, so stack traces match the source.
 3. **Preact renders the pages.** `preact` is a pinned production dependency. Pages call `h()` with no JSX and no
    template strings, with props as an object literal or `null`, so `tsc` checks every prop: `web/tsconfig.json` maps
    `preact` through `paths` to `web/types/preact.d.ts`, which declares a stricter `h` and is neither served nor shipped.

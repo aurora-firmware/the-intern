@@ -1,15 +1,17 @@
 # pi-durable and the pi SDK: knowledge base for the rework
 
-*Consolidated 2026-10-15; updated for 1.3.0 on 2026-10-19 and for 1.4.0 on 2026-10-30. Input for the new version of the Intern (`bob`) built as one TypeScript package on
-`@earendil-works/pi-durable`. Product decisions per feature are in [feature-review.md](feature-review.md). This
-document replaces the research reports written against the old Rust service; everything still relevant from them is
+*Consolidated 2026-10-15; updated for 1.3.0 on 2026-10-19, for 1.4.0 on 2026-10-30 and for
+1.12.0, the pinned version, on 2026-12-30. Input for the new version of the Intern (`bob`) built as one TypeScript
+package on `@earendil-works/pi-durable`. Product decisions per feature are in [feature-review.md](feature-review.md).
+This document replaces the research reports written against the old Rust service; everything still relevant from them is
 here.*
 
 ## 0. Sources
 
 | Source | Where |
 |---|---|
-| pi-durable package (1.4.0, 2026-10-21; analysed at 1.2.0, then diffed to 1.3.0 and to 1.4.0, section 7): README, `CHANGELOG.md`, normative `docs/spec.md` (§12 "API footguns", §13 non-goals), 32 runnable examples in `test/examples` | Local clone `~/projects/pi-mono/packages/durable` (tags `v1.3.0` and `v1.4.0` fetched; the 1.4.0 check read the tag's files through `git show` and the installed npm packages); upstream `earendil-works/pi` (`badlogic/pi-mono` redirects there) |
+| pi-durable package (1.12.0, 2026-12-25; analysed at 1.2.0, then compared with 1.3.0, 1.4.0 and 1.12.0, section 7; the README, spec and examples were read at 1.4.0 at the latest): README, `CHANGELOG.md`, normative `docs/spec.md` (§12 "API footguns", §13 non-goals), 32 runnable examples in `test/examples` | Local clone `~/projects/pi-mono/packages/durable` (tags `v1.3.0` and `v1.4.0` fetched; the 1.4.0 check read the tag's files through `git show` and the installed npm packages); upstream `earendil-works/pi` (`badlogic/pi-mono` redirects there) |
+| Installed 1.12.0 packages: `CHANGELOG.md` of pi-durable, chord and pi-coding-agent, type declarations and compiled source, compared with the 1.4.0 packages (checked 2026-12-30) | `node_modules/@earendil-works/` |
 | Changelogs checked for 1.4.0 (checked 2026-10-30; 1.4.0 is the only release after 1.3.0, per `npm view @earendil-works/pi-durable versions`) | `CHANGELOG.md` of pi-durable, chord and pi-coding-agent in `node_modules/@earendil-works/`, and `packages/ai/CHANGELOG.md` at tag `v1.4.0` for pi-ai (the npm package ships no changelog) |
 | Announcement | <https://earendil.com/posts/pi-durable/> (2026-10-01) |
 | Upstream durable demos (durable coding agent, vacation planner), on pi-durable 1.0.0 | Tag `v1.0.0`, `packages/coding-agent/src/experimental/{durable,vacation}/`. Removed from `main` in `7472cda0` (2026-10-12) together with the experimental client/server packages. Read with `git -C ~/projects/pi-mono show v1.0.0:<path>` |
@@ -29,18 +31,19 @@ hooks or commits.
 - **What it is.** An experimental TypeScript library, a "durable agent harness", released with pi 1.0. It runs many
   LLM conversations, their tool calls and the host's own state as checkpointed, crash-recoverable tasks over pluggable
   storage (memory, SQLite, JSONL, Cloudflare Durable Object). About 25k lines in `src/`. MIT. Node ≥ 22.19 (the PoC
-  uses Node 24).
-- **What it is not.** Not a replacement for the pi coding agent and not wired into the `pi` TUI (pi 1.2.0 and 1.3.0 don't
+  used Node 24, the project uses Node 26).
+- **What it is not.** Not a replacement for the pi coding agent and not wired into the `pi` TUI (pi 1.12.0 doesn't
   depend on it). No CLI, no server, no HTTP API, no clients, no file-based extension loader. Every surface is the
   host's to build.
 - **Core guarantee.** Conversations, model turns, tool calls and host state are committed to storage before anything
   is shown. All changes go through one line of atomic commits. Partial model and tool output is committed at most
-  every 100 ms (configurable), which bounds what a crash loses.
+  every 100 ms and stored at most 1 second later (`settings.progress`), which bounds what a crash loses. The Intern
+  sets `persistWithinMs: 0`, so it is stored at once.
 - **Execution pattern** ("effect sandwich", spec §5.2): commit intent → perform the effect → commit the outcome or the
   next phase. Reopening in an intent phase means the effect may have happened; the handler retries safely, polls an
   external handle, or records an interruption.
 - **Dependencies.** `pi-ai` (models, providers), `chord` (reactive documents and the cancellation `Context`),
-  `pi-codemode` (QuickJS sandbox), TypeBox.
+  `pi-codemode` (runs scripts in QuickJS), `pi-schema` (tool schemas; TypeBox schemas are accepted).
 - **Stability.** "The API changes without notice between releases." 1.0.0 → 1.2.0 took under two weeks and broke
   several contracts (section 7).
 
@@ -71,8 +74,10 @@ submit(input) → pi.user
 
 ### 1.2 Capabilities
 
-- **Crash recovery.** `harness.resume()` restarts unfinished tasks from their last checkpoint. Interrupted model
-  requests are re-sent; partial answers stay in the transcript marked aborted. Interrupted tool calls rerun only if the
+- **Crash recovery.** `harness.resume()` restarts unfinished tasks from their last checkpoint. A model
+  request cut off by a crash counts as a failed attempt under `settings.retry`: it is sent again after the backoff, and
+  the run ends `interrupted` when no retry is left. A clean stop resends it. Partial answers stay in the transcript
+  marked aborted. Interrupted tool calls rerun only if the
   tool is declared `replay: "safe"`; otherwise the model gets an error result ("Tool bash was interrupted and may have
   partially run") with the output committed so far. Subagents resume; queued input stays queued.
 - **Exactly-once admission, not exactly-once effects.** `submit({ requestId })` returns the original submission on a
@@ -95,7 +100,7 @@ submit(input) → pi.user
   persist decisions with `api.memo` (first write wins), so a restart never asks twice. A throwing `beforeTool` blocks
   the call.
 - **Overrides.** A same-name tool replaces an earlier one; `wrapTool` decorates.
-- **Custom tasks** (`defineTask`): checkpointed phases, durable timers (`runtime.sleep`), child tasks with
+- **Custom tasks** (`defineTask`): checkpointed phases, durable timers (`runtime.sleepUntil`), child tasks with
   `allSettled` or `failFast` waiting, bottom-up abort with compensation (example 24).
 - **Built-in tools.** `@earendil-works/pi-durable/tools`: `read`, `write`, `edit`, `bash` (`CodingTools`) and
   `powershell`; image reading. `/codemode`: the model writes JS calling tools in QuickJS, and scripts survive restarts
@@ -105,13 +110,13 @@ submit(input) → pi.user
   `reset(note?)` starts a fresh context; older entries stay in storage. A tool can trigger it with
   `control: { handoff }`.
 - **Durable app state.** `defineDoc` documents with fork semantics (`initial`, `current`, `asOf`) and history
-  (`latest`, `rewindable`); `documentState()` and `watchDoc()` for UIs.
+  (`latest`, `rewindable`); `watchDoc()` for UIs.
 - **Hot reload.** `registry.install()` under an existing name replaces an extension in place: running calls finish on
   the old code, the next phase, request or call uses the new code.
-- **Observation.** `viewState()` (reactive structural view), `watch()` (view plus exact ops per commit, for remote
-  clients; late joiners start from the snapshot; slow watchers collapse after 100 frames), `watchEvents()`
-  (experimental coding-agent-style events derived from commits), `harness.taskGraph()`, `harness.usage()` and
-  `pi.usage`.
+- **Observation.** `harness.snapshot()` (one document, once), `Conversation.watch()` (view plus the operations
+  since the last call, for remote clients; late joiners start from the snapshot; a slow listener gets the commits it
+  missed folded into one call), `observeCommits()` (every commit, synchronously), `harness.watchTaskGraph()`, `harness.usage()` and
+  `pi.usage`. `viewState()`, `taskGraph()` and `watchEvents()` were removed in 1.5.0.
 - **Execution environments.** `env` builds an `ExecutionEnv` per tool call from the conversation's cwd.
   `NodeExecutionEnv` is local. `@earendil-works/pi-env` adds `RemoteExecutionEnv` (a small Rust daemon over SSH) so
   the harness and its credentials stay local while tools run elsewhere.
@@ -120,8 +125,9 @@ submit(input) → pi.user
   suites for custom backends in `/testing`.
 - **Retention.** `contextRetentionMs` and `documentRetentionMs` retire idle conversations from memory.
 
-Entry points: `.`, `/tools`, `/env`, `/env/node`, `/codemode`, `/tool-search`, `/images[/node|/cloudflare]`,
-`/storage/{memory,jsonl,jsonl/node,sqlite,sqlite/node,sqlite/cloudflare}`, `/testing`.
+Entry points: `.`, `/tools`, `/env`, `/env/node`, `/codemode`, `/tool-search`,
+`/images[/fit|/node|/cloudflare|/pi-images]`,
+`/storage/{memory,indexeddb,store,jsonl,jsonl/node,sqlite,sqlite/node,sqlite/cloudflare}`, `/testing`.
 
 ### 1.3 Interfaces available today
 
@@ -173,7 +179,7 @@ Entry points: `.`, `/tools`, `/env`, `/env/node`, `/codemode`, `/tool-search`, `
 | Exactly-once intake | Build it | **`requestId`** |
 | Approval surviving a restart | No | **Stored record or durable task plus `api.memo`** |
 | Per-conversation model, tools, instructions, cwd | Per session object | **Stored in `pi.agent`, changed with `configure()`** |
-| Concurrent sessions, abort, list | Own map of sessions | **One harness; cascading `abort()`; `taskGraph()`** |
+| Concurrent sessions, abort, list | Own map of sessions | **One harness; cascading `abort()`; `watchTaskGraph()`** |
 | Steer, follow-up | In memory | **Durable inbox** |
 | Subagents, usage | Extension work, events | **Built in** |
 | Interactive TUI | **`InteractiveMode`** | Build from components (~650 lines in the demo) |
@@ -310,9 +316,9 @@ starvation, run end inferred from `agent_end`, orphaned sessions when bob died).
 
 ### 5.1 Setup that worked
 
-- Exact pins, with a lockfile: `@earendil-works/pi-durable`, `pi-ai`, `chord`, `pi-coding-agent` all `1.2.0` in the PoC; the project targets `1.4.0` (they
-  ship in lockstep, and 1.4.0 pins them to each other exactly); `croner` 10.0.1 (cron); `smol-toml` 1.9.1 (TOML); dev: TypeScript 5.9.3, Biome 2.3.8,
-  `@types/node` 24.
+- Exact pins, with a lockfile: `@earendil-works/pi-durable`, `pi-ai`, `chord`, `pi-coding-agent` all `1.2.0` in the PoC;
+  the project targets `1.12.0` (they ship in lockstep); `croner` 10.0.1 (cron); `smol-toml` 1.9.1 (TOML); dev:
+  TypeScript 5.9.3, Biome 2.3.8, `@types/node` 24.
 - Node 24 runs `.ts` directly (type stripping): no build step, `tsc --noEmit` plus Biome for checks, `node:test` for
   tests. Formatting follows pi-mono (tabs, width 3, 120 columns).
 - Global npm packages can't be imported from ESM, so the SDK must be a project dependency.
@@ -406,11 +412,14 @@ starvation, run end inferred from `agent_end`, orphaned sessions when bob died).
 
 ---
 
-## 6. API footguns (found on pi-durable 1.2.0, unchanged in 1.3.0; status in 1.4.0 below)
+## 6. API footguns (found on pi-durable 1.2.0; status in 1.4.0 and 1.12.0 below)
 
-Read spec §12 before writing commits and hooks. Found in practice. Status in the pinned 1.4.0, checked on 2026-10-30
-against the 1.4.0 changelogs, the §12 text of the 1.4.0 spec and the installed type declarations; the PoC was not
-rerun, so "unchanged" means no documented or visible change, not a new reproduction:
+Read spec §12 before writing commits and hooks. Found in practice. In the pinned 1.12.0 (checked
+2026-12-30 in the installed declarations and source) `abortReason?: "restart"` (2), a `HookApi` with no write method (3)
+and `FauxResponseFactory` (5) are still there, and a settled draft still throws `Cannot use a settled overlay` (1). The
+1.5.0 to 1.12.0 changelogs announce no fix of the others, which were not reproduced. Status in 1.4.0, checked on
+2026-10-30 against the 1.4.0 changelogs, the §12 text of the 1.4.0 spec and the installed type declarations; the PoC was
+not rerun, so "unchanged" means no documented or visible change, not a new reproduction:
 
 | # | Status in 1.4.0 | Basis |
 |---|---|---|
@@ -529,7 +538,46 @@ Checked on 2026-10-30 through the changelogs of pi-durable, chord, pi-coding-age
   longer leaves orphan tool results. `grep` runs `rg --no-config`. Default Copilot, NVIDIA and Xiaomi models changed.
   The rest is TUI, Windows and codemode work that does not affect embedded use.
 
-### 7.3 History and templates
+### 7.3 1.4.0 → 1.12.0 (2026-12-25)
+
+Checked on 2026-12-30 through the changelogs of pi-durable, chord and pi-coding-agent, the installed type declarations
+and compiled source, and this repository's tests. pi-ai ships no changelog in its package, so its changes were seen only
+through pi-coding-agent's. Sections 1, 2 and 6 say what 1.12.0 does; section 5 records the PoC on 1.2.0. Pin 1.12.0.
+
+- **SQLite migrates to schema version 3 on open (1.8.0) and cannot be rolled back.** Indexed strings are stored as
+  plain text, so hand-written queries say `kind = 'pi.tool'`. `pi.live`, `pi.tool` and `pi.generation` have newer
+  versions too, which an older Harness refuses.
+- **Commits.** `subscribeCommits(listener)` is `observeCommits({ advance, end })`, which returns `{ detach() }`. An
+  observer that throws is detached for good; before, it stayed subscribed. `observeCommits` in
+  `src/host/harness_host.ts` catches and logs, so a listener keeps hearing commits. Partial answers reach Storage, and
+  so these observers, up to a second late; watches show them at once.
+- **Conversation views.** `watch()` listeners get `{ kind, value, ops, retired }`, and `entries` is a window over the
+  newest 50 to 100 entries in ID order. A compaction no longer cuts the entries before it. `viewState()` and
+  `taskGraph()` are gone: use `Conversation.watch()` and `watchTaskGraph()`.
+- **Run start without input.** `submit({ type: "continue" }, context)`, or `admit(tx, ...)` in a commit, starts a run on
+  the context as it is. `src/host/model_wait.ts` uses it in place of its copy of `startRun` (ADR-014 Consequences).
+- **A crash during a model request counts as a failed attempt** under `settings.retry`. The request is sent again after
+  the backoff, not at once, and a run with no retry left ends `unanswered` with reason `interrupted`. A clean stop still
+  resends.
+- **Restart limit.** A task cut off `settings.restartLimit` times in a row now ends with reason `restart_limit` instead
+  of being parked, and `Harness.retryTask()` is gone. `Infinity` still turns the limit off.
+- **How a model failure is reported is unchanged.** A request that failed for good ends its task `failed` with
+  `detail.reason: "model_error"` and the provider's text. A run or compaction with no model ends with `"no_model"` and
+  "No model is configured", or "Model <provider>/<id> is not available". `src/host/model_failure.ts` reads these.
+  `completeSimple` still returns a message with `stopReason: "error"` instead of throwing.
+- **New ends of a run.** `interrupted`, `restart_limit`, `nothing_to_answer` (a run whose context ends in no user
+  message or tool result; no request is sent) and `turn_limit`. None is a model failure.
+- **Storage.** `Storage.commit(batches, receive, context)` stores several commits in one call, so a test that wraps a
+  storage looks through every batch.
+- **Admission in a commit.** `Conversation.admit(tx, submission)` takes any submission. ADR-003 still queues its reset
+  by hand.
+- **Thinking levels.** `clampThinkingLevel` and `getSupportedThinkingLevels` are unchanged (ADR-014 decision 5).
+- **Tagged shapes.** `onReport(report)` takes one value tagged by `kind`; `SessionEnd` has `kind` in place of `reason`;
+  a document change is `kind: "change"` or `"retire"`. A tool's `execute()` may return a `ToolPark`.
+- **TypeBox.** pi-ai no longer re-exports it, and pi validates tool arguments with `pi-schema`. TypeBox schemas are
+  still accepted, so the repository depends on `typebox` directly, at the version pi-coding-agent pins.
+
+### 7.4 History and templates
 
 The upstream demo targets 1.0.0 and durable-pi 1.0.3; both need these adjustments when used as templates. The demo is
 also a single process with a lock file; bob's daemon is the single owner instead.

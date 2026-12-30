@@ -4,7 +4,7 @@
  * opens, like the job tools, so it takes the host, the job store and the create function as functions that are bound
  * once startup has reached them.
  */
-import { type Static, Type } from "@earendil-works/pi-ai";
+
 import {
     defineExtension,
     defineTool,
@@ -12,6 +12,7 @@ import {
     type ToolExecutionApi,
     type ToolExecutionResult,
 } from "@earendil-works/pi-durable";
+import { type Static, Type } from "typebox";
 import type { HarnessHost } from "../host/harness_host.ts";
 import { readConversationMeta } from "../host/seating.ts";
 import { STEER_RECORD_KIND } from "../host/steering.ts";

@@ -14,7 +14,7 @@ import {
     waitForSubmission,
 } from "../../src/host/conversation_control.ts";
 import { toConversationId } from "../../src/host/conversation_id.ts";
-import { type HarnessHost, internalHarness, openHarnessHost } from "../../src/host/harness_host.ts";
+import { type HarnessHost, internalHarness, observeCommits, openHarnessHost } from "../../src/host/harness_host.ts";
 import {
     type ConversationFrame,
     type InstanceEvent,
@@ -91,7 +91,7 @@ async function sendAndSettle(host: HarnessHost, conversationId: string, content:
 }
 
 describe("watchConversation", () => {
-    it("starts from the newest entry id when the attached view holds the compaction entry before kept entries", async () => {
+    it("starts from the newest entry id when the attached view holds the compaction entry after the kept entries", async () => {
         const { host, agentModel } = await openFixture(0, { compaction: { keepRecentTokens: 1 } });
         const conversationId = await host.createConversation({ agent: { model: agentModel } });
         await sendAndSettle(host, conversationId, "first");
@@ -112,7 +112,7 @@ describe("watchConversation", () => {
         assert.ok(delivered.every((entry) => Number(entry.id) > Number(compaction?.id)));
     });
 
-    it("delivers the compaction entry a compaction adds, once, though kept entries with lower ids follow it", async () => {
+    it("delivers the compaction entry a compaction adds, once, and none of the kept entries before it", async () => {
         const { host, agentModel } = await openFixture(0, { compaction: { keepRecentTokens: 1 } });
         const conversationId = await host.createConversation({ agent: { model: agentModel } });
         await sendAndSettle(host, conversationId, "first");
@@ -192,22 +192,18 @@ describe("watchConversation", () => {
         const conversationId = await host.createConversation({ agent: { model: agentModel } });
         const frames: ConversationFrame[] = [];
         let viewCommits = 0;
-        const unsubscribe = internalHarness(host).subscribeCommits((publication) => {
-            const isViewChange = publication.changes.some(
-                (change) =>
-                    (change.type === "entry" && String(change.value.conversationId) === conversationId) ||
-                    (change.type === "document" &&
-                        String(change.conversationId) === conversationId &&
-                        change.ops.length > 0),
-            );
-            if (isViewChange) viewCommits++;
-        });
+        // Counted at the view, not at storage: pi-durable shows a commit of a run's progress before it stores it.
+        const observation = await internalHarness(host).observeConversation(
+            Number(conversationId) as never,
+            { advance: () => viewCommits++, end: () => {} },
+            BACKGROUND_CONTEXT,
+        );
         const watch = await watchConversation(host, conversationId, (frame) => frames.push(frame));
 
         await sendAndSettle(host, conversationId, "count me");
         await deliveredUpToMarker(host, conversationId, frames);
         await watch.stop();
-        unsubscribe();
+        observation.detach();
 
         assert.equal(frames.length, viewCommits);
     });
@@ -260,6 +256,25 @@ describe("watchConversation", () => {
         const { host } = await openFixture();
 
         await assert.rejects(() => watchConversation(host, "999", () => {}), /does not exist/);
+    });
+});
+
+describe("observeCommits", () => {
+    it("goes on hearing commits after its listener throws", async () => {
+        const { host, agentModel } = await openFixture();
+        let calls = 0;
+        const stop = observeCommits(host, () => {
+            calls++;
+            throw new Error("listener failed");
+        });
+
+        await host.createConversation({ agent: { model: agentModel } });
+        await host.createConversation({ agent: { model: agentModel } });
+        await until("both commits", () => calls === 2);
+        stop();
+        await host.createConversation({ agent: { model: agentModel } });
+
+        assert.equal(calls, 2);
     });
 });
 

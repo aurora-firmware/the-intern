@@ -1,6 +1,6 @@
 /**
  * How pi-durable reports that a model can't be used (S-002 REQ-024, ADR-019 decision 1). This is the one module that
- * reads those outcomes and texts, written against pi-durable 1.4.0; each pi-durable upgrade rechecks it.
+ * reads those outcomes and texts, checked against pi-durable 1.12.0; each pi-durable upgrade rechecks it.
  *
  * A request that failed for good ends its generation or compaction `failed` with `detail.reason: "model_error"`. A run
  * that found no model to send to ends `failed` with `"no_model"` (`failNoModel` in `harness/generation.js` and

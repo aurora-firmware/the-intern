@@ -62,13 +62,15 @@ kind, whose data names the sender and carries the text.
 - Admission stays exactly-once, because the request id, not the kind, decides it.
 - Readers of input entries accept the-intern's kinds as well as `pi.user`, and each read chooses between the entry's
   data and the model's message (`toHostEntry` in `src/host/harness_host.ts`, `readContext`).
-- The host depends on `InputEntry` and on kinds not starting with `pi.`, which each pi-durable upgrade rechecks.
+- The host depends on `InputEntry`, and keeps its kinds clear of pi-durable's `pi.` prefix, which each pi-durable
+  upgrade rechecks.
 
 ## Alternatives Considered
 
 - **A `write` record, then the input:** rejected because a crash between the two commits leaves a record without its
   message (S-001 REQ-017).
-- **The record in the-intern's own commit:** rejected because submission admission can't run there, and ADR-003's copy
-  of its busy path has no request-id idempotency.
+- **The record in the-intern's own commit:** rejected because submission admission couldn't run there, and ADR-003's
+  copy of its busy path has no request-id idempotency. pi-durable 1.12.0 can admit a submission in a host commit
+  (`Conversation.admit`, noted 2026-12-30); one entry stays the simpler form.
 - **Plain `pi.user`, with the sender kept elsewhere:** rejected because the transcript wouldn't show who steered
   (S-001 REQ-020).

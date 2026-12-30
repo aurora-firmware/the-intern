@@ -23,6 +23,8 @@ fails, it leaves nothing behind. It refuses, changes nothing and exits 1 when:
 
 - the machine is Linux on ARM, a Linux with a musl C library, a Linux that doesn't run systemd, an Intel Mac or any
   other system;
+- a Linux machine lacks the system library `libatomic`, which the bundled Node.js needs. Install the package
+  `libatomic1` on Debian and Ubuntu, or `libatomic` on Fedora and RHEL, and run the script again;
 - you run it as root;
 - The Intern is already installed. The message names the installed version. Use `bob upgrade` instead;
 - the version you name doesn't exist.

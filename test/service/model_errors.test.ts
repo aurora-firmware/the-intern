@@ -362,10 +362,10 @@ describe("a failure whose conversation can't be read", () => {
             const conversationId = await seated(FAKE_MODEL);
             const harness = internalHarness(host);
             let publish: (publication: { changes: unknown[] }) => void = () => undefined;
-            harness.subscribeCommits = ((listener: typeof publish) => {
-                publish = listener;
-                return () => undefined;
-            }) as unknown as typeof harness.subscribeCommits;
+            harness.observeCommits = ((observer: { advance: typeof publish }) => {
+                publish = observer.advance;
+                return { detach: () => undefined };
+            }) as unknown as typeof harness.observeCommits;
             harness.snapshot = async () => {
                 throw new Error("the host is closing");
             };

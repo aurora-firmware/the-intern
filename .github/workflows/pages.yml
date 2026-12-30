@@ -14,13 +14,13 @@ permissions:
 
 # Publishes the manual from main. The CI workflow's User Documentation job checks
 # the manual build on dev-pi-durable.
-# Jobs run in the official node:24.22.0-bookworm image as root, like the CI workflow.
+# Jobs run in the official node:26.15.1-bookworm image as root, like the CI workflow.
 jobs:
   build:
     name: Build manual
     runs-on: self-hosted
     container:
-      image: node:24.22.0-bookworm
+      image: node:26.15.1-bookworm
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -45,7 +45,7 @@ jobs:
     needs: build
     runs-on: self-hosted
     container:
-      image: node:24.22.0-bookworm
+      image: node:26.15.1-bookworm
     permissions:
       pages: write
       id-token: write

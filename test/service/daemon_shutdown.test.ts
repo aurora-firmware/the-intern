@@ -2,11 +2,12 @@ import assert from "node:assert/strict";
 import { access, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import { type Models, Type } from "@earendil-works/pi-ai";
+import type { Models } from "@earendil-works/pi-ai";
 import { getApiProvider } from "@earendil-works/pi-ai/compat";
 import { createModels, createProvider } from "@earendil-works/pi-ai/models";
 import { defineExtension, defineTool } from "@earendil-works/pi-durable";
 import { SqliteStorage } from "@earendil-works/pi-durable/storage/sqlite";
+import { Type } from "typebox";
 import type {
     DaemonComponent,
     DaemonOptions,
@@ -192,7 +193,7 @@ describe("runDaemon shutdown", () => {
         assert.equal(await daemon.exited, 0);
         assert.equal(daemon.phase(), "stopping");
         assert.deepEqual(stopped, ["third", "second", "first"]);
-        assert.deepEqual(await host.closed, { reason: "closed" });
+        assert.deepEqual(await host.closed, { kind: "closed" });
         assert.equal(await exists(join(fixture.env.stateDir, "owner.lock")), false);
         await assert.rejects(
             daemon.catalogue.invoke("conversations.list", {}, TEAM_MEMBER),
@@ -252,7 +253,7 @@ describe("runDaemon shutdown", () => {
         hookRelease.resolve();
         assert.equal(await first, 0);
         assert.equal(await second, 0);
-        assert.deepEqual(await host.closed, { reason: "closed" });
+        assert.deepEqual(await host.closed, { kind: "closed" });
         assert.equal(await exists(join(fixture.env.stateDir, "owner.lock")), false);
     });
 

@@ -152,15 +152,17 @@ describe("the agents component holding the skills component", () => {
         inner.checkModels = async (ctx) => {
             log.push(hasRuntime(agents) ? "agents runtime before skills checkModels" : "skills checkModels");
             const harness = internalHarness(ctx.host);
-            const subscribe = harness.subscribeCommits.bind(harness);
-            harness.subscribeCommits = (listener) => {
+            const observe = harness.observeCommits.bind(harness);
+            harness.observeCommits = (observer) => {
                 // Only the subscriptions made once the skills start has run are the report delivery's.
                 const owner = log.includes("skills start") ? "agents" : "other";
                 log.push(`${owner} subscribes`);
-                const unsubscribe = subscribe(listener);
-                return () => {
-                    log.push(`${owner} unsubscribes`);
-                    unsubscribe();
+                const observation = observe(observer);
+                return {
+                    detach() {
+                        log.push(`${owner} unsubscribes`);
+                        observation.detach();
+                    },
                 };
             };
             await hooks.checkModels?.(ctx);

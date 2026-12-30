@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { type Models, Type } from "@earendil-works/pi-ai";
+import type { Models } from "@earendil-works/pi-ai";
 import { getApiProvider } from "@earendil-works/pi-ai/compat";
 import { createModels, createProvider } from "@earendil-works/pi-ai/models";
 import { defineExtension, defineTool, InboxDoc } from "@earendil-works/pi-durable";
+import { Type } from "typebox";
 import { createLogger } from "../../src/daemon/logger.ts";
 import { submitInput } from "../../src/host/conversation_control.ts";
 import { internalHarness, openHarnessHost } from "../../src/host/harness_host.ts";

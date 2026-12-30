@@ -15,12 +15,13 @@ again once pi agent's settings name a default model. The daemon must notice that
 into the pi agent folder (S-002 REQ-018, ADR-002 decision 5). The conversation must stay idle, hold no worker thread,
 and survive a stop, a kill and a restart.
 
-pi-durable 1.4.0 stores an agent with no model (`AgentState.model` is optional; `configure` takes `model: null`). A
-generation whose agent has no model ends in its `prepare` phase, before the admission hook takes a worker thread
-(`failNoModel` in `harness/generation.js`): the run's inputs settle `unanswered` with reason `no_model`, and they are
-already placed in the transcript. pi-durable places an input in the transcript only when it starts a run with it; an
-input queued in `pi.inbox` is not in the transcript. A compaction with no model fails the same way. The Harness takes
-`models` as a function, called at each use, so the host can swap its model access without reopening.
+pi-durable (read in 1.4.0, rechecked in 1.12.0) stores an agent with no model (`AgentState.model` is optional;
+`configure` takes `model: null`). A generation whose agent has no model ends in its `prepare` phase, before the
+admission hook takes a worker thread (`failNoModel` in `harness/generation.js`): the run's inputs settle `unanswered`
+with reason `no_model`, and they are already placed in the transcript. pi-durable places an input in the transcript only
+when it starts a run with it; an input queued in `pi.inbox` is not in the transcript. A compaction with no model fails
+the same way. The Harness takes `models` as a function, called at each use, so the host can swap its model access
+without reopening.
 
 ## Decision
 
@@ -56,12 +57,12 @@ gives every seat with no model pi agent's default by an ordinary seat write when
    inside a run, so it never starts with no model.
 4. **Release.** A conversation whose fact is set runs again once its seat has a model, through decision 5 or a team
    member's seat change or reset with a new seat. The release first runs a pending compaction with
-   `Conversation.compact` and waits for it. Then one host commit reads `pi.live`. When no run is active, it creates a
-   `pi.generation` task owned by the conversation and sets `pi.live.run` to it with no inputs, as pi-durable's
-   `startRun` does. In the same commit it clears the fact. The run continues from the transcript, which already holds
-   the inputs and the handoff. When the default appears, the daemon releases the waiting conversations in `order`, one
-   at a time. It starts the next once the admission lists the previous one as active or waiting, or its run has ended,
-   so the worker threads go in acceptance order.
+   `Conversation.compact` and waits for it. Then one host commit reads `pi.live`. When no run is active, it
+   admits pi-durable's `continue` submission, which starts a run with no new input (amended 2026-12-30 for pi-durable
+   1.12.0; before, the host copied pi-durable's run start). In the same commit it clears the fact. The run continues
+   from the transcript, which already holds the inputs and the handoff. When the default appears, the daemon releases
+   the waiting conversations in `order`, one at a time. It starts the next once the admission lists the previous one as
+   active or waiting, or its run has ended, so the worker threads go in acceptance order.
 5. **Taking up pi agent's default.** When pi agent's settings come to name a default model, the daemon gives every open
    conversation whose seat has no model that model. It uses pi agent's default thinking level when the seat names none.
    A level the seat names stays, also when the model doesn't support it (clarified 2026-12-30 for CR-014): pi adjusts
@@ -122,9 +123,10 @@ gives every seat with no model pi agent's default by an ordinary seat write when
 - A waiting input's submission is settled `unanswered` with reason `no_model`, though its answer comes later in the
   transcript. `bob chat` and the web pages read that reason as waiting, not as a failure.
 - The conversation is briefly running while its run ends with `no_model`, and it holds no worker thread throughout.
-- The release copies pi-durable's run start, and the host depends on the `pi.live.run` shape and the `pi.generation`
-  task's creation. Each pi-durable upgrade rechecks this, as with ADR-003. When pi-durable offers a run start
-  without input, the host switches to it.
+- The release uses pi-durable's own run start without input, the `continue` submission, and reads `pi.live.run` only to
+  see whether a run is active. Each pi-durable upgrade rechecks this, as with ADR-003. A `continue` on a context that
+  ends in no user message or tool result, as after a wait for a compaction alone, ends `nothing_to_answer` and sends
+  no request.
 - Taking up the default is an ordinary seat change. It shows in the transcript, and it resets an enabled set that a
   team member changed while the conversation waited.
 - The folder is read every 10 seconds, a small fixed cost. A default that disappears stops nothing that already has a

@@ -59,11 +59,14 @@ exceptions in decision 4.
    in a stored arrival order (S-002 REQ-010). CPU-heavy work runs in child processes.
 4. **Durability belongs to the runtime.** Resume, exactly-once admission, queued input and checkpoints come from
    pi-durable. The daemon writes no retry loop, intake table or recovery of its own, except the five bounded
-   exceptions below. The host sets `settings.restartLimit` to `Infinity`, so every start resumes every unfinished task
-   (S-002 REQ-008); a finite limit needs S-002 amended first. It also sets `settings.afterFailedRun` to `"continue"`:
-   input queued during a run that fails, such as one that ends at a failed automatic compaction, is taken by the next
-   run, as a follow-up is (S-001 Definitions, REQ-020), instead of waiting for another input under pi-durable's
-   default `"keep"`. `"withdraw"` would drop that input unanswered.
+   exceptions below. The host sets `settings.restartLimit` to `Infinity`, so no count of restarts ends a task; a finite
+   limit needs S-002 amended first. A crash during a model request still counts as a failed attempt under pi-durable's
+   retry policy, so with pi agent's default of 3 retries four in a row on the same request end the run as
+   `interrupted`; pi agent's retry settings change the number, and with retries off the first crash ends it (S-002
+   REQ-008; amended 2026-12-30 for pi-durable 1.12.0, accepted by the product owner). It also sets
+   `settings.afterFailedRun` to `"continue"`: input queued during a run that fails, such as one that ends at a failed
+   automatic compaction, is taken by the next run, as a follow-up is (S-001 Definitions, REQ-020), instead of waiting
+   for another input under pi-durable's default `"keep"`. `"withdraw"` would drop that input unanswered.
 
    **First bounded exception: the-intern's own facts about a conversation, and redelivery from them.**
    - The facts are held messages (`held`), awaiting links (`awaiting`), the parked state (`parked`), the abort mark
@@ -103,12 +106,12 @@ exceptions in decision 4.
    - The waiting fact records that a conversation with no model has work that waits: its input, already placed in
      the transcript by a run that ended `no_model`, a handoff's continuation, or a compaction. It is written with the
      no-model notice after such a run, and cleared by the release commit, an abort's commit or the closed-mark commit.
-     The release is the one path that starts a run with no new input: once the seat has a model, it starts a
-     `pi.generation` for the conversation that continues from the transcript (ADR-014 decision 4). At startup step 7 the
-     daemon sets a fact a crash left unwritten, then releases after `host.resume()` (ADR-014 decision 7). The same step
-     writes a missing notice for a run that ended on an unknown model. That notice is display-only and sends nothing
-     again. The 10-second read of the pi agent folder (ADR-014 decision 6) is no recovery timer: it holds no input and
-     retries nothing.
+     The release is the one path that starts a run with no new input: once the seat has a model, it admits
+     pi-durable's `continue` submission, whose run continues from the transcript (ADR-014 decision 4). At startup step 7
+     the daemon sets a fact a crash left unwritten, then releases after `host.resume()` (ADR-014 decision 7). The same
+     step writes a missing notice for a run that ended on an unknown model. That notice is display-only and sends
+     nothing again. The 10-second read of the pi agent folder (ADR-014 decision 6) is no recovery timer: it holds no
+     input and retries nothing.
    - Nothing else: no retry, no timer, no list that holds input for a conversation that can take it, and no repair of
      pi-durable's state beyond the closed-mark commit's inbox removal (ADR-003) and the abort of a closed conversation's
      compaction. A new kind of fact or a new redelivery path amends this decision first.

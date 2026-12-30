@@ -12,9 +12,9 @@ created: '2026-10-31'
 Some host commits write a pi-durable entry that changes what the model sees together with the-intern's own writes. The
 first is a reset with a seat change: `resetWithSeat` in `src/host/seating.ts` writes the seat, its seat record and the
 `ResetEntry` in one commit (S-001 REQ-004, REQ-011, REQ-017). pi-durable's submission admission queues such a write in
-the `pi.inbox` while a run is busy, so it lands after the running turn, but it runs in its own commit and can't be
-called inside a host `Tx`. Appending directly on a busy conversation left the running turn's answer in the context the
-reset was meant to clear (T-068).
+the `pi.inbox` while a run is busy, so it lands after the running turn, but in pi-durable 1.4.0 it ran in its own commit
+and couldn't be called inside a host `Tx`. Appending directly on a busy conversation left the running turn's answer in
+the context the reset was meant to clear (T-068).
 
 ## Decision
 
@@ -44,7 +44,13 @@ decision 4; a parked conversation's `held` list is a fact under that decision, n
   this record.
 - The seat record can precede an answer the old seat produced, so attribution comes from the seat of the run that
   produced a message (S-001 REQ-007).
-- When pi-durable offers submission admission inside a `Tx`, the host switches to it and this record is superseded.
+- pi-durable 1.12.0 offers submission admission inside a `Tx`, as `Conversation.admit(tx, submission)` (noted
+  2026-12-30). It must come before the commit's first table write, so one commit takes one admission. The switch is
+  work of its own, for `resetWithSeat` only, and amends this record. A Clean handoff keeps decision 3: it queues a
+  reset and an input in one commit, always while its run is busy.
+- Until that switch, decision 2 has a known gap (bug B-139). An abort leaves a queued reset in the inbox. A later reset
+  with a seat change on the now idle conversation is appended ahead of it, and the next input then places the old reset
+  after the new one, so the new note is lost.
 
 ## Alternatives Considered
 

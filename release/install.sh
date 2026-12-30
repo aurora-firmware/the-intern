@@ -146,6 +146,18 @@ verify_checksum() {
     fi
 }
 
+# check_runtime <node program>: refuses when this machine can't start the bundle's Node.js
+check_runtime() {
+    if problem=$("$1" --version 2>&1); then
+        return
+    fi
+    case "$problem" in
+        *libatomic*) refuse "the system library libatomic is not installed: install the package libatomic1 (Debian, Ubuntu) or libatomic (Fedora, RHEL), then run this script again" ;;
+        *) refuse "this machine cannot run the bundle's Node.js: $problem" ;;
+    esac
+    return 1
+}
+
 install_bundle() {
     version=$1
     program=$2
@@ -169,6 +181,7 @@ install_bundle() {
         return 1
     fi
     folder=${1%/}
+    check_runtime "$folder/node/bin/node" || return 1
 
     [ ! -e "$program/versions/$version" ] || { refuse "$program/versions/$version already exists"; return 1; }
     placed="$program/versions/$version"
