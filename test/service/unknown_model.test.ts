@@ -148,7 +148,7 @@ describe("a role whose own model is unknown", () => {
         assert.deepEqual(await errorsOf(daemon), []);
     });
 
-    for (const mode of ["full", "clean"]) {
+    for (const mode of ["full", "compact", "clean"]) {
         it(`makes a ${mode} handoff to it wait, until the role gets a known model, req_027`, {
             timeout: TEST_TIMEOUT_MS,
         }, async () => {
