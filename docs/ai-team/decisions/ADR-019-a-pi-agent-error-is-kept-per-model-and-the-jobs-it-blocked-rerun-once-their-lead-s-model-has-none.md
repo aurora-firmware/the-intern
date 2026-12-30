@@ -12,10 +12,11 @@ created: '2026-12-29'
 CR-014 asks that a model request that fails for good is never silent: the team sees a red light, the jobs it blocked
 say why, and they run again once the error clears. The product owner approved it, with the email, on 2026-12-30.
 
-pi-durable 1.4.0 ends a run in one of two ways when its model can't answer. A request the provider, the login or the
-network fails ends `model_error`, after pi-durable's own retries. A seat that names a model pi's registry doesn't hold
-ends `no_model` with the text "Model ... is not available", before any request. The Intern handles neither today: the
-first gets the reminder rule of S-004 REQ-008, and the second leaves the job In progress with nothing logged.
+pi-durable ends a run in one of two ways when its model can't answer (read in 1.4.0, rechecked in 1.12.0). A request the
+provider, the login or the network fails ends `model_error`, after pi-durable's own retries. A seat that names a model
+pi's registry doesn't hold ends `no_model` with the text "Model ... is not available", before any request. The Intern
+handles neither today: the first gets the reminder rule of S-004 REQ-008, and the second leaves the job In progress with
+nothing logged.
 
 ## Decision
 

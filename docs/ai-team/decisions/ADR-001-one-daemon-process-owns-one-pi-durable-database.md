@@ -105,12 +105,12 @@ exceptions in decision 4.
    - The waiting fact records that a conversation with no model has work that waits: its input, already placed in
      the transcript by a run that ended `no_model`, a handoff's continuation, or a compaction. It is written with the
      no-model notice after such a run, and cleared by the release commit, an abort's commit or the closed-mark commit.
-     The release is the one path that starts a run with no new input: once the seat has a model, it starts a
-     `pi.generation` for the conversation that continues from the transcript (ADR-014 decision 4). At startup step 7 the
-     daemon sets a fact a crash left unwritten, then releases after `host.resume()` (ADR-014 decision 7). The same step
-     writes a missing notice for a run that ended on an unknown model. That notice is display-only and sends nothing
-     again. The 10-second read of the pi agent folder (ADR-014 decision 6) is no recovery timer: it holds no input and
-     retries nothing.
+     The release is the one path that starts a run with no new input: once the seat has a model, it admits
+     pi-durable's `continue` submission, whose run continues from the transcript (ADR-014 decision 4). At startup step 7
+     the daemon sets a fact a crash left unwritten, then releases after `host.resume()` (ADR-014 decision 7). The same
+     step writes a missing notice for a run that ended on an unknown model. That notice is display-only and sends
+     nothing again. The 10-second read of the pi agent folder (ADR-014 decision 6) is no recovery timer: it holds no
+     input and retries nothing.
    - Nothing else: no retry, no timer, no list that holds input for a conversation that can take it, and no repair of
      pi-durable's state beyond the closed-mark commit's inbox removal (ADR-003) and the abort of a closed conversation's
      compaction. A new kind of fact or a new redelivery path amends this decision first.

@@ -223,8 +223,8 @@ once and committed to `web/ui/assets/providers/`, about 30 files of under 5 KB e
 as `LICENSE.txt`. They are not an npm dependency, for the reason the fonts aren't: a logo changes only by a deliberate
 copy, and the pages need no file from the internet (S-006 REQ-017). The logos stay their owners' trademarks; the page
 shows each only to name the provider whose models it lists. Lobe Icons was chosen over Simple Icons (CC0) because it is
-drawn for AI providers: it has a logo for every provider family pi-ai 1.4.0 offers but Radius. A provider without a
-file shows its initial; [architecture.md](architecture.md), "The Status page and the
+drawn for AI providers: it had a logo for every provider family pi-ai 1.4.0 offered but Radius. A provider without a
+file, such as one pi-ai has added since, shows its initial; [architecture.md](architecture.md), "The Status page and the
 Usage report (CR-006)", names the map and the fallback.
 
 **How are costs and token counts shown? (CR-006)** With the browser's built-in `Intl.NumberFormat`, from one module,
@@ -392,8 +392,8 @@ writes nothing. On a change it opens a new `ModelRuntime` from `@earendil-works/
 harness takes it through pi-durable's `models: () => Models` option, which pi-durable calls at each use.
 
 **Where does input wait for a model?** In the transcript, where pi-durable 1.12.0 places it before its generation ends
-with `no_model` (`failNoModel`, before the admission hook). The-intern's `waitingForModel` fact marks the wait, and a
-`pi.generation` the host starts with no input continues it (ADR-014 decisions 1, 2 and 4).
+with `no_model` (`failNoModel`, before the admission hook). The-intern's `waitingForModel` fact marks the wait, and
+pi-durable's `continue` submission, which starts a run with no input, continues it (ADR-014 decisions 1, 2 and 4).
 
 **What does the no-model notice look like in the transcript?** The display-only entry `intern.notice` (ADR-014
 decision 8).
@@ -410,7 +410,7 @@ These answers settle CR-014's design questions. The design is in [architecture.m
 the jobs they block (CR-014), and ADR-019 records it.
 
 **How is a model checked outside a conversation?** With `completeSimple` of the `Models` the harness uses, from
-`@earendil-works/pi-coding-agent` 1.4.0. It resolves the login as a conversation's request does, and returns a message
+`@earendil-works/pi-coding-agent` 1.12.0. It resolves the login as a conversation's request does, and returns a message
 whose `stopReason` is `error` for every failure instead of throwing.
 
 **Where is a model error kept?** In the core's table `intern_model_errors`, in the instance's one database.
@@ -428,7 +428,7 @@ One plain line per event on standard error (S-002 REQ-004). Each line holds an I
 `INFO` or `DEBUG`), the message, then `key=value` fields. The line written when the daemon is ready is:
 
 ```
-2026-10-31T18:08:49.668Z INFO ready stateDir=/path/to/state intern=0.0.0 pi=1.4.0 workerThreads=32
+2026-10-31T18:08:49.668Z INFO ready stateDir=/path/to/state intern=0.0.0 pi=1.12.0 workerThreads=32
 ```
 
 `--verbose` shows the `DEBUG` lines; without it the daemon writes `ERROR` and `INFO` only.

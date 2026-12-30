@@ -44,7 +44,7 @@ optional `at`, the time it was written in milliseconds since the epoch, derived 
   knows, so it is unchanged.
 - Entries stored before this decision that have no model message (notices, seat and skill changes, held steers, plain
   resets) have no recorded time and show none.
-- Decision 3 copies the body of pi-durable's `reset()` (pi-durable 1.4.0), as `resetWithSeat` already copies its
+- Decision 3 copies the body of pi-durable's `reset()` (rechecked in 1.12.0), as `resetWithSeat` already copies its
   admission. A pi-durable upgrade checks that body and that a `pi.reset` with `data` still starts a new context, and a
   host test pins it.
 

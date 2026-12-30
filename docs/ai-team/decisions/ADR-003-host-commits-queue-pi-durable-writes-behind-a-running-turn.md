@@ -12,9 +12,9 @@ created: '2026-10-31'
 Some host commits write a pi-durable entry that changes what the model sees together with the-intern's own writes. The
 first is a reset with a seat change: `resetWithSeat` in `src/host/seating.ts` writes the seat, its seat record and the
 `ResetEntry` in one commit (S-001 REQ-004, REQ-011, REQ-017). pi-durable's submission admission queues such a write in
-the `pi.inbox` while a run is busy, so it lands after the running turn, but it runs in its own commit and can't be
-called inside a host `Tx`. Appending directly on a busy conversation left the running turn's answer in the context the
-reset was meant to clear (T-068).
+the `pi.inbox` while a run is busy, so it lands after the running turn, but in pi-durable 1.4.0 it ran in its own commit
+and couldn't be called inside a host `Tx`. Appending directly on a busy conversation left the running turn's answer in
+the context the reset was meant to clear (T-068).
 
 ## Decision
 
@@ -45,6 +45,8 @@ decision 4; a parked conversation's `held` list is a fact under that decision, n
 - The seat record can precede an answer the old seat produced, so attribution comes from the seat of the run that
   produced a message (S-001 REQ-007).
 - When pi-durable offers submission admission inside a `Tx`, the host switches to it and this record is superseded.
+  pi-durable 1.12.0 offers it, as `Conversation.admit(tx, submission)` (noted 2026-12-30). The host still follows
+  decisions 1 to 4, which hold on 1.12.0, until that switch is decided.
 
 ## Alternatives Considered
 

@@ -812,8 +812,8 @@ additive; no field or operation changes meaning.
   it with no change (S-003 REQ-003).
 
 The rejected way is the one the Status page uses today: `conversations.list`, then one `usage.get` per conversation.
-That is one HTTP request per conversation the instance has ever had, each building the conversation's whole view
-(`viewState`), and ordering by cost needs every one of them before the first row shows.
+That is one HTTP request per conversation the instance has ever had, and ordering by cost needs every one of
+them before the first row shows.
 
 **The Status page** (`web/ui/pages/status.ts`) reads:
 
@@ -907,14 +907,15 @@ never these (S-006 REQ-026).
   logo, its initial in upper case in a circle of the same size. `web/ui/model/provider_logos.ts` maps each pi provider
   to its logo file; a provider it doesn't name, such as one a later pi release adds, gets the initial, and the page
   requests no file that isn't there. The source and the licence are in [tech_stack.md](tech_stack.md). The map,
-pi-ai 1.4.0's providers to Lobe Icons' one-colour file names: `amazon-bedrock` `bedrock`; `anthropic`; `ant-ling`
+pi-ai 1.12.0's providers to Lobe Icons' one-colour file names: `amazon-bedrock` `bedrock`; `anthropic`; `ant-ling`
 `ling`; `azure`; `baseten`; `cerebras`; `cloudflare-ai-gateway` and `cloudflare-workers-ai` `cloudflare`;
 `deepseek`; `fireworks`; `github-copilot` `githubcopilot`; `google`; `google-vertex` `vertexai`; `groq`;
 `huggingface`; `kimi-coding` `kimi`; `meta`; `minimax` and `minimax-cn` `minimax`; `mistral`; `moonshotai` and
 `moonshotai-cn` `moonshot`; `nvidia`; `openai` and `openai-codex` `openai`; `opencode` and `opencode-go` `opencode`;
-`openrouter`; the three `qwen-token-plan` providers `qwen`; `together`; `typesafe` `typesafeai`;
-`vercel-ai-gateway` `vercel`; `xai`; `xiaomi` and the three `xiaomi-token-plan` providers `xiaomimimo`; `zai` and
-`zai-coding-cn` `zai`. `radius` has none and shows its initial.
+`openrouter`; `qwen-token-plan`, `qwen-token-plan-cn` and `qwen-token-plan-individual` `qwen`; `together`; `typesafe`
+`typesafeai`; `vercel-ai-gateway` `vercel`; `xai`; `xiaomi` and the three `xiaomi-token-plan` providers `xiaomimimo`;
+`zai` and `zai-coding-cn` `zai`. `radius`, `google-ai-ultra` and `qwen-token-plan-individual-cn` have none and show
+their initial.
 - **The no-model notice.** The page writes the sign-in steps itself from `noDefaultModel.piAgentDir`: "pi agent names
   no default model in `<folder>`. Run `pi`, sign in with `/login`, and choose a default model with `/model` when pi
   asks. Roles that have their own model still run.", with the folder and the three commands in `<code>` elements. It
@@ -2358,7 +2359,7 @@ records the design, and ADR-001 decision 4 lists its fact and its release.
                   waitingForModel fact + intern.notice (one commit, once per period)
                                              │ the role has a model: daemon seats it, in `order`
                                              ▼                  team member reseats with a model
-                  release: pending compaction, then a pi.generation with no input, in `order`
+                  release: pending compaction, then a `continue` submission, in `order`
 ```
 
 - **Seats with no model.** `resolveSeat` in `src/roles/role_model.ts` returns `model: null` when no override, role
@@ -2408,9 +2409,10 @@ records the design, and ADR-001 decision 4 lists its fact and its release.
   its job prompt as usual.
 - **Release.** `releaseWaiting(conversationId)` in a new host module, `src/host/model_wait.ts`, runs only when the
   seat has a model. It runs a pending compaction with `Conversation.compact` and waits for it. Then one commit reads
-  `pi.live`, and when no run is active it creates a `GenerationTask` owned by the conversation, sets `pi.live.run`
-  to `{ taskId, inputs: [] }`, and clears the fact. When a run is already active, it only clears the fact, because that
-  run reads the same transcript. It runs inside `inOpenConversation`, so a closed conversation is never released.
+  `pi.live`, and when no run is active it admits pi-durable's `continue` submission (`Conversation.admit` with
+  `{ type: "continue" }`), which starts a run with no new input, and clears the fact. When a run is already active, it
+  only clears the fact, because that run reads the same transcript. It runs inside `inOpenConversation`, so a closed
+  conversation is never released.
 - **Taking up a model.** `takeUpModels` in the agents component runs after a reading that changed something and after a
   role change. It lists open conversations whose seat model is `null`: waiting ones in `order`, then the rest. For each
   whose role has a model now (`modelOf` in the role catalog: its own, or pi agent's default when it names none) it
@@ -3057,14 +3059,14 @@ rules are the product owner's decisions of 2026-12-13 (CR-010, Resolved 8 to 13)
   code: `resolvePiAgentDir` leaves `src/models/model_runtime.ts` and becomes a helper of `test/live/` (the variable's
   value, else pi's `getAgentDir()`), which the seven live check files import, so pi's default folder is read by the
   live checks only and never by the product.
-- **Seams.** pi's interaction API is new in 1.4.0 and may change with the next pi release: `src/models/signin.ts` is
-  the seam, and everything after it, the operations, the command line and the page, sees The Intern's step shape
-  only. The provider list is pi-ai's at run time, so a pi upgrade that adds a provider adds it with no change. For
-  tests, `ModelRuntimeOptions.providers` (and `DaemonOptions.testProviders`) registers extra pi-ai providers with
-  `registerNativeProvider` on every runtime the model runtime opens; `bob serve` never sets it. A new
+- **Seams.** pi's interaction API may change with any pi release (rechecked in 1.12.0, which only adds to it):
+  `src/models/signin.ts` is the seam, and everything after it, the operations, the command line and the page, sees The
+  Intern's step shape only. The provider list is pi-ai's at run time, so a pi upgrade that adds a provider adds it with
+  no change. For tests, `ModelRuntimeOptions.providers` (and `DaemonOptions.testProviders`) registers extra pi-ai
+  providers with `registerNativeProvider` on every runtime the model runtime opens; `bob serve` never sets it. A new
   `test/support/fake_sign_in_provider.ts` offers an OAuth flow with a device code, one with an address and a
-  `manual_code` prompt, one pi refuses, and an API key, and records nothing of the key but the stored credential.
-  The idle limit is the start value `signInIdleMs`. These are the testability seams; nothing else is exposed.
+  `manual_code` prompt, one pi refuses, and an API key, and records nothing of the key but the stored credential. The
+  idle limit is the start value `signInIdleMs`. These are the testability seams; nothing else is exposed.
 - **Checks.** Each acceptance criterion of CR-010 is checked this way:
   - S-002 AC-021.2: a unit test of `resolvePiAgentFolder` in `test/unit/model_runtime.test.ts`. AC-006.2, for the
     own folder: `test/unit/state_layout.test.ts`, and a startup with an external folder that is group-readable,
@@ -3410,7 +3412,7 @@ holds the durable part, with the CR-014 amendments of ADR-001, ADR-004, ADR-014 
 
 ### How each failure reaches The Intern
 
-Read in pi-durable, `pi-ai` and `pi-coding-agent` 1.4.0. Each pi upgrade rechecks it.
+Read in pi-durable, `pi-ai` and `pi-coding-agent` 1.12.0. Each pi upgrade rechecks it.
 
 | Case | How the run ends | Retried by pi-durable |
 |---|---|---|

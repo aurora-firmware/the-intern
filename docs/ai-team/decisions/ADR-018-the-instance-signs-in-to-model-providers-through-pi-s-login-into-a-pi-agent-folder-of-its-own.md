@@ -12,7 +12,7 @@ created: '2026-12-13'
 CR-010 lets a team member sign The Intern in to a model provider from the command line and the web interface, with no
 pi command line installed. The sign-in writes only into a pi agent folder the instance keeps in its state directory,
 in pi's own format (`auth.json`, `settings.json`); a folder outside The Intern that a team member chooses is only read,
-as today (S-002 REQ-018). The pinned `@earendil-works/pi-coding-agent` 1.4.0 runs every provider's sign-in through
+as today (S-002 REQ-018). The pinned `@earendil-works/pi-coding-agent` (1.12.0) runs every provider's sign-in through
 `ModelRuntime.login(provider, type, interaction)`, whose `interaction` reports events and asks prompts over time, and
 writes the credential through pi's credential store under its own file lock. There is no migration for an existing
 instance (product owner, 2026-12-13). This ADR binds once the product owner approves CR-010, and changes nothing before
@@ -57,8 +57,8 @@ then.
   run without the variable. An instance started by hand without the variable moves to its own, empty folder and has
   no model until a team member signs in. The release notes say both.
 - A version rolled back to keeps reading the folder the registration names, the own folder included, with pi's store.
-- pi's interaction API is new in 1.4.0. Only `src/models/signin.ts` knows it, so a pi upgrade that changes it changes
-  one module.
+- pi's interaction API came with 1.4.0, and 1.12.0 only adds to it. Only `src/models/signin.ts` knows it, so a pi
+  upgrade that changes it changes one module.
 - Anyone who reaches a way in can replace or remove the instance's model credentials, as with mail accounts
   (ADR-002); the product owner accepted this on 2026-12-13.
 
