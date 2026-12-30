@@ -406,8 +406,8 @@ startup report (ADR-013 decision 6).
 
 ## Model errors
 
-These answers settle CR-014's design questions, and bind once CR-014 is approved. The design is in
-[architecture.md](architecture.md), Model errors and the jobs they block (CR-014), and ADR-019 records it.
+These answers settle CR-014's design questions. The design is in [architecture.md](architecture.md), Model errors and
+the jobs they block (CR-014), and ADR-019 records it.
 
 **How is a model checked outside a conversation?** With `completeSimple` of the `Models` the harness uses, from
 `@earendil-works/pi-coding-agent` 1.4.0. It resolves the login as a conversation's request does, and returns a message

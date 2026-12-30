@@ -3393,7 +3393,7 @@ error result and the run goes on.
 
 ## Model errors and the jobs they block (CR-014)
 
-This is how CR-014 is built. It binds once CR-014 is approved, and changes nothing for other work before then.
+This is how CR-014 is built.
 [ADR-019](../ai-team/decisions/ADR-019-a-pi-agent-error-is-kept-per-model-and-the-jobs-it-blocked-rerun-once-their-lead-s-model-has-none.md)
 holds the durable part, with the CR-014 amendments of ADR-001, ADR-004, ADR-014 and ADR-017.
 
@@ -3402,7 +3402,7 @@ holds the durable part, with the CR-014 amendments of ADR-001, ADR-004, ADR-014 
                     │                                        (start, reading, role change)
                     ▼                                                     ▼
              intern_model_errors (one row per model) ──► daemon.status ──► Status page, sidebar, bob status
-                    │  (in the same transaction, if the email is kept: Email's outbox row)
+                    │  (in the same transaction: Email's outbox row)
  lead's turn end ───┴──► job Blocked with model_error
                                    ▲ │
  check button, reading, seat change ─┘ └──► no row for the lead's model ──► daemon resumes the job
@@ -3429,7 +3429,7 @@ task.
 | Module | What it does |
 |---|---|
 | `src/host/model_failure.ts` | Reads a finished generation and returns the model and message when it failed with a model error. It takes over `failedRequests` of `host_observation.ts` and the text comparison of `model_wait.ts`, so one module knows pi-durable's shapes |
-| `src/jobs/job_store.ts` | The next core migration: the table `intern_model_errors (model PRIMARY KEY, kind, message, since)` and the flag `intern_jobs.model_error`, set by a block for a model error. A resume and a cancel clear it |
+| `src/jobs/job_store.ts` | Core migration 13: the table `intern_model_errors (model PRIMARY KEY, kind, message, since)` and the flag `intern_jobs.model_error`, set by a block for a model error. A resume and a cancel clear it |
 | `src/models/model_errors.ts` | The one owner of the rows: record, reconcile the unknown models, check, list, and the rerun. Its writes and reruns share one serial queue |
 | `src/service/model_error_operations.ts` | The control operation `models.check` |
 
@@ -3515,8 +3515,7 @@ It holds no short number or conversation id (S-009 REQ-016). It gives no number 
 before the job it blocks, so the number would nearly always be 0. With no job there is no history to write to, so a
 refused or uncertain sending is only logged.
 
-Nothing else in this section uses the hook. If CR-014 is approved without the email, these go and the rest stays as it
-is: this part, its row in Checks, the email line of the diagram, ADR-019 decision 8 and ADR-017's CR-014 amendment.
+Nothing else in this section uses the hook.
 
 ### Seams and deferred decisions
 

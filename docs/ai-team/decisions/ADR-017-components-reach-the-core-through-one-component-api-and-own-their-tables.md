@@ -60,7 +60,7 @@ process and the one database file of ADR-001.
    **A hook on a model error** (amended 2026-12-29 for CR-014, approved 2026-12-30). `CoreApi` gains
    `modelErrors.onStarted`. The core calls it in the transaction that adds a model's error row (ADR-019 decision 8),
    with a `JobTransaction` and the error, and calls back after the commit. Email owes its notice mail there. The hook
-   can't refuse the write. Email is its only user, so it goes if CR-014 is approved without the email.
+   can't refuse the write. Email is its only user.
 3. **Each component owns its tables.** A component's tables are named `intern_<component>_*`, and its migrations and
    schema version are its own, kept in one row per component of a new table `intern_component_schema`.
    `intern_schema` keeps the core's version. Startup reads every component's version with the core's at step 4,

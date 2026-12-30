@@ -10,8 +10,7 @@ created: '2026-12-29'
 ## Context
 
 CR-014 asks that a model request that fails for good is never silent: the team sees a red light, the jobs it blocked
-say why, and they run again once the error clears. This ADR binds once the product owner approves CR-014, and changes
-nothing before then.
+say why, and they run again once the error clears. The product owner approved it, with the email, on 2026-12-30.
 
 pi-durable 1.4.0 ends a run in one of two ways when its model can't answer. A request the provider, the login or the
 network fails ends `model_error`, after pi-durable's own retries. A seat that names a model pi's registry doesn't hold
@@ -53,8 +52,7 @@ lead's current model.
 7. **An unknown configured model gives a seat no model.** The conversation then waits as ADR-014 describes. A role
    whose own model is unknown never falls back to pi agent's default.
 8. **The email, a separate part.** The core offers a hook that runs in the transaction that adds a row. Email writes
-   its outbox row there, so each error owes one email at most. Nothing in decisions 1 to 7 relies on the hook. If the
-   product owner drops the email, this decision and the CR-014 amendment of ADR-017 go, and nothing else changes.
+   its outbox row there, so each error owes one email at most. Nothing in decisions 1 to 7 relies on the hook.
 
 ## Consequences
 
