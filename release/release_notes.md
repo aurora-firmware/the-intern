@@ -27,6 +27,8 @@ The Intern now runs on pi 1.12.0 and Node 26.
 - **The database can't go back.** The first start converts it, and 0.26.0 can't open it afterwards.
   `bob upgrade` keeps a copy from before, and `bob rollback` returns to it without the work done since. If you run The
   Intern another way, such as in a container, run `bob export <file>` first.
+- **Linux needs the library `libatomic`.** Many systems have it already. Before you install or upgrade, install the
+  package `libatomic1` on Debian and Ubuntu, or `libatomic` on Fedora and RHEL. The install script refuses without it.
 - **Repeated crashes.** When the service crashes four times in a row during the same model request, the run ends as
   interrupted instead of starting again. An ordinary stop or restart still resumes every run.
 - **Exports wait.** An export that starts just as something is written waits for it, where it could fail before.
