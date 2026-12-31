@@ -539,9 +539,8 @@ hold one.
 | Pages and components | `web/ui/pages/`, `web/ui/components/` |
 | Pure models | `web/ui/model/` |
 | Feed worker, its logic, the tab's side | `web/ui/feed_worker.ts`, `web/ui/feed_hub.ts`, `web/ui/feed_connection.ts` |
-| Tokens and component styles | `web/ui/style/` |
-| Fonts, with `OFL.txt` | `web/ui/assets/fonts/` |
-| Logo and favicon | `web/ui/assets/brand/` (Blanco as `logo.svg`, Secundario as `favicon.svg`) |
+| Component styles | `web/ui/style/` |
+| The theme: colours, fonts with `OFL.txt`, logo (the brand's Blanco variant), favicon (its Secundario variant), business name | `web/ui/theme/` |
 | Lucide's licence, next to the icon module | `web/ui/components/icons.ts`, `web/ui/components/ICONS_LICENSE.txt` |
 | Brand manual and the other logo variants, for the style review (AC-016.1) | `docs/development/brand/` |
 
@@ -551,27 +550,89 @@ a font file changes only by a deliberate copy. `corporate_image/` holds no font 
 Fonts, and The Round Table's `favicon.ico` is the Next.js default. Neither is copied. The page links `favicon.svg`,
 which every target browser shows.
 
+### The theme folder (CR-015)
+
+`web/ui/theme/` holds everything that gives the pages a business's appearance (REQ-016). A business replaces files
+there, in its own copy of the source. The shipped theme is Aurora Firmware's.
+
+| File | What it holds | Who reads it |
+|---|---|---|
+| `theme.css` | The `@font-face` rules and every custom property for colours, fonts, corner radii, shadows and the focus ring | `index.html` links it before the style sheets |
+| `theme.ts` | `theme.businessName`, the logo's text alternative, and `theme.logo`, the logo's address relative to `/ui/` | `web/ui/components/shell.ts` |
+| `logo.svg` | The sidebar's logo, drawn on `--color-dark` | The address in `theme.ts` |
+| `favicon.svg` | The browser tab's icon | `index.html`, at this fixed name |
+| `fonts/` | The `woff2` files and their licence | The `@font-face` rules |
+
+**Seam.** The custom properties, `theme.ts` and the address of `favicon.svg` are the whole interface between a theme
+and the pages. The reason is volatility: each business that adopts The Intern changes what is behind it. The pages and
+the style sheets may depend on the names, never on a value.
+
+- **Names.** REQ-016's table gives the 15 brand colours their properties. The tints and shades derived from them are
+  named the same way, by use (`--color-danger-tint`, `--color-success-dark`, `--color-column`), and are plain values
+  that a theme picks again when it changes the colour they come from. `theme.css` says what each one is for.
+- **Fonts.** `--font-display` and `--font-body` are the brand's two families. `--font-mono`, for verbatim text, is the
+  system's monospace font and loads no file.
+- **Radii.** `--radius-card`, `--radius-control` and `--radius-small` (4 px, on inline code, small labels and
+  placeholder bars). A pill (`999px`) and a circle (`50%`) are shapes of a component, not the theme's, and stay in the
+  style sheets.
+- **What a style sheet may still write.** `transparent`, `currentcolor` and `inherit`, and a `color-mix()` whose
+  colours are theme properties, as the Status page's lamp uses. It may set a property of its own, such as `--lamp`,
+  from theme properties.
+- **The logo.** The `<img>` has a fixed box of 96 by 96 CSS pixels and `object-fit: contain`. An SVG logo needs a
+  `viewBox`, or a width and a height, because without them it has no proportions to keep.
+- **What isn't the theme's.** The provider logos in `web/ui/assets/providers/` belong to their owners, and Lucide's
+  icons take the colour of the text around them.
+
+**Deferred: a theme outside the source tree,** for example in the configuration directory. It is decided when a
+business needs its appearance on an instance that runs a release it didn't build. Every theme file has its address
+under `/ui/theme/`, so `static_files.ts` could then serve that one prefix from another folder with no change to a page.
+
+| Criterion | Method and scope |
+|---|---|
+| AC-016.1 (the shipped theme follows the brand) | Inspection against `docs/development/brand/` |
+| AC-016.2 (the theme folder is the only place of the brand) | Unit test that reads the files of `web/ui/`: each custom property a file reads is defined in `theme.css` or set in that same file, and no style sheet outside the theme holds a colour value, a font name or an `@font-face` rule |
+| AC-016.3 (the logo in the sidebar) | Browser test: the image is `theme.logo`, its text alternative is `theme.businessName`, and it is drawn 96 by 96 with `object-fit: contain` |
+| No page changes with CR-015 | Demonstration, once: the computed styles of every page compared before and after |
+| AC-020.1 (contrast) | The browser test it has, which measures the theme that is in the folder |
+
+**Tests read the theme, not Aurora Firmware's values.** A browser test that checks which colour or font a part of a
+page has compares it with the theme's custom property, resolved in the page, or with `theme.ts`. So `npm test` passes
+for any theme that keeps the contrast rules below, which a business needs because the release workflow runs it. AC-016.1
+covers the shipped values.
+
 ### Style
 
-`web/ui/style/tokens.css` holds REQ-016's colours as custom properties, under The Round Table's names (`--color-orange`
-and so on), and the two fonts. The measures follow The Round Table: `border-radius` 8 px on cards, 6 px on controls, a
-1 px Medium Gray border and a small shadow on cards, a 2 px left border in Orange on the active sidebar link, and a 2 px
-Orange focus ring with a 2 px offset.
+The style sheets in `web/ui/style/` take every colour, font, card or control radius and shadow from the theme. The
+measures follow The Round Table: a corner radius of 8 px on cards and 6 px on controls, a 1 px border and a small
+shadow on cards, a 2 px left border in the accent colour on the active sidebar link, and a 2 px focus ring in the
+accent colour with a 2 px offset.
 
-Measured contrast limits what each colour may do under REQ-020's 4.5:1:
+REQ-020's 4.5:1 limits what each colour may do. A theme must reach it for each pair below, which the pages draw. The
+contrast is the shipped theme's:
 
-| Use | Colours | Contrast |
-|---|---|---|
-| Primary button | Dark Blue on Orange | 8.53 |
-| Destructive button | Dark Blue on Red | 4.65 |
-| Secondary text on cards and content | Text Gray on White, on Light Gray | 4.94, 4.54 |
-| Status badge | Dark Blue on Success Green, Info Blue, Status Gray | 8.54, 5.29, 7.66 |
-| Sidebar | White or Orange on Dark Blue | 19.46, 8.53 |
+| Use | Text | Background | Contrast |
+|---|---|---|---|
+| Primary button, and its hover | `--color-dark` | `--color-accent`, `--color-accent-light` | 8.53, 11.39 |
+| Destructive button, and its hover | `--color-dark` | `--color-danger`, `--color-danger-light` | 4.65, 6.50 |
+| Status badge | `--color-dark` | `--color-success`, `--color-info`, `--color-neutral` | 8.54, 5.29, 7.66 |
+| Sidebar, and its hover | `--color-light` | `--color-dark`, `--color-dark-light` | 19.46, 17.68 |
+| Active sidebar link, and its hover | `--color-accent` | `--color-dark`, `--color-dark-light` | 8.53, 7.75 |
+| Secondary text on cards and content | `--color-text-muted` | `--color-light`, `--color-background` | 4.94, 4.54 |
+| Secondary text on tints | `--color-text-secondary` | `--color-column`, `--color-danger-tint`, `--color-success-tint` | 5.20, 5.58, 5.68 |
+| Stop button, and its hover | `--color-danger-dark` | `--color-light`, `--color-danger-tint` | 6.45, 5.91 |
+| A completed job in the overview | `--color-success-dark` | `--color-light` | 5.02 |
+| Label of a Done or cancelled job's resolution | `--color-light` | `--color-success-dark`, `--color-text-secondary` | 5.02, 6.08 |
 
-So Red, Orange, Success Green, Info Blue and Status Gray are never text colours on a light surface: they measure 4.18,
-2.28, 2.28, 3.68 and 2.54 on White. White on Red measures 4.18, so a destructive button's text is Dark Blue, as text on
-Orange is. An error shows as Dark Blue text on Orange Subtle, with a Red left border and an icon. A Blocked card has a
-Red left border, its reason in Dark Blue text and a `Blocked` badge, so it stands out by more than its column (REQ-002).
+`--color-dark` also has to be readable on every light surface and tint, where the shipped theme reaches 15 or more. The
+first and fifth rows mean that the accent has to be light enough to stand out from the dark colour: a business whose
+brand colour is itself dark, such as a navy, uses it as `--color-dark` and picks a lighter accent.
+
+The danger, accent, success, info and neutral colours are never text colours on a light surface: in the shipped theme
+they measure 4.18, 2.28, 2.28, 3.68 and 2.54 on `--color-light`. `--color-light` on `--color-danger` measures 4.18, so
+a destructive button's text is `--color-dark`, as a primary button's is. An error shows as `--color-dark` text on
+`--color-accent-subtle`, with a left border in `--color-danger` and an icon. A Blocked card has a border in
+`--color-danger`, its reason in `--color-dark` text and a `Blocked` badge, so it stands out by more than its column
+(REQ-002).
 
 ### Pages and data
 

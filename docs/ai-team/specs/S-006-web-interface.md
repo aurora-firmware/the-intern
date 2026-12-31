@@ -1,7 +1,7 @@
 ---
 id: S-006
 title: Web interface
-version: '0.24'
+version: '0.25'
 status: approved  # draft | review | approved | superseded
 created: '2026-11-06'
 author: planner
@@ -17,7 +17,8 @@ Intern service (S-002, S-003), the job record (S-004) and the front desk (S-001)
 a browser needs. With the daemon, jobs and command line built, this is the next way in S-000 asks for, and its journey
 "Watch and steer" has no other home. When it is done, any team member who reaches the service on the network can see
 every job on a board, answer blocked jobs, follow an agent live, stop or redirect it, talk to the front desk, shape
-roles and workspaces, and download a backup, from a desktop browser and in the Aurora Firmware style.
+roles and workspaces, and download a backup, from a desktop browser. The pages take their appearance from one theme,
+and the shipped theme is Aurora Firmware's.
 
 S-000 lists more for this component than this spec delivers. S-007 adds the Schedules page. S-008 adds the Skills
 panel, the editing of skill and instruction files, and a Skills and instructions section of the Roles page (S-008
@@ -1290,46 +1291,86 @@ Each scenario below runs on a fake provider.
 
 ## Quality Requirements
 
-### REQ-016 — Aurora Firmware style
+### REQ-016 — Appearance from one theme
 
-The pages SHALL follow the Aurora Firmware brand.
+The pages SHALL take their colours, fonts, logo, favicon and business name from the theme folder, `web/ui/theme/`,
+alone, so that a business gives the pages its own appearance by changing that folder and nothing else. The theme The
+Intern ships SHALL be Aurora Firmware's, as the contracts below give it.
 
-**Contract, colours:**
+**Contract, theme folder:**
 
-| Name | Value | Use |
-|---|---|---|
-| Dark Blue | `#080A24` | Sidebar, primary text, text on orange |
-| Dark Blue Light | `#0F1340` | Sidebar hover, raised dark surfaces |
-| Dark Blue Muted | `#1A1E4A` | Cards on dark surfaces |
-| Orange | `#F7941D` | Primary buttons, active items, highlights, accent borders, warnings |
-| Orange Light | `#FABA6A` | Hover on orange |
-| Orange Subtle | `#FEF3E2` | Light tint for highlights on light surfaces |
-| Red | `#E63B26` | Alerts, destructive actions, errors |
-| Red Light | `#F4695A` | Hover on red |
-| White | `#FFFFFF` | Cards |
-| Light Gray | `#F5F5F8` | Content area background |
-| Medium Gray | `#E2E4EA` | Borders, dividers |
-| Text Gray | `#6B7080` | Secondary text, captions |
-| Success Green | `#22C55E` | Done, nothing needs a team member |
-| Info Blue | `#3B82F6` | In progress |
-| Status Gray | `#9CA3AF` | To do, neutral status |
+| File | Holds |
+|---|---|
+| `theme.css` | The fonts' `@font-face` rules and the theme's custom properties: the colours, the font families, the corner radii, the shadows and the focus ring |
+| `theme.ts` | The business's name, which is the logo's text alternative, and the logo's address |
+| `logo.svg` | The logo in the sidebar |
+| `favicon.svg` | The browser tab's icon |
+| `fonts/` | The font files and their licence |
 
-**Contract, type:** Bruno Ace for the app title, page headings and agent names. Josefin Sans for everything else:
-section headings at weight 600, body at 400, labels and captions at 300, buttons at 600.
+The files of the pages outside the theme folder SHALL hold no colour value, no font name, no font file, no logo of the
+business and no business name. The page shell links `theme.css` and `favicon.svg` at these names. The style sheets
+read colours, fonts, shadows and the corner radii of cards, controls and small marks through the theme's custom
+properties only; the shape of a pill or a circle belongs to its component. The provider logos (REQ-011) are not part
+of the theme.
+
+**Contract, colours:** each colour is a custom property named by its use. The values are the shipped theme's, under
+Aurora Firmware's names, which the other requirements use.
+
+| Custom property | Name | Value | Use |
+|---|---|---|---|
+| `--color-dark` | Dark Blue | `#080A24` | Sidebar, primary text, text on orange |
+| `--color-dark-light` | Dark Blue Light | `#0F1340` | Sidebar hover, raised dark surfaces |
+| `--color-dark-muted` | Dark Blue Muted | `#1A1E4A` | Cards on dark surfaces |
+| `--color-accent` | Orange | `#F7941D` | Primary buttons, active items, highlights, accent borders, warnings |
+| `--color-accent-light` | Orange Light | `#FABA6A` | Hover on orange |
+| `--color-accent-subtle` | Orange Subtle | `#FEF3E2` | Light tint for highlights on light surfaces |
+| `--color-danger` | Red | `#E63B26` | Alerts, destructive actions, errors |
+| `--color-danger-light` | Red Light | `#F4695A` | Hover on red |
+| `--color-light` | White | `#FFFFFF` | Cards, text on Dark Blue |
+| `--color-background` | Light Gray | `#F5F5F8` | Content area background |
+| `--color-border` | Medium Gray | `#E2E4EA` | Borders, dividers |
+| `--color-text-muted` | Text Gray | `#6B7080` | Secondary text, captions |
+| `--color-success` | Success Green | `#22C55E` | Done, nothing needs a team member |
+| `--color-info` | Info Blue | `#3B82F6` | In progress |
+| `--color-neutral` | Status Gray | `#9CA3AF` | To do, neutral status |
+
+The tints and shades the pages derive from these colours are custom properties of the theme too.
+
+**Contract, type:** one display font and one body font, each a custom property. In the shipped theme: Bruno Ace for the
+app title, page headings and agent names. Josefin Sans for everything else: section headings at weight 600, body at
+400, labels and captions at 300, buttons at 600.
 
 **Contract, layout:** a Dark Blue sidebar with the white logo, a Light Gray content area with white cards, clean lines,
-generous whitespace and subtle shadows. The red-to-orange 45-degree gradient is used sparingly. The favicon is the
-Secundario logo variant.
+generous whitespace and subtle shadows. The sidebar draws the logo inside a box of 96 by 96 CSS pixels and keeps the
+logo's proportions. The red-to-orange 45-degree gradient is used sparingly. The favicon is the Secundario logo variant.
 
 Text on orange SHALL be Dark Blue, not white as in The Round Table, for contrast (REQ-020).
 
 #### AC-016.1 — Style review
 
-- **Given:** every page in a browser
+- **Given:** every page in a browser, with the shipped theme
 - **When:** it is compared with the brand manual and the tables above
 - **Then:** colours, fonts, logo and layout match, and the fonts and logos in use are served by the service
 
 **Verification:** inspection — a by-hand review against the brand manual and assets.
+
+#### AC-016.2 — The theme folder is the only place of the brand
+
+- **Given:** the files of the pages outside `web/ui/theme/`
+- **When:** they are read
+- **Then:** every custom property they read is defined in `theme.css` or set by the same file, and no style sheet
+  among them holds a colour value, a font name or an `@font-face` rule
+
+**Verification:** test — a unit test over the files of `web/ui/`.
+
+#### AC-016.3 — The logo in the sidebar
+
+- **Given:** any page in a browser
+- **When:** the sidebar is drawn
+- **Then:** the logo is the theme's, its text alternative is the theme's business name, and it is drawn inside a box of
+  96 by 96 CSS pixels with its proportions kept
+
+**Verification:** test — a browser test.
 
 ### REQ-017 — Everything comes from the service
 
@@ -1544,7 +1585,8 @@ None. The web interface adds no setting. The existing `[network]` section of `co
   a 32-byte change. ADR-008 decides how AC-019.3 is met.
 - **Brand assets.** The brand manual, logos and font choices come from The Round Table project
   (`~/projects/the_round_table/project/docs/corporate_image/` and `the_round_table/src/app/globals.css`). They are
-  copied into this repository, so the two projects stay independent. The fonts are free and open source.
+  copied into this repository, so the two projects stay independent: the served ones into the theme folder (REQ-016),
+  the manual and the other logo variants into `docs/development/brand/`. The fonts are free and open source.
 - **The fake model** (S-002) drives the automated browser tests. A real browser must be available in CI.
 - **CR-003's sources.** S-004 v0.20 adds `jobs.counts` and `jobs.changes.list` (S-004 REQ-024), and S-002 v0.20 lists
   them in the catalogue. S-007's `schedules.list` gives each entry's next due time (S-007 REQ-009). The instance feed
@@ -1670,3 +1712,4 @@ Both were for the Architect, and Feature Architecture resolved them. Neither cha
 | 2026-12-19 | spec-truth reconciliation — PASS | Reminders work (T-715) agrees with REQ-001, REQ-008 and Interfaces. | none |
 | 2026-12-29 | spec-truth reconciliation — PASS | CR-013 (reviewed and fixed in T-719) agrees with REQ-002 and AC-002.6 (the Board's search matches the mail category) and REQ-003 (the Job page shows it); T-719's Mail page fixes (W1, W2, W4) fall under S-009 REQ-018, which owns that page's addresses and calls; no drift | none |
 | 2026-12-30 | v0.24. A pi agent error turns the status red (CR-014). Added: AC-001.4 (the light on the sidebar's Status entry), AC-011.6 (a pi agent error on the Status page), AC-011.7 (checking the connection), AC-023.3 (the notice of an unknown model) and Implementation Order phase 11. Changed: Interfaces, Service calls consumed (the Every page and Status rows), Workflow, REQ-001, REQ-011 (a pi agent error is a blocking condition; the button that checks the connection) and REQ-023 (the notice names an unknown model; the banner's meaning is unchanged). Retired: none. | CR-014, approved by the product owner on 2026-12-30: "The Status page lists each error as a blocking condition, and its status light is red while there is one.", "Every page shows a red light on the sidebar's Status entry while there is one, without a manual reload." and "The Status page has a button that checks the connection." | tasks of CR-014 |
+| 2026-12-31 | v0.25. The web interface takes its appearance from one theme folder (CR-015). Added: AC-016.2 (the theme folder is the only place of the brand) and AC-016.3 (the logo's box, proportions and text alternative). Changed: REQ-016 (retitled "Appearance from one theme": the pages take colours, fonts, logo, favicon and business name from `web/ui/theme/` alone and the shipped theme is Aurora Firmware's; Contract, theme folder is new; Contract, colours gives each colour's custom property, named by its use, with names, values and uses as before, and White's use adds "text on Dark Blue", as built; Contract, type: one display font and one body font, each a custom property, with the shipped theme's fonts and weights as before; Contract, layout: the logo is drawn in a 96 by 96 CSS pixel box with its proportions kept); AC-016.1 (names the shipped theme); Purpose; Dependencies, Brand assets (where the copied assets live). No identifier retired. | Change request CR-015, product owner, 2026-12-31 | none: built on the branch of CR-015's pull request, with no task breakdown, by the product owner's decision |
