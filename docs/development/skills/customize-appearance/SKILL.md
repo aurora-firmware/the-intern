@@ -48,6 +48,9 @@ both the cards and the text on the sidebar. Swapping them does not give a dark m
 on `--color-accent`, so the accent must be light enough to stand out from the dark colour. A business whose main
 colour is dark, such as a navy, uses it as `--color-dark` and picks a lighter accent.
 
+The shipped `--color-danger` reaches only 4.65:1 under the shipped `--color-dark`. A new dark colour that is any
+lighter needs a lighter `--color-danger` and `--color-danger-light`; step 5's contrast check tells.
+
 ### Step 2: Pick the derived colours again
 
 The properties under "Derived colours" in `theme.css` are tints and shades of the brand colours: the tints of danger
