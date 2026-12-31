@@ -48,6 +48,9 @@ See the "Development environment" and "Building from scratch" sections of `READM
 Before each team session on the web interface, run the usability review in
 `docs/development/skills/usability-review/SKILL.md` (S-006 REQ-026).
 
+To give the web interface another business's colours, fonts, logo and name, follow
+`docs/development/skills/customize-appearance/SKILL.md`: the appearance lives in `web/ui/theme/` alone (S-006 REQ-016).
+
 ## Build and Install
 
 Node 26 is required (`mise install` provides it). There is no compile step: the code runs as TypeScript on Node.
