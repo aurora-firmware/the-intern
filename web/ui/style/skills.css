@@ -25,9 +25,9 @@
 .skill-row,
 .instruction-row,
 .file-editor {
-    border: 1px solid var(--color-medium-gray);
+    border: 1px solid var(--color-border);
     border-radius: var(--radius-card);
-    background: var(--color-white);
+    background: var(--color-light);
     box-shadow: var(--shadow-card);
     padding: 1rem;
 }
@@ -53,7 +53,7 @@
 .file-path,
 .skills-missing,
 .skills-left-out {
-    color: var(--color-text-gray);
+    color: var(--color-text-muted);
     overflow-wrap: anywhere;
 }
 

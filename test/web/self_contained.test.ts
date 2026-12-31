@@ -22,7 +22,7 @@ import { type RecordedRequest, startWebProxy, type WebProxy } from "../support/w
 
 const WAIT_MS = scaled(30_000);
 const TEST_TIMEOUT_MS = scaled(120_000);
-const FONT_PATH = "/ui/assets/fonts/";
+const FONT_PATH = "/ui/theme/fonts/";
 
 type Job = { id: string; number: string };
 
