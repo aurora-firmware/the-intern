@@ -1,6 +1,6 @@
 /* The theme: everything that gives the web interface a business's appearance (S-006 REQ-016). The shipped theme is
    Aurora Firmware's. The style sheets in ../style/ read these custom properties and hold no colour or font of their
-   own. docs/development/skills/customize-appearance/SKILL.md says how to change a theme and what it must keep. */
+   own. .agents/skills/customize-appearance/SKILL.md says how to change a theme and what it must keep. */
 
 /* Fonts: one display font and one body font, served from fonts/. The pages use the body font at weights 300, 400,
    600 and 700, and the display font at 400. */

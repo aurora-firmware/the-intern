@@ -49,7 +49,7 @@ Before each team session on the web interface, run the usability review in
 `docs/development/skills/usability-review/SKILL.md` (S-006 REQ-026).
 
 To give the web interface another business's colours, fonts, logo and name, follow
-`docs/development/skills/customize-appearance/SKILL.md`: the appearance lives in `web/ui/theme/` alone (S-006 REQ-016).
+`.agents/skills/customize-appearance/SKILL.md`: the appearance lives in `web/ui/theme/` alone (S-006 REQ-016).
 
 ## Build and Install
 
@@ -139,6 +139,7 @@ code change alone.
 ```
 .
 ├── AGENTS.md                    # This file
+├── .agents/skills/              # The project's skills for coding agents (customize-appearance)
 ├── README.md
 ├── package.json                 # Scripts and pinned dependencies
 ├── package-lock.json

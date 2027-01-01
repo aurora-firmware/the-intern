@@ -17,7 +17,7 @@ for scope.
 | [releasing.md](releasing.md) | How to cut a release, build a bundle locally and run the installation cycle against local bundles. | You cut a release, or you work on installation, upgrades or the installation cycle. |
 | [local_runs.md](local_runs.md) | How to run your own instance, apart from a team's, and how to inspect it. | You want to run the service by hand against a real model. |
 | [skills/usability-review/SKILL.md](skills/usability-review/SKILL.md) | The usability review skill and its checklist: a run over the web interface's journeys in a real browser, before each team session (S-006 REQ-026). | You prepare a team session or review the pages' usability. |
-| [skills/customize-appearance/SKILL.md](skills/customize-appearance/SKILL.md) | The skill that gives the web interface a business's own colours, fonts, logo and name, by changing the theme folder `web/ui/theme/` (S-006 REQ-016). | You change the pages' appearance or adopt The Intern for another business. |
+| [.agents/skills/customize-appearance/SKILL.md](../../.agents/skills/customize-appearance/SKILL.md) | The skill that gives the web interface a business's own colours, fonts, logo and name, by changing the theme folder `web/ui/theme/` (S-006 REQ-016). | You change the pages' appearance or adopt The Intern for another business. |
 | [usability/](usability/README.md) | The records of usability review runs and team sessions, and where each goes. | You look for the findings of a review or session, or write a record. |
 | [brand/](brand/) | The Aurora Firmware brand manual and the logo variants, for the style review of the web interface (S-006 AC-016.1). The web interface serves only the theme folder, `web/ui/theme/`. | You review a page against the brand. |
 
