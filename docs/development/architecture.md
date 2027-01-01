@@ -806,17 +806,19 @@ fixes only where the data comes from and how it stays current.
 S-006 REQ-026's usability review is a development tool for the team's coding agents, kept in the repository and never
 shipped.
 
-- **The skill.** `docs/development/skills/usability-review/SKILL.md`, with `checklist.md` beside it: Nielsen's ten
+- **The skill.** `.agents/skills/usability-review/SKILL.md`, with `checklist.md` beside it: Nielsen's ten
   usability heuristics, "can I tell what needs me and what is going on", and REQ-004's "the job's state can be read
   without the controls in the way". It is not under `src/shipped/skills/`, which every instance's internal folder
-  copies for the product's own agents (ADR-009 decision 1). It is not under `.claude/`, which `.gitignore` ignores
-  whole because ai-team installs there.
-- **How agents find it.** The mise task `setup:dev-skills` links `.claude/skills/usability-review` to
-  `../../docs/development/skills/usability-review`, so Claude Code lists it as a project skill. Since ai-team 2.0.0 the
-  plugin ships its own skills and writes nothing under `.claude/`, so nothing touches the link. The README's "Development
-  environment" tells a developer to run the task. The root `AGENTS.md` names the skill's path and says to run it before
+  copies for the product's own agents (ADR-009 decision 1). It is under `.agents/skills/`, where a coding agent looks
+  for a project's skills; `.gitignore` tracks only the project's own skills there. It is not under `.claude/`, which
+  `.gitignore` ignores whole.
+- **How agents find it.** The mise task `setup:dev-skills` links each skill of `.agents/skills/` into `.claude/skills/`
+  (`.claude/skills/usability-review` to `../../.agents/skills/usability-review`), so Claude Code lists it as a project
+  skill. Since ai-team 2.0.0 the
+  plugin ships its own skills and writes nothing under `.claude/`, so nothing touches the link. The README's
+  "Development environment" tells a developer to run the task. The root `AGENTS.md` names the skill's path and says to run it before
   each team session, for an agent without the link. `docs/development/README.md` indexes it, and `docs/AGENTS.md` adds
-  a row for `development/skills/` and `development/usability/`.
+  a row for `.agents/skills/` and one for `development/usability/`.
 - **Its code.** `test/usability/`, TypeScript that is type-checked and linted with the tests and left out of
   `npm test`, run by `npm run usability:review`. It starts a daemon child on the fake model with `[network]` on a free
   port (`test/support/daemon_process.ts`, `test/support/fake_model.ts`), with its instance under
