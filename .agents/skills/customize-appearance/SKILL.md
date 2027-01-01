@@ -77,7 +77,8 @@ Skip this step to keep the shipped fonts.
 
 The body font must offer the weights 300, 400, 600 and 700, as a variable font or as one file per weight. The display
 font is used at 400 only. Keep at least one font file in the theme: a theme on the system's fonts alone fails
-`test/web/self_contained.test.ts`, which expects a font to come from the service. `--font-mono` draws verbatim text with the system's monospace font; leave it.
+`test/web/self_contained.test.ts`, which expects a font to come from the service. `--font-mono` draws verbatim text
+with the system's monospace font; leave it.
 
 ### Step 4: Replace the logo, the favicon and the name
 
