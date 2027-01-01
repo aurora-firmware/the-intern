@@ -1,9 +1,11 @@
 # the-intern
 
 The Intern is an agent that works for a team. It runs unattended on a machine the team keeps running and takes jobs
-from anyone who can reach it: through the command line, a web interface or its own email address. It sees each job
+from anyone who can reach it: through the command line, a web interface or its own email addresses. It sees each job
 through to the end. It defines the job (goal, needs, plan and definition of done), gets what is missing by asking
 back only when it lacks something, acts, and verifies the result before closing the job with the evidence.
+
+![The command line, the web interface, email and schedules give The Intern jobs. One lead agent per job does the work, can invoke other agents for parts of it, and ends with an answer and its evidence, or asks a question when something is missing.](docs/manual/images/overview.svg)
 
 Its main uses are:
 
@@ -14,9 +16,20 @@ Its main uses are:
 The Intern runs as one account of the machine it is installed on and acts with that account's credentials and access.
 What it can do is bounded by what that account can reach, not by approval rules for each action.
 
+## How a job goes
+
+![A job is defined, gets what is missing, is acted on and verified, and is then Done. When something is missing it is Blocked with a question, and the answer resumes it.](docs/manual/images/job_life.svg)
+
+The manual's [Giving, following and answering jobs](docs/manual/jobs.md) page explains each step. The
+[system overview](docs/system_overview.html) shows how the parts fit together and defines the terms; open it in a
+browser from your clone.
+
+## What it is built on
+
 Its service, `bob`, is one TypeScript package that embeds pi as a library on `@earendil-works/pi-durable`. The
 product scope is in [S-000, the system overview](docs/ai-team/specs/S-000-system-overview.md); the team-member
-documentation is the [user manual](docs/manual/index.md). Most of the product is not implemented yet.
+documentation is the [user manual](docs/manual/index.md). Every component of the product in S-000 is built except Team
+knowledge, which has no spec yet.
 
 ## Install
 
@@ -38,8 +51,8 @@ The manual's [Installing and upgrading](docs/manual/installing.md) page covers t
 
 Prerequisites:
 
-- Git and Node.js 26 (the sources run directly on Node's type stripping; the `engines` field will enforce the
-  minimum).
+- Git and Node.js 26 (the sources run directly on Node's type stripping; `npm ci` refuses an older
+  version).
 - Using [mise](https://mise.jdx.dev/) is suggested, to fix the tool versions for everyone working on the project;
   `mise.toml` pins Node, uv and Python. Any other way to get the same versions works as well.
 - The `ai-team` CLI drives the development process. It comes with the ai-team Claude Code plugin: run

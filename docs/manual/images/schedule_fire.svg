@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 330" width="800" height="330" role="img" aria-labelledby="title desc">
+  <title id="title">What happens at a due time</title>
+  <desc id="desc">At a due time the service checks the entry. When nothing is in the way it starts a scheduled run, a fresh job. When an earlier run is open, the workspace is gone, there is no usable model or the job is refused, it records a skipped fire with the reason. Run now starts a run at once.</desc>
+  <style>
+    text { font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; fill: #080a24; }
+    .t { font-size: 14px; font-weight: 600; } .s { font-size: 12px; fill: #565b6b; } .h { font-size: 12px; font-weight: 700; fill: #565b6b; letter-spacing: .05em; }
+    .c { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 11.5px; } .m { text-anchor: middle; } .e { text-anchor: end; }
+    .bg { fill: #ffffff; stroke: #e2e4ea; } .area { fill: none; stroke: #b9bdca; stroke-dasharray: 5 4; }
+    .box { fill: #f5f5f8; stroke: #8a8fa0; stroke-width: 1.4; } .accent { fill: #fef3e2; stroke: #f7941d; }
+    .stop { fill: #fdeae7; stroke: #e63b26; } .ok { fill: #e7f8ee; stroke: #16a34a; }
+    .ln { fill: none; stroke: #6b7080; stroke-width: 1.6; marker-end: url(#a); } .dash { stroke-dasharray: 5 4; } .head { fill: #6b7080; }
+    @media (prefers-color-scheme: dark) {
+      text { fill: #ffffff; } .s, .h { fill: #b9bdca; } .bg { fill: #0d1030; stroke: #2a2f5c; } .area { stroke: #5d6385; }
+      .box { fill: #1a1e4a; stroke: #7f86ab; } .accent { fill: #3b2a17; stroke: #f7941d; } .stop { fill: #42191b; stroke: #f4695a; } .ok { fill: #12351f; stroke: #22c55e; }
+      .ln { stroke: #a3a9c4; } .head { fill: #a3a9c4; }
+    }
+  </style>
+  <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head" d="M0 0L10 5L0 10z"/></marker></defs>
+  <rect class="bg" x="0.5" y="0.5" width="799" height="329" rx="10"/>
+  <rect class="box" x="20" y="70" width="150" height="64" rx="6"/>
+  <text class="t m" x="95" y="99">Due time</text>
+  <text class="s m" x="95" y="116">from the cron expression</text>
+  <rect class="box" x="250" y="70" width="160" height="64" rx="6"/>
+  <text class="t m" x="330" y="99">Can it run?</text>
+  <text class="s m" x="330" y="116">checked at each fire</text>
+  <rect class="box accent" x="560" y="62" width="220" height="80" rx="6"/>
+  <text class="t m" x="670" y="91">Scheduled run S-n</text>
+  <text class="s m" x="670" y="108">a fresh job: nothing is carried</text>
+  <text class="s m" x="670" y="124">over from earlier runs</text>
+  <path class="ln" d="M170 102 H250"/>
+  <path class="ln" d="M410 102 H560"/>
+  <text class="s m" x="485" y="94">yes</text>
+  <path class="ln" d="M330 134 V190"/>
+  <text class="s" x="339" y="166">no</text>
+  <rect class="box stop" x="190" y="190" width="280" height="110" rx="6"/>
+  <text class="t m" x="330" y="218">Skipped fire, kept with its reason</text>
+  <text class="s m" x="330" y="235">an earlier run is To do or In progress</text>
+  <text class="s m" x="330" y="251">the workspace&#x27;s folder is gone</text>
+  <text class="s m" x="330" y="267">no model, or an unknown one</text>
+  <text class="s m" x="330" y="283">the service refuses the job</text>
+  <rect class="box" x="590" y="206" width="160" height="64" rx="6"/>
+  <text class="t m" x="670" y="235">Run now</text>
+  <text class="s m" x="670" y="252">the page, or bob</text>
+  <path class="ln" d="M670 206 V142"/>
+  <text class="s m" x="670" y="290">Refused while an earlier run is open</text>
+  <text class="s m" x="670" y="306">or the workspace is gone.</text>
+  <text class="s" x="20" y="36">A due time that passes while the service is stopped starts nothing and leaves no record.</text>
+</svg>

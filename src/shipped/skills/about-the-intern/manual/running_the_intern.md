@@ -43,6 +43,8 @@ Give each directory flag an absolute path. Any other flag or argument prints the
 
 The Intern uses four directories, each in a folder named `the-intern`:
 
+![The program folder holds the installed versions. Apart from it, the config, state, data and runtime directories hold your instance.](images/directories.svg)
+
 | Directory | Holds                                    | Default                                                 |
 | --------- | ---------------------------------------- | ------------------------------------------------------- |
 | config    | `config.toml`, with no secret in it      | `$XDG_CONFIG_HOME/the-intern`, else `~/.config/the-intern` |

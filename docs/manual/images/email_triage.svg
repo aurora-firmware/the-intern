@@ -1,0 +1,123 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 500" width="800" height="500" role="img" aria-labelledby="title desc">
+  <title id="title">How an email is triaged</title>
+  <desc id="desc">An email in an owned inbox is skipped when its sender is blocked; otherwise it starts a triage job, whose lead discards it, records it, takes it as a request or asks the sender for what is missing. An email in a monitored inbox starts a triage job only while the account&#x27;s triage is on; the job sorts, drafts and summarises, and nothing is sent to the sender.</desc>
+  <style>
+    text { font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; fill: #080a24; }
+    .t { font-size: 14px; font-weight: 600; } .s { font-size: 12px; fill: #565b6b; } .h { font-size: 12px; font-weight: 700; fill: #565b6b; letter-spacing: .05em; }
+    .c { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 11.5px; } .m { text-anchor: middle; } .e { text-anchor: end; }
+    .bg { fill: #ffffff; stroke: #e2e4ea; } .area { fill: none; stroke: #b9bdca; stroke-dasharray: 5 4; }
+    .box { fill: #f5f5f8; stroke: #8a8fa0; stroke-width: 1.4; } .accent { fill: #fef3e2; stroke: #f7941d; }
+    .stop { fill: #fdeae7; stroke: #e63b26; } .ok { fill: #e7f8ee; stroke: #16a34a; }
+    .ln { fill: none; stroke: #6b7080; stroke-width: 1.6; marker-end: url(#a); } .dash { stroke-dasharray: 5 4; } .head { fill: #6b7080; }
+    @media (prefers-color-scheme: dark) {
+      text { fill: #ffffff; } .s, .h { fill: #b9bdca; } .bg { fill: #0d1030; stroke: #2a2f5c; } .area { stroke: #5d6385; }
+      .box { fill: #1a1e4a; stroke: #7f86ab; } .accent { fill: #3b2a17; stroke: #f7941d; } .stop { fill: #42191b; stroke: #f4695a; } .ok { fill: #12351f; stroke: #22c55e; }
+      .ln { stroke: #a3a9c4; } .head { fill: #a3a9c4; }
+    }
+    .dot { fill: #f7941d; } .glow { fill: none; stroke: #f7941d; stroke-width: 3; }
+    .dot, .glow { opacity: 0; animation-duration: 12s; animation-timing-function: linear; animation-iteration-count: infinite; }
+    .d1 { animation-name: k1; }
+    @keyframes k1 { 0%, 0% { opacity: 0; } 0.8%, 7.2% { opacity: 1; } 8%, 100% { opacity: 0; } }
+    .d2 { offset-path: path("M170 114 H220"); animation-name: k2; }
+    @keyframes k2 { 0%, 8% { offset-distance: 0%; opacity: 0; } 8.6% { opacity: 1; } 11.4% { opacity: 1; } 12%, 100% { offset-distance: 100%; opacity: 0; } }
+    .d3 { animation-name: k3; }
+    @keyframes k3 { 0%, 12% { opacity: 0; } 12.8%, 17.2% { opacity: 1; } 18%, 100% { opacity: 0; } }
+    .d4 { offset-path: path("M350 114 H400"); animation-name: k4; }
+    @keyframes k4 { 0%, 18% { offset-distance: 0%; opacity: 0; } 18.6% { opacity: 1; } 21.4% { opacity: 1; } 22%, 100% { offset-distance: 100%; opacity: 0; } }
+    .d5 { animation-name: k5; }
+    @keyframes k5 { 0%, 22% { opacity: 0; } 22.8%, 33.2% { opacity: 1; } 34%, 100% { opacity: 0; } }
+    .d6 { offset-path: path("M550 114 H575 V179 H600"); animation-name: k6; }
+    @keyframes k6 { 0%, 34% { offset-distance: 0%; opacity: 0; } 34.6% { opacity: 1; } 39.4% { opacity: 1; } 40%, 100% { offset-distance: 100%; opacity: 0; } }
+    .d7 { animation-name: k7; }
+    @keyframes k7 { 0%, 40% { opacity: 0; } 40.8%, 49.2% { opacity: 1; } 50%, 100% { opacity: 0; } }
+    .d8 { animation-name: k8; }
+    @keyframes k8 { 0%, 52% { opacity: 0; } 52.8%, 59.2% { opacity: 1; } 60%, 100% { opacity: 0; } }
+    .d9 { offset-path: path("M170 402 H220"); animation-name: k9; }
+    @keyframes k9 { 0%, 60% { offset-distance: 0%; opacity: 0; } 60.6% { opacity: 1; } 63.4% { opacity: 1; } 64%, 100% { offset-distance: 100%; opacity: 0; } }
+    .d10 { animation-name: k10; }
+    @keyframes k10 { 0%, 64% { opacity: 0; } 64.8%, 69.2% { opacity: 1; } 70%, 100% { opacity: 0; } }
+    .d11 { offset-path: path("M350 402 H400"); animation-name: k11; }
+    @keyframes k11 { 0%, 70% { offset-distance: 0%; opacity: 0; } 70.6% { opacity: 1; } 73.4% { opacity: 1; } 74%, 100% { offset-distance: 100%; opacity: 0; } }
+    .d12 { animation-name: k12; }
+    @keyframes k12 { 0%, 74% { opacity: 0; } 74.8%, 83.2% { opacity: 1; } 84%, 100% { opacity: 0; } }
+    .d13 { offset-path: path("M550 402 H600"); animation-name: k13; }
+    @keyframes k13 { 0%, 84% { offset-distance: 0%; opacity: 0; } 84.6% { opacity: 1; } 87.4% { opacity: 1; } 88%, 100% { offset-distance: 100%; opacity: 0; } }
+    .d14 { animation-name: k14; }
+    @keyframes k14 { 0%, 88% { opacity: 0; } 88.8%, 97.2% { opacity: 1; } 98%, 100% { opacity: 0; } }
+    @media (prefers-reduced-motion: reduce) { .dot, .glow { display: none; } }
+  </style>
+  <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head" d="M0 0L10 5L0 10z"/></marker></defs>
+  <rect class="bg" x="0.5" y="0.5" width="799" height="499" rx="10"/>
+  <text class="h" x="20" y="30">OWNED ACCOUNT: THE INTERN&#x27;S OWN ADDRESS</text>
+  <rect class="box" x="20" y="84" width="150" height="60" rx="6"/>
+  <text class="t m" x="95" y="111">New email</text>
+  <text class="s m" x="95" y="128">in the inbox</text>
+  <rect class="box" x="220" y="84" width="130" height="60" rx="6"/>
+  <text class="t m" x="285" y="111">Sender</text>
+  <text class="s m" x="285" y="128">blocked?</text>
+  <rect class="box accent" x="400" y="76" width="150" height="76" rx="6"/>
+  <text class="t m" x="475" y="103">Triage job E-n</text>
+  <text class="s m" x="475" y="120">follows the account&#x27;s</text>
+  <text class="s m" x="475" y="136">instructions, categories</text>
+  <rect class="box" x="220" y="196" width="130" height="56" rx="6"/>
+  <text class="t m" x="285" y="221">Skipped</text>
+  <text class="s m" x="285" y="238">stays in the inbox</text>
+  <path class="ln" d="M170 114 H220"/>
+  <path class="ln" d="M350 114 H400"/>
+  <text class="s m" x="375" y="106">no</text>
+  <path class="ln" d="M285 144 V196"/>
+  <text class="s" x="294" y="174">yes</text>
+  <rect class="box" x="600" y="44" width="180" height="46" rx="6"/>
+  <text class="t m" x="690" y="64">Discard</text>
+  <text class="s m" x="690" y="81">done, nothing is sent</text>
+  <path class="ln" d="M550 114 H575 V67 H600"/>
+  <rect class="box" x="600" y="100" width="180" height="46" rx="6"/>
+  <text class="t m" x="690" y="120">Information only</text>
+  <text class="s m" x="690" y="137">done, nothing is sent</text>
+  <path class="ln" d="M550 114 H575 V123 H600"/>
+  <rect class="box ok" x="600" y="156" width="180" height="46" rx="6"/>
+  <text class="t m" x="690" y="176">Request</text>
+  <text class="s m" x="690" y="193">work, then a result reply</text>
+  <path class="ln" d="M550 114 H575 V179 H600"/>
+  <rect class="box stop" x="600" y="212" width="180" height="46" rx="6"/>
+  <text class="t m" x="690" y="232">Missing information</text>
+  <text class="s m" x="690" y="249">a question to the sender</text>
+  <path class="ln" d="M550 114 H575 V235 H600"/>
+  <text class="s" x="20" y="286">A reply to an open job&#x27;s email goes to that job&#x27;s lead. Once an account lists trusted senders, only they and the notice</text>
+  <text class="s" x="20" y="302">address can make a request or reply to an open job.</text>
+  <text class="h" x="20" y="346">MONITORED ACCOUNT: SOMEONE ELSE&#x27;S MAILBOX</text>
+  <rect class="box" x="20" y="372" width="150" height="60" rx="6"/>
+  <text class="t m" x="95" y="399">New email</text>
+  <text class="s m" x="95" y="416">in the inbox</text>
+  <rect class="box" x="220" y="372" width="130" height="60" rx="6"/>
+  <text class="t m" x="285" y="399">Triage on,</text>
+  <text class="s m" x="285" y="416">sender not blocked?</text>
+  <rect class="box accent" x="400" y="364" width="150" height="76" rx="6"/>
+  <text class="t m" x="475" y="391">Triage job E-n</text>
+  <text class="s m" x="475" y="408">sorts, drafts if asked,</text>
+  <text class="s m" x="475" y="424">summarises</text>
+  <rect class="box ok" x="600" y="372" width="180" height="60" rx="6"/>
+  <text class="t m" x="690" y="391">Done</text>
+  <text class="s m" x="690" y="408">summary on the job;</text>
+  <text class="s m" x="690" y="424">nothing is sent</text>
+  <path class="ln" d="M170 402 H220"/>
+  <path class="ln" d="M350 402 H400"/>
+  <text class="s m" x="375" y="394">yes</text>
+  <path class="ln" d="M550 402 H600"/>
+  <text class="s m" x="285" y="452">no: nothing starts</text>
+  <text class="s" x="20" y="482">The Intern never sends from a monitored account. A question of its lead goes to the notice address.</text>
+  <rect class="glow d1" x="16" y="80" width="158" height="68" rx="9"/>
+  <circle class="dot d2" r="6"/>
+  <rect class="glow d3" x="216" y="80" width="138" height="68" rx="9"/>
+  <circle class="dot d4" r="6"/>
+  <rect class="glow d5" x="396" y="72" width="158" height="84" rx="9"/>
+  <circle class="dot d6" r="6"/>
+  <rect class="glow d7" x="596" y="152" width="188" height="54" rx="9"/>
+  <rect class="glow d8" x="16" y="368" width="158" height="68" rx="9"/>
+  <circle class="dot d9" r="6"/>
+  <rect class="glow d10" x="216" y="368" width="138" height="68" rx="9"/>
+  <circle class="dot d11" r="6"/>
+  <rect class="glow d12" x="396" y="360" width="158" height="84" rx="9"/>
+  <circle class="dot d13" r="6"/>
+  <rect class="glow d14" x="596" y="368" width="188" height="68" rx="9"/>
+</svg>

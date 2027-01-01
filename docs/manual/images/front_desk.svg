@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 350" width="800" height="350" role="img" aria-labelledby="title desc">
+  <title id="title">Asking the front desk for work</title>
+  <desc id="desc">You write to the front desk in bob chat or on the Front desk page. It creates a job instead of doing the work. The job&#x27;s agents work, and a notice in the chat shows when the job is Done or Blocked.</desc>
+  <style>
+    text { font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; fill: #080a24; }
+    .t { font-size: 14px; font-weight: 600; } .s { font-size: 12px; fill: #565b6b; } .h { font-size: 12px; font-weight: 700; fill: #565b6b; letter-spacing: .05em; }
+    .c { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 11.5px; } .m { text-anchor: middle; } .e { text-anchor: end; }
+    .bg { fill: #ffffff; stroke: #e2e4ea; } .area { fill: none; stroke: #b9bdca; stroke-dasharray: 5 4; }
+    .box { fill: #f5f5f8; stroke: #8a8fa0; stroke-width: 1.4; } .accent { fill: #fef3e2; stroke: #f7941d; }
+    .stop { fill: #fdeae7; stroke: #e63b26; } .ok { fill: #e7f8ee; stroke: #16a34a; }
+    .ln { fill: none; stroke: #6b7080; stroke-width: 1.6; marker-end: url(#a); } .dash { stroke-dasharray: 5 4; } .head { fill: #6b7080; }
+    @media (prefers-color-scheme: dark) {
+      text { fill: #ffffff; } .s, .h { fill: #b9bdca; } .bg { fill: #0d1030; stroke: #2a2f5c; } .area { stroke: #5d6385; }
+      .box { fill: #1a1e4a; stroke: #7f86ab; } .accent { fill: #3b2a17; stroke: #f7941d; } .stop { fill: #42191b; stroke: #f4695a; } .ok { fill: #12351f; stroke: #22c55e; }
+      .ln { stroke: #a3a9c4; } .head { fill: #a3a9c4; }
+    }
+    .dot { fill: #f7941d; } .glow { fill: none; stroke: #f7941d; stroke-width: 3; }
+    .dot, .glow { opacity: 0; animation-duration: 12s; animation-timing-function: linear; animation-iteration-count: infinite; }
+    .d1 { animation-name: k1; }
+    @keyframes k1 { 0%, 0% { opacity: 0; } 0.8%, 7.2% { opacity: 1; } 8%, 100% { opacity: 0; } }
+    .d2 { offset-path: path("M180 116 H290"); animation-name: k2; }
+    @keyframes k2 { 0%, 8% { offset-distance: 0%; opacity: 0; } 8.6% { opacity: 1; } 15.4% { opacity: 1; } 16%, 100% { offset-distance: 100%; opacity: 0; } }
+    .d3 { animation-name: k3; }
+    @keyframes k3 { 0%, 16% { opacity: 0; } 16.8%, 25.2% { opacity: 1; } 26%, 100% { opacity: 0; } }
+    .d4 { offset-path: path("M290 142 H180"); animation-name: k4; }
+    @keyframes k4 { 0%, 26% { offset-distance: 0%; opacity: 0; } 26.6% { opacity: 1; } 33.4% { opacity: 1; } 34%, 100% { offset-distance: 100%; opacity: 0; } }
+    .d5 { offset-path: path("M470 128 H590"); animation-name: k5; }
+    @keyframes k5 { 0%, 26% { offset-distance: 0%; opacity: 0; } 26.6% { opacity: 1; } 35.4% { opacity: 1; } 36%, 100% { offset-distance: 100%; opacity: 0; } }
+    .d6 { animation-name: k6; }
+    @keyframes k6 { 0%, 36% { opacity: 0; } 36.8%, 57.2% { opacity: 1; } 58%, 100% { opacity: 0; } }
+    .d7 { offset-path: path("M685 90 V44 H100 V90"); animation-name: k7; }
+    @keyframes k7 { 0%, 58% { offset-distance: 0%; opacity: 0; } 58.6% { opacity: 1; } 79.4% { opacity: 1; } 80%, 100% { offset-distance: 100%; opacity: 0; } }
+    .d8 { animation-name: k8; }
+    @keyframes k8 { 0%, 80% { opacity: 0; } 80.8%, 93.2% { opacity: 1; } 94%, 100% { opacity: 0; } }
+    @media (prefers-reduced-motion: reduce) { .dot, .glow { display: none; } }
+  </style>
+  <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head" d="M0 0L10 5L0 10z"/></marker></defs>
+  <rect class="bg" x="0.5" y="0.5" width="799" height="349" rx="10"/>
+  <rect class="box" x="20" y="90" width="160" height="76" rx="6"/>
+  <text class="t m" x="100" y="117">You</text>
+  <text class="s m" x="100" y="134">bob chat, or the</text>
+  <text class="s m" x="100" y="150">Front desk page</text>
+  <rect class="box accent" x="290" y="90" width="180" height="76" rx="6"/>
+  <text class="t m" x="380" y="117">Front desk</text>
+  <text class="s m" x="380" y="134">one conversation that the</text>
+  <text class="s m" x="380" y="150">whole team shares</text>
+  <rect class="box accent" x="590" y="90" width="190" height="76" rx="6"/>
+  <text class="t m" x="685" y="125">Job C-n or W-n</text>
+  <text class="s m" x="685" y="142">its own agents do the work</text>
+  <path class="ln" d="M180 116 H290"/>
+  <text class="s m" x="235" y="108">request</text>
+  <path class="ln" d="M290 142 H180"/>
+  <text class="s m" x="235" y="160">job number</text>
+  <path class="ln" d="M470 128 H590"/>
+  <text class="s m" x="530" y="120">creates</text>
+  <path class="ln" d="M685 90 V44 H100 V90"/>
+  <text class="s m" x="392" y="36">notice in the chat: Done with the answer, or Blocked with the question</text>
+  <rect class="box" x="290" y="226" width="180" height="70" rx="6"/>
+  <text class="t m" x="380" y="250">Settings</text>
+  <text class="s m" x="380" y="267">schedules, reminders,</text>
+  <text class="s m" x="380" y="283">mail accounts</text>
+  <path class="ln" d="M380 166 V226"/>
+  <text class="s" x="389" y="200">sets for you</text>
+  <text class="s" x="590" y="200">The front desk passes your</text>
+  <text class="s" x="590" y="216">answer on to the job&#x27;s lead.</text>
+  <text class="s" x="20" y="328">It never does the work itself, and it takes no password.</text>
+  <rect class="glow d1" x="16" y="86" width="168" height="84" rx="9"/>
+  <circle class="dot d2" r="6"/>
+  <rect class="glow d3" x="286" y="86" width="188" height="84" rx="9"/>
+  <circle class="dot d4" r="6"/>
+  <circle class="dot d5" r="6"/>
+  <rect class="glow d6" x="586" y="86" width="198" height="84" rx="9"/>
+  <circle class="dot d7" r="6"/>
+  <rect class="glow d8" x="16" y="86" width="168" height="84" rx="9"/>
+</svg>

@@ -8,6 +8,8 @@ socket](#work-with-jobs-over-the-local-socket) shows.
 
 ## What a job is
 
+![A job is defined, gets what is missing, is acted on and verified, and is then Done. When something is missing it is Blocked with a question, and the answer resumes it.](images/job_life.svg)
+
 You hand over a job as text. The Intern keeps that text exactly as you wrote it, together with where it came from, and
 starts a lead agent on it. The lead is an agent of the role `bob` unless you name another role. See
 [Roles, workspaces and agents sharing a job](roles_and_agents.md).
@@ -53,6 +55,8 @@ Wherever an operation asks for a job, give its short number in any letter case, 
 ## Statuses and actions
 
 A job has one of four statuses and moves between them only through five actions.
+
+![Start moves a job from To do to In progress. Block moves it to Blocked and resume moves it back. Complete moves it from In progress to Done. Cancel moves it to Done from any other status.](images/job_statuses.svg)
 
 | Status      | Meaning                                                                                  |
 | ----------- | ---------------------------------------------------------------------------------------- |

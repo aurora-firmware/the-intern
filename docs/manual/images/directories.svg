@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 380" width="800" height="380" role="img" aria-labelledby="title desc">
+  <title id="title">Where The Intern keeps its files</title>
+  <desc id="desc">The program folder holds the installed versions. Four instance directories hold the configuration, the state, the data and the runtime files. The program and the instance data are apart.</desc>
+  <style>
+    text { font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; fill: #080a24; }
+    .t { font-size: 14px; font-weight: 600; } .s { font-size: 12px; fill: #565b6b; } .h { font-size: 12px; font-weight: 700; fill: #565b6b; letter-spacing: .05em; }
+    .c { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 11.5px; } .m { text-anchor: middle; } .e { text-anchor: end; }
+    .bg { fill: #ffffff; stroke: #e2e4ea; } .area { fill: none; stroke: #b9bdca; stroke-dasharray: 5 4; }
+    .box { fill: #f5f5f8; stroke: #8a8fa0; stroke-width: 1.4; } .accent { fill: #fef3e2; stroke: #f7941d; }
+    .stop { fill: #fdeae7; stroke: #e63b26; } .ok { fill: #e7f8ee; stroke: #16a34a; }
+    .ln { fill: none; stroke: #6b7080; stroke-width: 1.6; marker-end: url(#a); } .dash { stroke-dasharray: 5 4; } .head { fill: #6b7080; }
+    @media (prefers-color-scheme: dark) {
+      text { fill: #ffffff; } .s, .h { fill: #b9bdca; } .bg { fill: #0d1030; stroke: #2a2f5c; } .area { stroke: #5d6385; }
+      .box { fill: #1a1e4a; stroke: #7f86ab; } .accent { fill: #3b2a17; stroke: #f7941d; } .stop { fill: #42191b; stroke: #f4695a; } .ok { fill: #12351f; stroke: #22c55e; }
+      .ln { stroke: #a3a9c4; } .head { fill: #a3a9c4; }
+    }
+  </style>
+  <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head" d="M0 0L10 5L0 10z"/></marker></defs>
+  <rect class="bg" x="0.5" y="0.5" width="799" height="379" rx="10"/>
+  <text class="h" x="20" y="30">THE PROGRAM</text>
+  <text class="h" x="240" y="30">YOUR INSTANCE: FOUR DIRECTORIES, READABLE BY THE SERVICE ACCOUNT ONLY</text>
+  <rect class="box" x="20" y="44" width="200" height="310" rx="6"/>
+  <text class="t" x="34" y="69">Program folder</text>
+  <text class="s c" x="34" y="89">~/.local/lib/the-intern/</text>
+  <text class="s" x="34" y="114">the current version</text>
+  <text class="s" x="34" y="132">the previous version,</text>
+  <text class="s" x="34" y="150">for bob rollback</text>
+  <text class="s" x="34" y="168"></text>
+  <text class="s" x="34" y="186">~/.local/bin/bob links to it.</text>
+  <text class="s" x="34" y="204"></text>
+  <text class="s" x="34" y="222">Upgrading replaces this</text>
+  <text class="s" x="34" y="240">folder&#x27;s versions only.</text>
+  <rect class="box accent" x="240" y="44" width="260" height="110" rx="6"/>
+  <text class="t" x="254" y="69">config</text>
+  <text class="s c" x="254" y="89">~/.config/the-intern/</text>
+  <text class="s" x="254" y="114">config.toml: every setting,</text>
+  <text class="s" x="254" y="132">no secret</text>
+  <rect class="box accent" x="520" y="44" width="260" height="110" rx="6"/>
+  <text class="t" x="534" y="69">runtime</text>
+  <text class="s c" x="534" y="89">$XDG_RUNTIME_DIR/the-intern/</text>
+  <text class="s" x="534" y="114">bob.sock, the local socket</text>
+  <text class="s" x="534" y="132">bin/bob, the launcher agents use</text>
+  <rect class="box accent" x="240" y="174" width="260" height="180" rx="6"/>
+  <text class="t" x="254" y="199">state</text>
+  <text class="s c" x="254" y="219">~/.local/state/the-intern/</text>
+  <text class="s" x="254" y="244">the-intern.sqlite, the database</text>
+  <text class="s" x="254" y="262">secrets/, mail passwords and tokens</text>
+  <text class="s" x="254" y="280">pi-agent/, model sign-ins</text>
+  <text class="s" x="254" y="298">mail/, a copy of saved mail</text>
+  <text class="s" x="254" y="316">upgrades/, copies to go back to</text>
+  <rect class="box accent" x="520" y="174" width="260" height="180" rx="6"/>
+  <text class="t" x="534" y="199">data</text>
+  <text class="s c" x="534" y="219">~/.local/share/the-intern/</text>
+  <text class="s" x="534" y="244">instructions/, the prompts</text>
+  <text class="s" x="534" y="262">skills/, the shipped skills</text>
+  <text class="s" x="534" y="280">default workspaces of the roles</text>
+  <text class="s" x="534" y="298">shipped-files.json, the record of</text>
+  <text class="s" x="534" y="316">shipped files</text>
+</svg>

@@ -18,7 +18,7 @@ The Intern ships three roles:
 | ----- | ------------------------------------------------------------------------------------------------------- |
 | `bob` | Leads jobs. It is the default lead: a job starts with `bob` unless its source names another role. As a lead, `bob` does the work itself, hands it to a better-suited role or invokes other agents for parts of it, and checks their reports. How every lead defines, asks, verifies and completes a job comes from `lead.md`, which you can edit; an agent invoked for a part carries it out as `part.md` says. See [Skills and instructions](skills_and_instructions.md#the-internal-folder). |
 | `desk` | Assists team members in the [front desk](front_desk.md). It answers questions about the work from jobs, conversations, status and usage, turns every request for real work into a job instead of doing it, reports the new job's short number, sets up and runs schedules, sets, changes and cancels reminders, and passes answers and steering to a job's conversations when a team member asks. |
-| `triage` | Leads the triage job of an email that reaches an owned mail account. See [The `triage` role](#the-triage-role). |
+| `triage` | Leads the triage job of an email that reaches an owned mail account, or a monitored one whose triage is on. See [The `triage` role](#the-triage-role). |
 
 To add a role step by step, see [Adding roles and skills](adding_roles_and_skills.md#add-a-role).
 
@@ -248,6 +248,8 @@ Every role carries the job tools, as [The `[roles.<name>]` tables](#the-roles-na
 [Giving, following and answering jobs](jobs.md) describes jobs in full.
 
 Every role is also offered three capabilities for sharing the work.
+
+![In a handoff an agent of another role takes over the same conversation. In an invocation an agent starts new conversations of the same job for other agents, which work in parallel and report back.](images/handoff_and_invoke.svg)
 
 ### Handoff
 

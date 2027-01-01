@@ -52,6 +52,8 @@ report has no link in the sidebar; you reach it from the [Status](#status) page:
 | `/ui/#/usage`                          | Usage report  |
 | `/ui/#/reminders`                      | Reminders     |
 
+![The pages and how you reach them](images/web_pages.svg)
+
 The Reminders page has no link in the sidebar either: you reach it from the reminders card on the Front desk page.
 
 ## Share a job's address

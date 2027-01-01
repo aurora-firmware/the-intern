@@ -18,7 +18,7 @@ an error exit, and unfinished work resumes from its checkpoints.
 
 ```
  ways in: command line (local) · web interface (network) · email
-        │                                job sources: schedules
+        │                     job sources: schedules, monitored mail triage
         ▼                                          │
    listeners ──────────────┐                       │
                            ▼                       ▼
@@ -42,9 +42,10 @@ an error exit, and unfinished work resumes from its checkpoints.
   ([S-003](../ai-team/specs/S-003-control-endpoint.md)). The local socket, `bob.sock` in the instance's runtime
   directory, is always on and serves the `bob` commands on the machine. The network listener is off until the
   configuration file has a `[network]` section; it then listens on the configured address and fixed port, in plain
-  HTTP, and serves the web interface. Both expose every catalogue operation at `POST /operations/<name>`, with the
+  HTTP, and serves the web interface. Both expose the catalogue operations at `POST /operations/<name>`, with the
   routes derived from the catalogue so a new operation needs no listener change, and the observation feed as
-  Server-Sent Events at `GET /feed`. Operation calls must send a JSON body (`Content-Type: application/json`, at
+  Server-Sent Events at `GET /feed`. `feed.subscribe` and `jobs.answer.read` answer only at stream routes of their own
+  (S-003 REQ-003). Operation calls must send a JSON body (`Content-Type: application/json`, at
   most 10 MiB). Only the network listener serves the web interface files, under `/ui/`. No listener authenticates
   callers, refuses a call because of its `Origin`, `Host` or `Referer` header, or encrypts traffic: whoever reaches a
   listener is a team member ([ADR-002](../ai-team/decisions/ADR-002-equal-team-members-bounded-by-the-service-account.md)). Each
@@ -56,8 +57,10 @@ an error exit, and unfinished work resumes from its checkpoints.
   interface reach the daemon only through it (S-003 REQ-009). A subscription takes an `AbortSignal` (ADR-007 decision
   5).
 - **Job origin.** The service layer builds a job's origin from the caller, never from the input: a team member's job
-  records a request with the caller's way in, an agent's job a follow-up of its conversation, and only a job source
-  states its own origin (S-002 REQ-012, AC-012.5). The scheduler and `schedules.run` are that job source; see Schedules.
+  records a request with the caller's way in, a front desk's job a request with the way in of the input it answers, any
+  other agent's job a follow-up of its conversation, and only a job source states its own origin (S-002 REQ-012,
+  AC-012.5). The job sources are the scheduler with `schedules.run` (see Schedules) and the triage of a monitored mail
+  account (see Email triage settings (CR-013)).
 - **Observation feed.** The one source of live data for clients: a snapshot, then deltas. A client that is slow or
   gone never affects an agent run (S-002): the feed hears each commit synchronously inside pi-durable's delivery and
   only queues it, never awaiting a subscriber (`src/host/host_observation.ts`). Each subscription holds at most 1000
@@ -210,15 +213,15 @@ an error exit, and unfinished work resumes from its checkpoints.
   marked conversations to end, and then resumes the jobs whose pi agent error was cleared (Model errors and the jobs
   they block (CR-014), Rerun).
 - **Job operations and tools.** The catalogue carries the `jobs.*` operations: `create`, `get`, `list`, `counts`,
-  `changes.list`, `update`, `worklog.add`, `worklog.list`, `history.list`, `relate`, `unrelate`, `resume`,
-  `complete`, `cancel` and `export`. `counts` and `changes.list` sit with the other reads in
+  `changes.list`, `answer.read`, `update`, `worklog.add`, `worklog.list`, `history.list`, `relate`, `unrelate`,
+  `resume`, `complete`, `cancel` and `export`. `counts` and `changes.list` sit with the other reads in
   `src/service/job_record_operations.ts`.
   `jobs.startLead` is no longer an operation: `jobs.create` starts the lead in-process
   (`src/service/job_operations.ts`). Every role carries the `intern.jobs` extension (`src/jobs/job_tools_extension.ts`),
   with the tools `read_job` (which may name another job, read-only), `update_job`, `add_worklog`, `create_job`,
-  `relate_jobs` and `read_schedule_runs` for every agent of the job, and `block_job` and `complete_job` for its lead
-  only. A job's status changes only through the actions in
-  `src/jobs/job_actions.ts`, and each job write is committed before the pi-durable change it goes with.
+  `relate_jobs` and `read_schedule_runs` for every agent of the job, `block_job` and `complete_job` for its lead only,
+  and `mark_request` and `set_category` for the lead of a job that came by email. A job's status changes only through
+  the actions in `src/jobs/job_actions.ts`, and each job write is committed before the pi-durable change it goes with.
 - **Job feed deltas.** The instance scope of the observation feed carries the jobs that aren't Done in its snapshot,
   then the deltas `job_created`, `job_changed`, `job_worklog_added`, `job_status_changed`, `job_related_changed` (with
   both short numbers, S-004 REQ-015) and `job_done`, published after their job store commit
@@ -245,41 +248,41 @@ an error exit, and unfinished work resumes from its checkpoints.
   front desk's agent as actor and the request id `steer:<frontDeskId>:<toolCallId>` (`desk_steering_tools.ts`; ADR-004
   decisions 2, 3 and 5). A team member's input to the front desk keeps the kind `conversations.submit` gives it, and no
   agent's input reaches it. The front desk is never a job: job operations given its id refuse it, and its job tools
-  create jobs with origin `front_desk`.
+  create jobs whose origin is a request that names the front desk (`frontDesk`).
 - **Command line** (`src/cli/`, [S-005](../ai-team/specs/S-005-command-line.md)). `bob.ts` is the entry point: `main`
   parses the arguments with `parseCommandLine` (`command_line.ts`) against `COMMANDS` (`commands.ts`), prints help,
   usage errors and the notice for a reserved group, and otherwise runs the command and returns its exit code. The table
   lists `CommandSpec` entries (group, verb, positionals, options, `isData`, `callsService`, `run`), and the parser adds
   `--help` to each, `--json` to a data command and `--runtime-dir` to a command that calls the service. The groups are
-  `jobs`, `conversations`, `roles`, `workspaces`, `models`, `schedules`, `reminders`, `skills` and
-  `instructions` (`jobs_commands.ts`, `conversations_commands.ts`, `roles_commands.ts`, `schedules_commands.ts`,
-  `reminders_commands.ts`, `skills_commands.ts`, `instructions_commands.ts`), and the top-level commands are `serve`,
-  `status`, `usage`, `export`, `import`, `follow` and
-  `chat` (`instance_commands.ts`, `follow_commands.ts`, `chat_command.ts`, `chat_terminal.ts`). Text output is built in
-  `job_text.ts`, `conversation_text.ts`, `reminder_text.ts` and `feed_text.ts`. Data an agent or a team member wrote
-  goes through `terminal_text.ts` first (`flat`, `block` and `continued`), which removes control sequences and line
-  breaks that would forge a line, and `writeLine` and `writeError` strip any that remain. `output.ts` writes data to
-  standard output, errors to standard error and `--json` answers as one line. `chat_screen.ts` writes the front desk's
-  answers on a terminal as they stream: a line of the answer that has ended goes above the prompt once, in one piece
-  with no line feed inside it, so the terminal wraps it and a copy of it is one line. The line still arriving is a
-  single transient row between them and the prompt, its last part that fits the width (`lastRow` in `text_rows.ts`),
-  written again as it grows; it holds no line feed and never reaches the scrollback, so a very long line appears whole
-  only when it ends. The line editor owns the prompt and the typed line, and the screen only asks it to draw them again
-  (`prompt(true)`), so its history and cursor stay as they were. A data command ends with exit 0
-  when the reader of its output closes it (`bob.ts`). Every command except `serve` and `import` is a thin client:
-  `withClient` (`connection.ts`) resolves the socket from `--runtime-dir`, `BOB_RUNTIME_DIR` or the default runtime
-  directory, calls the operations through the client library over `bob.sock`, and maps a refusal to exit 1 and an
-  unreachable daemon to exit 3. The command table imports no daemon module except the path layout named below. `serve`
-  and `import` load their code with a dynamic `import()` inside `run` (`serve.ts`; `host/database_import.ts` and
-  `daemon/state_layout.ts`), so a command that only calls the service never loads the daemon. The one daemon file such
-  a command loads is `daemon/state_layout.ts`, which `connection.ts` imports to resolve the runtime directory and which
-  imports only Node modules. The following commands (`bob follow`,
-  `bob jobs follow` and `bob chat`) read the feed through `followFeed` and `createEntryTracker` in `feed_follower.ts`:
-  it subscribes, passes each snapshot and delta to the command, subscribes again when the feed ends `lagging` or the
-  daemon is unreachable or `unavailable`, and pages `conversations.entries` forward from the cursor it kept, so a
-  restart or a lag costs no entry. The command line keeps no file, cache or history of its own (S-005 REQ-016), apart
-  from the installation commands (`install_commands.ts`), which load `src/install/` inside `run` and are described
-  under Installation and service setup.
+  `jobs`, `conversations`, `roles`, `workspaces`, `models`, `schedules`, `reminders`, `mail`, `skills`,
+  `instructions` and `service` (`jobs_commands.ts`, `conversations_commands.ts`, `roles_commands.ts`,
+  `model_signin_commands.ts`, `schedules_commands.ts`, `reminders_commands.ts`, `mail_commands.ts`,
+  `mail_setup_commands.ts`, `skills_commands.ts`, `instructions_commands.ts`, `install_commands.ts`), and the top-level
+  commands are `serve`, `status`, `usage`, `export`, `import`, `follow`, `chat`, `upgrade`, `rollback` and `uninstall`
+  (`instance_commands.ts`, `follow_commands.ts`, `chat_command.ts`, `chat_terminal.ts`, `install_commands.ts`). Text
+  output is built in `job_text.ts`, `conversation_text.ts`, `reminder_text.ts` and `feed_text.ts`. Data an agent or a
+  team member wrote goes through `terminal_text.ts` first (`flat`, `block` and `continued`), which removes control
+  sequences and line breaks that would forge a line, and `writeLine` and `writeError` strip any that remain. `output.ts`
+  writes data to standard output, errors to standard error and `--json` answers as one line. `chat_screen.ts` writes the
+  front desk's answers on a terminal as they stream: a line of the answer that has ended goes above the prompt once, in
+  one piece with no line feed inside it, so the terminal wraps it and a copy of it is one line. The line still arriving
+  is a single transient row between them and the prompt, its last part that fits the width (`lastRow` in
+  `text_rows.ts`), written again as it grows; it holds no line feed and never reaches the scrollback, so a very long
+  line appears whole only when it ends. The line editor owns the prompt and the typed line, and the screen only asks it
+  to draw them again (`prompt(true)`), so its history and cursor stay as they were. A data command ends with exit 0 when
+  the reader of its output closes it (`bob.ts`). Every command except `serve`, `import` and the installation commands is
+  a thin client: `withClient` (`connection.ts`) resolves the socket from `--runtime-dir`, `BOB_RUNTIME_DIR` or the
+  default runtime directory, calls the operations through the client library over `bob.sock`, and maps a refusal to exit
+  1 and an unreachable daemon to exit 3. The command table imports no daemon module except the path layout named below.
+  `serve` and `import` load their code with a dynamic `import()` inside `run` (`serve.ts`; `host/database_import.ts` and
+  `daemon/state_layout.ts`), so a command that only calls the service never loads the daemon. The one daemon file such a
+  command loads is `daemon/state_layout.ts`, which `connection.ts` imports to resolve the runtime directory and which
+  imports only Node modules. The following commands (`bob follow`, `bob jobs follow` and `bob chat`) read the feed
+  through `followFeed` and `createEntryTracker` in `feed_follower.ts`: it subscribes, passes each snapshot and delta to
+  the command, subscribes again when the feed ends `lagging` or the daemon is unreachable or `unavailable`, and pages
+  `conversations.entries` forward from the cursor it kept, so a restart or a lag costs no entry. The command line keeps
+  no file, cache or history of its own (S-005 REQ-016), apart from the installation commands (`install_commands.ts`),
+  which load `src/install/` inside `run` and are described under Installation and service setup.
 - **Failure.** A storage error closes the harness; the daemon exits non-zero rather than reopening the database
   (S-002, ADR-001). A failed job store write is one too: `createJobStore` reports it through `onWriteFailure`, and the
   daemon logs it and runs the same shutdown (S-004 REQ-020).
@@ -293,14 +296,14 @@ A requirement number with no spec named in this section is S-001's.
  job sources                        conversations (one database)                 roles (catalog)
 ┌──────────────────┐   new job   ┌────────────────────────────────────┐  seat   ┌──────────────────┐
 │ request (CLI,    ├────────────►│ job A: lead conversation [bob]     │◄────────┤ bob  (default    │
-│ web, email)      │             │   ├─ invokes #m      [role: gp]    │         │  lead), gp, desk,│
-├──────────────────┤             │   │    └─ invokes …  [role: any]   │         │  team roles      │
-│ schedule fire,   │──new job───►│   ├─ steerable or parked           │         │                  │
-│ run on demand    │             │   └─ handoff / reset: same conv,   │         │ each: instr.,    │
-├──────────────────┤             │      next agent, context mode      │         │  tools, skills;  │
-│ follow-up job    │──new job───►│ job B: lead conversation [gp]      │         │  default model,  │
-│ (from an agent)  │             │ front desk [desk], no job          │         │  thinking,       │
-│                  │             │ reports return as new input        │         │  workspace*      │
+│ web, email)      │             │   ├─ invokes #m      [role: docs]  │         │  lead), desk,    │
+├──────────────────┤             │   │    └─ invokes …  [role: any]   │         │  triage, team    │
+│ schedule fire,   │──new job───►│   ├─ steerable or parked           │         │  roles           │
+│ run on demand,   │             │   └─ handoff / reset: same conv,   │         │ each: instr.,    │
+│ mail triage      │             │      next agent, context mode      │         │  tools, skills;  │
+├──────────────────┤             │ job B: lead conversation [triage]  │         │  default model,  │
+│ follow-up job    │──new job───►│ front desk [desk], no job          │         │  thinking,       │
+│ (from an agent)  │             │ reports return as new input        │         │  workspace*      │
 └──────────────────┘             └──────┬───────────────▲─────────────┘         └──────────────────┘
                                         │ role-attributed│ seat change, reset,   * team-set; a seat
                                         ▼ transcript     │ steer, invocation       may override them
@@ -314,12 +317,12 @@ A requirement number with no spec named in this section is S-001's.
 
 | Component | Responsibility | Notes |
 |---|---|---|
-| Role catalog | Holds the shipped roles (`bob`, `gp`, `desk`), the team's own roles, their tools, default skill names and defaults, and the registered workspaces, each checked when it is registered | Changed by team members through settings operations (REQ-003, REQ-018). A role's instructions are its instruction file in the internal folder, not a catalog value (S-008 REQ-007). Consumes the-intern's settings, its shipped tools and pi agent's default model and thinking level |
+| Role catalog | Holds the shipped roles (`bob`, `desk`, `triage`), the team's own roles, their tools, default skill names and defaults, and the registered workspaces, each checked when it is registered | Changed by team members through settings operations (REQ-003, REQ-018). A role's instructions are its instruction file in the internal folder, not a catalog value (S-008 REQ-007). Consumes the-intern's settings, its shipped tools and pi agent's default model and thinking level |
 | Seating | Seats an agent of a role in a conversation, with optional model, thinking level and workspace overrides, so that later turns use that seat, and records who seated it | The only path that changes a conversation's seat. Each seat write also resets the agent's enabled set to the role's default skill names, in the same commit (S-008 REQ-006). Consumes the role catalog and the pi-durable agent of each conversation |
-| Role prompt | Builds what the model sees before each model request: the common prompt, the role's instruction file, the lead's duty, the workspace's instructions (`AGENTS.md`/`CLAUDE.md`) and the listing of the agent's enabled skills | Reads every part again for each request and stays byte-stable while none of them changes (AC-005.4; S-008 REQ-007, REQ-015; ADR-009 decision 6). Built under Skills and instructions below |
+| Role prompt | Builds what the model sees before each model request: the common prompt, the role's instruction file, a mail account's section for the lead of its triage job, the lead's duty, the workspace's instructions (`AGENTS.md`/`CLAUDE.md`) and the listing of the agent's enabled skills | Reads every part again for each request and stays byte-stable while none of them changes (AC-005.4; S-008 REQ-007, REQ-015; ADR-009 decision 6). Built under Skills and instructions below |
 | Agent coordination | Agent-callable handoff, agent invocation and steer capabilities; parking and continuing invoking conversations; the report-back clean-up step; the depth cap and the worker threads | Every role is offered the same coordination capabilities in a job's conversations, and none in the front desk (REQ-022). Consumes seating, conversation reset, compaction and fork, conversation creation, the inbox of the target conversation, and each conversation's own `intern.conversation` document (below) |
 | Entry routing | Starts a job's lead conversation for each job source with the role it names (`bob` when it names none) and records its origin; at startup, makes sure the front desk exists and records its conversation id (REQ-021); serves team members' requests to reset conversations | Holds no channel knowledge beyond choosing the role and recording the origin. Called by the Jobs component when a job is created, and by startup for the front desk |
-| Front-desk tools | The tools offered only in the front desk: the job tools that name a job, the state reads, the steering of a job's conversations, the schedule tools and the reminder tools with the current date (REQ-022) | Calls the job operations (S-004), the `schedules.*` operations (S-007) and the same paths as `conversations.submit` and `conversations.abort`, recording the jobs and the input it passes on as from the front desk (REQ-023) |
+| Front-desk tools | The tools offered only in the front desk: the job tools that name a job, the state reads, the steering of a job's conversations, the schedule tools, the reminder tools with the current date and the mail settings tools (REQ-022) | Calls the job operations (S-004), the `schedules.*` operations (S-007), the `mail.*` operations (S-009) and the same paths as `conversations.submit` and `conversations.abort`, recording the jobs and the input it passes on as from the front desk (REQ-023) |
 | Monitoring | Lists conversations with their job, lead flag, front-desk mark, seats, origins, status, invocation links and live transcripts | Read-only. Abort, reset and steer go through other components |
 
 **The conversation's own document.** Each conversation's `intern.conversation` document holds the conversation's parked
@@ -366,10 +369,10 @@ small.
 
 | Component | Responsibility | Notes |
 |---|---|---|
-| Lifecycle | Startup sequence, single-owner lock, readiness, signals, shutdown, exit on a storage failure | Runs in the foreground; the supervisor handles daemonizing and restarts. Offers start and stop hooks so other components (listeners, scheduler) start after readiness and stop before the harness closes |
+| Lifecycle | Startup sequence, single-owner lock, readiness, signals, shutdown, exit on a storage failure | Runs in the foreground; the supervisor handles daemonizing and restarts. Offers start and stop hooks so other components (listeners, scheduler, mail intake, reminders) start after work resumes, just before the daemon reports ready, and stop before the harness closes |
 | Configuration | Produces one validated configuration from built-in defaults, the configuration file, command-line flags and the environment; refuses to start when it is invalid; persists settings changed through service operations | The file is read at startup and written only by settings operations |
 | State layout | Resolves the instance's directories, creates them owner-only when they are missing, and refuses unsafe existing ones | Gives the paths of the database, the runtime directory (for S-003's socket), the data directory (for S-001's per-role default workspaces) and the configuration file |
-| Model runtime | Resolves models and thinking levels through the pi agent login and model registry; validates model and thinking-level choices for the seat operations; maps pi agent settings into the harness explicitly; reads the folder again once every reading period (10 seconds) and opens a new pi `ModelRuntime` when it changed; reports whether a default model exists; closes model connections on shutdown | Reads pi agent's folder only, apart from the login's own token refresh (ADR-014 decision 6; see Work without a model). The fake model replaces it in tests |
+| Model runtime | Resolves models and thinking levels through the pi agent login and model registry; validates model and thinking-level choices for the seat operations; maps pi agent settings into the harness explicitly; reads the folder again once every reading period (10 seconds) and opens a new pi `ModelRuntime` when it changed; reports whether a default model exists; closes model connections on shutdown | Writes the instance's own pi agent folder through the sign-in to model providers, and an external one only through the token refreshes of its logins (ADR-018; see Sign in to pi through The Intern (CR-010)). The fake model replaces it in tests |
 | Harness host | Opens the database, installs the-intern's extensions, applies settings, builds the execution environment for each tool call from the seat's workspace, then resumes | The only user of pi-durable outside the-intern's extensions; exposes the narrow host interface the service layer, admission and observation feed use |
 | Admission | Counts worker threads, grants one to each ready agent run, holds the rest in arrival order, and keeps that order across restarts | Implements S-001 REQ-010. pi-durable has no concurrency cap of its own, so admission gates when runs start, including runs that resume after a restart. State kept in the daemon's admission document |
 | Service layer | The catalogue of read and control operations, their validation and their error outcomes | Called by listeners, job sources and agent tools alike |
@@ -661,8 +664,7 @@ shows next to the action, and the typed text stays.
   agents. Each conversation shows in its own collapsible section, under its role's name. A `conversation_created` delta
   leads to ADR-007 decision 3.
 - **Status page.** It reads `daemon.status` and `usage.get` again after each instance delta, at most once a second, and
-  `models.list` after a `settings_changed` delta. Once CR-006 is approved, "The Status page and the Usage report
-  (CR-006)" below replaces this.
+  `models.list` after a `settings_changed` delta. "The Status page and the Usage report (CR-006)" below describes it.
 - **Roles and Workspaces.** The list is read again after a `settings_changed` delta.
 - **Connection banner and typed text.** Connection state comes from the worker (ADR-007 decision 6), and a tab's own
   call that fails as unreachable or `unavailable` shows the banner at once with no refusal message (REQ-014). Each text
@@ -852,7 +854,7 @@ lives in the shared worker (ADR-007 decision 11).
 
 ### The Status page and the Usage report (CR-006)
 
-This is how CR-006 is built. It binds once CR-006 is approved, and changes nothing for other work before then. The
+This is how CR-006 is built. The
 pages stay what ADR-006 makes them: TypeScript modules with no build step, reading through the client library and
 hearing changes from the shared worker (ADR-007).
 
@@ -978,12 +980,8 @@ pi-ai 1.12.0's providers to Lobe Icons' one-colour file names: `amazon-bedrock` 
 `typesafeai`; `vercel-ai-gateway` `vercel`; `xai`; `xiaomi` and the three `xiaomi-token-plan` providers `xiaomimimo`;
 `zai` and `zai-coding-cn` `zai`. `radius`, `google-ai-ultra` and `qwen-token-plan-individual-cn` have none and show
 their initial.
-- **The no-model notice.** The page writes the sign-in steps itself from `noDefaultModel.piAgentDir`: "pi agent names
-  no default model in `<folder>`. Run `pi`, sign in with `/login`, and choose a default model with `/model` when pi
-  asks. Roles that have their own model still run.", with the folder and the three commands in `<code>` elements. It
-  doesn't parse the daemon's `message`, whose `/login` and `/model` carry no marks. The daemon's text and `bob status`
-  stay as they are. A unit test compares the page's sentence, as text, with the daemon's message with its backticks
-  removed, so the two can't drift apart.
+- **The no-model notice.** The page shows the daemon's own text, `noDefaultModel.message`, with the parts in backticks
+  as `<code>` elements (`messageParts`), and a link to the Models page (S-006 REQ-011).
 - **Loading.** Each section of both pages holds one of three states: being read ("Reading…", in a `role="status"`
   element), read, or failed (the refusal's message in the section, REQ-013). No section is left out while it reads.
 - **The Usage report.** One row per conversation in `usage.list`'s order: what
@@ -1276,7 +1274,7 @@ The system prompt doesn't change, so S-001 AC-005.4 holds.
 
 `read_schedule_runs` joins `JOB_TOOL_NAMES`, so every agent of a job has it, and `FRONT_DESK_TOOL_NAMES`, with the five
 tools below. It calls `schedules.runs` through the catalogue, so an unknown name is an error result and the run goes on
-(REQ-010). `read_job` gains an optional `job` for S-004 REQ-013, which it lacks today.
+(REQ-010). `read_job` takes an optional `job` (S-004 REQ-013).
 
 pi-durable never runs one of these tools again after a crash. A call cut short settles as an error result, "Tool X was
 interrupted and may have partially run", because only a tool declared `replay: "safe"` reruns, and
@@ -1316,8 +1314,8 @@ The trigger origin and the letter `T` leave these places. The letter lists don't
   `bob schedules` (`docs/development/coding_guidelines.md`, Command line)
 - `src/shipped/instructions/roles/bob.md` and `web/ui/components/job_record.ts`
 
-`sourceOrigin` then refuses anything but a schedule origin, so a trigger origin is `invalid_input` and uses no number
-(AC-014.2). A short number such as `T-1` then reads as an ID and names no job.
+`sourceOrigin` refuses anything but a schedule or a mail triage origin, so a trigger origin is `invalid_input` and uses
+no number (AC-014.2). A short number such as `T-1` then reads as an ID and names no job.
 
 ### Tests
 
@@ -1351,7 +1349,7 @@ model request) and ADR-001 decision 4 (the enabled set and its upgrade write). L
 
 | Part | Where | Holds |
 |---|---|---|
-| Shipped text | `src/shipped/` | `instructions/common.md`, `instructions/roles/{bob,gp,desk}.md` and `instructions/job-lifecycle/{lead,part}.md` and `skills/{about-the-intern,bob-command-line}/`, laid out as the internal folder is (ADR-009 decision 1). `instructions/common.md` is the common prompt, formerly `preamble.md` |
+| Shipped text | `src/shipped/` | `instructions/common.md`, `instructions/roles/{bob,desk,triage}.md` and `instructions/job-lifecycle/{lead,part}.md` and `skills/{about-the-intern,bob-command-line}/`, laid out as the internal folder is (ADR-009 decision 1). `instructions/common.md` is the common prompt, formerly `preamble.md` |
 | Shipped roles | `src/roles/shipped_roles.ts` | The shipped role names, their tools and their default skill names (REQ-001's table). It no longer reads any text |
 | Internal folder | `src/skills/internal_folder.ts` | The paths (`instructions/common.md`, `roleInstructionPath(dataDir, role)`, `skills/`), the manifest, ADR-009's start rule and the restores |
 | File store | `src/skills/file_store.ts` | The one serial queue for every write to an instruction or skill file, the version token, the atomic write at a link's target, and the `files_changed` events |
@@ -1492,6 +1490,7 @@ order, each as a pure function of what was read:
 |---|---|---|
 | `intern-common` | `common.md` | The file is missing or empty, with a diagnostic |
 | `intern-role` | The seat's role's instruction file | The file is missing or empty, with a diagnostic |
+| `intern-mail-account` | The mail account's instructions and categories (CR-013) | The conversation isn't the lead of a triage job of a configured account, seated with the role the job started with |
 | `intern-lead-duty` | The job-lifecycle instructions' `lead.md` (CR-008) | The conversation isn't a job's lead, or the file gave no text, with a diagnostic |
 | `intern-workspace-context` | "Your workspace is …" and each context file | Never |
 | `intern-skills` | The listing of the enabled skills | The agent has none |
@@ -1550,9 +1549,10 @@ target is missing (`ENOENT`, `ENOTDIR`), `not_found`; a call the system refuses 
 for a cycle of links) `invalid_input`, naming the path and the system's reason from `util.getSystemErrorMessage`, such
 as "permission denied"; a folder, a file over 1 MiB or text that isn't UTF-8 (`TextDecoder` with `fatal: true`)
 `invalid_input`. Any other system error stays `internal`. `files.write` also refuses text over 1 MiB. The kind that
-`files_changed` and `instructions.list` give is `common`, `role` (under `instructions/roles/`), `instructions` (any
-other file of that folder), `workspace` (a workspace's or a parent folder's context file) or `skill`; `files_changed`
-names the path as the caller gave it, normalised, which is the path `skills.list` and `instructions.list` return.
+`files_changed` and `instructions.list` give is `common`, `role` (under `instructions/roles/`), `job-lifecycle`
+(`lead.md` and `part.md`), `account` (under `instructions/accounts/`), `instructions` (any other file of that folder),
+`workspace` (a workspace's or a parent folder's context file) or `skill`; `files_changed` names the path as the caller
+gave it, normalised, which is the path `skills.list` and `instructions.list` return.
 
 `writeFileAtomic` resolves the link with `realpath`, writes the temporary file in the target's folder and renames it
 onto the target, so the link stays and the rename stays on one file system. The temporary file takes the target's mode
@@ -1619,7 +1619,8 @@ and `file`, and a `manual/` folder of byte copies of the manual pages it draws f
 `docs/manual/`. `test/unit/about_the_intern_skill.test.ts`, which `npm run check` runs through `test:unit`, fails naming
 the page when a copy differs from `docs/manual/<page>`, when a copied page no longer exists, or when `SKILL.md` doesn't
 name a copied page. Updating the skill is copying the page. A new manual page, `docs/manual/skills_and_instructions.md`,
-covers REQ-017's topics and says that `shipped-files.json` is the daemon's own record.
+covers REQ-017's topics and says that `shipped-files.json` is the daemon's own record. The manual's figures
+(`docs/manual/images/`) aren't copied: an agent reads text, and each figure's text alternative says what it shows.
 
 ### Tests
 
@@ -1647,7 +1648,7 @@ here can change inside its module.
         ▼                                  ├─► createJob (key mail:<id>) ──► triage job E-n
  accounts layer (src/accounts/)            └─► follow-up to the lead (request id mail:<id>) ──► job resumes
    secrets store <state dir>/secrets/
-   sign-in, refresh, status, retries    block or complete job write + outbox row (the lead's mail text)
+   sign-in, refresh, status, retries    block or complete job write + outbox row (mail text or answer)
         │ a credential for each login                │ after the commit
         ▼                                            ▼
  IMAP and SMTP logins ◄─────────────── outbox, one sender per account ──► SMTP ──► sender or notice address
@@ -1697,23 +1698,25 @@ account status when it is created, before any hook runs.
   (REQ-001). A failure is a `ConfigError` naming the file, the account and the key (REQ-002). `mail_account` is a
   top-level array, written back as `[[mail_account]]` sections, as `[[schedule]]` is.
 - **Step 5.** The component registers the mail policy as the jobs' status-change and read hooks
-  (`registerMailPolicy`, see Job hooks), which `stop` removes, and `roles.addReferenceSource` naming each owned account whose triage role is
-  the role, so `roles.remove` refuses it `conflict` (REQ-001).
-- **Step 6.** `ensureWorkspaces` checks what needs both sections or the catalog: each owned account's triage role
-  exists, `notice_from` names an owned account with an SMTP host, and `notice_to` is no owned account's address
-  (REQ-013), each failure a `ConfigError` naming the key. The operations make the same checks inside
-  `ConfigStore.update`, where they read both sections.
+  (`registerMailPolicy`, see Job hooks), which `stop` removes, and `roles.addReferenceSource` naming each account whose
+  triage role, or one of whose categories, names the role, so `roles.remove` refuses it `conflict` (REQ-001).
+- **Step 6.** `ensureWorkspaces` checks what needs both sections or the catalog: each account's triage role
+  and its categories' roles exist, `notice_from` names an owned account with an SMTP host, and `notice_to` is no owned
+  account's address, no address of a monitored account whose triage is on and on no blocked list (REQ-013), each failure
+  a `ConfigError` naming the key. The operations make the same checks inside `ConfigStore.update`, where they read both
+  sections.
 - **Step 7, `repair`.** Before `host.resume()`, first the kind check (REQ-001, REQ-002): Email's migration 3 adds
   `intern_mail_account_kind (account, kind)`, the kind each account had when it was created or first started. An
   account whose `kind` in the file differs from the stored one stops startup with a `ConfigError` naming the file and
   `mail_account.<name>.kind`; an account with no stored kind has its kind recorded, and the stored kind of an account
   the file no longer holds is forgotten, so an account removed by hand can come back with the other kind. Then each
   outbox row left `sending` turns `may_not_have_gone_out` with its history entry; the intake rows of accounts the file
-  no longer holds are removed and their `owed` rows turn `account_removed` with their history entries; a row with no job
-  turns the same way with no history entry; each saved email whose copy folder is missing is written out (ADR-011
+  no longer holds are removed and their `owed` rows are settled as a removal does (A removed mail account holds the
+  mail its jobs owe (CR-011)); each saved email whose copy folder is missing is written out (ADR-011
   decision 2).
 - **Step 8, `start`.** The accounts layer removes the secret files of accounts the file no longer holds, then each
-  account starts: an owned one connects for intake, a monitored one makes a login check, and each sender drains its
+  account starts: an owned one, and a monitored one whose triage is on, connects for intake, another monitored one makes
+  a login check, and each sender drains its
   owed rows once the account is ready.
 - **Stop.** Each account closes its connections and its sign-in listener, and the sender waits for a send in flight
   within the daemon's stop bound. A send cut off by the stop is a row left `sending`, which the next start settles.
@@ -1763,14 +1766,14 @@ operation or a hand edit, starts afresh at its next connection (REQ-003, REQ-006
 
 ### Intake
 
-Each `ready` owned account holds one IMAP connection with `INBOX` selected, apart from the tools' connection, so a
-tool's folder never breaks the inbox's IDLE. When the server offers IDLE, an `exists` event runs a check at once; a
-check also runs at every check interval, and imapflow's `maxIdleTime` is set to it (REQ-023). A check's commands end
-IDLE, and imapflow starts it again by itself only after 15 quiet seconds, so intake starts IDLE again at the end of
-every check; otherwise mail that arrives just after a check would not be taken in on its announcement (REQ-023). The
-`exists` listener is registered once, after the first check, since the server announces new mail only to a connection
-with `INBOX` selected. A UID the inbox no longer holds, moved or deleted before intake reached it, reads as no message, not
-as a failure, and intake passes over it.
+Each `ready` owned account, and each monitored one whose triage is on, holds one IMAP connection with `INBOX` selected,
+apart from the tools' connection, so a tool's folder never breaks the inbox's IDLE. When the server offers IDLE, an
+`exists` event runs a check at once; a check also runs at every check interval, and imapflow's `maxIdleTime` is set to
+it (REQ-023). A check's commands end IDLE, and imapflow starts it again by itself only after 15 quiet seconds, so intake
+starts IDLE again at the end of every check; otherwise mail that arrives just after a check would not be taken in on its
+announcement (REQ-023). The `exists` listener is registered once, after the first check, since the server announces new
+mail only to a connection with `INBOX` selected. A UID the inbox no longer holds, moved or deleted before intake reached
+it, reads as no message, not as a failure, and intake passes over it.
 
 A check reads `INBOX`'s UIDVALIDITY and UIDNEXT:
 
@@ -1844,7 +1847,7 @@ one (see Job hooks). Without a mail component nothing is required or owed.
   member without an answer, the same transaction writes the `not_sent` history entry instead (REQ-015). The allowlist is
   the sender's to check (REQ-012).
 - **One transaction.** The hook's work inserts the owed row, or writes the `not_sent` entry, in the transaction of the
-  job write, and wakes the senders after its commit (ADR-001 decision 4). A block or complete by the lead that needs
+  job write, and wakes the senders after its commit (ADR-001 decision 4). A block by the lead that needs
   a mail text and has none is refused by the hook with `MailTextRequiredError` before anything is written (S-009
   REQ-014).
 
@@ -1878,9 +1881,10 @@ refused-mail notice to it, key `refused:<rowId>`, written by `mail_model.ts` in 
 (REQ-013, REQ-016). nodemailer sends to the recipients a server accepts when it refuses only some: the row then turns
 `sent` for those, and the refused ones get the `refused` entry and the notice in the same transaction.
 
-Removing an account turns its `owed` rows `account_removed`, each with its history entry ("not sent: account
-removed"), in the transaction after the file write; step 7 finishes this after a crash. The sender only takes `owed`
-rows, so an account added again under the name never sends them (REQ-003).
+Removing an account settles its `owed` rows, each of a job with its history entry ("not sent: account removed"), in the
+transaction after the file write; step 7 finishes this after a crash. The rows of jobs that came by the account turn
+`held`, and the others `account_removed`, as A removed mail account holds the mail its jobs owe (CR-011) describes. The
+sender only takes `owed` rows, so an account added again under the name sends neither by itself (REQ-003).
 
 **The send tool** checks the account and its SMTP host first, then the allowlist: a recipient that isn't allowed
 writes a `held_back` row with its history entry and its notice, as in step 1, and the agent gets an error result
@@ -1922,11 +1926,12 @@ front desk (REQ-011; S-001 REQ-003).
 
 `mark_request` joins `JOB_TOOL_NAMES`, offered and refused as `block_job` and `complete_job` are, and is also refused
 for a job without an email. It writes `request_mark` through the job store's update, so the history records it.
-`block_job` and `complete_job` take `mailText`, and refuse a call without one when the policy says it is required.
+`block_job` takes `mailText`, and refuses a call without one when the policy says it is required. `complete_job` takes
+an answer instead (see A job's answer (CR-004)).
 
 ### Operations, feed and status
 
-- **Operations.** `src/mail/mail_operations.ts` holds the nine `mail.*` operations. Results are built from a type
+- **Operations.** `src/mail/mail_operations.ts` holds the `mail.*` operations. Results are built from a type
   with no secret field. `mail.accounts.test` opens fresh IMAP and SMTP connections, logs in and logs out, and reports
   each server's answer.
 - **Feed.** From `start` to the end of `stop`, the component publishes each change of a mail account in the change hub
@@ -1964,7 +1969,7 @@ AC-008.2 and AC-016.2.
 
 This is how S-011 is built, with the amendments of S-000, S-001, S-002, S-004, S-005, S-006, S-008 and S-009 it
 carries. A requirement number with no spec named is S-011's. The durable part is the fourth bounded exception of
-ADR-001 decision 4; everything else can change inside its module. It applies once the product owner approves S-011.
+ADR-001 decision 4; everything else can change inside its module.
 
 ```
  front desk tools ─┐                                   Reminders page · card · bob reminders
@@ -2349,7 +2354,8 @@ step names are also the names the test hook takes.
 It finishes a cut-off operation, stops and removes the service as `bob service remove` does, turns lingering off when
 `service.json` says it turned it on, asks whether to keep the data, removes `~/.local/bin/bob` when it is the program's
 link, and removes the program folder last, since the command runs from it. With removal chosen, it removes the four
-instance directories `service.json` names (the environment's when there is no record), never the pi agent folder.
+instance directories `service.json` names (the environment's when there is no record), the instance's own pi agent
+folder with the state directory, and never an external pi agent folder (S-010 REQ-010).
 
 ### Releases
 
@@ -2441,9 +2447,9 @@ records the design, and ADR-001 decision 4 lists its fact and its release.
   follows with the unknown models' errors and the take-up (below). The timer stops with the
   daemon's stop hooks.
 - **Status.** `daemon.status` carries `noDefaultModel`: `null` while a default exists, otherwise
-  `{ piAgentDir, message }`. The message names the folder and says to run `pi`, sign in with `/login`, and choose a
-  model with `/model` when pi asks. `bob status` prints the message, and the Status page and the banner on every page
-  show it. The banner reads it from the `daemon.status` call the shared worker already makes every 10 seconds
+  `{ piAgentDir, own, message }`. The message names the folder and says how to sign in through The Intern, or, for an
+  external folder, that it is managed with pi. `bob status` prints the message, and the Status page and the banner on
+  every page show it. The banner reads it from the `daemon.status` call the shared worker already makes every 10 seconds
   (ADR-007 decision 6), so it needs no feed delta.
 - **Taking a run's input.** Nothing in the submit paths changes. pi-durable places the input, starts a run, and ends it
   in `prepare` with `no_model`, before the admission hook, so no worker thread is taken and the admission grant
@@ -2614,7 +2620,8 @@ decision 4). It is given an `invoke` and the entries shown, and returns the noti
   and `blocked`, applying the deltas that came in meanwhile. `bob chat` starts it at the instance feed's first
   snapshot. The Front desk page starts it when the page opens, not at a snapshot, because the shared worker usually
   sends the first snapshot before the page is drawn; a later snapshot starts the catch-up, or runs a start that failed
-  again. A `job_created` delta adds a job whose origin is a request with `frontDesk`. A job tracked at start keeps its
+  again. A `job_created` delta adds a job whose origin is a request with `frontDesk`, or a scheduled run the front desk
+  started (CR-012). A job tracked at start keeps its
   `updatedAt` then as its baseline, in every mode. A `job_status_changed` to `blocked` or a `job_done` of a tracked job
   leads to `jobs.get`, which gives only the notices after the baseline; a `job_done` stops tracking it. The first page
   of `jobs.list` with `frontDesk: true` and no status gives the newest front desk job at start, which the catch-up
@@ -2653,7 +2660,7 @@ decision 4). It is given an `invoke` and the entries shown, and returns the noti
 
 ## One spelling of the thinking option (CR-009)
 
-This is how CR-009 is built. It binds once CR-009 is approved, and changes nothing for other work before then. The
+This is how CR-009 is built. The
 command-line design above (Command line) and the command-line rules in
 [coding_guidelines.md](coding_guidelines.md) cover it; it needs no ADR.
 
@@ -2681,7 +2688,7 @@ command-line design above (Command line) and the command-line rules in
 
 ## Notices of the runs the front desk started (CR-012)
 
-This is how CR-012 is built. It binds once CR-012 is approved, and changes nothing for other work before then. ADR-016
+This is how CR-012 is built. ADR-016
 decision 6, amended for CR-012, and the design of A job's answer (CR-004) above, Front desk notices, cover it; the
 notice model, its rebuild, its placing and its catch-up stay as they are.
 
@@ -2732,7 +2739,7 @@ notice model, its rebuild, its placing and its catch-up stay as they are.
 
 ## A removed mail account holds the mail its jobs owe (CR-011)
 
-This is how CR-011 is built. It binds once CR-011 is approved, and changes nothing for other work before then.
+This is how CR-011 is built.
 ADR-001 decision 4 (Held mail) and ADR-017 decision 2 (A hook may hold a change), both amended for CR-011, hold the
 durable part; the Email design above (Owed mail and the outbox) and the job hooks (Daemon internals, Job hooks) cover
 the rest. A requirement number with no spec named is S-009's.
@@ -2876,7 +2883,7 @@ the rest. A requirement number with no spec named is S-009's.
 
 ## One owner for the job lifecycle (CR-008)
 
-This is how CR-008 is built. It binds once CR-008 is approved, and changes nothing for other work before then. ADR-009,
+This is how CR-008 is built. ADR-009,
 amended for CR-008 (The job-lifecycle instructions), holds the durable part; the Skills and instructions design above
 covers the rest. A requirement number with no spec named is S-008's. The earlier sections it changed (Schedules, "What
 the lead is told"; Skills and instructions, "The system prompt" and "Modules") were brought in line with it at CR-008's
@@ -2977,13 +2984,13 @@ completion.
 
 ## Sign in to pi through The Intern (CR-010)
 
-This is how CR-010 is built. It binds once CR-010 is approved, and changes nothing for other work before then.
+This is how CR-010 is built.
 [ADR-018](../ai-team/decisions/ADR-018-the-instance-signs-in-to-model-providers-through-pi-s-login-into-a-pi-agent-folder-of-its-own.md)
 holds the durable part, with the CR-010 amendments of ADR-002 decision 5, ADR-010 decision 2, ADR-012 decision 1 and
-ADR-014 decision 6. Once CR-010 is approved, this section replaces what the Model runtime row, "Work without a model"
-(the diagram's folder box, the model runtime and Status bullets), "Service registration" (`bob service install`) and
-"`bob uninstall`" say about the pi agent folder. The names below are the ones CR-010's Interfaces fix; the sign-in's
-rules are the product owner's decisions of 2026-12-13 (CR-010, Resolved 8 to 13).
+ADR-014 decision 6. Where "Work without a model" (the diagram's folder box and the model runtime bullet) and "Service
+registration" (`bob service install`) say something else about the pi agent folder, this section holds. The names below
+are the ones CR-010's Interfaces fix; the sign-in's rules are the product owner's decisions of 2026-12-13 (CR-010,
+Resolved 8 to 13).
 
 ```
  bob models signin ─┐                       ┌─► ModelRuntime.login / logout (pi's store, pi's lock)
@@ -3689,7 +3696,7 @@ that defines it.
 | Schedules | Starts jobs at set times, with run history and on-demand runs | S-007 |
 | Email | Owned mail accounts as a way in and out, monitored ones that agents read, sort and draft in, and the mail tools. The accounts layer that signs in and keeps account secrets is the core's (ADR-017 decision 6) | S-009 |
 | Reminders | Reminders with a date, sent by email without an agent, once or recurring | S-011 |
-| Web interface | The team's browser view and configuration, built only on service operations | S-006 for jobs, conversations, roles, workspaces, status and the export download; later specs add their own pages |
+| Web interface | The team's browser view and configuration, built only on service operations | S-006 for jobs, conversations, the front desk, roles, workspaces, models, status, the usage report and the export download; the other specs add their own pages |
 | Command line | The `bob` commands, built only on service operations | S-005 |
 | Skills and instructions | The common prompt, the roles' instruction files and the shipped skills in the internal folder, the skill catalog and its search paths, each agent's enabled set, and the `skill` tool | S-008 |
 | Installation and service setup | The release bundles and workflow, the install script, the service registration, upgrade, rollback and uninstall | S-010 |

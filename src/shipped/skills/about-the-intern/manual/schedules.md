@@ -5,7 +5,10 @@ runs and ends like any other job. A job that a schedule entry started is a sched
 letter `S`, and its Request text is the entry's request. A scheduled run carries nothing over from earlier ones. Its
 lead is told which entry started it and that it can read that entry's earlier scheduled runs.
 
-Nothing else starts a job by itself. A job that ends or a mail that arrives starts nothing.
+No event starts a scheduled run: a job that ends or a mail that arrives fires no entry. Mail becomes jobs in its own
+way, as [Email](email.md#triage) describes.
+
+![At a due time the service checks the entry and starts a scheduled run, or records a skipped fire with its reason. Run now starts a run at once.](images/schedule_fire.svg)
 
 ## Add an entry
 

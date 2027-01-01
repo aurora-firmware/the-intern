@@ -1,0 +1,107 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 440" width="800" height="440" role="img" aria-labelledby="title desc">
+  <title id="title">The Intern at a glance</title>
+  <desc id="desc">Work reaches The Intern from the command line, the web interface, email and schedules. Each request becomes a job with one lead agent, which can invoke other agents for parts of it. The job ends with an answer and its evidence, or waits with a question until someone answers.</desc>
+  <style>
+    text { font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; fill: #080a24; }
+    .t { font-size: 14px; font-weight: 600; } .s { font-size: 12px; fill: #565b6b; } .h { font-size: 12px; font-weight: 700; fill: #565b6b; letter-spacing: .05em; }
+    .c { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 11.5px; } .m { text-anchor: middle; } .e { text-anchor: end; }
+    .bg { fill: #ffffff; stroke: #e2e4ea; } .area { fill: none; stroke: #b9bdca; stroke-dasharray: 5 4; }
+    .box { fill: #f5f5f8; stroke: #8a8fa0; stroke-width: 1.4; } .accent { fill: #fef3e2; stroke: #f7941d; }
+    .stop { fill: #fdeae7; stroke: #e63b26; } .ok { fill: #e7f8ee; stroke: #16a34a; }
+    .ln { fill: none; stroke: #6b7080; stroke-width: 1.6; marker-end: url(#a); } .dash { stroke-dasharray: 5 4; } .head { fill: #6b7080; }
+    @media (prefers-color-scheme: dark) {
+      text { fill: #ffffff; } .s, .h { fill: #b9bdca; } .bg { fill: #0d1030; stroke: #2a2f5c; } .area { stroke: #5d6385; }
+      .box { fill: #1a1e4a; stroke: #7f86ab; } .accent { fill: #3b2a17; stroke: #f7941d; } .stop { fill: #42191b; stroke: #f4695a; } .ok { fill: #12351f; stroke: #22c55e; }
+      .ln { stroke: #a3a9c4; } .head { fill: #a3a9c4; }
+    }
+    .dot { fill: #f7941d; } .glow { fill: none; stroke: #f7941d; stroke-width: 3; }
+    .dot, .glow { opacity: 0; animation-duration: 12s; animation-timing-function: linear; animation-iteration-count: infinite; }
+    .d1 { offset-path: path("M170 138 H200 V100 H250"); animation-name: k1; }
+    @keyframes k1 { 0%, 2% { offset-distance: 0%; opacity: 0; } 2.6% { opacity: 1; } 13.4% { opacity: 1; } 14%, 100% { offset-distance: 100%; opacity: 0; } }
+    .d2 { animation-name: k2; }
+    @keyframes k2 { 0%, 14% { opacity: 0; } 14.8%, 23.2% { opacity: 1; } 24%, 100% { opacity: 0; } }
+    .d3 { offset-path: path("M317 130 V170"); animation-name: k3; }
+    @keyframes k3 { 0%, 24% { offset-distance: 0%; opacity: 0; } 24.6% { opacity: 1; } 29.4% { opacity: 1; } 30%, 100% { offset-distance: 100%; opacity: 0; } }
+    .d4 { animation-name: k4; }
+    @keyframes k4 { 0%, 30% { opacity: 0; } 30.8%, 59.2% { opacity: 1; } 60%, 100% { opacity: 0; } }
+    .d5 { offset-path: path("M385 190 H430"); animation-name: k5; }
+    @keyframes k5 { 0%, 34% { offset-distance: 0%; opacity: 0; } 34.6% { opacity: 1; } 39.4% { opacity: 1; } 40%, 100% { offset-distance: 100%; opacity: 0; } }
+    .d6 { animation-name: k6; }
+    @keyframes k6 { 0%, 40% { opacity: 0; } 40.8%, 49.2% { opacity: 1; } 50%, 100% { opacity: 0; } }
+    .d7 { offset-path: path("M430 208 H385"); animation-name: k7; }
+    @keyframes k7 { 0%, 50% { offset-distance: 0%; opacity: 0; } 50.6% { opacity: 1; } 55.4% { opacity: 1; } 56%, 100% { offset-distance: 100%; opacity: 0; } }
+    .d8 { offset-path: path("M550 100 H630"); animation-name: k8; }
+    @keyframes k8 { 0%, 62% { offset-distance: 0%; opacity: 0; } 62.6% { opacity: 1; } 71.4% { opacity: 1; } 72%, 100% { offset-distance: 100%; opacity: 0; } }
+    .d9 { animation-name: k9; }
+    @keyframes k9 { 0%, 72% { opacity: 0; } 72.8%, 93.2% { opacity: 1; } 94%, 100% { opacity: 0; } }
+    @media (prefers-reduced-motion: reduce) { .dot, .glow { display: none; } }
+  </style>
+  <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head" d="M0 0L10 5L0 10z"/></marker></defs>
+  <rect class="bg" x="0.5" y="0.5" width="799" height="439" rx="10"/>
+  <text class="h" x="20" y="30">WHERE WORK COMES FROM</text>
+  <text class="h" x="630" y="30">WHAT YOU GET</text>
+  <rect class="box" x="20" y="44" width="150" height="52" rx="6"/>
+  <text class="t m" x="95" y="67">Command line</text>
+  <text class="s m" x="95" y="84">bob, on the machine</text>
+  <path class="ln" d="M170 70 H200 V100 H250"/>
+  <rect class="box" x="20" y="112" width="150" height="52" rx="6"/>
+  <text class="t m" x="95" y="135">Web interface</text>
+  <text class="s m" x="95" y="152">your browser</text>
+  <path class="ln" d="M170 138 H200 V100 H250"/>
+  <rect class="box" x="20" y="180" width="150" height="52" rx="6"/>
+  <text class="t m" x="95" y="203">Email</text>
+  <text class="s m" x="95" y="220">its own addresses</text>
+  <path class="ln" d="M170 206 H200 V100 H250"/>
+  <rect class="box" x="20" y="248" width="150" height="52" rx="6"/>
+  <text class="t m" x="95" y="271">Schedules</text>
+  <text class="s m" x="95" y="288">at set times</text>
+  <path class="ln" d="M170 274 H200 V100 H250"/>
+  <rect class="area" x="230" y="24" width="340" height="300" rx="8"/>
+  <text class="h" x="242" y="42">THE INTERN, ONE SERVICE ON ONE MACHINE</text>
+  <rect class="box accent" x="250" y="70" width="300" height="60" rx="6"/>
+  <text class="t m" x="400" y="97">A job</text>
+  <text class="s m" x="400" y="114">request, definition of done, status, history</text>
+  <rect class="box accent" x="250" y="170" width="135" height="56" rx="6"/>
+  <text class="t m" x="317.5" y="195">Lead agent</text>
+  <text class="s m" x="317.5" y="212">one per job</text>
+  <rect class="box" x="430" y="170" width="120" height="56" rx="6"/>
+  <text class="t m" x="490" y="195">Other agents</text>
+  <text class="s m" x="490" y="212">parts of the job</text>
+  <path class="ln" d="M317 130 V170"/>
+  <path class="ln" d="M385 190 H430"/>
+  <path class="ln" d="M430 208 H385"/>
+  <rect class="box" x="250" y="262" width="300" height="46" rx="6"/>
+  <text class="t m" x="400" y="282">One database</text>
+  <text class="s m" x="400" y="299">every job, conversation and queued input</text>
+  <path class="ln" d="M317 226 V262"/>
+  <rect class="box ok" x="630" y="70" width="150" height="60" rx="6"/>
+  <text class="t m" x="705" y="97">Answer</text>
+  <text class="s m" x="705" y="114">with its evidence</text>
+  <path class="ln" d="M550 100 H630"/>
+  <rect class="box stop" x="630" y="170" width="150" height="72" rx="6"/>
+  <text class="t m" x="705" y="195">Question</text>
+  <text class="s m" x="705" y="212">only when something</text>
+  <text class="s m" x="705" y="228">is missing</text>
+  <path class="ln" d="M550 118 H590 V206 H630"/>
+  <text class="s m" x="705" y="262">The job waits; your</text>
+  <text class="s m" x="705" y="278">answer resumes it.</text>
+  <rect class="box" x="230" y="362" width="160" height="56" rx="6"/>
+  <text class="t m" x="310" y="387">The machine</text>
+  <text class="s m" x="310" y="404">files, tools, accounts</text>
+  <rect class="box" x="410" y="362" width="160" height="56" rx="6"/>
+  <text class="t m" x="490" y="387">Model providers</text>
+  <text class="s m" x="490" y="404">the models agents use</text>
+  <path class="ln" d="M310 324 V362"/>
+  <path class="ln" d="M490 324 V362"/>
+  <text class="s" x="20" y="386">Agents can do what the</text>
+  <text class="s" x="20" y="402">service account can do.</text>
+  <circle class="dot d1" r="6"/>
+  <rect class="glow d2" x="246" y="66" width="308" height="68" rx="9"/>
+  <circle class="dot d3" r="6"/>
+  <rect class="glow d4" x="246" y="166" width="143" height="64" rx="9"/>
+  <circle class="dot d5" r="6"/>
+  <rect class="glow d6" x="426" y="166" width="128" height="64" rx="9"/>
+  <circle class="dot d7" r="6"/>
+  <circle class="dot d8" r="6"/>
+  <rect class="glow d9" x="626" y="66" width="158" height="68" rx="9"/>
+</svg>

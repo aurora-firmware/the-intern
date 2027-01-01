@@ -3,6 +3,8 @@
 This manual is for team members who install, configure and work with The Intern. Each section below is written
 together with the feature it describes.
 
+![The command line, the web interface, email and schedules give The Intern jobs. One lead agent per job does the work, can invoke other agents for parts of it, and ends with an answer and its evidence, or asks a question when something is missing.](images/overview.svg)
+
 ## Running The Intern
 
 See [Running The Intern](running_the_intern.md): start the service, set its directories and configuration file,
