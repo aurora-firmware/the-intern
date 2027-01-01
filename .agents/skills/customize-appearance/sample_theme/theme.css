@@ -1,0 +1,127 @@
+/* A sample theme: a placeholder appearance in neutral colours, with a placeholder logo and the shipped fonts. It is
+   not served. A business copies these files over web/ui/theme/ as a start and sets its own values, as ../SKILL.md
+   says. */
+
+/* Fonts: the shipped theme's two open fonts, so copy the shipped fonts/ folder with this file or keep it in place.
+   The pages use the body font at weights 300, 400, 600 and 700, and the display font at 400. */
+
+@font-face {
+    font-family: "Bruno Ace";
+    font-style: normal;
+    font-weight: 400;
+    font-display: swap;
+    src: url("fonts/bruno-ace-latin-400-normal.woff2") format("woff2");
+    unicode-range:
+        U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F,
+        U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+    font-family: "Bruno Ace";
+    font-style: normal;
+    font-weight: 400;
+    font-display: swap;
+    src: url("fonts/bruno-ace-latin-ext-400-normal.woff2") format("woff2");
+    unicode-range:
+        U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF,
+        U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+    font-family: "Josefin Sans";
+    font-style: normal;
+    font-weight: 100 700;
+    font-display: swap;
+    src: url("fonts/josefin-sans-latin-wght-normal.woff2") format("woff2-variations");
+    unicode-range:
+        U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F,
+        U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+    font-family: "Josefin Sans";
+    font-style: normal;
+    font-weight: 100 700;
+    font-display: swap;
+    src: url("fonts/josefin-sans-latin-ext-wght-normal.woff2") format("woff2-variations");
+    unicode-range:
+        U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF,
+        U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+:root {
+    /* Brand colours, named by their use. */
+
+    /* Sidebar, primary text, text on the accent and on status colours */
+    --color-dark: #17202b;
+    /* Hover on the dark colour, raised dark surfaces */
+    --color-dark-light: #223041;
+    /* Cards on dark surfaces */
+    --color-dark-muted: #2d3f55;
+    /* Primary buttons, active items, highlights, accent borders, warnings, the focus ring */
+    --color-accent: #6cb6f5;
+    /* Hover on the accent */
+    --color-accent-light: #9dcdf8;
+    /* Light tint for highlights on light surfaces */
+    --color-accent-subtle: #e8f3fd;
+    /* Alerts, destructive actions, errors */
+    --color-danger: #f0705f;
+    /* Hover on danger */
+    --color-danger-light: #f59285;
+    /* Cards, text on the dark colour */
+    --color-light: #ffffff;
+    /* Content area background */
+    --color-background: #f4f6f8;
+    /* Borders, dividers */
+    --color-border: #dfe3e8;
+    /* Secondary text and captions, on cards and on the content area only */
+    --color-text-muted: #667080;
+    /* Done, nothing needs a team member */
+    --color-success: #22c55e;
+    /* In progress */
+    --color-info: #3b82f6;
+    /* To do, neutral status */
+    --color-neutral: #9ca3af;
+
+    /* Derived colours: tints and shades of the brand colours above. */
+
+    /* Secondary text that reaches 4.5:1 on cards and on every light tint below */
+    --color-text-secondary: #596272;
+    /* What is Blocked: a tint of danger for the box, its border, and dark danger for text on cards */
+    --color-danger-tint: #fdf3f1;
+    --color-danger-tint-border: #f4b4aa;
+    --color-danger-dark: #b42818;
+    /* A Done job's resolution: a tint of success for the box, its border, the border of the answer inside it, and dark
+       success for text on cards */
+    --color-success-tint: #effaf3;
+    --color-success-tint-border: #9fdcb6;
+    --color-success-tint-inset-border: #cdebd8;
+    --color-success-dark: #15803d;
+    /* The status pill of a job: light tints of success, info and danger, under text in the dark colour */
+    --color-success-pill: #dcf5e5;
+    --color-info-pill: #dde9fd;
+    --color-danger-pill: #fde2de;
+    /* A card's header band, a shade off the card */
+    --color-light-tint: #fafbfc;
+    /* The Board's columns, a shade darker than the content area */
+    --color-column: #e9edf1;
+    /* Dashed outlines of empty places, darker than a border */
+    --color-dashed: #c2c9d2;
+    /* Lines between the rows of a list, lighter than a border */
+    --color-divider: #eef1f4;
+    /* The veil behind a dialog: the dark colour at 60% */
+    --color-overlay: rgb(23 32 43 / 60%);
+
+    /* Fonts: headings and names, everything else, and verbatim text */
+    --font-display: "Bruno Ace", sans-serif;
+    --font-body: "Josefin Sans", sans-serif;
+    --font-mono: ui-monospace, monospace;
+
+    /* Shape: corner radii of cards, controls and small marks, shadows in the dark colour, and the keyboard focus ring */
+    --radius-card: 8px;
+    --radius-control: 6px;
+    --radius-small: 4px;
+    --shadow-card: 0 1px 3px rgb(23 32 43 / 12%);
+    --shadow-card-small: 0 1px 2px rgb(23 32 43 / 10%);
+    --focus-ring: 2px solid var(--color-accent);
+}

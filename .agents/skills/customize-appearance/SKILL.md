@@ -25,6 +25,11 @@ nothing outside it. This is a development skill: it changes the source, not an i
 | `favicon.svg` | The browser tab's icon | `index.html` |
 | `fonts/` | The font files and their licence | `theme.css` |
 
+[sample_theme/](sample_theme/), beside this file, is a placeholder theme to start from or to show: neutral colours,
+a placeholder logo and favicon, and the shipped fonts. To use it, copy its four files over those of `web/ui/theme/`
+and leave `web/ui/theme/fonts/` in place. It is a copy made by hand: if it lacks a property the shipped `theme.css`
+has, step 5's first check says which.
+
 The comments in `theme.css` say what each custom property is used for. Keep every property name: the style sheets in
 `web/ui/style/` read them, and a unit test fails when one they read is missing. `docs/development/architecture.md`,
 "The theme folder", has the design.
@@ -71,7 +76,8 @@ Skip this step to keep the shipped fonts.
 3. Set `--font-display` (the app title, page headings and agent names) and `--font-body` (everything else).
 
 The body font must offer the weights 300, 400, 600 and 700, as a variable font or as one file per weight. The display
-font is used at 400 only. `--font-mono` draws verbatim text with the system's monospace font; leave it.
+font is used at 400 only. Keep at least one font file in the theme: a theme on the system's fonts alone fails
+`test/web/self_contained.test.ts`, which expects a font to come from the service. `--font-mono` draws verbatim text with the system's monospace font; leave it.
 
 ### Step 4: Replace the logo, the favicon and the name
 
