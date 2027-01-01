@@ -814,11 +814,10 @@ shipped.
   `.gitignore` ignores whole.
 - **How agents find it.** The mise task `setup:dev-skills` links each skill of `.agents/skills/` into `.claude/skills/`
   (`.claude/skills/usability-review` to `../../.agents/skills/usability-review`), so Claude Code lists it as a project
-  skill. Since ai-team 2.0.0 the
-  plugin ships its own skills and writes nothing under `.claude/`, so nothing touches the link. The README's
-  "Development environment" tells a developer to run the task. The root `AGENTS.md` names the skill's path and says to run it before
-  each team session, for an agent without the link. `docs/development/README.md` indexes it, and `docs/AGENTS.md` adds
-  a row for `.agents/skills/` and one for `development/usability/`.
+  skill. Since ai-team 2.0.0 the plugin ships its own skills and writes nothing under `.claude/`, so nothing touches the
+  link. The README's "Development environment" tells a developer to run the task. The root `AGENTS.md` names the skill's
+  path and says to run it before each team session, for an agent without the link. `docs/development/README.md` indexes
+  it, and `docs/AGENTS.md` adds a row for `.agents/skills/` and one for `development/usability/`.
 - **Its code.** `test/usability/`, TypeScript that is type-checked and linted with the tests and left out of
   `npm test`, run by `npm run usability:review`. It starts a daemon child on the fake model with `[network]` on a free
   port (`test/support/daemon_process.ts`, `test/support/fake_model.ts`), with its instance under
