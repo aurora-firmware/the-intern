@@ -41,15 +41,15 @@
     align-items: center;
     gap: 0.75rem;
     padding: 0.75rem 1rem;
-    border: 1px solid var(--color-medium-gray);
+    border: 1px solid var(--color-border);
     border-radius: var(--radius-card);
-    background: var(--color-white);
+    background: var(--color-light);
     box-shadow: var(--shadow-card);
     text-decoration: none;
 }
 
 .board-tile:hover {
-    border-color: var(--color-orange);
+    border-color: var(--color-accent);
 }
 
 .board-tile .dot {
@@ -156,11 +156,11 @@
     position: relative;
     padding: 0.625rem 0.75rem;
     border-radius: var(--radius-control);
-    box-shadow: 0 1px 2px rgb(8 10 36 / 10%);
+    box-shadow: var(--shadow-card-small);
 }
 
 .board-cards .board-card:hover {
-    border-color: var(--color-orange);
+    border-color: var(--color-accent);
 }
 
 .board-cards .board-card-title {
@@ -194,7 +194,7 @@
 .board-lead {
     padding: 0 0.5rem;
     border-radius: 999px;
-    color: var(--color-dark-blue);
+    color: var(--color-dark);
     font-size: 0.8125rem;
 }
 
@@ -212,7 +212,7 @@
 /* A Blocked card stands out by a red border, its badge and its reason */
 
 .board-cards .card-blocked {
-    border: 2px solid var(--color-red);
+    border: 2px solid var(--color-danger);
 }
 
 .board-card-blocked {
@@ -240,15 +240,15 @@
     overflow: hidden;
     border: 1px solid var(--color-dashed);
     border-radius: var(--radius-control);
-    background: var(--color-white);
+    background: var(--color-light);
 }
 
 .board-range button {
     flex: 1;
     min-height: 2.25rem;
     border: 0;
-    background: var(--color-white);
-    color: var(--color-dark-blue);
+    background: var(--color-light);
+    color: var(--color-dark);
     font: inherit;
     font-size: 0.875rem;
     cursor: pointer;
@@ -259,8 +259,8 @@
 }
 
 .board-range button[aria-pressed="true"] {
-    background: var(--color-dark-blue);
-    color: var(--color-white);
+    background: var(--color-dark);
+    color: var(--color-light);
     font-weight: 600;
 }
 
@@ -280,9 +280,9 @@
 .board-done-list {
     margin: 0;
     padding: 0;
-    border: 1px solid var(--color-medium-gray);
+    border: 1px solid var(--color-border);
     border-radius: var(--radius-control);
-    background: var(--color-white);
+    background: var(--color-light);
     list-style: none;
 }
 
@@ -294,7 +294,7 @@
 }
 
 .board-done-row + .board-done-row {
-    border-top: 1px solid #f0f1f5;
+    border-top: 1px solid var(--color-divider);
 }
 
 .board-done-row .board-card-title {

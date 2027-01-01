@@ -2,7 +2,12 @@
 .codex
 .claude
 /.pi
-.agents
+/.agents/*
+!/.agents/skills/
+/.agents/skills/*
+# The project's own skills for the coding agents of whoever develops The Intern
+!/.agents/skills/customize-appearance/
+!/.agents/skills/usability-review/
 .ai-team.toml
 
 # PR review reports

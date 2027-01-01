@@ -21,6 +21,7 @@ import {
     startRemindersWorld,
 } from "../support/opened_forms.ts";
 import { pageUntil, untilFocused } from "../support/page_wait.ts";
+import { themeColor, themeFont } from "../support/theme.ts";
 import { scaled } from "../support/time_scale.ts";
 import { until, within } from "../support/wait.ts";
 
@@ -29,10 +30,6 @@ const TEST_TIMEOUT_MS = scaled(120_000);
 const MOST_TABS = 60;
 const BANNER = ".connection-banner";
 const REFUSAL = "main .job-actions .refusal";
-const RED = "rgb(230, 59, 38)";
-const DARK_BLUE = "rgb(8, 10, 36)";
-const TEXT_GRAY = "rgb(107, 112, 128)";
-const WHITE = "rgb(255, 255, 255)";
 const AXE_FILE = createRequire(import.meta.url).resolve("axe-core/axe.min.js");
 
 type Job = { id: string; number: string };
@@ -270,12 +267,18 @@ describe("contrast and keyboard use in chrome", () => {
         if (browser === undefined) return;
         const page = await browser.newPage();
         const strays: string[] = [];
+        let colours: { light: string; dark: string; muted: string } | undefined;
 
         for (const target of pagesToOpen(job).filter((one) => one.open === undefined)) {
             await page.goto(pageUrl(port, target.path));
             await page.waitForSelector(target.ready, { timeout: WAIT_MS });
             // The Front desk shows the Blocked jobs in its side panel instead of the banner.
             await pageUntil(page, () => document.querySelector("main :is(.needs-me, .desk-needs) a") !== null);
+            colours ??= {
+                light: await themeColor(page, "--color-light"),
+                dark: await themeColor(page, "--color-dark"),
+                muted: await themeColor(page, "--color-text-muted"),
+            };
             const links = await page.evaluate(() =>
                 [...document.querySelectorAll("a")]
                     .filter((a) => a.closest(".sidebar") === null)
@@ -288,10 +291,10 @@ describe("contrast and keyboard use in chrome", () => {
                     })),
             );
             for (const link of links) {
-                // A link drawn as a dark button has white text, as a button has.
+                // A link drawn as a dark button has the theme's light text, as a button has.
                 const isBrandColour = link.isButton
-                    ? link.color === WHITE
-                    : link.color === DARK_BLUE || link.color === TEXT_GRAY;
+                    ? link.color === colours.light
+                    : link.color === colours.dark || link.color === colours.muted;
                 const isPlain = !link.isCard && !link.isButton;
                 if (!isBrandColour || (isPlain && link.decoration !== "underline")) {
                     strays.push(`${target.name}: "${link.text}" is ${link.color}, ${link.decoration}`);
@@ -419,7 +422,9 @@ describe("contrast and keyboard use in chrome", () => {
         t.assert.deepEqual(faults, []);
     });
 
-    it("reaches 4.5:1 on the connection banner, drawn Dark Blue on Red", { timeout: TEST_TIMEOUT_MS }, async (t) => {
+    it("reaches 4.5:1 on the connection banner, drawn in the theme's dark colour on its danger colour", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
         const { daemon, port } = await startBlockedJob();
         const browser = await launchBrowser(t, "chrome");
         if (browser === undefined) return;
@@ -435,7 +440,10 @@ describe("contrast and keyboard use in chrome", () => {
             background: getComputedStyle(el).backgroundColor,
             color: getComputedStyle(el).color,
         }));
-        t.assert.deepEqual(drawn, { background: RED, color: DARK_BLUE });
+        t.assert.deepEqual(drawn, {
+            background: await themeColor(page, "--color-danger"),
+            color: await themeColor(page, "--color-dark"),
+        });
         t.assert.deepEqual(await contrastViolations(page), []);
     });
 
@@ -455,7 +463,9 @@ describe("contrast and keyboard use in chrome", () => {
         t.assert.deepEqual(await contrastViolations(page), []);
     });
 
-    it("draws the agent names of the activity sections in Bruno Ace", { timeout: TEST_TIMEOUT_MS }, async (t) => {
+    it("draws the agent names of the activity sections in the theme's display font", {
+        timeout: TEST_TIMEOUT_MS,
+    }, async (t) => {
         const { port, job } = await startBlockedJob();
         const browser = await launchBrowser(t, "chrome");
         if (browser === undefined) return;
@@ -467,14 +477,16 @@ describe("contrast and keyboard use in chrome", () => {
             .locator("main details.activity > summary")
             .evaluateAll((names) => names.map((name) => getComputedStyle(name).fontFamily));
 
+        const display = await themeFont(page, "--font-display");
+        t.assert.notEqual(display, "");
         t.assert.notEqual(families.length, 0);
         t.assert.deepEqual(
-            families.filter((family) => !family.startsWith('"Bruno Ace"')),
+            families.filter((family) => !family.startsWith(display)),
             [],
         );
     });
 
-    it("draws the Status page's verdict in Josefin Sans 600, like its section headings (S-006 REQ-016)", {
+    it("draws the Status page's verdict in the theme's body font at 600, like its section headings (S-006 REQ-016)", {
         timeout: TEST_TIMEOUT_MS,
     }, async (t) => {
         const { port } = await startBlockedJob();
@@ -493,14 +505,16 @@ describe("contrast and keyboard use in chrome", () => {
             })),
         );
 
+        const body = await themeFont(page, "--font-body");
+        t.assert.notEqual(body, "");
         t.assert.notEqual(fonts.length, 0);
         t.assert.deepEqual(
-            fonts.filter((font) => !font.family.startsWith('"Josefin Sans"') || font.weight !== "600"),
+            fonts.filter((font) => !font.family.startsWith(body) || font.weight !== "600"),
             [],
         );
     });
 
-    it("draws the Mail account headings in Josefin Sans 600, like the page's other section headings (S-006 REQ-016)", {
+    it("draws the Mail account headings in the theme's body font at 600, like the page's other section headings (S-006 REQ-016)", {
         timeout: TEST_TIMEOUT_MS,
     }, async (t) => {
         const { port } = await startMailJob();
@@ -519,9 +533,11 @@ describe("contrast and keyboard use in chrome", () => {
             })),
         );
 
+        const body = await themeFont(page, "--font-body");
+        t.assert.notEqual(body, "");
         t.assert.notEqual(fonts.length, 0);
         t.assert.deepEqual(
-            fonts.filter((font) => !font.family.startsWith('"Josefin Sans"') || font.weight !== "600"),
+            fonts.filter((font) => !font.family.startsWith(body) || font.weight !== "600"),
             [],
         );
     });

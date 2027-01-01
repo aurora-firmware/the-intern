@@ -2,6 +2,7 @@ import { type ComponentChildren, createContext, Fragment, h } from "preact";
 import { useContext } from "preact/hooks";
 import type { ModelError } from "../model/health.ts";
 import type { InstanceView } from "../model/instance_view.ts";
+import { theme } from "../theme/theme.ts";
 import { NoModelBanner } from "./no_model_banner.ts";
 
 export type ShellPage =
@@ -105,7 +106,7 @@ export type ShellProps = {
 };
 
 /**
- * The frame every page sits in, as two siblings of the flex body: the Dark Blue sidebar with the white logo, the page
+ * The frame every page sits in, as two siblings of the flex body: the dark sidebar with the theme's logo, the page
  * links and the Status entry's red light, and the content area.
  */
 export const shell = ({ active, children }: ShellProps) =>
@@ -115,13 +116,7 @@ export const shell = ({ active, children }: ShellProps) =>
         h(
             "nav",
             { class: "sidebar" },
-            h("img", {
-                src: "assets/brand/logo.svg",
-                alt: "Aurora Firmware",
-                width: 96,
-                height: 96,
-                style: "margin: 0 1.5rem 1rem",
-            }),
+            h("img", { class: "sidebar-logo", src: theme.logo, alt: theme.businessName, width: 96, height: 96 }),
             h("div", { class: "app-title" }, "The Intern"),
             ...LINKS.map((link) =>
                 h(

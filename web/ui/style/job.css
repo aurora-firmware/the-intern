@@ -1,5 +1,5 @@
 /* The Job page (S-006 REQ-003, REQ-004, REQ-005): a header with the job's number, title and status, then two columns,
-   about 70/30, that stack on a narrow screen. Tinted boxes write in Dark Blue and the darker secondary grey, which
+   about 70/30, that stack on a narrow screen. Tinted boxes write in the dark colour and the secondary text colour, which
    reach 4.5:1 on their tints (REQ-020). */
 
 .job-header {
@@ -38,7 +38,7 @@
     overflow-wrap: anywhere;
 }
 
-/* The status pill: a dot and the status, Dark Blue on a light tint of the status colour */
+/* The status pill: a dot and the status, the dark colour on a light tint of the status colour */
 
 .status-pill {
     display: inline-flex;
@@ -46,34 +46,34 @@
     gap: 0.375rem;
     padding: 0.125rem 0.75rem;
     border-radius: 999px;
-    background: var(--color-light-gray);
-    color: var(--color-dark-blue);
+    background: var(--color-background);
+    color: var(--color-dark);
     font-size: 0.875rem;
     font-weight: 600;
 }
 
 .status-pill-done {
-    background: #dcf5e5;
+    background: var(--color-success-pill);
 }
 
 .status-pill-done .dot {
-    background: var(--color-success-green);
+    background: var(--color-success);
 }
 
 .status-pill-in_progress {
-    background: #dde9fd;
+    background: var(--color-info-pill);
 }
 
 .status-pill-in_progress .dot {
-    background: var(--color-info-blue);
+    background: var(--color-info);
 }
 
 .status-pill-blocked {
-    background: #fde2de;
+    background: var(--color-danger-pill);
 }
 
 .status-pill-blocked .dot {
-    background: var(--color-red);
+    background: var(--color-danger);
 }
 
 /* The two columns */
@@ -108,9 +108,9 @@
 
 .job-resolution {
     padding: 1rem 1.25rem;
-    border: 1px solid var(--color-green-tint-border);
+    border: 1px solid var(--color-success-tint-border);
     border-radius: var(--radius-card);
-    background: var(--color-green-tint);
+    background: var(--color-success-tint);
 }
 
 .job-resolution-head {
@@ -128,9 +128,9 @@
 .job-resolution-kind .job-value {
     display: inline-block;
     padding: 0.0625rem 0.5rem;
-    border-radius: 4px;
-    background: var(--color-green-dark);
-    color: var(--color-white);
+    border-radius: var(--radius-small);
+    background: var(--color-success-dark);
+    color: var(--color-light);
     font-size: 0.8125rem;
     font-weight: 600;
     text-transform: capitalize;
@@ -143,9 +143,9 @@
 .job-resolution-answer {
     margin-top: 0.625rem;
     padding: 0.75rem 0.875rem;
-    border: 1px solid #cdebd8;
+    border: 1px solid var(--color-success-tint-inset-border);
     border-radius: var(--radius-control);
-    background: var(--color-white);
+    background: var(--color-light);
 }
 
 .job-answer-label {
@@ -173,13 +173,13 @@
     align-items: center;
     gap: 0.5rem 0.75rem;
     padding: 0.625rem 0;
-    border-top: 1px solid #eef0f3;
+    border-top: 1px solid var(--color-divider);
     font-size: 0.875rem;
 }
 
 .job-answer-path-text {
     flex: 1 1 15rem;
-    font-family: ui-monospace, monospace;
+    font-family: var(--font-mono);
     font-size: 0.8125rem;
 }
 
@@ -227,9 +227,9 @@ details.job-lead-settings[open] > summary::before {
 
 .job-blocked {
     padding: 1rem 1.25rem;
-    border: 1px solid var(--color-red-tint-border);
+    border: 1px solid var(--color-danger-tint-border);
     border-radius: var(--radius-card);
-    background: var(--color-red-tint);
+    background: var(--color-danger-tint);
 }
 
 .job-main .job-blocked h3 {
@@ -258,7 +258,7 @@ details.job-lead-settings[open] > summary::before {
 .job-blocked .answer textarea {
     width: 100%;
     min-height: 4rem;
-    border-color: var(--color-red-tint-border);
+    border-color: var(--color-danger-tint-border);
 }
 
 .job-blocked .answer .button {
@@ -314,7 +314,7 @@ details.job-lead-settings[open] > summary::before {
 }
 
 .job-email .job-email-sender .job-value {
-    color: var(--color-dark-blue);
+    color: var(--color-dark);
 }
 
 .job-email-files {
@@ -367,7 +367,7 @@ details.job-lead-settings[open] > summary::before {
     overflow-wrap: anywhere;
 }
 
-/* The tabs: Activity, Worklog and History, with an orange line under the one shown */
+/* The tabs: Activity, Worklog and History, with an accent line under the one shown */
 
 .job-tabs {
     padding: 0;
@@ -377,7 +377,7 @@ details.job-lead-settings[open] > summary::before {
     display: flex;
     gap: 0.5rem;
     padding: 0 0.75rem;
-    border-bottom: 1px solid var(--color-medium-gray);
+    border-bottom: 1px solid var(--color-border);
 }
 
 .tab-list [role="tab"] {
@@ -393,8 +393,8 @@ details.job-lead-settings[open] > summary::before {
 }
 
 .tab-list [role="tab"][aria-selected="true"] {
-    border-bottom-color: var(--color-orange);
-    color: var(--color-dark-blue);
+    border-bottom-color: var(--color-accent);
+    color: var(--color-dark);
 }
 
 .tab-list [role="tab"]:focus-visible {
@@ -428,7 +428,7 @@ details.job-lead-settings[open] > summary::before {
     grid-template-columns: 4.5rem minmax(6rem, 9rem) minmax(0, 1fr);
     gap: 0.75rem;
     padding: 0.5rem 0;
-    border-bottom: 1px solid #f0f1f5;
+    border-bottom: 1px solid var(--color-divider);
     font-size: 0.875rem;
 }
 
@@ -441,7 +441,7 @@ details.job-lead-settings[open] > summary::before {
 }
 
 .job-entry-who {
-    color: var(--color-dark-blue);
+    color: var(--color-dark);
     font-weight: 600;
     overflow-wrap: anywhere;
 }
@@ -570,7 +570,7 @@ details.job-lead-settings[open] > summary::before {
 .job-skills .skill-row input[type="checkbox"] {
     width: 18px;
     height: 18px;
-    accent-color: var(--color-orange);
+    accent-color: var(--color-accent);
 }
 
 .job-skills .skill-description,
@@ -591,7 +591,7 @@ details.job-lead-settings[open] > summary::before {
 .job-skills .instruction-path {
     flex: 1 1 10rem;
     min-width: 0;
-    font-family: ui-monospace, monospace;
+    font-family: var(--font-mono);
 }
 
 .job-skills .file-open {

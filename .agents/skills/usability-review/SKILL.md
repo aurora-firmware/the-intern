@@ -7,13 +7,13 @@ description: Reviews the web interface's usability in a real browser before a te
 
 S-006 REQ-026 has team members accept the web interface's usability. This review runs before each team session, so the
 session starts from the findings an agent can already see. It is a development tool, not part of the product. The
-design is in [architecture.md](../../architecture.md), "Usability review".
+design is in [architecture.md](../../../docs/development/architecture.md), "Usability review".
 
 ## Input
 
 - A built checkout where `npm ci` has run and Chrome is available (`README.md`, Development environment).
 - [checklist.md](checklist.md), beside this file.
-- [usability/README.md](../../usability/README.md), the format of the record.
+- [usability/README.md](../../../docs/development/usability/README.md), the format of the record.
 
 ## Procedure
 
@@ -36,7 +36,7 @@ item, say so in the finding.
 ### Step 3: Write the record
 
 Write the run's record as `docs/development/usability/reviews/<YYYY-MM-DD>-<n>.md`: the date of the run, then `n`,
-the run's number that day, starting at 1. Follow [usability/README.md](../../usability/README.md) exactly:
+the run's number that day, starting at 1. Follow [usability/README.md](../../../docs/development/usability/README.md) exactly:
 
 - List the steps walked, in order, and name the checklist they were checked against.
 - Write one finding for each break, with its journey step, the checklist item, the screenshot's file name and the

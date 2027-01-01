@@ -45,7 +45,8 @@ Prerequisites:
 - The `ai-team` CLI drives the development process. It comes with the ai-team Claude Code plugin: run
   `/plugin install ai-team --marketplace aurora-firmware/the-ai-team` in Claude Code. The plugin runs the CLI through
   `uvx`, so it needs uv. The CLI is on Claude's PATH, not your terminal's: ask Claude to run `ai-team` commands.
-- The development skills, such as the usability review: `mise run setup:dev-skills` links them into `.claude/skills`.
+- The project's skills in `.agents/skills`, such as the usability review: `mise run setup:dev-skills` links them into
+  `.claude/skills`.
 - util-linux `script`, for the tests of `bob chat` on a terminal: it gives them a pseudo-terminal. Where it is missing
   those tests are skipped, and they fail when the environment variable `CI` is set.
 - The pi CLI logged in to a model provider, only for manual runs against a real model. The test suite never calls a
