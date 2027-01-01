@@ -118,6 +118,8 @@ still runs, and a later `bob service install` finds every job.
 
 ## Upgrade
 
+![The upgrade downloads and checks the release, stops the service, copies the saved state, switches the version and starts it. If the new version is not ready, the old one runs again from the copy. A rollback does the same later, when you ask.](images/upgrade.svg)
+
 Run:
 
 ```
@@ -139,8 +141,8 @@ The command downloads the release and checks its checksum. It asks "Stop the ser
 exits 1 when you answer no. Without a terminal, give `--yes`. Then it prints each step as it runs: it stops the service,
 copies the instance's saved state, switches to the new version, starts the service and waits until it is ready. Running
 work resumes on the new version. The copy, called the pre-upgrade copy, holds the database, the configuration file and
-the internal folder. It never holds the secrets store. The version you upgraded from stays as the previous version, so
-`bob rollback` can return to it.
+the internal folder. It never holds the secrets store or The Intern's own pi agent folder. The version you upgraded from
+stays as the previous version, so `bob rollback` can return to it.
 
 ### When the upgrade can't copy your data
 

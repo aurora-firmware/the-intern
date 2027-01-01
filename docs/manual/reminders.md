@@ -129,6 +129,8 @@ The email shows no `Message-ID`, reminder number, job number, role name or tool 
 
 ## Late and not sent reminders
 
+![A reminder is waiting until its email goes out. It is then sent, or not sent when the server refuses it or nobody knows whether it went. You can cancel a waiting one. A recurring one goes on waiting for its next due time.](images/reminder_states.svg)
+
 A reminder is `waiting`, `sent`, `not sent` or `cancelled`. A recurring reminder stays `waiting` until you cancel it,
 and a one-time one is `sent` or `not sent` once its due time has ended.
 

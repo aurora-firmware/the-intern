@@ -1,0 +1,93 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 290" width="800" height="290" role="img" aria-labelledby="title desc">
+  <title id="title">The life of a job</title>
+  <desc id="desc">A job goes through four steps: define it, get what is missing, act, and verify. Then it is Done. When something is missing the job is Blocked with a question, and an answer resumes it.</desc>
+  <style>
+    text { font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; fill: #080a24; }
+    .t { font-size: 14px; font-weight: 600; } .s { font-size: 12px; fill: #565b6b; } .h { font-size: 12px; font-weight: 700; fill: #565b6b; letter-spacing: .05em; }
+    .c { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 11.5px; } .m { text-anchor: middle; } .e { text-anchor: end; }
+    .bg { fill: #ffffff; stroke: #e2e4ea; } .area { fill: none; stroke: #b9bdca; stroke-dasharray: 5 4; }
+    .box { fill: #f5f5f8; stroke: #8a8fa0; stroke-width: 1.4; } .accent { fill: #fef3e2; stroke: #f7941d; }
+    .stop { fill: #fdeae7; stroke: #e63b26; } .ok { fill: #e7f8ee; stroke: #16a34a; }
+    .ln { fill: none; stroke: #6b7080; stroke-width: 1.6; marker-end: url(#a); } .dash { stroke-dasharray: 5 4; } .head { fill: #6b7080; }
+    @media (prefers-color-scheme: dark) {
+      text { fill: #ffffff; } .s, .h { fill: #b9bdca; } .bg { fill: #0d1030; stroke: #2a2f5c; } .area { stroke: #5d6385; }
+      .box { fill: #1a1e4a; stroke: #7f86ab; } .accent { fill: #3b2a17; stroke: #f7941d; } .stop { fill: #42191b; stroke: #f4695a; } .ok { fill: #12351f; stroke: #22c55e; }
+      .ln { stroke: #a3a9c4; } .head { fill: #a3a9c4; }
+    }
+    .dot { fill: #f7941d; } .glow { fill: none; stroke: #f7941d; stroke-width: 3; }
+    .dot, .glow { opacity: 0; animation-duration: 12s; animation-timing-function: linear; animation-iteration-count: infinite; }
+    .d1 { animation-name: k1; }
+    @keyframes k1 { 0%, 0% { opacity: 0; } 0.8%, 11.2% { opacity: 1; } 12%, 100% { opacity: 0; } }
+    .d2 { offset-path: path("M146 88 H172"); animation-name: k2; }
+    @keyframes k2 { 0%, 12% { offset-distance: 0%; opacity: 0; } 12.6% { opacity: 1; } 15.4% { opacity: 1; } 16%, 100% { offset-distance: 100%; opacity: 0; } }
+    .d3 { animation-name: k3; }
+    @keyframes k3 { 0%, 16% { opacity: 0; } 16.8%, 23.2% { opacity: 1; } 24%, 100% { opacity: 0; } }
+    .d4 { offset-path: path("M235 126 V196"); animation-name: k4; }
+    @keyframes k4 { 0%, 24% { offset-distance: 0%; opacity: 0; } 24.6% { opacity: 1; } 29.4% { opacity: 1; } 30%, 100% { offset-distance: 100%; opacity: 0; } }
+    .d5 { animation-name: k5; }
+    @keyframes k5 { 0%, 30% { opacity: 0; } 30.8%, 41.2% { opacity: 1; } 42%, 100% { opacity: 0; } }
+    .d6 { offset-path: path("M275 196 V126"); animation-name: k6; }
+    @keyframes k6 { 0%, 42% { offset-distance: 0%; opacity: 0; } 42.6% { opacity: 1; } 47.4% { opacity: 1; } 48%, 100% { offset-distance: 100%; opacity: 0; } }
+    .d7 { offset-path: path("M336 88 H362"); animation-name: k7; }
+    @keyframes k7 { 0%, 50% { offset-distance: 0%; opacity: 0; } 50.6% { opacity: 1; } 53.4% { opacity: 1; } 54%, 100% { offset-distance: 100%; opacity: 0; } }
+    .d8 { animation-name: k8; }
+    @keyframes k8 { 0%, 54% { opacity: 0; } 54.8%, 65.2% { opacity: 1; } 66%, 100% { opacity: 0; } }
+    .d9 { offset-path: path("M492 88 H518"); animation-name: k9; }
+    @keyframes k9 { 0%, 66% { offset-distance: 0%; opacity: 0; } 66.6% { opacity: 1; } 69.4% { opacity: 1; } 70%, 100% { offset-distance: 100%; opacity: 0; } }
+    .d10 { animation-name: k10; }
+    @keyframes k10 { 0%, 70% { opacity: 0; } 70.8%, 79.2% { opacity: 1; } 80%, 100% { opacity: 0; } }
+    .d11 { offset-path: path("M664 88 H700"); animation-name: k11; }
+    @keyframes k11 { 0%, 80% { offset-distance: 0%; opacity: 0; } 80.6% { opacity: 1; } 83.4% { opacity: 1; } 84%, 100% { offset-distance: 100%; opacity: 0; } }
+    .d12 { animation-name: k12; }
+    @keyframes k12 { 0%, 84% { opacity: 0; } 84.8%, 97.2% { opacity: 1; } 98%, 100% { opacity: 0; } }
+    @media (prefers-reduced-motion: reduce) { .dot, .glow { display: none; } }
+  </style>
+  <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head" d="M0 0L10 5L0 10z"/></marker></defs>
+  <rect class="bg" x="0.5" y="0.5" width="799" height="289" rx="10"/>
+  <rect class="box accent" x="16" y="50" width="130" height="76" rx="6"/>
+  <text class="t m" x="81" y="77">1. Define</text>
+  <text class="s m" x="81" y="94">goal, needs, plan,</text>
+  <text class="s m" x="81" y="110">definition of done</text>
+  <rect class="box accent" x="172" y="50" width="164" height="76" rx="6"/>
+  <text class="t m" x="254" y="77">2. Get what&#x27;s missing</text>
+  <text class="s m" x="254" y="94">ask only when</text>
+  <text class="s m" x="254" y="110">something is lacking</text>
+  <rect class="box accent" x="362" y="50" width="130" height="76" rx="6"/>
+  <text class="t m" x="427" y="77">3. Act</text>
+  <text class="s m" x="427" y="94">the lead, and agents</text>
+  <text class="s m" x="427" y="110">it invokes</text>
+  <rect class="box accent" x="518" y="50" width="146" height="76" rx="6"/>
+  <text class="t m" x="591" y="77">4. Verify</text>
+  <text class="s m" x="591" y="94">check the result against</text>
+  <text class="s m" x="591" y="110">the definition of done</text>
+  <rect class="box ok" x="700" y="50" width="84" height="76" rx="6"/>
+  <text class="t m" x="742" y="77">Done</text>
+  <text class="s m" x="742" y="94">answer and</text>
+  <text class="s m" x="742" y="110">evidence</text>
+  <path class="ln" d="M146 88 H172"/>
+  <path class="ln" d="M336 88 H362"/>
+  <path class="ln" d="M492 88 H518"/>
+  <path class="ln" d="M664 88 H700"/>
+  <rect class="box stop" x="165" y="196" width="180" height="64" rx="6"/>
+  <text class="t m" x="255" y="217">Blocked</text>
+  <text class="s m" x="255" y="234">waits for your answer,</text>
+  <text class="s m" x="255" y="250">takes no worker thread</text>
+  <path class="ln" d="M235 126 V196"/>
+  <path class="ln" d="M275 196 V126"/>
+  <text class="s e" x="226" y="166">question</text>
+  <text class="s" x="285" y="166">answer</text>
+  <text class="s" x="380" y="222">The lead agent can block the job at any step while it is In progress.</text>
+  <text class="s" x="380" y="240">The other jobs go on meanwhile.</text>
+  <rect class="glow d1" x="12" y="46" width="138" height="84" rx="9"/>
+  <circle class="dot d2" r="6"/>
+  <rect class="glow d3" x="168" y="46" width="172" height="84" rx="9"/>
+  <circle class="dot d4" r="6"/>
+  <rect class="glow d5" x="161" y="192" width="188" height="72" rx="9"/>
+  <circle class="dot d6" r="6"/>
+  <circle class="dot d7" r="6"/>
+  <rect class="glow d8" x="358" y="46" width="138" height="84" rx="9"/>
+  <circle class="dot d9" r="6"/>
+  <rect class="glow d10" x="514" y="46" width="154" height="84" rx="9"/>
+  <circle class="dot d11" r="6"/>
+  <rect class="glow d12" x="696" y="46" width="92" height="84" rx="9"/>
+</svg>

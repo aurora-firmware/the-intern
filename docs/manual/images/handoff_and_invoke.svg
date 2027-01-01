@@ -1,0 +1,87 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 420" width="800" height="420" role="img" aria-labelledby="title desc">
+  <title id="title">Handing off and invoking</title>
+  <desc id="desc">In a handoff an agent of another role takes over the same conversation. In an invocation an agent starts new conversations of the same job for other agents, which work in parallel and report back.</desc>
+  <style>
+    text { font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; fill: #080a24; }
+    .t { font-size: 14px; font-weight: 600; } .s { font-size: 12px; fill: #565b6b; } .h { font-size: 12px; font-weight: 700; fill: #565b6b; letter-spacing: .05em; }
+    .c { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 11.5px; } .m { text-anchor: middle; } .e { text-anchor: end; }
+    .bg { fill: #ffffff; stroke: #e2e4ea; } .area { fill: none; stroke: #b9bdca; stroke-dasharray: 5 4; }
+    .box { fill: #f5f5f8; stroke: #8a8fa0; stroke-width: 1.4; } .accent { fill: #fef3e2; stroke: #f7941d; }
+    .stop { fill: #fdeae7; stroke: #e63b26; } .ok { fill: #e7f8ee; stroke: #16a34a; }
+    .ln { fill: none; stroke: #6b7080; stroke-width: 1.6; marker-end: url(#a); } .dash { stroke-dasharray: 5 4; } .head { fill: #6b7080; }
+    @media (prefers-color-scheme: dark) {
+      text { fill: #ffffff; } .s, .h { fill: #b9bdca; } .bg { fill: #0d1030; stroke: #2a2f5c; } .area { stroke: #5d6385; }
+      .box { fill: #1a1e4a; stroke: #7f86ab; } .accent { fill: #3b2a17; stroke: #f7941d; } .stop { fill: #42191b; stroke: #f4695a; } .ok { fill: #12351f; stroke: #22c55e; }
+      .ln { stroke: #a3a9c4; } .head { fill: #a3a9c4; }
+    }
+    .dot { fill: #f7941d; } .glow { fill: none; stroke: #f7941d; stroke-width: 3; }
+    .dot, .glow { opacity: 0; animation-duration: 12s; animation-timing-function: linear; animation-iteration-count: infinite; }
+    .d1 { animation-name: k1; }
+    @keyframes k1 { 0%, 0% { opacity: 0; } 0.8%, 7.2% { opacity: 1; } 8%, 100% { opacity: 0; } }
+    .d2 { offset-path: path("M240 99 H560"); animation-name: k2; }
+    @keyframes k2 { 0%, 8% { offset-distance: 0%; opacity: 0; } 8.6% { opacity: 1; } 21.4% { opacity: 1; } 22%, 100% { offset-distance: 100%; opacity: 0; } }
+    .d3 { animation-name: k3; }
+    @keyframes k3 { 0%, 22% { opacity: 0; } 22.8%, 35.2% { opacity: 1; } 36%, 100% { opacity: 0; } }
+    .d4 { animation-name: k4; }
+    @keyframes k4 { 0%, 40% { opacity: 0; } 40.8%, 47.2% { opacity: 1; } 48%, 100% { opacity: 0; } }
+    .d5 { offset-path: path("M230 256 L560 224"); animation-name: k5; }
+    @keyframes k5 { 0%, 48% { offset-distance: 0%; opacity: 0; } 48.6% { opacity: 1; } 57.4% { opacity: 1; } 58%, 100% { offset-distance: 100%; opacity: 0; } }
+    .d6 { offset-path: path("M230 292 L560 320"); animation-name: k6; }
+    @keyframes k6 { 0%, 48% { offset-distance: 0%; opacity: 0; } 48.6% { opacity: 1; } 57.4% { opacity: 1; } 58%, 100% { offset-distance: 100%; opacity: 0; } }
+    .d7 { animation-name: k7; }
+    @keyframes k7 { 0%, 58% { opacity: 0; } 58.8%, 71.2% { opacity: 1; } 72%, 100% { opacity: 0; } }
+    .d8 { animation-name: k8; }
+    @keyframes k8 { 0%, 58% { opacity: 0; } 58.8%, 79.2% { opacity: 1; } 80%, 100% { opacity: 0; } }
+    .d9 { offset-path: path("M560 248 L230 276"); animation-name: k9; }
+    @keyframes k9 { 0%, 72% { offset-distance: 0%; opacity: 0; } 72.6% { opacity: 1; } 81.4% { opacity: 1; } 82%, 100% { offset-distance: 100%; opacity: 0; } }
+    .d10 { offset-path: path("M560 344 L230 312"); animation-name: k10; }
+    @keyframes k10 { 0%, 80% { offset-distance: 0%; opacity: 0; } 80.6% { opacity: 1; } 89.4% { opacity: 1; } 90%, 100% { offset-distance: 100%; opacity: 0; } }
+    .d11 { animation-name: k11; }
+    @keyframes k11 { 0%, 90% { opacity: 0; } 90.8%, 97.2% { opacity: 1; } 98%, 100% { opacity: 0; } }
+    @media (prefers-reduced-motion: reduce) { .dot, .glow { display: none; } }
+  </style>
+  <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head" d="M0 0L10 5L0 10z"/></marker></defs>
+  <rect class="bg" x="0.5" y="0.5" width="799" height="419" rx="10"/>
+  <text class="h" x="20" y="30">HANDOFF: THE SAME CONVERSATION, A NEW AGENT</text>
+  <rect class="area" x="20" y="42" width="760" height="100" rx="8"/>
+  <text class="h" x="32" y="60">THE LEAD CONVERSATION OF JOB C-14</text>
+  <rect class="box" x="50" y="72" width="190" height="54" rx="6"/>
+  <text class="t m" x="145" y="96">Agent of role bob</text>
+  <text class="s m" x="145" y="113">its work here ends</text>
+  <rect class="box accent" x="560" y="72" width="190" height="54" rx="6"/>
+  <text class="t m" x="655" y="96">Agent of another role</text>
+  <text class="s m" x="655" y="113">is now the lead</text>
+  <path class="ln" d="M240 99 H560"/>
+  <text class="s m" x="400" y="90">hands off with a note</text>
+  <text class="s m" x="400" y="118">context: Full, Compact or Clean</text>
+  <text class="h" x="20" y="186">INVOCATION: NEW CONVERSATIONS OF THE SAME JOB, WORKING IN PARALLEL</text>
+  <rect class="box accent" x="20" y="236" width="210" height="90" rx="6"/>
+  <text class="t m" x="125" y="262">Lead conversation</text>
+  <text class="s m" x="125" y="279">keeps running and steers,</text>
+  <text class="s m" x="125" y="295">or parks and frees its</text>
+  <text class="s m" x="125" y="311">worker thread</text>
+  <rect class="box" x="560" y="204" width="220" height="60" rx="6"/>
+  <text class="t m" x="670" y="231">Invoked agent</text>
+  <text class="s m" x="670" y="248">a role, a prompt, a context mode</text>
+  <rect class="box" x="560" y="300" width="220" height="60" rx="6"/>
+  <text class="t m" x="670" y="327">Invoked agent</text>
+  <text class="s m" x="670" y="344">can invoke others in turn</text>
+  <path class="ln" d="M230 256 L560 224"/>
+  <path class="ln dash" d="M560 248 L230 276"/>
+  <path class="ln" d="M230 292 L560 320"/>
+  <path class="ln dash" d="M560 344 L230 312"/>
+  <text class="s m" x="400" y="222">job prompt</text>
+  <text class="s m" x="400" y="352">report</text>
+  <text class="s" x="20" y="392">Only the lead completes the job. Invocations nest at most 10 deep, and at most 32 agents run at once in the whole service.</text>
+  <rect class="glow d1" x="46" y="68" width="198" height="62" rx="9"/>
+  <circle class="dot d2" r="6"/>
+  <rect class="glow d3" x="556" y="68" width="198" height="62" rx="9"/>
+  <rect class="glow d4" x="16" y="232" width="218" height="98" rx="9"/>
+  <circle class="dot d5" r="6"/>
+  <circle class="dot d6" r="6"/>
+  <rect class="glow d7" x="556" y="200" width="228" height="68" rx="9"/>
+  <rect class="glow d8" x="556" y="296" width="228" height="68" rx="9"/>
+  <circle class="dot d9" r="6"/>
+  <circle class="dot d10" r="6"/>
+  <rect class="glow d11" x="16" y="232" width="218" height="98" rx="9"/>
+</svg>

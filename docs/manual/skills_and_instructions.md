@@ -8,9 +8,13 @@ An agent's system prompt is built from these parts, in this order:
 
 1. the common prompt, the same for every agent;
 2. the instructions of the agent's role;
-3. for the lead of a job, `lead.md`, the lifecycle of a job;
-4. the `AGENTS.md` or `CLAUDE.md` files of the agent's workspace and its parent folders;
-5. the list of the agent's enabled skills, which tells the agent to load a skill with the `skill` tool.
+3. for the lead of an email's triage job, the mail account's [instructions and
+   categories](email.md#account-instructions);
+4. for the lead of a job, `lead.md`, the lifecycle of a job;
+5. the `AGENTS.md` or `CLAUDE.md` files of the agent's workspace and its parent folders;
+6. the list of the agent's enabled skills, which tells the agent to load a skill with the `skill` tool.
+
+![The six parts of the system prompt in order, who gets each one and the file where you edit it.](images/system_prompt.svg)
 
 The Intern adds a few lines of its own to the prompt, such as the notice of a scheduled run, the line that names the
 agent's workspace and the wording of the skills list. Those lines are not in any file, so an edit can't remove them. A
@@ -90,6 +94,8 @@ from three sources. From lowest to highest priority:
 1. the internal folder's `skills` folder;
 2. each skill search path, in the order of `[skills] paths` in `config.toml`;
 3. the agent's workspace, in `<workspace>/.pi/skills`.
+
+![A skill is taken from the workspace first, then from the search paths, the last one first, then from the internal folder. The agent is offered it only if it is enabled.](images/skill_sources.svg)
 
 When two sources hold a skill with the same name, the one from the higher source is used and the other is shadowed.
 A later search path therefore wins over an earlier one, and the workspace wins over all. Inside one source, the copy

@@ -15,6 +15,8 @@ The front desk belongs to no job, and it never closes. Completing or cancelling 
 
 ## What it does
 
+![You ask the front desk, it creates a job and tells you the number, the job's agents do the work, and a notice in the chat shows when the job is Done or Blocked.](images/front_desk.svg)
+
 The front desk is seated as the shipped `desk` role (see
 [Roles, workspaces and agents sharing a job](roles_and_agents.md)). It can:
 

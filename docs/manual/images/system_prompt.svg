@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 350" width="800" height="350" role="img" aria-labelledby="title desc">
+  <title id="title">What an agent&#x27;s system prompt is built from</title>
+  <desc id="desc">In order: the common prompt, the role&#x27;s instructions, the account&#x27;s instructions for the lead of a triage job, lead.md for a job&#x27;s lead, the workspace&#x27;s AGENTS.md or CLAUDE.md files, and the list of enabled skills.</desc>
+  <style>
+    text { font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; fill: #080a24; }
+    .t { font-size: 14px; font-weight: 600; } .s { font-size: 12px; fill: #565b6b; } .h { font-size: 12px; font-weight: 700; fill: #565b6b; letter-spacing: .05em; }
+    .c { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 11.5px; } .m { text-anchor: middle; } .e { text-anchor: end; }
+    .bg { fill: #ffffff; stroke: #e2e4ea; } .area { fill: none; stroke: #b9bdca; stroke-dasharray: 5 4; }
+    .box { fill: #f5f5f8; stroke: #8a8fa0; stroke-width: 1.4; } .accent { fill: #fef3e2; stroke: #f7941d; }
+    .stop { fill: #fdeae7; stroke: #e63b26; } .ok { fill: #e7f8ee; stroke: #16a34a; }
+    .ln { fill: none; stroke: #6b7080; stroke-width: 1.6; marker-end: url(#a); } .dash { stroke-dasharray: 5 4; } .head { fill: #6b7080; }
+    @media (prefers-color-scheme: dark) {
+      text { fill: #ffffff; } .s, .h { fill: #b9bdca; } .bg { fill: #0d1030; stroke: #2a2f5c; } .area { stroke: #5d6385; }
+      .box { fill: #1a1e4a; stroke: #7f86ab; } .accent { fill: #3b2a17; stroke: #f7941d; } .stop { fill: #42191b; stroke: #f4695a; } .ok { fill: #12351f; stroke: #22c55e; }
+      .ln { stroke: #a3a9c4; } .head { fill: #a3a9c4; }
+    }
+  </style>
+  <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head" d="M0 0L10 5L0 10z"/></marker></defs>
+  <rect class="bg" x="0.5" y="0.5" width="799" height="349" rx="10"/>
+  <text class="h" x="20" y="30">IN THIS ORDER</text>
+  <text class="h" x="345" y="30">WHO GETS IT</text>
+  <text class="h" x="530" y="30">WHERE YOU EDIT IT</text>
+  <rect class="box accent" x="20" y="42" width="300" height="40" rx="6"/>
+  <text class="t m" x="170" y="67">1. Common prompt</text>
+  <text class="s" x="345" y="67">every agent</text>
+  <text class="s c" x="530" y="67">instructions/common.md</text>
+  <rect class="box accent" x="20" y="90" width="300" height="40" rx="6"/>
+  <text class="t m" x="170" y="115">2. Role instructions</text>
+  <text class="s" x="345" y="115">every agent of the role</text>
+  <text class="s c" x="530" y="115">instructions/roles/&lt;role&gt;.md</text>
+  <rect class="box" x="20" y="138" width="300" height="40" rx="6"/>
+  <text class="t m" x="170" y="163">3. Account instructions</text>
+  <text class="s" x="345" y="163">the lead of a triage job</text>
+  <text class="s c" x="530" y="163">instructions/accounts/&lt;account&gt;.md</text>
+  <rect class="box" x="20" y="186" width="300" height="40" rx="6"/>
+  <text class="t m" x="170" y="211">4. Lifecycle of a job</text>
+  <text class="s" x="345" y="211">the lead of a job</text>
+  <text class="s c" x="530" y="211">instructions/job-lifecycle/lead.md</text>
+  <rect class="box accent" x="20" y="234" width="300" height="40" rx="6"/>
+  <text class="t m" x="170" y="259">5. Workspace files</text>
+  <text class="s" x="345" y="259">agents in that workspace</text>
+  <text class="s c" x="530" y="259">AGENTS.md or CLAUDE.md</text>
+  <rect class="box accent" x="20" y="282" width="300" height="40" rx="6"/>
+  <text class="t m" x="170" y="307">6. List of enabled skills</text>
+  <text class="s" x="345" y="307">every agent with skills</text>
+  <text class="s c" x="530" y="307">skills/&lt;name&gt;/SKILL.md</text>
+</svg>

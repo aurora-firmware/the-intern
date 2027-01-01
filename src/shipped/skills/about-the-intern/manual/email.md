@@ -313,6 +313,8 @@ and says why.
 
 ## Triage
 
+![An email in an owned inbox starts a triage job unless its sender is blocked. The lead discards it, records it, takes it as a request or asks the sender for what is missing. An email in a monitored inbox starts a triage job only while triage is on, and nothing is sent to its sender.](images/email_triage.svg)
+
 Intake is the way an email becomes a job. For each owned account, The Intern takes in every email that arrives in its
 inbox after the account's first successful connection. Mail already in the inbox then, and mail in other folders,
 doesn't become a job. Intake doesn't filter on sender, content or auto-reply markers: reaching the address makes a team
