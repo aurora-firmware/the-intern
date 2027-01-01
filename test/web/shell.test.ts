@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { Page } from "playwright-core";
+import { theme } from "../../web/ui/theme/theme.ts";
 import { type BrowserName, launchBrowser, pageUrl } from "../support/browser.ts";
 import { startDaemon } from "../support/daemon_process.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
@@ -48,6 +49,18 @@ for (const name of BROWSERS) {
             );
             const logo = page.locator(".sidebar img");
             t.assert.equal(await logo.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0), true);
+            // The theme's logo: its business's name as the text alternative, in a 96 by 96 box that keeps its
+            // proportions (S-006 REQ-016).
+            t.assert.equal(await logo.getAttribute("alt"), theme.businessName);
+            t.assert.deepEqual(
+                await logo.evaluate((img: HTMLImageElement) => ({
+                    src: new URL(img.src).pathname,
+                    width: img.clientWidth,
+                    height: img.clientHeight,
+                    fit: getComputedStyle(img).objectFit,
+                })),
+                { src: `/ui/${theme.logo}`, width: 96, height: 96, fit: "contain" },
+            );
             t.assert.equal(await page.title(), "The Intern");
             t.assert.equal(await heading(page), "Board");
         });
@@ -106,7 +119,7 @@ for (const name of BROWSERS) {
             for (const path of [
                 "/ui/app.ts",
                 "/ui/vendor/preact.mjs",
-                "/ui/style/tokens.css",
+                "/ui/theme/theme.css",
                 "/ui/style/components.css",
             ]) {
                 assert.ok(loaded.includes(path), `${path} was not loaded; loaded: ${loaded.join(", ")}`);

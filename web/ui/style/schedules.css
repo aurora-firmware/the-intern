@@ -71,9 +71,9 @@
 
 .schedule-value {
     padding: 0.0625rem 0.5rem;
-    border: 1px solid var(--color-medium-gray);
+    border: 1px solid var(--color-border);
     border-radius: 999px;
-    background: var(--color-light-gray);
+    background: var(--color-background);
     font-size: 0.8125rem;
 }
 
@@ -107,7 +107,7 @@
     align-items: center;
     gap: 0.5rem;
     padding-top: 0.625rem;
-    border-top: 1px solid var(--color-light-gray);
+    border-top: 1px solid var(--color-background);
 }
 
 .schedule-history,
@@ -136,39 +136,39 @@
     height: 1.125rem;
     border: 2px solid transparent;
     border-radius: 50%;
-    background: var(--color-status-gray);
+    background: var(--color-neutral);
     vertical-align: middle;
 }
 
 a.schedule-dot:hover {
-    border-color: var(--color-dark-blue);
+    border-color: var(--color-dark);
 }
 
 .dot-done {
-    background: var(--color-success-green);
+    background: var(--color-success);
 }
 
 .dot-in_progress {
-    background: var(--color-info-blue);
+    background: var(--color-info);
 }
 
 .dot-blocked {
-    background: var(--color-red);
+    background: var(--color-danger);
 }
 
 .dot-to_do {
-    background: var(--color-status-gray);
+    background: var(--color-neutral);
 }
 
 .schedule-dot.dot-skipped {
-    border: 2px dashed var(--color-text-gray);
-    background: var(--color-white);
+    border: 2px dashed var(--color-text-muted);
+    background: var(--color-light);
 }
 
 .schedule-legend {
     gap: 0.875rem;
     margin-bottom: 0.25rem;
-    color: var(--color-text-gray);
+    color: var(--color-text-muted);
     font-size: 0.875rem;
 }
 
@@ -190,7 +190,7 @@ a.schedule-dot:hover {
     grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
     gap: 1rem 1.25rem;
     padding-top: 1rem;
-    border-top: 1px solid var(--color-medium-gray);
+    border-top: 1px solid var(--color-border);
 }
 
 .schedule-create .schedule-form {
@@ -204,7 +204,7 @@ a.schedule-dot:hover {
 }
 
 .schedule-field-cron input {
-    font-family: ui-monospace, monospace;
+    font-family: var(--font-mono);
 }
 
 .schedule-presets {
@@ -216,22 +216,22 @@ a.schedule-dot:hover {
 .schedule-preset {
     min-height: 2.25rem;
     padding: 0.375rem 0.875rem;
-    border: 1px solid var(--color-medium-gray);
+    border: 1px solid var(--color-border);
     border-radius: 999px;
-    background: var(--color-white);
-    color: var(--color-dark-blue);
+    background: var(--color-light);
+    color: var(--color-dark);
     font-family: var(--font-body);
     font-size: 0.875rem;
     cursor: pointer;
 }
 
 .schedule-preset:hover {
-    background: var(--color-light-gray);
+    background: var(--color-background);
 }
 
 .schedule-preset[aria-pressed="true"] {
-    border-color: var(--color-orange);
-    background: var(--color-orange-subtle);
+    border-color: var(--color-accent);
+    background: var(--color-accent-subtle);
 }
 
 @media (max-width: 760px) {

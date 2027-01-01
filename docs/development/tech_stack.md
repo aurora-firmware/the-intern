@@ -231,7 +231,7 @@ Usage report (CR-006)", names the map and the fallback.
 `web/ui/model/number_text.ts`, as times use `Intl.DateTimeFormat`. No library is added.
 
 **How is the pages' usability reviewed?** By a skill for the team's coding agents, kept at
-`docs/development/skills/usability-review/` and linked into `.claude/skills/` by `mise run setup:dev-skills`, with its
+`.agents/skills/usability-review/` and linked into `.claude/skills/` by `mise run setup:dev-skills`, with its
 code in `test/usability/` reusing the browser test support (S-006 REQ-026, CR-003). No new tool or package is added.
 [architecture.md](architecture.md), "Usability review", has the design.
 

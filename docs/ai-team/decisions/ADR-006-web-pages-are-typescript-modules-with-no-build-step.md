@@ -46,8 +46,9 @@ build step, bundler or generated output.
 
    Every other address resolves inside `web/ui/`. `web/ui/index.html` holds the import map; a worker has none, so worker
    code imports by relative path only. The web type-check names `web/ui` and `src` in `rootDirs`.
-5. **Our own CSS, on the brand's tokens.** Plain CSS in `web/ui/style/` with S-006 REQ-016's values, native `<dialog>`
-   and `<select>`, and Lucide's icons copied as path data with their licence, so no UI package is added.
+5. **Our own CSS, on the theme's tokens.** Plain CSS in `web/ui/style/`, which reads S-006 REQ-016's values from the
+   custom properties of `web/ui/theme/theme.css` (their place since 2026-12-31, for CR-015), native `<dialog>` and
+   `<select>`, and Lucide's icons copied as path data with their licence, so no UI package is added.
 6. **Two more type-check configurations.** `web/tsconfig.json` checks the pages with the DOM library and
    `web/tsconfig.worker.json` the worker with `webworker`. `npm run typecheck` runs both, and Biome includes `web/**`.
 7. **The package carries the source.** A release ships `web/ui/`, the two client modules as `.ts`, and `preact` and

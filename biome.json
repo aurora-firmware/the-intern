@@ -55,7 +55,7 @@
             }
         },
         {
-            "includes": ["web/ui/assets/brand/**"],
+            "includes": ["web/ui/theme/*.svg"],
             "linter": {
                 "rules": {
                     "a11y": {

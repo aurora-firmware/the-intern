@@ -5,6 +5,7 @@ import { type DaemonProcess, type FakeScript, startDaemon } from "../support/dae
 import { HELPER_ROLE } from "../support/helper_role.ts";
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { holdNextRead } from "../support/hold_read.ts";
+import { themeColor } from "../support/theme.ts";
 import { scaled } from "../support/time_scale.ts";
 import { until } from "../support/wait.ts";
 import { startWebProxy } from "../support/web_proxy.ts";
@@ -140,7 +141,10 @@ describe("the Board in chrome", () => {
         const card = cardsIn(page, "Blocked").first();
         t.assert.match((await card.locator(".reason").textContent()) ?? "", /which colour/);
         t.assert.equal(await card.locator(".badge").textContent(), "Blocked");
-        t.assert.equal(await card.evaluate((element) => getComputedStyle(element).borderLeftColor), "rgb(230, 59, 38)");
+        t.assert.equal(
+            await card.evaluate((element) => getComputedStyle(element).borderLeftColor),
+            await themeColor(page, "--color-danger"),
+        );
         t.assert.equal(await page.evaluate(() => "notReloaded" in globalThis), true);
     });
 

@@ -24,9 +24,9 @@
     flex-direction: column;
     gap: 0.5rem;
     padding: 1rem 1.5rem;
-    border-bottom: 1px solid var(--color-medium-gray);
+    border-bottom: 1px solid var(--color-border);
     border-radius: var(--radius-card) var(--radius-card) 0 0;
-    background: #fbfbfd;
+    background: var(--color-light-tint);
 }
 
 .desk-compose label {
@@ -124,16 +124,16 @@
     align-items: center;
     gap: 0.5rem;
     padding: 0.625rem 0.75rem;
-    border: 1px solid var(--color-red-tint-border);
+    border: 1px solid var(--color-danger-tint-border);
     border-radius: var(--radius-control);
-    background: var(--color-red-tint);
+    background: var(--color-danger-tint);
     font-weight: 600;
     text-decoration: none;
     overflow-wrap: anywhere;
 }
 
 .desk-needs-job:hover {
-    border-color: var(--color-red);
+    border-color: var(--color-danger);
 }
 
 .desk-needs-job strong {

@@ -5,6 +5,7 @@ import { type DaemonProcess, type FakeScript, startDaemon } from "../support/dae
 import { createHermeticEnv } from "../support/hermetic_env.ts";
 import { holdNextRead } from "../support/hold_read.ts";
 import { waitForJobStatus } from "../support/job_status.ts";
+import { themeColor } from "../support/theme.ts";
 import { scaled } from "../support/time_scale.ts";
 import { startWebProxy } from "../support/web_proxy.ts";
 
@@ -231,12 +232,18 @@ describe("the Job page's record in chrome", () => {
             (await blocked.locator(".job-field[data-field='blocked-reason']").textContent()) ?? "",
             /which colour/,
         );
-        t.assert.equal(await blocked.evaluate((el) => getComputedStyle(el).backgroundColor), "rgb(253, 243, 241)");
+        t.assert.equal(
+            await blocked.evaluate((el) => getComputedStyle(el).backgroundColor),
+            await themeColor(page, "--color-danger-tint"),
+        );
         const text = page.locator("main .job-text.card");
         for (const name of ["description", "definition-of-done"]) {
             t.assert.equal(await text.locator(`.job-field[data-field="${name}"]`).count(), 1, name);
         }
-        t.assert.equal(await text.evaluate((el) => getComputedStyle(el).backgroundColor), "rgb(255, 255, 255)");
+        t.assert.equal(
+            await text.evaluate((el) => getComputedStyle(el).backgroundColor),
+            await themeColor(page, "--color-light"),
+        );
         const details = page.locator("main .job-details");
         for (const name of ["status", "origin"]) {
             t.assert.equal(await details.locator(`.job-field[data-field="${name}"]`).count(), 1, name);

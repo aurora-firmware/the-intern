@@ -6,6 +6,7 @@ import { launchBrowser, pageUrl } from "../support/browser.ts";
 import { type DaemonProcess, startDaemon } from "../support/daemon_process.ts";
 import { HELPER_ROLE } from "../support/helper_role.ts";
 import { createHermeticEnv, type HermeticEnv } from "../support/hermetic_env.ts";
+import { themeColor } from "../support/theme.ts";
 import { scaled } from "../support/time_scale.ts";
 import { until } from "../support/wait.ts";
 
@@ -110,9 +111,9 @@ describe("the Skills panel on the Job page in chrome", () => {
         );
         t.assert.equal(await row.count(), 1);
         t.assert.equal(layout.listStyle, "none");
-        t.assert.equal(layout.rowBackground, "rgb(255, 255, 255)");
+        t.assert.equal(layout.rowBackground, await themeColor(page, "--color-light"));
         t.assert.equal(layout.rowBorder, "1px");
-        t.assert.equal(layout.editorBackground, "rgb(255, 255, 255)");
+        t.assert.equal(layout.editorBackground, await themeColor(page, "--color-light"));
         t.assert.equal(layout.editorBorder, "1px");
         t.assert.equal(layout.checkBesideName, true);
         t.assert.equal(layout.checkLeftOfName, true);

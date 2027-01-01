@@ -4,15 +4,19 @@ uv = "latest"
 python = "3.14"
 
 [tasks."setup:dev-skills"]
-description = "Link the development skills in docs/development/skills into .claude/skills"
+description = "Link the project's skills in .agents/skills into .claude/skills"
 dir = "{{config_root}}"
 run = '''
 set -eu
-link=.claude/skills/usability-review
-if [ -d "$link" ] && [ ! -L "$link" ]; then
-  echo "setup:dev-skills: $link is a real folder; move or remove it, then run the task again. Nothing changed." >&2
-  exit 1
-fi
+for skill in customize-appearance usability-review; do
+  link=.claude/skills/$skill
+  if [ -d "$link" ] && [ ! -L "$link" ]; then
+    echo "setup:dev-skills: $link is a real folder; move or remove it, then run the task again. Nothing changed." >&2
+    exit 1
+  fi
+done
 mkdir -p .claude/skills
-ln -sfn ../../docs/development/skills/usability-review "$link"
+for skill in customize-appearance usability-review; do
+  ln -sfn "../../.agents/skills/$skill" ".claude/skills/$skill"
+done
 '''
