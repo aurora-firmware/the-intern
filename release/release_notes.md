@@ -18,6 +18,20 @@ To check a bundle by hand, download it with its `.sha256` file and run `sha256su
 macOS on Apple silicon is released like Linux, but it isn't yet verified on a real Mac. Its behaviour is covered by
 unit tests only.
 
+## In 0.29.0
+
+A manual with figures, and one place for the web interface's appearance.
+
+- **Figures in the manual.** The pages on jobs, roles, email, schedules, reminders, the front desk, skills, files,
+  upgrades and the web interface each show their topic in a figure, some of them animated.
+- **Corrected manual pages.** They now say that the triage role also serves monitored accounts, where an account's
+  instructions come in the system prompt, and that the copy an upgrade takes leaves out The Intern's model sign-ins.
+- **One theme folder.** The web interface takes its colours, fonts, logo, favicon and business name from
+  `web/ui/theme/` alone, so another business can adopt The Intern by changing that folder in its copy of the source.
+  The shipped appearance is the same as before.
+
+The database doesn't change: 0.28.0 can still open it.
+
 ## In 0.28.0
 
 A model that can't be used no longer stops work without telling anyone.
